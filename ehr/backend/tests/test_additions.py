@@ -208,16 +208,61 @@ def test_a_choice_says_what_the_plan_still_says(words, plan, new):
     assert (came["choices"][0]["plan"], came["choices"][0]["plan_new"]) == (plan, new)
 
 
-@pytest.mark.parametrize("old, new", [
-    ("return 6 months with visual field and dilation", "return 3 months with visual field and dilation"),
-    ("continue latanoprost OU qHS, return 6 months", "continue latanoprost OU qHS, return 3 months"),
-    ("warm compresses and return in 6 months for dilation", "warm compresses and return in 3 months for dilation"),
-])
-def test_a_new_interval_never_drops_the_rest_of_the_sentence(old, new):
+@pytest.mark.parametrize("plan", [
+    "return 6 months with visual field and dilation", "continue latanoprost OU qHS, return 6 months", "warm compresses and return in 6 months for dilation",
+    "Return in 1.5 years", "Return in a year and a half", "Return 6 months, recheck left eye"])
+def test_a_sentence_that_says_more_than_the_interval_is_never_rewritten(plan):
     def edit(n):
-        n.findings.plan_text = n.follow_up = old
+        n.findings.plan_text = n.follow_up = plan
     c = add("Return in 3 months.", edit=edit)[2]["choices"][0]
-    assert (c["new"], c["plan"], c["plan_new"]) == (new, old, new)
+    assert (c["new"], c["plan_new"]) == ("Return in 3 months", None) and c["item"][1].startswith("added_words[")      # and the question outlives the new value
+
+
+def test_the_return_visit_is_changed_not_the_test_with_the_same_interval():
+    def edit(n):
+        n.findings.plan_text = "Repeat OCT nerve OU in 6 months. Return 6 months."
+    c = add("Return 3 months.", edit=edit)[2]["choices"][0]
+    assert (c["plan"], c["plan_new"]) == ("Return 6 months", "Return 3 months")
+
+
+def twice(first, second, base=BASE, answered=()):
+    note, mine, came, _ = add(first, base=base)
+    words = base + "\n" + first
+    n, m, again = A.merge(note, mine, scribe.structure(second, {}), earlier=words, added=second, whole=words + "\n" + second, baseline={}, before=came, answered={":".join(came["choices"][0]["item"])} if answered else set())
+    return n, m, again
+
+
+@pytest.mark.parametrize("first, second, kept", [("Cornea OD 2+ SPK.", "Cornea OD pterygium.", "2+ SPK"), ("Lens OS 3+ NS.", "Lens OS 1+ PSC.", "3+ NS")])
+def test_a_second_finding_does_not_erase_the_question_about_the_first(first, second, kept):
+    n, _, came = twice(first, second)
+    assert any(kept in i.message for i in n.review) and len(came["choices"]) == 2 and len({tuple(c["item"]) for c in came["choices"]}) == 2
+
+
+def test_a_drug_question_survives_the_next_drug():
+    n, _, came = twice("Start timolol OD three times daily.", "Start timolol OS once daily.")
+    assert any("three times daily" in i.message for i in n.review) and any("three times daily" in c["say"] for c in came["choices"])
+    n, _, _ = twice("Start timolol OD three times daily.", "Start timolol OS once daily.", answered=True)      # answered: not asked again in our name
+    assert not any((i.field or "").startswith("added_words[") and "three times daily" in i.message for i in n.review)
+
+
+@pytest.mark.parametrize("words, field, value", [("Papilloma both lids OU.", "lids_od", "papilloma"), ("Chalazion on both lids OS.", "lids_od", "chalazion"), ("Cornea guttata both sides.", "cornea_od", "guttata")])
+def test_both_still_says_which_eye(words, field, value):
+    assert add_reported(words, reported([(field, words)], findings={field: value}))[2]
+
+
+def test_one_day_that_got_lost_is_asked_about():
+    assert add_reported("Plan: patch right eye for one day.", reported([], findings={"plan_text": "Patch right eye"}))[2]
+
+
+def test_a_code_the_words_do_not_spell_out_is_asked_about_not_dropped():
+    base = "Assessment: glaucoma suspect OD. Plan: observe."
+    ai = scribe.structure(base, {})
+    ai.billing.icd10_codes = [scribe.Diagnosis(code="H40.001", description="Preglaucoma, unspecified, right eye", eye="OD")]
+    mine = pd.DraftContent(**{k: v for k, v in ai.model_dump().items() if k in pd.DraftContent.model_fields})
+    more = reported([], findings={"assessment_text": "POAG OD"})
+    more.billing.icd10_codes = [scribe.Diagnosis(code="H40.1111", description="Primary open-angle glaucoma, right eye, mild stage", eye="OD")]
+    _, m, came = A.merge(ai, mine, more, earlier=base, added="Assessment: POAG OD.", whole=base + "\nAssessment: POAG OD.", baseline={}, before={})
+    assert any(c.get("list") == "icd10_codes" and c["new"]["code"] == "H40.1111" for c in came["choices"]) and len(m.billing.icd10_codes) == 1
 
 
 def test_a_sentence_of_the_plan_that_says_more_is_shown_but_never_rewritten():

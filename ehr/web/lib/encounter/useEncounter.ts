@@ -264,7 +264,12 @@ export function useEncounter(id: string) {
         else if (["signed", "billed", "cancelled"].includes(b.encounter_status)) setConflict({ kind: "signed" });
         // the answer to this window's own words got lost, but they arrived: load that note, unless something was typed since (then it is a conflict like any other)
         else if (lostAdd.current && b.working && b.latest_source_draft_version === lostAdd.current + 1 && noteRef.current?.draft_version === lostAdd.current && seqRef.current === savedSeqRef.current && b.working.source_draft_version === b.latest_source_draft_version) {
-          lostAdd.current = 0; await loadRef.current(); setRescued([]); setNotice("The words were added; only the answer had got lost."); }
+          making.current = true; setGen({ status: "processing" }); setAdding(true);       // nothing can be typed into the note that is about to be replaced
+          const from = lostAdd.current; await loadRef.current();
+          if (!alive.current) return;
+          setGen({ status: "idle" }); setAdding(false);
+          if (noteRef.current?.draft_version === from + 1) { lostAdd.current = 0; setRescued([]); setFailed({ why: "", said: "" }); setNotice("The words were added; only the answer had got lost."); } }   // else: could not be read, the next look tries again
+
         else if (b.latest_source_draft_version != null && noteRef.current?.draft_version != null && b.latest_source_draft_version > noteRef.current.draft_version) { setConflict({ kind: "source", working: b.working, latestSource: b.latest_source_draft_version }); setStatus("conflict"); }
         else if (b.working && b.working.revision > revisionRef.current) { setConflict({ kind: "remote", working: b.working, current: b.working.revision }); setStatus("conflict"); }
       } catch { /* a poll that fails says nothing */ }
@@ -331,7 +336,7 @@ export function useEncounter(id: string) {
     if (!said && modeRef.current === "on") return setNotice("No new words were heard, so nothing was added.");
     if (modeRef.current !== "on" || !said || changedSince(transcript, made) || recordingOf(base) || gen.status === "processing" || signing.current || conflictRef.current || !openRef.current) return;
     const mine = ++genSeq.current, t0 = performance.now(), stop = (why: string) => { if (alive.current && mine === genSeq.current) { setGen({ status: "idle" }); setAdding(false); setFailed({ why, said }); } };
-    setGen({ status: "processing" }); setFailed({ why: "", said: "" }); setAdding(true);
+    setGen({ status: "processing" }); setFailed({ why: "", said: "" }); setNotice(""); setAdding(true);
     if (!await saveNow() || seqRef.current !== savedSeqRef.current) return stop(conflictRef.current ? "" : "Your latest edits could not be saved, so the words were not added yet. Try again.");
     try {
       const r = await dr.addWords(id, { transcript, draft_version: noteRef.current!.draft_version!, working_revision: revisionRef.current });
@@ -358,11 +363,11 @@ export function useEncounter(id: string) {
   // hold: a new draft was asked for and only waits for the last dictated words. It would replace whatever is typed into this one meanwhile.
   const [hold, setHold] = useState(false);
   const editable = open && provider && !hold && gen.status !== "processing" && sign.status !== "submitting";
-  const mutate = (fn: (n: Note) => Note) => { if (!editable || signing.current) return; setEdits((c) => c + 1); const n = noteRef.current && fn(noteRef.current); if (n) { noteRef.current = n; setNote(n); touch(); } };
+  const mutate = (fn: (n: Note) => Note) => { if (!editable || signing.current || making.current) return; setEdits((c) => c + 1); const n = noteRef.current && fn(noteRef.current); if (n) { noteRef.current = n; setNote(n); touch(); } };
   const setField = (k: string, v: string) => mutate((n) => ({ ...n, findings: { ...n.findings, [k]: v || null } }));
   const upd = (fn: (n: Note) => Note) => mutate(fn);
   // Same lock as every other field: while a signature is on its way (and while a draft is being made) the choice cannot change, so what is signed is what was shown.
-  const setFulfil = (f: Set<string>) => { if (!editable || signing.current) return; setFulfilS(f); fulfilRef.current = f; touch(); };
+  const setFulfil = (f: Set<string>) => { if (!editable || signing.current || making.current) return; setFulfilS(f); fulfilRef.current = f; touch(); };
   const setText = (t: string, manual = true) => { if (manual) tm.current.manual++; setTranscript(t); };
   const flush = () => { if (modeRef.current === "on" && seqRef.current !== savedSeqRef.current) saveNow(); };   // leaving a field saves now
 

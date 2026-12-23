@@ -109,6 +109,10 @@ async function apiLogin(seeded) {
       await shot('contradiction'); check(await fits(), 'nothing runs off the page');
       await t('use-new').click(); await signable();
       check(await page.locator('#f-lens_os').inputValue() === '3+ NS' && await page.locator('[data-testid=review-item][data-open=true]').count() === 0, 'one press takes the new value and answers the question');
+      // Undo takes back what the press changed, not only the answer
+      await t('undo-confirm').last().click(); await page.waitForFunction(() => { const b = document.querySelector('[data-testid=use-new]'); return b && !b.disabled; });
+      check(/2\+ NS/.test(await page.locator('#f-lens_os').inputValue()) && await sign.isDisabled(), 'Undo puts the earlier value back and the question is open again');
+      await t('use-new').click(); await signable(); check(await page.locator('#f-lens_os').inputValue() === '3+ NS', 'and it can be taken again');
       await say('Start timolol OD once daily.'); await add.click(); await added(5); await item('once daily').waitFor();
       check(/Keep/.test(await t('confirm-item').first().innerText()) && await t('keep-both').count() === 1, 'a drug with other directions: the new one, both, or as it is');
       await t('use-new').click(); await signable();
@@ -125,14 +129,13 @@ async function apiLogin(seeded) {
       check(/6 months.*said: .*3 months/is.test(await t('both-values').innerText()) && /6 months/.test(await t('plan-says').innerText()) && /6 months/.test(await page.locator('#fu').inputValue()), 'another return visit: both values, and what the plan says');
       await shot('followup'); await t('use-new').click(); await signable();
       check(/3 months/.test(await page.locator('#fu').inputValue()) && /3 months/.test(await page.locator('#f-plan_text').inputValue()) && !/6 months/.test(await page.locator('#f-plan_text').inputValue()), 'the follow-up and the plan both say 3 months');
-      // the rest of a longer sentence stays, and Undo takes back what the press changed
+      // a longer sentence of the plan is never rewritten: the card quotes it, and the question stays until the physician has settled it
       const LONG = 'Return 3 months with a field and dilation.', plan = page.locator('#f-plan_text'), fu = page.locator('#fu');
       await plan.fill(LONG); await say('Return 4 months.'); await add.click(); await added(8); await t('plan-says').waitFor();
-      check(/would then say “Return 4 months with a field and dilation”/.test(await t('plan-says').innerText()), 'the card shows what the plan will say');
-      await page.waitForFunction(() => !document.querySelector('[data-testid=use-new]')?.disabled); await t('use-new').click(); await signable();
-      check(await plan.inputValue() === 'Return 4 months with a field and dilation.' && /4 months/.test(await fu.inputValue()), 'only the interval changed');
-      if (await t('undo-confirm').count() > 0 && await item('Follow-up').count()) { await item('Follow-up').last().getByTestId('undo-confirm').click(); await page.waitForTimeout(1200);
-        check(await plan.inputValue() === LONG && /3 months/.test(await fu.inputValue()), 'Undo puts the earlier words back'); await page.waitForFunction(() => !document.querySelector('[data-testid=use-new]')?.disabled); await t('use-new').click(); await signable(); }
+      check(/The plan still says: “Return 3 months with a field and dilation”/.test(await t('plan-says').innerText()) && await t('edit-plan').count() === 1, 'a longer sentence: the card says what the plan still says');
+      await page.waitForFunction(() => !document.querySelector('[data-testid=use-new]')?.disabled); await t('use-new').click(); await page.waitForTimeout(1500);
+      check(await plan.inputValue() === LONG && /4 months/.test(await fu.inputValue()) && await sign.isDisabled(), 'the follow-up is new; the sentence is left to the physician, and it cannot be signed over');
+      await plan.fill('Return 4 months with a field and dilation.'); await item('Follow-up').last().getByTestId('confirm-item').click(); await signable();
       // nothing new is only said when nothing came and nothing is asked
       await say('Cornea OU clear.'); await add.click(); await added(9); await signable(); check(/says it already/.test(await t('added').innerText()), 'said twice: the note says it already');
 
@@ -158,7 +161,12 @@ async function apiLogin(seeded) {
 
       // every answer lost: the words arrived all the same, and the note with them is loaded by itself, with the corrections
       await page.route('**/add-words', async (r) => { await r.fetch(); await r.abort(); });
-      await say('Iris OU normal.'); await add.click(); await page.waitForFunction(() => /answer had got lost/.test(document.body.innerText), null, { timeout: 40000 }); await page.unroute('**/add-words');
+      // while it is loaded (slowly here) nothing can be typed into the note that is about to be replaced
+      const slow = (u) => u.pathname.endsWith(`/encounters/${E}`); await page.route(slow, async (r) => { await new Promise((ok) => setTimeout(ok, 2500)); await r.continue().catch(() => {}); });
+      await say('Iris OU normal.'); await add.click(); await t('add-error').waitFor(); check(await page.locator('#f-lens_od').isEnabled(), 'no answer: the note can still be edited');
+      await page.waitForFunction(() => document.querySelector('#f-lens_od').disabled, null, { timeout: 40000 }); check(true, 'locked while the note with the words is loaded');
+      await page.waitForFunction(() => /answer had got lost/.test(document.body.innerText), null, { timeout: 40000 }); await page.unroute('**/add-words'); await page.unroute(slow);
+      check(await page.locator('#f-lens_od').isEnabled(), 'and open again afterwards');
       check(/normal/.test(await page.locator('#f-iris_od').inputValue()) && await page.locator('#f-macula_od').inputValue() === 'Few hard drusen' && notes(E) === 13 && !/Re-enter/.test(await page.locator('body').innerText()), 'all answers lost: the note with the words is loaded, corrections and all');
       await signable();
       // speaking, but nothing is heard

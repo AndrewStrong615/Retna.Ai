@@ -291,7 +291,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
 function Requirement({ b, w, add, onCodes, problems, missingBase, recheckShown }: { b: Req; w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[]; recheckShown: boolean }) {
   const ed = w.editable;
   return (
-    <div className="rv req" data-testid="requirement" data-group={b.group} data-fix={b.fix}>
+    <div className="rv req" data-testid="requirement" data-group={b.group} data-fix={b.message === SPEAKING ? "speaking" : b.fix}>
       <div className="rvbody"><span className={"kind " + b.group}>{GROUP_WORDS[b.group]}</span><div className="msg">{b.message}</div>
         {b.fix === "dictation" && w.addError && <div className="bad small" role="alert" data-testid="add-error">{w.addError}</div>}
         {b.fix === "add_diagnosis" && <div className="muted small" data-testid="today-assessment">Today's assessment: {w.note?.findings.assessment_text ? <q>{w.note.findings.assessment_text}</q> : <i>not written yet</i>}</div>}

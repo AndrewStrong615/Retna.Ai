@@ -74,7 +74,7 @@ export function useNew(note: Note, c: Choice): Note | null {
 export const nowSays = (n: Note, c: Choice): string | null => (c.field === "follow_up" ? n.follow_up ?? "" : c.field ? n.findings[c.field] ?? "" : c.old && !linesOf(n, c.list!).some((x) => same(x, c.old)) ? null : c.was);
 /** The words added last, as far as they still stand in the note as they came. */
 export const stillAdded = (n: Note, base: Findings): { fields: string[]; lines: string[] } => ({
-  fields: (n.added?.fields ?? []).filter((k) => (k === "follow_up" ? n.follow_up : n.findings[k]) && (k === "follow_up" || k.endsWith("_text") || n.findings[k] === base[k])),
+  fields: (n.added?.fields ?? []).filter((k) => (k === "follow_up" ? n.follow_up : n.findings[k]) && (k === "follow_up" || (k.endsWith("_text") ? n.findings[k]!.includes(base[k]?.split(/(?<=[.;])\s+/).at(-1) ?? "") : n.findings[k] === base[k]))),
   lines: (n.added?.lines ?? []).filter((x) => linesOf(n, x.list).some((l) => sayLine(x.list, l) === x.say)).map((x) => x.say) });
 /** A line in the words of additions.LISTS (server): how an added line is found again. */
 export const sayLine = (l: ListName, x: any): string => { const eye = x.eye && x.eye !== "NA" ? ` (${x.eye})` : "";
