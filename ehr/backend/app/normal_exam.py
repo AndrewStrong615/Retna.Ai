@@ -826,7 +826,7 @@ def _where(fields: list) -> str:
 def questions(text: str, findings, asked=(), codes=()) -> list[sr.Item]:
     """What was said this way and the exam does not hold. asked: fields the omission check asks about already."""
     note = findings.model_dump()
-    out, general, seen = [], [], set()
+    out, general, seen, beside = [], [], set(), {}
     for st in read(text):
         lost = [(n, x) for x in st.exceptions for n in _lost(x, note)]
         if st.same:
@@ -854,7 +854,7 @@ def questions(text: str, findings, asked=(), codes=()) -> list[sr.Item]:
         for x in st.other:
             if not (any if x.guess else all)(x.filed(note, e) for e in x.eyes) and x.words not in seen:
                 seen.add(x.words)
-                out.append(("uncertain", "findings[other eye]", f"Not in the exam: \"{x.words}\", dictated beside \"{st.sentence}\""))
+                beside.setdefault(st.sentence, []).append(x.words)
         gone: dict[str, set] = {}
         for x in (*st.said, *_coded(codes)):
             free = {(f, e) for f, e in x.open(st, note) if not note.get(f"{f}_{e.lower()}")} - set().union(*gone.values())
@@ -862,6 +862,8 @@ def questions(text: str, findings, asked=(), codes=()) -> list[sr.Item]:
                 gone[x.words] = gone.get(x.words, set()) | free
         if gone:
             general.append(f"\"{st.quote}\" was dictated, and also " + ", ".join(f"\"{w}\"" for w in gone) + f". Left empty: {_where(sorted(set().union(*gone.values()), key=lambda x: (WHOLE.index(x[0]), x[1])))}")
+    if beside:                                                    # one question for all of them: a second one with the same field is dropped by scribe.review
+        out.append(("uncertain", "findings[other eye]", "Not in the exam: " + "; ".join(", ".join(f"\"{w}\"" for w in words) + f", dictated beside \"{sentence}\"" for sentence, words in beside.items())))
     if general:
         out.append(("uncertain", "findings[normal exam]", "Normal exam: " + ". ".join(dict.fromkeys(general))))
     return out
