@@ -718,7 +718,7 @@ def read(text: str, loose: bool = False) -> tuple[Finding, ...]:
                 if places:
                     out.append(Finding(tuple(places), at, "", aside="abnormal"))
                 continue
-            named_first = len(words) < LONG and fams and value and (eyes or LABEL.match(OPENING.sub("", bare)) or len(words.split()) < 4)
+            named_first = len(words) < LONG and fams and value and (eyes or sr.sides(words) or LABEL.match(OPENING.sub("", bare)) or len(words.split()) < 4)
             if not (rows or normal or cup or named_first and len(ne._unknown(words) - KNOWN - agreement.NORMAL) < 3):
                 if any(set(y.families) & set(fams) for y in out):  # "Macula flat both eyes. Crystals around the fovea."
                     out.append(Finding(fams, at, "", aside="abnormal"))

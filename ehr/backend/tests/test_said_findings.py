@@ -333,6 +333,11 @@ def test_an_exam_the_provider_left_empty_is_filled_with_nothing_extra(name):
     assert not [(k, got[k]) for k in got if not want.get(k)]
 
 
+@pytest.mark.parametrize("text", ["Right eye and left eye antireure chamber deep and quiet. Lens clear both eyes.", "Left eye and right eye antireure chamber deep and quiet. Lens clear both eyes."])
+def test_a_misheard_finding_between_two_eyes_is_still_quoted(text):
+    assert "antireure chamber deep and quiet" in " ".join(said_findings.lost(text, filled(text)[0].findings))
+
+
 # ---- what one press may file --------------------------------------------------------------------------------------------------------
 def offered(text, **have):
     d, _ = filled(text)
