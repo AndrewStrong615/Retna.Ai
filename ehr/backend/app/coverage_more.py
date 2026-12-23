@@ -72,6 +72,23 @@ def _bare(main: str) -> bool:
     return not RESULT.search(rest) and all(w in BARE or w.isdigit() for w in re.findall(r"[a-z0-9-]+", rest.lower()))
 
 
+# "Moxifloxacin and ketorolac four times a day in the left eye.": drugs with their dosing and no verb. Up to the last dose every word is one of these.
+DOSING = cov.RX_WORDS | {"and", "then", "plus", "also", "oral", "topical", "new", "a.m", "p.m", "am", "pm"}
+STRENGTH = re.compile(r"\b\d+(?:\.\d+)?\s?(?:%|mg\b|percent\b|milligrams?\b)", I)
+ABOUT_IT = re.compile(r"\W*(?:(?:in|the|both|left|right|eyes?|od|os|ou)\W+)*(?:is|are|was|were|has|have|had|seems?|works?|working|helps?|controls?|tolerat\w+)\b", I)      # "Latanoprost at bedtime is working well."
+# these headings open no list of what the patient takes already ("Medications: latanoprost at bedtime. Timolol twice a day." does)
+JUDGED = re.compile(r"^\W*(?:assessment|impression|exam|slit|fundus|dilated|findings|objective)", I)
+
+
+def _dosed(main: str) -> list[str]:
+    doses = [m.end() for m in sr.FREQ.finditer(main)]
+    if not doses or not L.ANY_MED.search(main) or ABOUT_IT.match(main[doses[-1]:]):
+        return []
+    head = main[:doses[-1]]
+    rest = L.ANY_MED.sub(" ", sr.FREQ.sub(" ", STRENGTH.sub(" ", head)))
+    return [n for n, rx in L.MED_RE if rx.search(head)] if all(w in DOSING for w in re.findall(r"[a-z0-9'.]*[a-z0-9]", rest.lower())) else []
+
+
 def _role(lead: str) -> str:
     """Of the drug right after these words: "goes" (swap A for .., .. instead of A and B), "comes", or "" (not said: "instead of switching to A")."""
     if over := [m.end() for m in OVER.finditer(lead)]:
@@ -84,7 +101,7 @@ def _role(lead: str) -> str:
     return "goes" if swap and not re.search(r"\b(?:for|with|to)\b", lead[swap.end():], I) else "comes"
 
 
-def _medications(main: str, in_plan: bool, filed):
+def _medications(main: str, in_plan: bool, listed: bool, filed):
     for clause in _clauses(main):
         plain = NO_MORE.sub(" ", clause)
         told = TOLD.search(plain)
@@ -107,6 +124,9 @@ def _medications(main: str, in_plan: bool, filed):
             where = filed["meds"] + (" ; " + filed["plan"] if what != "a medication" else "")
             if not rx.search(where) and n not in where.lower():
                 yield f"medications[{n}]", what
+    for n in [] if listed else _dosed(main):
+        if n not in filed["meds"].lower() and not dict(L.MED_RE)[n].search(filed["meds"]):
+            yield f"medications[{n}]", "a medication"
 
 
 def _orders(main: str, in_plan: bool, filed, billed):
@@ -145,16 +165,17 @@ def _procedures(main: str, filed):
 def unfiled(text: str, orders, filed: dict[str, str], asked: str, billing):
     """(field, what, the words) for each instruction in these weaker wordings that the note does not hold. `filed` and `asked` are coverage.py's."""
     billed = {CODES.get(c.code) for c in [*billing.procedures, *billing.diagnostics]}
-    in_plan = False                  # what follows "Plan:" is the plan too, until another heading
+    in_plan = listed = False         # what follows "Plan:" is the plan too, until another heading; listed = what the patient takes already is being told
     spans = [text[s:e] for s, e in sr.sentences(text)]
     for i, sent in enumerate(spans):
         in_plan = bool(cov.PLAN_HEAD.search(sent) or re.match(r"\W*plan\W*$", sent, I) or in_plan and not HEADING.search(sent))
+        listed = not in_plan and bool(HEADING.search(sent) and not JUDGED.search(sent) or L.ANY_MED.search(sent) and (listed or WORKING.search(sent)))
         cond = cov.CONDITION.search(sent)
         main = sent[:cond.start()] if cond else sent
         if cov.QUESTION.search(sent) or cov.LONG_AGO.search(main) or cov.NOT_MINE.search(main) or NOT_OURS.search(main) \
                 or i + 1 < len(spans) and cov._taken_back(sent, spans[i + 1]):
             continue
-        found = [*_medications(main, in_plan, filed), *_orders(main, in_plan, filed, billed), *_procedures(main, filed)]
+        found = [*_medications(main, in_plan, listed, filed), *_orders(main, in_plan, filed, billed), *_procedures(main, filed)]
         if any(SEND_TO.search(c) and not cov.REFUSED.search(c) for c in _clauses(main)):
             to = cov._services(sent)
             if not (any(w in filed["orders"].lower() for w in to) if to else re.search(r"refer|consult|send", filed["orders"], I)):

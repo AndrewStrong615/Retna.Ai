@@ -18,6 +18,10 @@ def lost(text):
     ("Start prednisolone four times a day without taper.", {"medications[prednisolone acetate]"}),
     ("Rx prednisolone four times a day right eye.", {"medications[prednisolone acetate]"}),
     ("Refill latanoprost both eyes.", {"medications[latanoprost]"}),
+    ("Continue the prednisolone. Moxifloxacin and ketorolac four times a day in the left eye.", {"medications[prednisolone acetate]", "medications[moxifloxacin]", "medications[ketorolac]"}),
+    ("Plan: moxifloxacin and ketorolac four times a day in the left eye.", {"medications[moxifloxacin]", "medications[ketorolac]"}),
+    ("Assessment, bacterial keratitis right eye. Moxifloxacin every hour right eye.", {"medications[moxifloxacin]"}),
+    ("Timolol 0.5% twice a day both eyes.", {"medications[timolol]"}),
     ("Let's try Restasis twice a day.", {"medications[cyclosporine]"}),
     ("Plan: stop contact lenses. Moxifloxacin every hour left eye. OCT macula.", {"medications[moxifloxacin]", "orders[oct]"}),
     ("YAG capsulotomy performed right eye today without complication.", {"procedures[YAG capsulotomy]"}),
@@ -39,6 +43,7 @@ def test_it_is_asked_about(said, fields):
 
 
 @pytest.mark.parametrize("said", [
+    "Latanoprost at bedtime is working well.", "Medications: latanoprost at bedtime. Timolol twice a day.", "She uses latanoprost at night. Timolol twice a day.",
     "OCT today is stable.", "OCT macula both eyes. No fluid.", "Visual field today reliable and full.", "No need for a visual field.",
     "She has not had a visual field in 2 years.", "Visual field deferred to next visit.", "She will do well with an OCT later.",
     "We decided against YAG capsulotomy without better reasons.", "YAG capsulotomy was done last year without complication.",

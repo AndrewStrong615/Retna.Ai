@@ -833,7 +833,8 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
                 add("unsupported", "not_done_today", f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")",
                     dictated=mine[0].strip())
             elif not mine:
-                add("unsupported", "not_in_dictation", f"{c.code} {c.description}: not mentioned in the dictation")
+                add("unsupported", "not_in_dictation", f"{c.code} {c.description}: "
+                    + ("the dictation does not plainly say it was done today" if c.code in SPOKEN and SPOKEN[c.code].search(transcript) else "not mentioned in the dictation"))
             if mine:                        # also next to "not done today": confirming that one must not hide a wrong side
                 eye = next((e for m_, e in (("RT", "OD"), ("LT", "OS"), ("50", "OU")) if m_ in c.modifiers), None)
                 said = set().union(*(sides(t) for t in mine))
