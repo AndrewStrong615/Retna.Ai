@@ -97,6 +97,12 @@ CARE_BESIDE = re.compile(r"\b(?:mri|ct|b.?scan|ultrasound|inject|laser|tap|parac
 LESION_RX = [(n, re.compile(rf"\b(?:{p})\b", I)) for n, p in LESIONS]
 
 
+@lru_cache(4096)
+def _named(clause: str) -> tuple[frozenset, tuple]:
+    """(the tests, the lesions) a clause names. It depends on the clause alone, and the note is reviewed after every edit: looked up once."""
+    return frozenset(n for n, rx in ORDER_RX if rx.search(clause)), tuple((n, rx) for n, rx in LESION_RX if rx.search(clause))
+
+
 def physician_words(transcript: str) -> str:
     """The transcript without lines labelled as someone else's speech, labels removed. Unlabelled text is kept whole."""
     keep = []
@@ -412,7 +418,10 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             have = rx.search(where) or n in where.lower()          # a brand name may be filed under its generic name
             heard(f"medications[{n}]", not have and not rx.search(asked), "a stopped medication" if stop_here else "a prescription" if _plain_rx(n, rx, sent, after, text) else "a medication", sent)
         # --- orders and referrals
+        tests = {n for c in live for n in _named(c)[0]}
         for n, rx in ORDER_RX:
+            if n not in tests:
+                continue
             hit = next((c for c in live if rx.search(c) and not PAST.search(c) and not REFUSED.search(c)
                         and (any(not reported(c, m) for m in rx.finditer(c))
                              or next((x for x in live[live.index(c) + 1:] if AGAIN.search(x) and not any(o.search(x) for _, o in ORDER_RX)), None))), None)
@@ -464,7 +473,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             if PAST.search(clause) or REFUSED.search(clause) and not STILL_THERE.search(clause) \
                     or sr.PLANNED.search(clause) and not sr.NOW.search(clause):
                 continue
-            for n, rx in LESION_RX:
+            for n, rx in _named(clause)[1]:
                 said = [m for m in rx.finditer(clause) if not (n in COMPLICATIONS and taught(live, k, m.start())) and not ABSENT_BEFORE.search(clause[:m.start()])
                         and not ABSENT_AFTER.match(clause[m.end():])]
                 # the exam question says more: the structure, the eye, and one press files it
