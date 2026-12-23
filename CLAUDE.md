@@ -609,8 +609,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Tasks without false alarms (2026-12-23, no migration, `app/scan_orders.py`): an order for the "next visit" is not late while that visit is still to come (`main.VISIT_AHEAD`: the ordering visit's nearest
   return is booked or not past `LATE_AFTER`, and nobody has seen the patient since); a return never booked, closed or missed makes it late like any other. Storing a scan closes the open order for the same test and
   every eye it names (`settle`, in a savepoint: the image is never lost over it); taking the scan off opens it again. It closes only titles whose every word is known, never urgent ones, undated scans, 10-2 fields or an
-  order repeated since the scan (`_AGAIN`): when unsure the order stays open. The doctor's late list is one row per patient (`web/lib/late.ts`, also the sidebar's number). `returns._REFER_IF`: "Return tomorrow. Refer to cornea if
-  not better in two days." books tomorrow only; the condition's day is left out only when a visit on or before it is named ("if edema persists in 4 weeks, repeat the injection" is a visit). `tests/test_scan_orders.py`, `web/e2e/late_unit.mjs`.
+  order repeated since the scan (`_AGAIN`): when unsure the order stays open. The doctor's late list is one row per patient (`web/lib/late.ts`, also the sidebar's number). `returns._THEN_REFER`: "Return tomorrow. Refer to cornea if
+  not better in two days." at the end of a plan books tomorrow only. That exact pair and nothing looser: three reviews in a row found real visits lost to wider rules. `tests/test_scan_orders.py`, `web/e2e/late_unit.mjs`.
   Clinic-day handoffs (2026-12-22): an order or referral signed again (same kind, eye and title) while the first is still open is not
   a second task: the first stays with its age, so it still turns up as overlooked, gets "Ordered again on", its hold ends, and any new urgency counts (not when the title
   names a time, `_NAMES_A_TIME`, or a report is filed). Booking a follow-up

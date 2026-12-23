@@ -202,33 +202,26 @@ def test_which_orders_wait_for_the_next_visit(title, yes):
 
 # ---------- a condition books nothing ----------
 
+REFER = "Return tomorrow. Refer to cornea if not better in two days."
+
+
 @pytest.mark.parametrize("follow_up,plan,days", [
-    ("tomorrow", "Return tomorrow. Refer to cornea if not better in two days.", [1]),
-    ("tomorrow", "Refer to cornea if not better in 2 days", [1]),
-    (None, "Return tomorrow. Refer to cornea if it is not better in two weeks.", [1]),
-    ("Return tomorrow. Refer to cornea if not better in 2 days", "", [1]),
-    (None, "Return in 1 week. Refer to retina if not improved within 2 weeks.", [7]),
-    # nobody would see the patient by then: the day stays
-    (None, "Refer to cornea if not better in two days.", [2]),
-    (None, "Refer to cornea if not better in 3 days. Return in 2 weeks.", [3, 14]),
-    # what happens at that day happens here: a visit
-    (None, "If macular edema persists in 4 weeks, repeat the injection. Annual exam in 1 year.", [28, 365]),
-    (None, "Return tomorrow. If not healed in 2 days, replace the lens.", [1, 2]),
-    (None, "If the field is not getting worse in 4 months, continue. Annual exam in 1 year.", [120, 365]),
-    (None, "Come in if not better in 1 week. Annual exam in 1 year.", [7, 365]),
-    (None, "Call if worse in 6 months return for dilated exam", [180]),
-    (None, "If worse in 1 week return, otherwise 3 months", [7]),
-    ("2 days", "Refer to cornea if not better in two days.", [2]),
-    # the patient is seen here before anybody refers them
-    ("Recheck and refer to retina if not improved in 6 weeks.", "Return in 1 week. Recheck and refer to retina if not improved in 6 weeks.", [42]),
-    (None, "Return tomorrow for pressure check. I will see him again and refer to glaucoma if not better in 2 weeks.", [1, 14]),
-    (None, "Return tomorrow. Repeat the OCT here and refer to retina if not improved in 4 weeks.", [1, 28]),
-    (None, "Return tomorrow. Refer to retina and repeat the OCT if not improved in 4 weeks.", [1, 28]),
-    (None, "Return tomorrow. Do not refer if not better in 2 weeks.", [1, 14]),
-    # an interval that is no visit does not stand in for one
+    (None, REFER, [1]), ("tomorrow", REFER, [1]), (None, "No contact lens wear. " + REFER[:-1], [1]), ("6 weeks", REFER, [1, 42]),
+    (None, "Return in 2 days. Refer to retina if not improved within 1 week.", [2]),
+    # anything else keeps the day: an extra visit costs a call, a lost one the patient
+    (None, "Refer to cornea if not better in two days.", [2]), ("tomorrow", "Refer to cornea if not better in two days.", [1, 2]),
+    (None, "Return in 1 week. Refer to cornea if not better in 2 days.", [7]),
+    (None, "Return tomorrow. Refer to retina if not improved in 4 weeks.", [1, 28]),
+    (None, "Return tomorrow. Refer to retina if not improved in 1 week. Repeat OCT at that visit.", [1, 7]),
+    (None, "Return tomorrow. Refer to cornea if not healed in 1 week. I want to see her then.", [1, 7]),
+    (None, "Return tomorrow. Refer to our clinic if not better in 1 week.", [1, 7]),
+    (None, "Return tomorrow. Recheck here and\nrefer to retina if not improved in 1 week.", [1, 7]),
+    (None, "Return tomorrow. Recheck and refer to retina if not improved in 1 week.", [1, 7]),
+    (None, "Return tomorrow. Do not refer if not better in 1 week.", [1, 7]),
+    (None, "She will see her PCP tomorrow. Refer to cornea if not better in 1 week.", [1, 7]),
     (None, "Refer to cornea if not better in 2 weeks. Out of work for 2 days.", [14]),
-    (None, "Refer to cornea if not better in 2 weeks. Symptoms began 2 days ago.", [14]),
-    (None, "Refer to cornea if not better in 2 weeks. Moxifloxacin four times a day for 1 week.", [14])])
+    (None, "If macular edema persists in 4 weeks, repeat the injection. Annual exam in 1 year.", [28, 365]),
+    (None, "Call if worse in 6 months return for dilated exam", [180])])
 def test_a_condition_books_no_visit(follow_up, plan, days):
     assert return_days(follow_up, plan) == days
 

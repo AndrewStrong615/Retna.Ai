@@ -70,7 +70,7 @@ def scan_of(title: str, eye: str | None) -> tuple[str, set[str], int] | None:
 def settle(conn, patient_id, by) -> None:
     """After an image of this patient was stored, replaced or removed: close the open orders whose scan is now on file for every eye they name,
     and open again those closed here whose scan is gone. The scan itself is what the physician reads, so no task is made for it."""
-    rows = conn.execute("SELECT t.task_id, t.title, t.eye, t.encounter_id, greatest(o.date_of_service, t.created_at::date) AS ordered FROM tasks t JOIN encounters o USING (encounter_id, clinic_id) "
+    rows = conn.execute("SELECT t.task_id, t.title, t.eye, t.encounter_id, o.date_of_service AS ordered, t.created_at::date AS signed FROM tasks t JOIN encounters o USING (encounter_id, clinic_id) "
                         "WHERE t.patient_id = %s AND t.kind = 'order' AND NOT t.urgent AND t.report_study_id IS NULL "
                         "AND (t.status = 'open' OR t.status = 'done' AND starts_with(t.resolution, %s))", (patient_id, CLOSED)).fetchall()
     wants = {t["task_id"]: w for t in rows if (w := scan_of(t["title"], t["eye"]))}
@@ -91,7 +91,7 @@ def settle(conn, patient_id, by) -> None:
             "SELECT i.laterality, coalesce(s.study_local::date, s.study_at::date, v.date_of_service) IS NOT NULL AS dated, least(s.study_local::date, s.study_at::date, "
             "v.date_of_service, s.created_at::date) AS day FROM imaging_instances i JOIN imaging_studies s USING (study_id, clinic_id) LEFT JOIN encounters v ON v.encounter_id = s.encounter_id "
             "WHERE s.patient_id = %s AND s.kind = %s AND i.status = 'stored' AND i.identity_check <> 'mismatch_confirmed'", (patient_id, kind)).fetchall()
-        found = [f for f in found if f["day"] >= ordered + dt.timedelta(days=after) and (f["dated"] or now["status"] == "done")]
+        found = [f for f in found if f["day"] >= ordered + dt.timedelta(days=after) and f["day"] > t["signed"] and (f["dated"] or now["status"] == "done")]
         have = {e for f in found for e in (("OD", "OS") if f["laterality"] == "OU" else (f["laterality"],))}
         if eyes <= have and now["status"] == "open":
             conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE task_id = %s",
