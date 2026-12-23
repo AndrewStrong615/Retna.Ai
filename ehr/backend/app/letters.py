@@ -60,7 +60,7 @@ _ASKS = [re.compile(p, re.I) for p in (
     rf"\b(?P<tell>keep) (?P<to>{_WHO}) (?:informed|updated|posted|in the loop)\b",
     rf"\b(?P<to>{_WHO}),? (?:(?:to|should|will|must|needs to) be (?:notified|informed|updated|copied)|(?:should |will |to |must |needs to )?(?:gets?|receives?) (?:an? |the |our )?(?:\w+ )?{_LETTER})\b",
     rf"\b(?P<to>{_WHO}) (?:letter|update)\b(?! (?:from|reviewed|received|dated|says|states|noted))")]
-_AND = re.compile(rf"\s*(?:, and|,|and|&|/|plus|as well as|also)(?: (?:and|also))? ?(?:(?:one |a copy |another )?to )?(?P<to>{_WHO})(?=\W*(?:$|,|and\b|&|/|plus\b|[.;]|about\b|re\b|regarding\b))", re.I)
+_AND = re.compile(rf"\s*(?:, and|,|and|&|/|plus|as well as|also)(?: (?:and|also))? ?(?:(?:one |a copy |another )?to )?(?P<to>{_WHO}|(?:(?<=and )|(?<=& )|(?<=plus ))(?:the )?{_SERVICE})(?=\W*(?:$|,|and\b|&|/|plus\b|[.;]|about\b|re\b|regarding\b))", re.I)
 _BUT_NOT = re.compile(rf"\s*,? (?:and |but )?(?:not|instead of) (?:to )?(?P<to>{_WHO})", re.I)
 _NO = r"(?:no|without|skip|\w+n't|not|never|no longer|cancel\w*|forget|disregard|avoid|stop|withdraw|retract|delete|remove|omit|hold(?: off)?(?: on)?|declin\w+|refus\w+)"
 _NOT_BEFORE = re.compile(rf"\b{_NO}(?: (?:us|me|we|i|think|believe|bother|be|was|were|let|wish|like|consent|agree|authori[sz]e|permission|need|needs|necessary|required|have|want|wants|to|for|send|write|a|an|the|any|further|more|new|formal|separate|another|this|that|on|with|sending|writing|time|today|going|plan|planning))*\s*$", re.I)
@@ -337,12 +337,17 @@ _EYE_WORDS = set("""mild moderate severe trace minimal stage grade early late de
     cataract cataracts nuclear cortical subcapsular sclerosis pseudophakia pseudophakic aphakic iol implant glaucoma ocular hypertension suspect amd armd degeneration geographic atrophy drusen
     diabetic retinopathy nonproliferative proliferative npdr pdr edema dme hemorrhage hemorrhages exudate exudates fluid subretinal intraretinal membrane epiretinal hole tear detachment occlusion vein artery
     branch uveitis iritis keratitis conjunctivitis blepharitis ulcer abrasion edge pterygium guttae guttata
-    injection injections laser drop drops tablet mg percent daily bedtime nightly morning evening
+    injection injections laser drops tablet mg percent daily bedtime nightly morning evening
     timolol latanoprost bimatoprost travoprost tafluprost dorzolamide brinzolamide brimonidine netarsudil acetazolamide prednisolone dexamethasone ketorolac moxifloxacin ofloxacin erythromycin
     faricimab aflibercept ranibizumab bevacizumab vabysmo eylea avastin lucentis""".split())
+_NOT_AN_EYE = re.compile(r"\bthe (?:od|va)\b", re.I)                                                  # "Not the OD." is the optometrist
 _ELSE = r"(?!.*\b(?:new|other|another|outside|own|both)\b)"                                          # "her new PCP" is not the one on file
 _ONE_MORE = re.compile(rf"{_ELSE}(?:(?:please|also) )*(?:(?:send|write) )?(?:an? )?letter to {_WHO}(?:(?:,? and|,) (?:to )?{_WHO})?(?:,? (?:too|also|as well|please|after all|today))*[.! ]*", re.I)
 _NOT_THIS = re.compile(rf"{_ELSE}(?:please )?(?:no|cancel(?: the)?|stop the|(?:do not|don't) (?:send|write)(?: the| a)?) letter to (?P<to>{_WHO})(?: needed)?(?:,? please|,? (?:the )?(?:patient|pt|she|he) (?:declined|refused))?[.! ]*", re.I)
+
+
+def _word_set(s: str) -> set[str]:
+    return set(re.findall(r"[^\W\d_][\w']*", s.lower()))
 
 
 def _correction(s: str) -> str | None:
@@ -351,8 +356,8 @@ def _correction(s: str) -> str | None:
         return "ask" if (got := read(s)[0]) and not any(a["off"] for a in got) else "hold"
     if _NOT_THIS.fullmatch(s):
         return "refuse"
-    words = set(re.findall(r"[^\W\d_][\w']*", s.lower()))
-    return None if words <= _SMALL_WORDS | _EYE_WORDS and words & _EYE_WORDS and "?" not in s else "hold"
+    words = _word_set(s)
+    return None if words <= _SMALL_WORDS | _EYE_WORDS and words & _EYE_WORDS and "?" not in s and not _NOT_AN_EYE.search(s) else "hold"
 
 
 def _ask_first(conn, task_id, said: str) -> None:
@@ -366,17 +371,21 @@ def note_corrected(conn, encounter_id, text: str = "") -> None:
     An amendment can also ask for a letter to somebody who has none, or take back one that has not gone; whatever else touches a letter holds them all."""
     conn.execute("SELECT 1 FROM letters WHERE encounter_id = %s ORDER BY letter_id FOR UPDATE", (encounter_id,))
     rows = [_to_whom(r) for r in conn.execute(ROWS + "WHERE l.encounter_id = %s ORDER BY l.created_at, l.letter_id", (encounter_id,)).fetchall()]      # after the lock: with what a correction at the same moment wrote
-    pid = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()["patient_id"]
+    pid, signed = conn.execute("SELECT patient_id, signed_at FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone().values()
     same = lambda r, a: r["recipient"] == a["key"] and (r["to_name"] == a["name"] or same_doctor(r["to_name"], a["name"]))
     # the same place on file or the same surname, and yet perhaps somebody else: "letter to PCP Dr. Shah", "Dr. Anne Lee" beside Dr. Ann Lee
     close = lambda r, a: not same(r, a) and (r["recipient"] == a["key"] or _parts(r["to_name"])[-1:] == _parts(a["name"])[-1:] != [])
     waiting, live = [r for r in rows if r["task_status"] == "open"], [r for r in rows if r["task_status"] != "cancelled"]
     said = _sentences(text)
     does = _correction(said[0]) if len(said) == 1 else "hold" if any(map(_correction, said)) else None
+    whom = " ".join(f"{r['recipient']} {r['label']} {r['named']} {r['to_name']} {r['said']}" for r in live).lower()
+    if not does and any(w[:5] in whom if len(w) > 3 else w in _word_set(whom) for w in _word_set(text) - _SMALL_WORDS):      # "Should be cornea, not retina." about the retinal specialist; "Not White."
+        does = "hold"
     some = _addressed(conn, pid, read(text)[0] if does == "ask" else [_who(_NOT_THIS.fullmatch(said[0])["to"])] if does == "refuse" else [])
     back = [r for r in waiting if any(same(r, a) for a in some)] if does == "refuse" else []
     if does == "refuse" and len(back) != 1 or any(close(r, a) for r in rows for a in some) or \
-            any((a["named"] and a["name"] == a["named"] or re.match(r"(?:np|pa|nurse practitioner) ", a["key"])) and not any(same(r, a) for r in rows) for a in some):      # a name nobody knows: "letter to Dr. Kim cancelled"
+            any((a["named"] and a["name"] == a["named"] or re.match(r"(?:np|pa|nurse practitioner) ", a["key"])) and not any(same(r, a) and r["created_at"] == signed for r in rows) for a in some):
+        # a name that neither the chart nor the signed note has: "letter to Dr. Kim cancelled", also when it is said twice
         does = "hold"
     doubt, back, new = (text[:400], [], []) if does == "hold" else (None, back, some if does == "ask" else [])
     every = _addressed(conn, pid, read(text)[0]) if does else []
