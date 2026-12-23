@@ -368,6 +368,16 @@ def _in_plan(c: dict, plan: str) -> dict:
     return {"plan": t, "plan_new": new if sum(returns.named_visits(x[0], field=True) == returns.named_visits(was, field=True) for x in back) < 2 else None}          # said twice: one press would leave the other sentence
 
 
+def _done(kind: str, fld: str, answered) -> bool:
+    """Was that question answered? The id of a question about a changed line has a digest at its end (scribe_final)."""
+    return any(a == f"{kind}:{fld}" or a.startswith(f"{kind}:{fld}#") for a in answered)
+
+
+def _kind(finding: str) -> set[str]:
+    """What a finding is, without its grade: 3+ NS and 4+ NS are the same thing."""
+    return {w for w in sr.words(finding) if not w[0].isdigit()}
+
+
 def question(st: Steps, unclear: list[tuple[str, bool]], review: list[scribe.ReviewItem], stands, asked: set, ai, taken: dict, plan: str, answered: set) -> list[dict]:
     """Put the open points into the review; returns the choices behind them for the screen's buttons ({kind, field} names the item).
     asked: the messages that were there before. stands(kind, field) -> the item as the physician will see it for the note as it is now, if there is one:
@@ -383,13 +393,12 @@ def question(st: Steps, unclear: list[tuple[str, bool]], review: list[scribe.Rev
                 if msg not in asked:
                     break
                 msg = f"{said} (said {n} times)"
-            kind = lambda t: {w for w in sr.words(t) if not w[0].isdigit()}      # noqa: E731
-            # an earlier question of ours about this finding that is over: answered, or about a value that no longer stands
-            over = lambda i, m: ours(m) and (f"{i.kind}:{i.field}" in answered or not m.startswith(f"{fld}: the note says \"{c['old']}\""))      # noqa: E731,B023
+            # an earlier question of ours about this finding is over once it was answered or the note holds its value, never because the note changed otherwise
+            over = lambda i, m: ours(m) and (_done(i.kind, i.field, answered) or _holds(c["old"], ours(m)))      # noqa: E731,B023
             ours = lambda m: (x := re.match(rf'{fld}: the note says ".*", the words added later say "(.*)"', m)) and x[1]      # noqa: E731,B023
             # what this question says better: the same words, asked about by another check; and an earlier question of ours about the same thing (3+ NS, now
             # 4+ NS). Another finding there (2+ SPK, now a pterygium) stays a question of its own.
-            also = lambda m: m.startswith(f"{fld}: also dictated \"") and m not in asked or bool(ours(m)) and kind(ours(m)) == kind(c["new"])      # noqa: E731,B023
+            also = lambda m: m.startswith(f"{fld}: also dictated \"") and m not in asked or bool(ours(m)) and _kind(ours(m)) == _kind(c["new"])      # noqa: E731,B023
             at = next((n for n, i in enumerate(review) if i.field == fld and i.kind in scribe.BLOCKING and any(also(m) or over(i, m) for m in i.message.split(" | "))), None)
             rest = [m for m in review[at].message.split(" | ") if not also(m) and not over(review[at], m)] if at is not None else []
             if at is not None and any(map(ours, rest)):
@@ -461,23 +470,37 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     picks = question(st, doubts(added, more, mine, st, earlier), review, lambda k, f: next((i for i in review if (i.kind, i.field) == (k, f)), None) if (k, f) in state else None,
                      asked, ai, taken, new_mine.findings.plan_text or "", answered)
     # An open question of an earlier addition that hung on another check's item: when that check now says something else, it is asked in its own name.
-    has = lambda c: new_mine.follow_up == c["new"] if c.get("field") == "follow_up" else getattr(new_mine.findings, c["field"]) == c["new"] if c.get("field") else any(x.model_dump() == c["new"] for x in LISTS[c["list"]][0](new_mine))      # noqa: E731
-    # Not when it is over: the line it was about is gone, or the new words say another value for the same line.
-    over = lambda p: p.get("list") and p["old"] and (not any(x.model_dump() == p["old"] for x in LISTS[p["list"]][0](new_mine)) or any(q.get("list") == p["list"] and q["old"] == p["old"] and q["new"].get("eye") == p["new"].get("eye") for q in picks))      # noqa: E731
+    def over(p: dict) -> bool:
+        """Answered, the note holds the new value (also in other words), or later words say another value for the same thing. Nothing else ends a question."""
+        new, lst = p["new"], p.get("list")
+        if _done(*p["item"], answered):
+            return True
+        if not lst:
+            visit = p["field"] == "follow_up"
+            return _holds(new_mine.follow_up if visit else getattr(new_mine.findings, p["field"]), new) or any(q.get("field") == p["field"] and (visit or _kind(q["new"]) == _kind(new)) for q in picks)
+        drug = lambda x: x["eye"] == new["eye"] and directions.same_drug(x["name"], new["name"])      # noqa: E731
+        if lst == "medications":
+            return any(x == new or drug(x) and directions.only_other_words(x["sig"], new["sig"]) for x in (y.model_dump() for y in new_mine.medications)) or any(q.get("list") == lst and drug(q["new"]) for q in picks)
+        return any(x.model_dump() == new for x in LISTS[lst][0](new_mine)) or any(q.get("list") == lst and q["old"] == p["old"] and q["new"].get("eye") == new.get("eye") for q in picks)
     for p in before.get("choices", []):
-        if not p.get("message") or over(p) or ":".join(p["item"]) in answered or has(p) or any((i.kind, i.field) == tuple(p["item"]) and p["message"] in i.message.split(" | ") for i in review) \
-                or p.get("field") and any(q.get("field") == p["field"] for q in picks):
+        if not p.get("message") or over(p) or any((i.kind, i.field) == tuple(p["item"]) and p["message"] in i.message.split(" | ") for i in review):
             continue
+        if (lst := p.get("list")) and p["old"] and not any(x.model_dump() == p["old"] for x in LISTS[lst][0](new_mine)):      # that line was changed or removed by hand: what stands there now
+            of, _, rival, say = LISTS[lst]
+            line = {"medications": scribe.MedDraft, "orders": scribe.Order, "icd10_codes": scribe.Diagnosis}.get(lst, scribe.Code)(**p["new"])
+            now = [x for x in of(mine) if rival(x, line)]
+            p = {k: v for k, v in p.items() if k not in ("plan", "plan_new")} | {"old": now[0].model_dump() if len(now) == 1 else None, "was": "; ".join(map(say, now)) or "nothing"}
         item = ("contradiction", f"added_words[{sr.item_key(p['say'], taken)}]")
         ask(review, *item, f"{(p.get('field') or p['say'])[:50]}: the note says \"{p['was']}\", the words added later say \"{p['say']}\"")
         picks.append({**p, "item": list(item)})
     # "Stop timolol." and then "Start timolol OS": the later words take the place of the open question about the stop, while the old line is still listed
-    lines = {(m.name, m.eye) for m in new_mine.medications}
+    lines = {(m.name, m.eye) for m in mine.medications}
     for i in old_checks:
-        if "stopped_in_dictation" in (i.code or "") and f"{i.kind}:{i.field}" not in answered and not any(m in x.message for x in review for m in i.message.split(" | ")):
+        stop = [m for m in i.message.split(" | ") if "stops or holds it" in m]
+        if stop and not _done(i.kind, i.field, answered) and not any(stop[0] in x.message for x in review):
             keys: dict = {}
             if any(f"medications[{sr.item_key(m.name, keys)}]" == i.field and (m.name, m.eye) in lines for m in ai.medications):
-                ask(review, "contradiction", f"added_words[{sr.item_key(i.message.split(':')[0], taken)}]", i.message)
+                ask(review, "contradiction", f"added_words[{sr.item_key(stop[0].split(':')[0], taken)}]", stop[0])
     stand = {(i.kind, i.field): i.message.split(" | ") for i in review}
     for p in picks:
         p["message"] = stand[tuple(p["item"])][0]

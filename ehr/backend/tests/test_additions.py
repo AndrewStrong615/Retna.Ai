@@ -271,11 +271,37 @@ def test_the_newest_directions_replace_the_older_question():
     assert ["once daily" in c["say"] for c in came["choices"]] == [True] and not any("say \"timolol OD three times daily" in i.message for i in n.review)
 
 
-def test_a_line_the_physician_removed_is_not_asked_about_again():
-    def gone(m):
-        m.medications = [x for x in m.medications if x.name != "timolol"]
-    n, _, came = steps("Start timolol OD three times daily.", "Start timolol OS once daily.", edits={1: gone})
+def sig(name, new):
+    def edit(m):
+        m.medications = [x.model_copy(update={"sig": new}) if x.name == name else x for x in m.medications if new or x.name != name]
+    return edit
+
+
+@pytest.mark.parametrize("by_hand, was", [(None, "nothing"), ("1 drop twice daily", "timolol OD 1 drop twice daily"), ("three times a day", None)])
+def test_an_open_drug_question_outlives_an_edit_and_says_what_stands_there_now(by_hand, was):
+    n, _, came = steps("Start timolol OD three times daily.", "Start timolol OS once daily.", edits={1: sig("timolol", by_hand)})
+    assert [c["was"] for c in came["choices"] if "three times daily" in c["say"]] == ([was] if was else [])      # None: typed by hand already, in other words
     assert not any("the note says \"timolol OD twice daily" in i.message for i in n.review)
+
+
+def test_an_eye_whose_drug_is_open_is_not_forgotten_when_the_old_line_is_replaced():
+    def left(m):
+        m.medications = [x.model_copy(update={"eye": "OS", "sig": "twice daily"}) if x.name == "prednisolone" else x for x in m.medications]
+    n, _, came = steps("Start prednisolone OD three times daily.", "Start prednisolone OS twice daily.", base=BASE + " Start prednisolone OU four times daily.", edits={1: left})
+    assert any("prednisolone OD three times daily" in i.message for i in n.review)
+
+
+@pytest.mark.parametrize("first, second, value, third", [("Lens OS 1+ PSC.", "Lens OS 3+ NS.", "3+ NS", "Lens OS 4+ NS."), ("Lens OS 1+ PSC.", "Iris OD normal.", "2+ NS dense", "Lens OS 4+ NS.")])
+def test_an_open_finding_outlives_a_change_of_the_field(first, second, value, third):
+    def change(m):
+        m.findings.lens_os = value
+    n, _, _ = steps(first, second, third, edits={2: change})
+    assert any("1+ PSC" in i.message for i in n.review if i.kind in scribe.BLOCKING)
+
+
+def test_a_stop_is_not_asked_about_a_line_that_came_after_it():
+    n, m, _ = steps("Stop timolol.", "Start timolol OD once daily.", edits={1: sig("timolol", None)})
+    assert not any("stops or holds" in i.message for i in n.review) and len(m.medications) == 2
 
 
 def test_an_answered_finding_is_not_asked_about_again():
@@ -291,7 +317,7 @@ def test_a_third_finding_has_a_question_of_its_own():
 @pytest.mark.parametrize("answered", [(), (0,)])
 def test_an_open_stop_survives_the_next_drug(answered):
     ai, mine, came = steps("Stop timolol.")
-    ids = {f"{i.kind}:{i.field}" for i in ai.review} if answered else set()
+    ids = {f"{i.kind}:{i.field}#0123456789" for i in ai.review} if answered else set()
     n, m, _ = A.merge(ai, mine, scribe.structure("Start timolol OS once daily.", {}), earlier=BASE + "\nStop timolol.", added="Start timolol OS once daily.", whole=BASE + "\nStop timolol.\nStart timolol OS once daily.",
                       baseline={}, before=came, answered=ids)
     assert any("the dictation stops or holds it" in i.message for i in n.review) is not bool(answered) and len(m.medications) == 3
