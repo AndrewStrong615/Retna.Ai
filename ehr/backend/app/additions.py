@@ -20,7 +20,7 @@ from fastapi import Depends
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import auth, coverage, deid, diagnoses, directions, order_details, physician_drafts as pd, returns, scribe, scribe_review as sr, signing, treatments
+from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, returns, scribe, scribe_review as sr, signing, treatments
 from .ambient import lexicon as L
 from .main import _not_closed, _own_open_encounter, app, conn_for, draft_out, run_scribe, scribe_input
 
@@ -147,6 +147,10 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
     quotes: dict[str, list[str]] = {}
     for e in more.evidence:
         quotes.setdefault(e.field, []).append(scribe._norm(e.quote))
+    swept = normal_exam.covered(more)                                    # "normal" from one sentence about many structures
+    probe = ai.model_copy(deep=True, update={"findings": mine.findings.model_copy()})      # and what it fills when the earlier dictation is read with it
+    if swept:
+        normal_exam.fill(probe, earlier.rstrip() + "\n" + added, scribe.Evidence)
     for k, new in more.findings.model_dump().items():
         old, qs, first = getattr(mine.findings, k), quotes.get(k, []), getattr(ai.findings, k)
         if not new or k not in TEXTS and qs and not any(q in said for q in qs) and any(q in scribe._norm(earlier) for q in qs):
@@ -158,6 +162,10 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
             continue
         if not qs and _same(first, new) and not _label(k) & set(sr.words(added)):
             continue
+        if old and k in swept and (agreement.is_normal(old, sr.family(k)) or any(normal_exam.ELSE.search(q) for q in qs)):
+            continue                                                     # "Exam normal" beside "clear"; "the rest of the exam is normal": what stands there is not the rest
+        if not old and k in swept and getattr(probe.findings, k) != "normal":
+            continue                                                     # "Trace cell right eye." was said before: it stays empty and normal_exam asks
         new = OPENS.sub("", new) or new                                  # "Sorry, 3+ NS" is filed without the "sorry": the sentence is asked about
         if _same(old, new) and first and not _same(first, new):
             continue                                                     # the physician's own value already (typed, or taken from an earlier question): the draft's differs, and that is answered
@@ -281,6 +289,8 @@ def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str)
     # names that may be said although the note holds them: the line is there as said, stands for the other eye, or a question shows both
     may = set().union(*(_things(_name(n, x)) for n in ("medications", "orders", "diagnostics") for x in new[n] if any(m == n and set() < _things(_name(n, x)) <= _things(_name(m, y)) for m, y in lines)),
                       *(_things(c["say"].split(" in place")[0]) for c in shown if c.get("list")))
+    swept = normal_exam.covered(more)
+    whole_exam = {scribe._norm(q).strip(" .;") for f, q in quotes if f in swept}
     sigs = " ; ".join(m.sig.replace(m.name, " ") for m in more.medications)
     before = set(treatments.heard(earlier))
     dx = " ; ".join([mine.findings.assessment_text or "", *(d.description for d in mine.billing.icd10_codes)])
@@ -290,6 +300,8 @@ def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str)
             continue                                                     # small talk, or it stands there word for word
         rest = OPENS.sub("", s) if any(_heavy(c["say"]) & _heavy(s) for c in shown) else s      # "Actually, lens OS 3+": the question about the lens shows it already
         points = BOTH.sub(" ", rest)
+        if scribe._norm(s).strip(" .;") in whole_exam and not (REFERS.search(points) or CHANGE.search(points) or _things(points)):
+            continue                                                     # "Exam normal except ...": filled in, and what it leaves open normal_exam asks about itself
         toks = _heavy(rest)
         mine_ = [x for x in pool if x[0] & toks]
         have = set().union(*(x[0] for x in mine_))

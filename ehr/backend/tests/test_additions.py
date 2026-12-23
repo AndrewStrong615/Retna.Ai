@@ -321,6 +321,34 @@ def test_the_same_stop_for_two_lines_needs_two_answers():
     assert len(stops) == 2 and any("stops or holds it" in i.message for i in n.review)
 
 
+@pytest.mark.parametrize("words", ["The rest of the exam is normal.", "Exam otherwise unremarkable.", "Everything else normal both eyes."])
+def test_the_rest_is_normal_fills_what_is_empty_and_asks_nothing(words):
+    n, m, came = steps(words)
+    f = m.findings
+    assert (f.lens_os, f.macula_od, f.cornea_od, f.lens_od, f.optic_nerve_os) == ("2+ NS", "drusen", "clear", "normal", "normal")
+    assert not came["choices"] and not [i.message for i in n.review if i.kind in scribe.BLOCKING]
+
+
+def test_exam_normal_is_asked_about_only_where_the_note_says_something_abnormal():
+    _, m, came = steps("Exam normal both eyes.")
+    assert {c["field"] for c in came["choices"]} == {"lens_os", "macula_od"} and m.findings.cornea_od == "clear" and m.findings.iris_od == "normal"
+
+
+@pytest.mark.parametrize("base, field", [("Trace cell right eye. Assessment: iritis OD. Plan: observe.", "anterior_chamber_od"),
+                                          ("There is an infiltrate in the left cornea. Assessment: corneal ulcer OS. Plan: Return 1 day.", "cornea_os"),
+                                          ("Dot hemorrhages in both maculas. Assessment: diabetic retinopathy OU. Plan: observe.", "macula_od")])
+def test_normal_is_not_written_over_something_said_before_that_the_note_lacks(base, field):
+    n, m, _ = steps("The rest of the exam is normal.", base=base)
+    assert getattr(m.findings, field) is None and m.findings.iris_od == "normal" and [i for i in n.review if i.kind in scribe.BLOCKING]
+
+
+def test_exam_normal_except_keeps_its_exception():
+    _, m, came = steps("The rest of the exam is normal except 3+ NS OD.")
+    assert m.findings.lens_od and "3+ NS" in m.findings.lens_od and m.findings.lens_os == "2+ NS"
+    n, m, came = steps("Exam otherwise normal except 4+ NS OS.")
+    assert m.findings.lens_os == "2+ NS" and any(c["field"] == "lens_os" and "4+ NS" in c["new"] for c in came["choices"])
+
+
 def test_answers_are_read_by_the_words_of_the_question():
     state = {"items": [{"item_id": "a#1", "kind": "k", "field": "a", "message": "x | y"}, {"item_id": "b", "kind": "k", "field": "b", "message": "z"}], "decisions": [{"item_id": "a#1", "status": "resolved"}, {"item_id": "gone", "status": "reopened"}, {"item_id": "b", "status": "reopened"}]}
     assert A._answered(state) == {"k:a|x", "k:a|y", "gone"}
