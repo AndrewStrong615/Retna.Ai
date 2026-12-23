@@ -79,6 +79,9 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await pictures(page, mL);
   check(await page.getByTestId('scan').count() === 3 && await box(page, mL).inputValue() === '' && await save(page).isDisabled(), 'before anything is said: three scans, empty boxes, nothing to save');
   check(/Mar|Sep/.test(await card(page, mL).getByTestId('scan-prior').innerText()) && (await card(page, mL).getByTestId('scan-prior').innerText()).includes('Sep') && await card(page, mL).locator('img').count() === 2, 'beside the LAST earlier scan of the same eye, not an older one');
+  const folded = page.getByTestId('earlier-scans');
+  check(/Earlier scans \(1\) · 1 not read/.test(await folded.innerText()), 'a last scan that already stands beside today\'s is not listed a second time: folded, and said to be unread');
+  check(await page.locator('[data-testid=series]:visible').count() === 1 && (await page.locator('[data-testid=series]:visible').innerText()).includes('OS'), 'an older one that stands nowhere else stays in sight');
   check((await card(page, fL).innerText()).includes('No earlier Fundus photo of this eye.'), 'no earlier one: it says so');
   await dictate(page, 'Macula OS trace subretinal fluid. Macula OD drusen. OCT macula right eye dry, few drusen. OCT macula left eye trace subretinal fluid, less than last time. Injected Eylea OS today. Assessment: wet AMD OS. Plan: return in 4 weeks.');
   await page.waitForFunction((x) => /subretinal/.test(document.querySelector(`[data-study="${x}"] textarea`)?.value ?? ''), mL);

@@ -46,12 +46,15 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
   const review = (list: "allergies" | "medications", shown: string[], none: string) => {
     const a = lists.asked?.[list], known = shown.length ? (a?.holds ? a : null) : saidNone(lists, list);
     return <div className="row between">
-      <span className="muted">{shown.length ? (known ? `Checked with the patient ${a.asked_on} (${a.by}).` : a ? "Changed since it was last checked with the patient." : "Not checked with the patient yet.")
+      <span className={edit || shown.length || known ? "muted" : "warn"}>{shown.length ? (known ? `Checked with the patient ${a.asked_on} (${a.by}).` : a ? "Changed since it was last checked with the patient." : "Not checked with the patient yet.")
         : known ? `${none}: asked ${a.asked_on} (${a.by}).` : a?.mentioned ? "None recorded, but a note since speaks of an allergy: read it and ask the patient." : "None recorded: ask the patient."}</span>
       {edit && !known?.today && add !== list && <button className="mini" onClick={() => asked(list, shown)}>{shown.length ? "Checked with the patient" : `Patient says: ${none.toLowerCase()}`}</button>}
     </div>;
   };
-  const src = (r: any) => <span className="src">{r.source} · {day(r.recorded_at)}</span>;
+  // edit={false}: to read. Where an entry came from and what is over wait behind Edit or one line
+  const over = (list: any[], word: string, row: (x: any) => React.ReactNode) => edit ? list.map(row) : <>{list.filter((x) => x.status === "active").map(row)}
+    {list.some((x) => x.status !== "active") && <details><summary>{list.filter((x) => x.status !== "active").length} {word}</summary>{list.filter((x) => x.status !== "active").map(row)}</details>}</>;
+  const src = (r: any) => edit && <span className="src">{r.source} · {day(r.recorded_at)}</span>;
   const head = (k: typeof add, label: string) => (
     <div className="row between"><h3>{label}</h3>{edit && <button className="link" onClick={() => (setAdd(add === k ? "" : k), setV({}))}>{add === k ? "Cancel" : "Add"}</button>}</div>
   );
@@ -77,7 +80,7 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
       <section>
         {head("medications", "Medications")}
         {add === "medications" && form("Medication", "Directions (sig)", true)}
-        {lists.medications.map((m) => (
+        {over(lists.medications, "stopped", (m) => (
             <div key={m.med_id} className={"item" + (m.status === "stopped" ? " struck" : "")}>
               <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src(m)}
               {m.status === "stopped" && <span className="src"> · {m.replaced_by ? "changed" : "stopped"} {day(m.stopped_at)}{!m.replaced_by && m.stopped_reason ? `: ${m.stopped_reason}` : ""}</span>}
@@ -90,7 +93,7 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
         {head("problems", "Problems / diagnoses")}
         {add === "problems" && form("Problem", "ICD-10 (optional)", true)}
         {lists.problems.length === 0 ? <p className="muted">None recorded.</p> :
-          lists.problems.map((p) => <div key={p.problem_id} className={"item" + (p.status === "active" ? "" : " struck")}>{p.description} {EYE(p.eye)} <span className="muted">{p.code}</span> {src(p)}
+          over(lists.problems, "ended", (p) => <div key={p.problem_id} className={"item" + (p.status === "active" ? "" : " struck")}>{p.description} {EYE(p.eye)} <span className="muted">{p.code}</span> {src(p)}
             {p.status !== "active" && <span className="src"> · {({ resolved: "resolved", mistake: "entered by mistake", replaced: "replaced" } as Record<string, string>)[p.status]}{p.ended_at ? ` ${day(p.ended_at)}: ${p.ended_reason}` : ""}</span>}
             {edit && canStop && p.status === "active" && <><button className="link" onClick={() => end(p, "resolved")}>Resolved</button><button className="link" onClick={() => end(p, "mistake")}>Entered by mistake</button></>}</div>)}
       </section>}
