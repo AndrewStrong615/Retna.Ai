@@ -160,6 +160,50 @@ def test_eye_movements_take_only_their_own_part():
     assert made("EOM full OD, limited abduction OS.")[0] == {"eom": "full OD, limited abduction OS"}
 
 
+@pytest.mark.parametrize("text, want", [      # a test between the findings of an exam told eye by eye: the third reviewer's wrong eyes
+    ("Right eye, OCT normal, cornea clear, macula drusen, left eye, OCT normal, cornea clear, macula flat.", {("cornea", "OU", "clear"), ("macula", "OD", "drusen"), ("macula", "OS", "flat")}),
+    ("Gonioscopy open both eyes, right eye, cornea guttata, disc 0.8, left eye, cornea clear, disc 0.4.",
+     {("cornea", "OD", "guttata"), ("optic_nerve", "OD", "0.8"), ("cornea", "OS", "clear"), ("optic_nerve", "OS", "0.4")}),
+    ("OD, vision 20/40, pressure 18, OCT normal, disc 0.8, OS, vision 20/20, pressure 15, OCT normal, disc 0.4.", {("optic_nerve", "OD", "0.8"), ("optic_nerve", "OS", "0.4")}),
+    ("OCT done, right eye, cornea clear, macula drusen, left eye, cornea clear, macula flat.", {("cornea", "OU", "clear"), ("macula", "OD", "drusen"), ("macula", "OS", "flat")}),
+    ("VF OD superior arcuate, OS full.", {("visual_fields", "OD", "superior arcuate"), ("visual_fields", "OS", "full")}),
+    ("VF 24-2 OD inferior nasal step, OS WNL.", {("visual_fields", "OD", "inferior nasal step"), ("visual_fields", "OS", "WNL")}),
+    ("Humphrey visual field severely constricted OS, normal OD.", {("visual_fields", "OS", "severely constricted"), ("visual_fields", "OD", "normal")}),
+    ("Today's visual field shows new central scotoma right eye.", {("visual_fields", "OD", "new central scotoma")}),
+])
+def test_a_test_between_the_eyes_moves_nothing(text, want):
+    _, lines, _ = made(text)
+    assert set(lines) == want
+
+
+@pytest.mark.parametrize("text, quoted, never", [      # what is offered must not hide the finding beside it, and an earlier visit is never offered
+    ("Right eye, OCT edema, cornea clear, macula drusen, left eye, cornea guttata.", ["Right eye, macula drusen", "left eye, cornea guttata"], ["macula", "cornea"]),
+    ("Visual field done today, superior arcuate defect right eye, full left eye.", ["superior arcuate defect right eye"], []),
+    ("Visual field 24-2 normal OD, constricted OS.", ["constricted OS"], []),
+    ("HVF 24-2 OD superior arcuate defect MD -6.2, OS full MD -0.8.", ["OD superior arcuate defect MD -6.2", "OS full MD -0.8"], []),
+    ("Previous fields were full, today arcuate defect left eye.", ["today arcuate defect left eye"], ["visual_fields"]),
+    ("Prior field was full, now superior arcuate defect left eye.", ["now superior arcuate defect left eye"], ["visual_fields"]),
+    ("Dr. Kim's visual field was full, optic nerve hemorrhage left eye, macula flat both eyes.", ["optic nerve hemorrhage left eye"], ["optic_nerve", "macula"]),
+    ("Doctor Kim's gonioscopy was open, iris rubeosis left eye, chamber deep both eyes.", ["iris rubeosis left eye"], ["iris", "anterior_chamber"]),
+    ("Cornea clear right eye, guttata left eye, gonioscopy open both eyes.", ["guttata left eye"], []),
+    ("Topography irregular astigmatism right eye, cornea central scar right eye, lens clear both eyes.", ["cornea central scar right eye"], []),
+    ("OCT macula cystoid edema right eye, epiretinal membrane left eye, cornea clear OU.", ["cystoid edema right eye", "epiretinal membrane left eye"], []),
+])
+def test_nothing_beside_a_test_is_lost(text, quoted, never):
+    filed, lines, rest = made(text)
+    assert not filed and all(q in rest for q in quoted) and not {x[0] for x in lines} & set(never)
+
+
+@pytest.mark.parametrize("text, eom", [
+    ("Exotropia 20 prism diopters at distance, motility full, macula flat both eyes.", "Exotropia 20 prism diopters at distance, motility full"),
+    ("EOM full, esotropia 25, cornea clear OU.", "full, esotropia 25"),
+    ("Motility, minus 3 abduction right eye, pupils equal.", "minus 3 abduction right eye"),
+    ("Third nerve palsy left eye, pupil involved, motility minus 4 adduction.", "Third nerve palsy left eye, motility minus 4 adduction"),
+])
+def test_all_that_is_said_of_the_eye_movements_is_kept(text, eom):
+    assert made(text)[0]["eom"] == eom
+
+
 def test_long_and_odd_input_is_quick():
     t = time.perf_counter()
     for part in ("Last A1c 7.1, macula OD drusen, ", "Lens OD clear, lens OS 2+ NS, ", "gonioscopy open, cornea clear both eyes, ", "pressure 24 on the right, 16 on the left, "):

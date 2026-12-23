@@ -481,8 +481,8 @@ def _mock(text):
         if re.search(r"fundus photo", low):
             diags.append(Code(code="92250", description="Fundus photography", modifiers=[]))
             continue
-        moves = s if normal_exam.says_so(s) or not said_findings.others(s) else next((p.strip() for p in re.split("[,;]", s) if EOM.search(p)), "")      # "pupils equal, motility full": its own part
-        if EOM.search(moves) and not said_findings.HEARSAY.search(s) and (moves == s or not said_findings.others(moves) or len(moves.split()) < 6):      # one box for both eyes
+        moves = s if normal_exam.says_so(s) or not said_findings.others(s) else said_findings.of_movements(s)      # "pupils equal, motility full": its own part
+        if EOM.search(moves) and not said_findings.HEARSAY.search(s):      # one box for both eyes
             exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", moves, flags=re.I).strip(" ,:-") or moves
             ev.append(Evidence(field="eom", quote=s))
             if moves == s:
