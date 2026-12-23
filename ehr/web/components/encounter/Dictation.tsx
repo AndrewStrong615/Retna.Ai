@@ -61,7 +61,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
       {loading && <p className="muted small">The first time on this device the speech model is loaded (about 80 MB), then it is kept. Audio is kept while it loads.</p>}
       <label htmlFor="tx" className="sr">Dictation text</label>
-      <textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording} disabled={busy || signing} onChange={(e) => w.setText(e.target.value)}
+      <textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
         placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
       {dict.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
       {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}

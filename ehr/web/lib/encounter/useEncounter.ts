@@ -301,13 +301,21 @@ export function useEncounter(id: string) {
   // `producer` (ambient conversation): the AI draft comes from POST /ambient/v1/sessions/{sid}/finalize instead of /process; every
   // step after it (review, durable working draft, conflicts, signing) is the same. `textOverride` = the conversation as this window heard it (after a reload
   // only its last part, or nothing), so the box takes the text the server made the note from. Words typed or dictated beside the conversation are not in it: they stay.
-  const structure = useCallback(async (textOverride?: string, producer?: () => Promise<Note>) => {
+  // `first`: nobody pressed anything, so another window's note is loaded, never replaced.
+  const structure = useCallback(async (textOverride?: string, producer?: () => Promise<Note>, first = false) => {
     const text = typeof textOverride === "string" ? textOverride : transcript;
     if ((!producer && (!text.trim() || recordingOf(base))) || gen.status === "processing" || sign.status === "submitting") return;
     const mine = ++genSeq.current;
     setGen({ status: "processing" });
     const t0 = performance.now();
     try {
+      const there = first ? await srv.getEncounter(id) : null;   // signed or cancelled elsewhere: the server refuses below, and the page says so with the words kept
+      if (there && ["queued", "in-progress"].includes(there.status) && there.notes?.some((x: any) => x.kind === "ai_draft")) {
+        if (!alive.current || mine !== genSeq.current) return;
+        await load();
+        if (!noteRef.current) throw Object.assign(new Error("A note was already made in another window, but it could not be read. Reload the page."), { retryable: false });
+        setGen({ status: "idle" }); return setNotice("A note was already made in another window; it is shown here.");
+      }
       const n = await (producer ? producer() : srv.structure(id, text));
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
@@ -325,7 +333,7 @@ export function useEncounter(id: string) {
       setGen({ status: "failed", error: errText(x), retryable: x?.detail?.retryable ?? x?.retryable ?? true });
       if (producer) throw x;
     }
-  }, [id, transcript, made, base, gen.status, sign.status, saveNow]);
+  }, [id, transcript, made, base, gen.status, sign.status, saveNow, load]);
 
   // ---- words said after the note was made: added to it, nothing else changes (backend/app/additions.py) -----------------------------
   // Everything on screen is saved first, so the server adds to exactly this note. What fails leaves the note and the words where they are.

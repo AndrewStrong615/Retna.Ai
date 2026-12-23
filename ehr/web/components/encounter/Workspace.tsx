@@ -16,6 +16,7 @@ import { EncounterImaging } from "./Imaging";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
 import { CancelVisit, CancelledView } from "@/components/CancelVisit";
+import { saidAll } from "@/lib/encounter/model";
 import { askBeforeLeaving } from "@/lib/keys";
 import { useAmbient } from "@/lib/ambient/useAmbient";
 import { AMBIENT_ENABLED } from "@/lib/encounter/flag";
@@ -51,7 +52,7 @@ function ConflictBanner({ w }: { w: ReturnType<typeof useEncounter> }) {
 function Inner({ id }: { id: string }) {
   const w = useEncounter(id);
   const dict = useDictation(w.onCommit);
-  const [finishing, setFinishing] = useState<false | "make" | "add">(false);   // what happens once the last words are written down
+  const [finishing, setFinishing] = useState<false | "make" | "add" | "auto">(false);   // what happens once the last words are written down
   // Ambient conversation capture (flag + server capability). Its blockers join the ONE readiness answer, listed first.
   const amb = useAmbient({ enabled: AMBIENT_ENABLED, encounterId: id, open: w.open, provider: w.provider, note: w.note, edits: w.corrections, finalizeBasis: w.finalizeBasis, structure: w.structure, reloadLatest: w.reloadLatest, loadDraft: () => w.load() });
   const blockKey = JSON.stringify(amb.blockers);
@@ -67,8 +68,12 @@ function Inner({ id }: { id: string }) {
 
   useEffect(() => { setListening(listening); if (listening) { const c = tm.current; if (c.startAt && c.startMs == null) c.startMs = Math.round(performance.now() - c.startAt); const t = setInterval(() => setRecSecs((s) => s + 1), 1000); return () => clearInterval(t); } }, [listening]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const c = tm.current; if (dict.partial && c.startAt && c.partialMs == null) c.partialMs = Math.round(performance.now() - c.startAt); }, [dict.partial]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const start = () => { Object.assign(tm.current, { startAt: performance.now(), startMs: null, partialMs: null, stopAt: 0, finalMs: null }); setFinishing(false); dict.start(); };
+  const begun = useRef({ text: "", typed: 0 });   // the box when the microphone went on, and how often it was typed into when it went off
+  const start = () => { begun.current.text = w.transcript; Object.assign(tm.current, { startAt: performance.now(), startMs: null, partialMs: null, stopAt: 0, finalMs: null }); setFinishing(false); dict.start(); };
   const stop = () => { tm.current.stopAt = performance.now(); dict.stop(); };
+  // The first note makes itself after Stop (model.saidAll). Not when nothing new was heard, somebody stands in the text to correct it, or there is a recorded
+  // conversation this would leave out; then the button is there, as always.
+  const stopped = () => { stop(); begun.current.typed = tm.current.manual; if (!w.note && !w.fromRecording && (amb.phase === "off" || !amb.session?.transcript_revision)) setFinishing("auto"); };
   useEffect(() => { if (!w.open && live) dict.stop(); }, [w.open, live]);   // signed or cancelled elsewhere: nobody is dictating any more   // eslint-disable-line react-hooks/exhaustive-deps
   // "Finish" while recording: stop, let the last words arrive, then structure. When they cannot arrive, the panel says so and the physician decides.
   const finish = () => { stop(); setFinishing("make"); };
@@ -78,7 +83,8 @@ function Inner({ id }: { id: string }) {
   useEffect(() => w.setHold(!!finishing), [finishing]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!finishing || dict.pending) return;
-    setFinishing(false); if (dict.status !== "error" && !unclear) void (finishing === "add" ? w.addWords() : w.structure());   // a question about the words themselves comes first
+    setFinishing(false); if (finishing === "auto" && (w.note || w.transcript === begun.current.text || tm.current.manual !== begun.current.typed || document.activeElement?.id === "tx" || !saidAll(w.transcript))) return;
+    if (dict.status !== "error" && !unclear) void (finishing === "add" ? w.addWords() : w.structure(undefined, undefined, finishing === "auto"));   // a question about the words themselves comes first
   }, [finishing, dict.pending, dict.status, w.structure, w.addWords]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Unsaved work is never dropped silently: every way off the page asks first (lib/keys.ts), also while a signature is on its way.
@@ -103,7 +109,7 @@ function Inner({ id }: { id: string }) {
     : amb.phase !== "stopped" || (amb.fromThis ? amb.changedSince : (amb.session?.transcript_revision ?? 0) > 0) ? "What was said in the conversation appears here once the note is made from it." : "";
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
-      <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} /></>;
+      <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} /></>;
   const side = w.open && (w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const review = <NoteReview w={w} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;

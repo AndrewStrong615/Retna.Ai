@@ -5,7 +5,7 @@ signing.review_final() what a physician would be told. Names say what must (or m
 """
 import pytest
 
-from app import scribe
+from app import scribe, scribe_review
 
 EMPTY_BILLING = scribe.Billing(visit_code=scribe.Code(code="92012", description="Eye exam", modifiers=[]),
                                procedures=[], diagnostics=[], icd10_codes=[], ncci_flags=[])
@@ -459,3 +459,35 @@ def test_a_dictation_that_just_has_no_final_period_is_not_truncated():
     t = "Cornea OS clea"                             # the start of "clear", dictation ends there
     r = draft({"cornea_os": "clea"}, quotes={"cornea_os": t})
     assert has(items(r, t), "uncertain", "cornea_os")
+
+
+@pytest.mark.parametrize("said, od, os_", [
+    ("Pressure 23 right, 22 left, cornea clear both eyes, optic nerve 0.4 both eyes, no hemorrhage.", 23, 22),
+    ("Pressure 21 right, 24 left, SLT performed left eye today, 100 spots.", 21, 24),
+    ("IOP 14 OD, 15 OS, cup to disc 0.4 right, 0.5 left.", 14, 15),
+    ("Pressure 23 right, 22 left. Cup 0.4 both eyes.", 23, 22),
+    ("Pressure 14 right, 18 left, SLT 50 spots right eye.", 14, 18)])
+def test_a_cup_and_a_count_of_laser_spots_are_no_pressure(said, od, os_):
+    assert scribe_review.check_iop(said, {"iop_od": od, "iop_os": os_}) == []
+    assert len(scribe_review.check_iop(said, {"iop_od": od + 9, "iop_os": os_ + 9})) == 2        # a pressure that differs is still asked about
+
+
+@pytest.mark.parametrize("said", [
+    "Pressure right 22, nerve 0.4, left 24.", "Pressure 22 right, 23 left, nerve 0.4, correction, 30 left.", "Optic nerve 0.4 both eyes, pressure 30 left.",
+    "Pressure 22 right, 23 left, optic nerve 0.4 right, pressure after dilation 30 left.", "Pressure 0.4 left.", "Pressure 100 left.", "Pressure 22 right, 95 left.",
+    "Pressure 30, nerve 0.4.", "Pressure 30, optic nerve 0.8 left eye.", "Left eye pressure today is 30, nerve 0.8 left.", "Pressure right eye 22, left eye has gone up to 30, nerve 0.8 left.",
+    "Pressure after SLT was 34, 100 spots left eye.", "Pressure 30 after SLT, 100 spots.", "Pressure 22 right, 23 left, nerve 0.4, sorry, left sixty.", "Pressure right 22, nerve 0.4, left 30 drops twice a day.",
+    "Pressure 22 right, 23 left, nerve 0.4 both eyes, sorry, the other way around.",
+    "Pressure 22 right, 23 left, no, the other way around, nerve 0.4 both eyes.", "Pressure 22 right, 23 left, nerve 0.4 both eyes. Sorry, the other way around.", "IOP 22 OD, 23 OS, sorry, left sixty, cup to disc 0.4 right, 0.5 left.",
+    "Pressure 22 right, 23 left, SLT left eye, 100 spots. Correction, left sixty.", "Pressure 22 right, 23 left, nerve 0.4 both eyes, vice versa."])
+def test_where_a_pressure_can_still_follow_the_question_stays(said):
+    assert scribe_review.check_iop(said, {"iop_od": 22, "iop_os": 23})
+
+
+@pytest.mark.parametrize("said, asked", [
+    ("Glaucoma. Mild, plan, keep using the latanoprost at night both eyes.", False), ("Plan, keep using the latanoprost at night both eyes.", False),
+    ("Urgent care plan: keep using the latanoprost at night both eyes.", True), ("Glaucoma, using latanoprost at night both eyes.", True),
+    ("Mild, plan, keep using the latanoprost at night both eyes.\nPatient: I haven't been using the latanoprost for weeks, it burns.", True)])
+def test_keep_using_behind_a_spoken_plan_is_an_instruction(said, asked):
+    got = [i["code"] for i in scribe_review.medication_issues([scribe.MedDraft(name="latanoprost", eye="OU", sig="at night")], said)]
+    assert ("reported_use" in got) is asked, got

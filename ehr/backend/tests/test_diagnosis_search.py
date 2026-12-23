@@ -261,3 +261,21 @@ def test_a_very_long_assessment_answers_in_time():
     t = time.perf_counter()
     ds.for_assessment("poag, " * 3300)
     assert time.perf_counter() - t < 5
+
+
+@pytest.mark.parametrize("said, offered", [
+    ("POAG both eyes. Drops twice a day.", False), ("Cataract left eye, post-op day 1.", False), ("YAG capsulotomy performed left eye to day, tolerated well. Posterior capsular opacification left eye.", False),
+    ("Glaucoma both eyes, latanoprost at night.", False), ("Corneal abrasion right eye. Patch for one day, ointment every night.", False),
+    ("Day blindness both eyes.", True), ("Poor vision at night, both eyes.", True), ("Night blindness both eyes.", True), ("Cataract both eyes, glare and halos at night.", True), ("Trouble at night both eyes, early cataract.", True),
+    ("Blind at night both eyes.", True), ("Day-time blindness both eyes.", True),
+    ("Poor vision both eyes, worse at night.", True), ("Trouble seeing with both eyes. Worse at night.", True), ("Retinitis pigmentosa both eyes, she stumbles at night.", True), ("Blindness both eyes, only at night.", True)])
+def test_a_time_of_day_is_no_diagnosis(said, offered):
+    rows, _ = ds.for_assessment(said)
+    assert any(r.code.startswith(("H53.11", "H53.6")) for r in rows) is offered, codes(rows)
+    assert "H53.11" in codes(ds.for_words("day"))                       # typed, it is still found
+
+
+def test_blindness_at_night_is_not_blindness():
+    for said in ("Blindness at night both eyes.", "Night-time blindness both eyes.", "Retinitis pigmentosa both eyes, blindness at night."):
+        found = codes(ds.for_assessment(said)[0])
+        assert any(c.startswith("H53.6") for c in found) and not any(c.startswith("H54") for c in found[:3]), found
