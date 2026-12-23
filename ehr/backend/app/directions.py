@@ -232,6 +232,7 @@ def _said_about(rx, others: list, text: str, spans: list) -> tuple[str, bool]:
             i = bisect_left(starts, m.end())
             prior = others[i - 1][1] if i and others[i - 1][1] > s else s
             lead = text[max(prior, m.start() - 300):m.start()]
+            lead = re.split(r"[,.;:]\s*(?:the )?(?:plan|assessment|impression)\s*[,:]", lead, flags=I)[-1]      # speech without full stops: the history before it is not about the drug
             if other := next(reversed(list(_ELSE.finditer(lead))), None):      # "lid scrubs twice daily, erythromycin at bedtime": the scrubs' own schedule
                 cut = re.search(r"[,;]|\band\b", lead[other.end():], I)
                 lead = lead[other.end() + cut.end():] if cut else ""
@@ -312,9 +313,10 @@ def _lost(meds, transcript: str) -> list[dict]:
         return []
     from . import coverage                        # here, not at the top: coverage imports scribe_review, which calls this
     from .ambient.lexicon import MED_RE
+    from .own_words import MORE_RE
     text = coverage.physician_words(transcript)
     spans, drugs = sr.sentences(text), [_drug(m.name) for m in meds]
-    named = [(rx, [m.span() for m in rx.finditer(text)]) for rx in {rx.pattern: rx for rx in [rx for _, rx in MED_RE] + [d for d in drugs if d]}.values()]
+    named = [(rx, [m.span() for m in rx.finditer(text)]) for rx in {rx.pattern: rx for rx in [rx for _, rx in [*MED_RE, *MORE_RE]] + [d for d in drugs if d]}.values()]
     out, done = [], set()
     for i, m in enumerate(meds):
         rx = drugs[i]

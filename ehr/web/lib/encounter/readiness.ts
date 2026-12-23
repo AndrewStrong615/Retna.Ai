@@ -61,6 +61,11 @@ export const snapshotOf = (n: Note, scope: "billing" | "content", fulfilled: str
 // own, live, exactly as scribe.check does ({RT, LT, 50} ∩ modifiers must have one element). A valid line never hides an
 // invalid one with the same code, reordering changes nothing, and a removed line that comes back is checked again.
 export const sideOk = (mods: string[]) => new Set(mods.filter((m) => m === "RT" || m === "LT" || m === "50")).size === 1;
+// The procedures that need a side in the coding set (backend/app/coding_data/demo-2026.json lateral_procedures; e2e/readiness_unit.mjs compares them), so a missing
+// side is asked for while the note is written and not only after the server refused the signature.
+export const LATERAL = ["67028", "67210", "67228", "66821", "65855", "68200", "67515", "67500", "67027", "66761", "66984"];
+// The review asks for the same side ("67028 (an intravitreal injection) has no side; dictated for OS"): one card, not two.
+export const askedSide = (message: string) => /^(\w{5}) \(.*\) has no side\b/.exec(message)?.[1] ?? null;
 export const lateralCodes = (problems: ServerProblem[]) => new Set(problems.map((p) => SIDE.exec(p.text.trim())?.[1]).filter((c): c is string => !!c));
 export function sideReqs(n: Note, lateral: Set<string>): Req[] {
   const out: Req[] = [];
@@ -86,7 +91,7 @@ export const RECHECK = "(re-check at sign)";
 export function serverProblemReqs(n: Note | null, problems: ServerProblem[], fulfilled: string[] = []): { blockers: Req[]; recheck: Req[] } {
   const blockers: Req[] = [], recheck: Req[] = [];
   if (!n) return { blockers, recheck };
-  blockers.push(...sideReqs(n, lateralCodes(problems)));
+  blockers.push(...sideReqs(n, new Set([...LATERAL, ...lateralCodes(problems)])));
   const seen = new Set<string>();
   for (const p of problems) {
     const text = p.text.trim();
@@ -144,7 +149,8 @@ export function readinessOf(i: ReadinessInput): Readiness {
   for (const r of i.openReview) add({ id: "review:" + r.id, group: "review", fix: "review_item", field: r.field, message: r.message });
   if (i.note && i.assessmentMissing && !i.openReview.some((r) => r.field === "assessment_text")) add({ id: "clinical:assessment", group: "clinical", fix: "assessment", field: "assessment_text", message: "Write an assessment. A note cannot be signed without one." });
   const sp = serverProblemReqs(i.note, i.serverProblems, i.fulfilled);
-  for (const r of [...billingRequirements(i.note?.billing), ...sp.blockers]) add(r);
+  const asked = new Set(i.openReview.map((r) => askedSide(r.message)).filter(Boolean));
+  for (const r of [...billingRequirements(i.note?.billing), ...sp.blockers]) if (!(r.id.startsWith("billing:side:") && asked.has(r.code!))) add(r);
   const ready = blockers.length === 0 && !!i.note && !i.submitting;
   return { ready, blockers, recheck: sp.recheck, headline: headlineOf(blockers, counts, ready), counts };
 }

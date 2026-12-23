@@ -1274,7 +1274,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         encounter_id=encounter_id, source_version=draft["version"], working_revision=wd["revision"] if live_wd else None,
         ai=ai, masked=masked, on_file=on_file, findings=body.findings, billing=body.billing, orders=body.orders,
         medications=body.medications, follow_up=body.follow_up, stops=stops, acks=acks, legacy_ids=legacy,
-        carried=review_protocol.carried(draft["content"]))
+        carried=review_protocol.carried(draft["content"]), on_list=active)
     r = rv["r"]
     if rv["open"]:
         raise HTTPException(422, {"code": "review_required", "problems": review_protocol.problems(rv["open"]),

@@ -7,6 +7,7 @@ in the middle of a sentence are usually talk ("she forgot to refill her latanopr
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from . import coverage as cov
 from . import redness
@@ -62,10 +63,23 @@ SEND_TO = re.compile(rf"^\W*(?:[\w'-]+ ){{0,3}}(?:needs? to|should|must) (?:be s
                      rf"|{OPEN}send (?:\w+ )?to {_SEE}\b|^\W*(?:plan\W+)?{sr._SERVICE} (?:consult\w*|referral)\b(?=\W*$|\W+(?:this|next|today|tomorrow|asap|urgent\w*|in|for)\b)", I)
 
 
-def _clauses(main: str) -> list[str]:
-    return [c for c in cov.parts(main) if not cov.PAST.search(c)]
+# What depends on the words alone is looked up once: the note is reviewed after every edit, the dictation stays the same.
+@lru_cache(4096)
+def _clauses(main: str) -> tuple[str, ...]:
+    return tuple(c for c in cov.parts(main) if not cov.PAST.search(c))
 
 
+@lru_cache(4096)
+def _tests(clause: str) -> frozenset:
+    return frozenset(n for n, rx in TESTS if rx.search(clause))
+
+
+@lru_cache(4096)
+def _drugs(clause: str) -> tuple:
+    return tuple((n, rx) for n, rx in L.MED_RE if rx.search(clause)) if L.ANY_MED.search(clause) else ()
+
+
+@lru_cache(4096)
 def _bare(main: str) -> bool:
     rest = main
     for _, rx in TESTS:
@@ -86,13 +100,14 @@ ABOUT_IT = re.compile(r"\W*(?:(?:in|the|both|left|right|eyes?|od|os|ou)\W+)*(?:i
 JUDGED = re.compile(r"^\W*(?:assessment|impression|exam|slit|fundus|dilated|findings|objective)", I)
 
 
-def _dosed(main: str) -> list[str]:
+@lru_cache(4096)
+def _dosed(main: str) -> tuple[str, ...]:
     doses = [m.end() for m in sr.FREQ.finditer(main)]
     if not doses or not L.ANY_MED.search(main) or ABOUT_IT.match(main[doses[-1]:]) or TOOK.search(main[doses[-1]:]) or re.match(r"\W*(?:still |now |currently )?on\b", main, I):
-        return []
+        return ()
     head = main[:doses[-1]]
     rest = L.ANY_MED.sub(" ", sr.FREQ.sub(" ", STRENGTH.sub(" ", head)))
-    return [n for n, rx in L.MED_RE if rx.search(head)] if all(w in DOSING for w in re.findall(r"[a-z0-9'.]*[a-z0-9]", rest.lower())) else []
+    return tuple(n for n, rx in L.MED_RE if rx.search(head)) if all(w in DOSING for w in re.findall(r"[a-z0-9'.]*[a-z0-9]", rest.lower())) else ()
 
 
 def _role(lead: str) -> str:
@@ -112,11 +127,11 @@ def _medications(main: str, in_plan: bool, filed):
         plain = NO_MORE.sub(" ", clause)
         told = TOLD.search(plain)
         tail = re.sub(rf"\b(?:{INSTEAD}|rather than)\b", " ", plain, flags=I)
-        if cov.REFUSED.search(tail) or not L.ANY_MED.search(plain):
+        if cov.REFUSED.search(tail) or not (drugs := _drugs(plain)):
             continue
-        for n, rx in L.MED_RE:
+        for n, rx in drugs:
             m = rx.search(plain)
-            if not m or STAYS.search(plain[m.end():]) or re.search(r"\b(?:cap|box|bottle|dropper|tube) (?:on|of) (?:the |her |his |your )?$", plain[:m.start()], I):
+            if STAYS.search(plain[m.end():]) or re.search(r"\b(?:cap|box|bottle|dropper|tube) (?:on|of) (?:the |her |his |your )?$", plain[:m.start()], I):
                 continue
             role = _role(plain[:m.start()])
             if told and role == "goes" and not STOPS.match(told["verb"]):          # not in "stop timolol instead of latanoprost"
@@ -136,7 +151,10 @@ def _orders(main: str, in_plan: bool, filed, billed):
     clauses = _clauses(main)
     bare = _bare(main) and (in_plan or bool(WHEN.search(main)))
     back = cov._later(main) and any(cov.RETURN.search(c) for c in clauses)
+    named = {n for c in clauses for n in _tests(c)}
     for n, rx in TESTS:
+        if n not in named:
+            continue
         for c in clauses:
             m = rx.search(c)
             if not m or cov.REFUSED.search(c) or cov.reported(c, m):
@@ -284,6 +302,7 @@ _NEXT = re.compile(r"\b(?:another|next|repeat\w*|again|further|continu\w*|future
 _ORDERS = re.compile(r"\b(?:schedule|order|book|get|obtain|arrange)\b", I)
 
 
+@lru_cache(4096)
 def smooth(clause: str, main: str) -> str:
     """The clause without its "without complication", when it says that something was done here and now: that "without" refuses nothing."""
     quiet = sr.NOT_YET.search(clause) or BEFORE.search(clause) or NOT_OURS.search(main) or cov.NOT_MINE.search(main)

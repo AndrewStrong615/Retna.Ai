@@ -9,8 +9,8 @@ import { shortcutBlocked } from "@/lib/keys";
 // Each entry keeps its source reachable ("Source": the dictated words or "edited by you") without a badge on every row. Editing never
 // resolves a warning: the physician confirms each one, and the server re-checks at Sign.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { addWays, dropDiagnosis, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, canPick, EXAM, fileLines, isEmpty, nowSays, planEnough, planSays, sayLine, stillAdded, KIND_WORDS, MEASURED, useNew as withNew, type Added, type ExamLine, type Findings, type Note } from "@/lib/encounter/model";
-import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
+import { addWays, asksEye, canPrescribe, dropDiagnosis, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, canPick, EXAM, fileLines, isEmpty, nowSays, planEnough, planSays, sayLine, stillAdded, KIND_WORDS, MEASURED, useNew as withNew, type Added, type ExamLine, type Findings, type Note } from "@/lib/encounter/model";
+import { LATERAL, askedSide, icdFormatOk, sideOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { EYE } from "@/components/Shell";
 import { dueWords } from "@/lib/time";
@@ -214,11 +214,23 @@ function ExamLines({ lines, rest, eyes, pick, disabled }: { lines: ExamLine[]; r
   </>;
 }
 
+/** Right / Left / Both. `on`: the one that is chosen. */
+const EyePick = ({ on, pick, disabled, about }: { on?: string; pick: (eye: string) => void; disabled: boolean; about: string }) =>
+  <span className="eyes" role="group" aria-label={`${about}: which eye?`} data-testid="eye-pick">{EYES.map(([e, say]) => <button key={e} aria-pressed={on === e} disabled={disabled} onClick={() => pick(e)}>{say}</button>)}</span>;
+/** The side of one procedure line, where the note asks for it: the press writes it, nothing else. */
+function SidePick({ at, w }: { at: number; w: E }) {
+  const p = w.note?.billing.procedures[at];
+  return !p ? null : <EyePick about={p.description || p.code} disabled={!w.editable} pick={(e) => { w.upd((n) => { const c = n.billing.procedures[at]; return c?.code !== p.code ? n : editProcedure(n, at, [...c.modifiers.filter((m) => !["RT", "LT", "50"].includes(m)), { OD: "RT", OS: "LT", OU: "50" }[e]!]); }); w.flush(); }} />;
+}
+
 function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
   // keys 1, 2, 3 press the first, second, third button of the first open review card (the hint is drawn next to each button)
   useEffect(() => {
+    let last = 0;
     const key = (e: KeyboardEvent) => {
       if (!/^[1-3]$/.test(e.key) || shortcutBlocked(e)) return;   // not while typing, in a dialog or while signing
+      if (e.repeat || e.timeStamp - last < 300) return;           // a key hit twice by mistake would answer the next card as well
+      last = e.timeStamp;
       const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts button')[Number(e.key) - 1];
       if (b && !b.disabled) { e.preventDefault(); b.click(); }
     };
@@ -267,13 +279,15 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
         const lines = r.lines ?? [], ek = (i: number) => [note.draft_version, r.id, lines[i].structure, lines[i].words, lines.slice(0, i).filter((l) => l.structure === lines[i].structure && l.words === lines[i].words).length].join(" "),
           eyes = lines.map((l, i) => canPick(l).find((e) => e === eyeOf[ek(i)])),   // a pick counts only while that eye is still on offer
            ready = lines.filter((l, i) => l.eye ?? eyes[i]).length;
+        const rx = !pick && canPrescribe(r), ask = !pick && !done && asksEye(r, w.transcript), eyeKey = `${note.draft_version} ${r.id} ${r.message}`, eye = ask ? eyeOf[eyeKey] : undefined;
+        const code = askedSide(r.message), side = code && LATERAL.includes(code) ? note.billing.procedures.findIndex((p) => p.code === code && !sideOk(p.modifiers)) : -1;      // a procedure without its side: only the side answers that
         const enough = !pick && planEnough(note, r);      // the plan says it already: nothing to add, only to agree
         const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
         const bothB = both && <button className={fresh && !two ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => keepBoth(n, pick))} data-testid="keep-both">{pick.old && here !== null ? "Keep both" : "Add the new one"}</button>;
-        const leave = r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={(r.code === NOT_IN_DRAFT || drop || later) && !enough ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{fresh || both ? here === null || !here ? "The note is right" : `Keep ${brief(here, "what the note says")}` : changed ? "Confirm my correction" : later ? "The note is right" : enough ? "Keep as plan text only" : r.code === NOT_IN_DRAFT ? "Leave it out" : drop ? `Keep ${drop.code}` : quotes ? "Keep as it is" : "Confirm as dictated"}</button> : null;
+        const leave = side >= 0 ? null : r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={(r.code === NOT_IN_DRAFT || drop || later) && !enough || rx ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{fresh || both ? here === null || !here ? "The note is right" : `Keep ${brief(here, "what the note says")}` : changed ? "Confirm my correction" : later ? "The note is right" : enough ? "Keep as plan text only" : r.code === NOT_IN_DRAFT ? "Leave it out" : drop ? `Keep ${drop.code}` : quotes ? "Keep as it is" : "Confirm as dictated"}</button> : null;
         const edit = r.field === "assessment_text" && r.kind === "required"
                   ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
-                  : !drop && !(later && !isF) && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (r.code === NOT_IN_DRAFT && !isF ? /^findings/.test(r.field ?? "") ? toExam(lines[0], r.field) : focus("plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : lines.length ? "Write it yourself" : "Edit below"}</button>;   // a dictated finding: "Leave it out" stands last, so that key 1 twice files and then writes, never dismisses
+                  : !drop && !rx && side < 0 && !(later && !isF) && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (r.code === NOT_IN_DRAFT && !isF ? /^findings/.test(r.field ?? "") ? toExam(lines[0], r.field) : focus("plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : lines.length ? "Write it yourself" : "Edit below"}</button>;   // a dictated finding: "Leave it out" stands last, so that key 1 twice files and then writes, never dismisses
         return (
           <div key={r.id} className={"rv " + (done ? "done" : "")} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
             <div className="rvbody"><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span>
@@ -286,22 +300,26 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
               })()}
               {pick && !done && (!r.message.includes(`"${pick.say}"`) || !r.message.includes(`"${here}"`)) && <div className="muted small" data-testid="both-values">In the note now: <b>{here === null ? "that line was changed or removed" : here || "(nothing)"}</b> · said: <b>{pick.say}</b></div>}
               {still && !done && <div className="warn small" data-testid="plan-says">{pick.plan_new && fresh ? <>The plan would then say “{pick.plan_new}” instead of “{still}”</> : <>The plan still says: “{still}”</>}</div>}
+              {(ask || side >= 0) && !done && <div className="which" data-testid="which-eye"><span className="small">Which eye?{side >= 0 && note.billing.procedures.filter((p) => p.code === code && sideOk(p.modifiers)).map((p) => ` The other one: ${({ RT: "right", LT: "left", "50": "both" } as Record<string, string>)[p.modifiers.find((m) => /^(RT|LT|50)$/.test(m))!]}.`)}</span>{side >= 0 ? <SidePick at={side} w={w} />
+                : <EyePick about={r.message.split(":")[0]} on={eye} disabled={!canAct} pick={(e) => setEyeOf((m) => ({ ...m, [eyeKey]: m[eyeKey] === e ? undefined : e }))} />}</div>}
               {isF && !pick && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
               {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn small" : "muted small"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : "as dictated"})` : ""}</div>}
               {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
-            <div className={/^procedures/.test(r.field ?? "") && !enough && r.code === NOT_IN_DRAFT ? "acts even" : "acts"}>
-              {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : <>
+            <div className={r.code === NOT_IN_DRAFT && (/^procedures/.test(r.field ?? "") && !enough || rx) ? "acts even" : "acts"}>
+              {/* No answers before the server has read the words: they may be other ones, in another order, and "Prescribe" would come up where a finger is on its way to "Keep". */}
+              {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : r.code === NOT_IN_DRAFT && mode !== "off" && !r.fingerprint ? <span className="muted small">Reading the words…</span> : <>
                 {lines.length > 0 && <button className="primary" disabled={!canAct || !ready} onClick={() => { w.upd((n) => fileLines(n, lines, eyes)); w.flush(); setEyeOf({}); }} data-testid="file-lines">{ready === 0 ? "Choose the eye first" : `Put ${ready === 1 ? "1 line" : ready + " lines"} in the exam`}</button>}
                 {two && bothB}
                 {fresh && <button className={two ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => withNew(n, pick))} data-testid="use-new">Use {brief(pick.new, "the new one")}</button>}
                 {!two && bothB}
                 {still && !pick.plan_new && <button disabled={!editable} onClick={() => focus("plan_text", "finding")} data-testid="edit-plan">Edit the plan</button>}
                 {plan && <button disabled={!canAct} onClick={() => w.take(r, (n) => intoPlan(n, r))} data-testid="into-plan">Add to plan text only</button>}
-                {enough && leave}
-                {!pick && addWays(note, r, w.transcript).map((a, i) => <button key={a.label} className={enough || /^procedures/.test(r.field ?? "") ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => addWays(n, r, w.transcript).find((x) => x.label === a.label)?.note ?? n); w.flush(); }} data-testid="add-dictated">{a.label}</button>)}
+                {enough && !rx && leave}
+                {!pick && addWays(note, r, w.transcript, eye).map((a, i) => <button key={i} className={enough || rx || /^procedures/.test(r.field ?? "") ? "" : "primary"} disabled={!canAct || a.wait} onClick={() => { w.upd((n) => addWays(n, r, w.transcript, eye).find((x) => x.label === a.label)?.note ?? n); w.flush(); }} data-testid="add-dictated">{a.label}</button>)}
+                {side >= 0 && <button disabled={!editable} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
                 {later && !pick && !plan && r.code?.includes(ADDED_WORDS) && !isF && <button disabled={!editable} onClick={() => onCodes("extras")} data-testid="open-lists">Edit orders and prescriptions</button>}
                 {drop && <button className={r.kind === "laterality" ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => dropDiagnosis(n, r)?.note ?? n); w.flush(); }} data-testid="drop-dx">Remove {drop.code}</button>}
-                {r.rest ? <>{edit}{leave}</> : <>{!enough && leave}{edit}</>}
+                {r.rest ? <>{edit}{leave}</> : <>{(!enough || rx) && leave}{edit}</>}
                 {isF && changed && <button disabled={!editable} onClick={() => restore(r.field!)} data-testid="restore-item">Restore draft value</button>}
                 {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
               </>}
@@ -343,6 +361,7 @@ function Requirement({ b, w, add, onCodes, recheckShown }: { b: Req; w: E; add: 
   return (
     <div className="rv req" data-testid="requirement" data-group={b.group} data-fix={b.message === SPEAKING ? "speaking" : b.fix}>
       <div className="rvbody"><span className={"kind " + b.group}>{GROUP_WORDS[b.group]}</span><div className="msg">{b.message}</div>
+        {b.fix === "modifier" && b.field?.startsWith("procedure:") && <div className="which"><span className="small">Which eye?</span><SidePick at={+b.field.slice(10)} w={w} /></div>}
         {b.fix === "dictation" && w.addError && <div className="bad small" role="alert" data-testid="add-error">{w.addError}</div>}
       </div>
       <div className="acts">
@@ -352,7 +371,7 @@ function Requirement({ b, w, add, onCodes, recheckShown }: { b: Req; w: E; add: 
           {!w.fromRecording && <button className={w.canAdd ? "link" : "primary"} disabled={!ed} onClick={() => { const el = document.querySelector<HTMLButtonElement>("[data-testid=structure]"); if (el) { el.scrollIntoView({ block: "center" }); el.click(); } else if (!w.corrections || confirm("This makes a new draft and replaces your corrections.")) void w.structure(); }} data-testid="more-again">Make the note again</button>}
           <button disabled={!ed} onClick={w.leaveOut} data-testid="more-out">{w.changed ? "Keep the note as it is" : w.fromRecording ? "Done with these words" : "Leave these words out"}</button></>}
         {b.fix === "codes" && <button disabled={!ed} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
-        {b.fix === "modifier" && <button disabled={!ed} onClick={() => onCodes(b.field?.startsWith("procedure:") ? "proc-side-" + b.field.slice(10) : "extras")} data-testid="open-codes">{b.field?.startsWith("procedure:") ? "Choose the side" : "Open codes"}</button>}
+        {b.fix === "modifier" && !b.field?.startsWith("procedure:") && <button disabled={!ed} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
         {b.fix === "recheck" && !recheckShown && <button disabled={!ed} onClick={w.recheckAtSign} data-testid="recheck">Dealt with: check again when I sign</button>}
       </div>
     </div>);

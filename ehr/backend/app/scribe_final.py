@@ -26,7 +26,7 @@ import hashlib
 import json
 import re
 
-from . import diagnoses, directions, order_details
+from . import diagnoses, directions, order_details, own_words
 from . import scribe_review as sr
 
 BLOCKING_KINDS = {"uncertain", "contradiction", "unsupported", "laterality"}
@@ -115,6 +115,13 @@ def replaced_fields(ai, *, medications, orders, billing, follow_up) -> set[str]:
     return gone
 
 
+def _drafted_eye(bound: dict, drafted) -> bool:
+    """Did the draft bring this eye itself? Then nobody picked it, and an edit of the name or the directions does not make it a choice."""
+    first = lambda name: (sr.words(name) or [""])[0]  # noqa: E731
+    drugs = lambda name: {n for *_, n in own_words._drugs(name)} | {first(name)}  # noqa: E731       "Pred Forte" is prednisolone acetate
+    return any(drugs(m.name) & drugs(bound.get("drug") or "") and m.eye == bound["eye"] for m in drafted)
+
+
 def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str, on_file: dict | None = None, plan: str | None = None) -> list[dict]:
     """What the physician's final medication, order, procedure and follow-up lists got wrong against the dictation.
     ai: the stored scribe.ScribeResult. medications/orders: lists of scribe.MedDraft/Order. billing: scribe.Billing.
@@ -122,7 +129,14 @@ def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str
     out: list[dict] = []
     # medications
     same = _unchanged_meds(medications, ai.medications)
+    named = own_words.eyes_of_the_visit(transcript)
     for i in _fields_unchanged(sr.medication_issues(medications, transcript), same, "medications"):
+        # nobody said the eye of these drops, so the physician picked it: asked again only when the assessment is about the other eye
+        if i["code"] == "eye_not_dictated" and not _drafted_eye(i["bound"], ai.medications) and ({"OD", "OS"} if i["bound"]["eye"] == "OU" else {i["bound"]["eye"]}) <= named:
+            continue
+        # "right eye timolol twice a day, left eye latanoprost at bedtime": that check reads the eyes of the whole sentence, this line is what was said of the drug
+        if i["code"] == "eye_mismatch" and own_words.as_dictated(i["bound"], transcript):
+            continue
         out.append(_item(i, edited=True))
     # a drafted medication the dictation clearly started that the final list no longer has: information only
     # (a renamed line, e.g. drops -> ointment, is reported by its own item, not as a removal)
