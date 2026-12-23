@@ -250,8 +250,8 @@ def exam_separate(claim_id: UUID, user=Depends(auth.require_role("biller", "admi
     exam = next((x for x in c["cpt_codes"] if x["code"] in visits and x["code"] != "99024"), None)
     if not m or not exam:
         raise HTTPException(409, "this claim has no exam beside a procedure")
-    if m in exam["modifiers"]:
-        return c                                                         # the second half of a double click
+    if scribe.exam_said(exam["modifiers"], [x["code"] for x in c["cpt_codes"] if scribe.exam_modifier([x["code"]])]):
+        return c                                                         # the physician or this button said it already
     kept = [x for x in exam["modifiers"] if x not in ("25", "57")]
     if len(kept) > 3:
         raise HTTPException(409, f"{exam['code']} has four modifiers already: correct the claim")
@@ -339,7 +339,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     both = {x["code"] for x in drugs} & {x["code"] for x in lines}
     if both:
         raise HTTPException(422, {"problems": [f"{', '.join(sorted(both))} is already on the claim as the drug given at this visit: change it there"]})
-    new_bill = charges.settle(conn, {"encounter_id": old["encounter_id"], "frequency_code": "1", "cpt_codes": lines + drugs, "drugs_unbilled": old["drugs_unbilled"]}, old["dos"])
+    new_bill = charges.settle(conn, {"encounter_id": old["encounter_id"], "frequency_code": "1", "cpt_codes": lines + drugs, "drugs_unbilled": old["drugs_unbilled"], "payer_id": payer}, old["dos"])
     reasons = ["corrected claim: approve before it is sent"] + b.ncci_flags + \
         list(dict.fromkeys(scribe.claim_warnings(b, old["dos"]) + (scribe.postop_warning(b, None) if visits else [])))
     if no_insurer(conn, {**old, "payer_id": payer}):

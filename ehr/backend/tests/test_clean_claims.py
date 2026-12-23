@@ -245,7 +245,7 @@ def test_bevacizumab_is_asked_once_and_then_suggested(env, h, clinic, tmp_path):
     assert approve(env, h, claim["claim_id"]).status_code == 200
     assert say(env, h, {"claim_id": claim["claim_id"]}, code="J9035", units=1).status_code == 409 if one(env, h, claim)["drugs"] else True      # approved: fixed
     again = visit(clinic, h, "bevacizumab (Avastin)")[2]["claim"]
-    assert again["clearinghouse_status"] == "review" and one(env, h, again)["drugs"][0]["last_time"] == {"code": "J9035", "units": 1, "single_dose": False}
+    assert again["clearinghouse_status"] == "review" and one(env, h, again)["drugs"][0]["last_time"] == {"code": "J9035", "units": 1, "wasted": 0, "single_dose": False}
 
 
 def test_what_was_thrown_away_is_its_own_line(env, h, clinic):
@@ -627,7 +627,8 @@ def test_the_first_drug_of_a_patient_is_asked_and_the_next_goes_by_itself(env, h
     box = one(env, h, claim)["drugs"][0]
     assert (box["code"], box["units"], box["last_time"]) == ("J2777", 60, None)                                # ready to be said with one press
     assert say(env, h, claim, code="J2777", units=60).status_code == 200 and approve(env, h, claim["claim_id"]).status_code == 200
-    assert drug_lines(visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]) == []                                  # not sent yet: nothing is known
+    early = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+    assert drug_lines(early) == [] and say(env, h, early, code="J2777", units=60).status_code == 200           # not sent yet: nothing is known
     assert worker.process(claim["clinic_id"], claim["claim_id"], CountingHouse(tmp_path)) == "accepted"
     s = visit(clinic, h, "Vabysmo", pid=pid)[2]
     assert s["claim"]["clearinghouse_status"] == "pending" and drug_lines(s["claim"]) == [("J2777", 60, ["JZ"], 2310.0)]
@@ -647,6 +648,158 @@ def test_a_sample_last_time_is_asked_about_this_time(env, h, clinic, first_time,
             price(env, h, "92083", 50)
             assert drug_lines(s["claim"])
     assert drug_lines(s["claim"]) == [] and s["claim"]["to_do"][-1]["kind"] == "drug"
+
+
+def sent(env, h, claim, tmp_path, answer="accepted"):
+    r = approve(env, h, claim["claim_id"]) if claim["clearinghouse_status"] == "review" else None
+    assert not r or r.status_code == 200, r.text
+    assert worker.process(claim["clinic_id"], claim["claim_id"], CountingHouse(tmp_path)) == "accepted"
+    if answer != "accepted":
+        sql(env, "UPDATE billing_claims SET clearinghouse_status = %s WHERE claim_id = %s", (answer, claim["claim_id"]))
+
+
+def proven(env, h, clinic, tmp_path, drug="Vabysmo", **kw):
+    """A patient whose first injection a person said was the clinic's own."""
+    _, pid, s = visit(clinic, h, drug, **kw)
+    r = say(env, h, s["claim"], code="J2777", units=60)
+    assert r.status_code == 200, r.text
+    sent(env, h, s["claim"], tmp_path)
+    return pid
+
+
+def sql(env, q, args=()):
+    with psycopg.connect(env["owner"]) as conn:
+        cur = conn.execute(q, args)
+        return cur.fetchall() if cur.description else None
+
+
+@pytest.mark.parametrize("end", ["review", "queued", "accepted", "rejected", "denied", "error", "closed"])
+def test_not_ours_last_time_counts_whatever_became_of_that_claim(env, h, clinic, first_time, tmp_path, end):
+    pid = proven(env, h, clinic, tmp_path)
+    s = visit(clinic, h, "Vabysmo", pid=pid, add=["92083"])[2]
+    assert drug_lines(s["claim"])
+    assert say(env, h, s["claim"], not_billed="specialty pharmacy sends it from now on").status_code == 200
+    if end == "closed":
+        assert env["client"].post(f"/claims/{s['claim']['claim_id']}/close", headers=h["biller"], json={"reason": "not worth it"}).status_code == 200
+    elif end == "queued":
+        price(env, h, "92083", 50)
+        assert approve(env, h, s["claim"]["claim_id"]).status_code == 200
+    elif end != "review":
+        price(env, h, "92083", 50)
+        sent(env, h, one(env, h, s["claim"]), tmp_path, end)
+    now = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+    assert drug_lines(now) == [] and "specialty pharmacy sends it from now on" in now["to_do"][-1]["why"]
+
+
+@pytest.mark.parametrize("end", ["denied", "rejected", "error"])
+def test_a_refused_drug_is_asked_about(env, h, clinic, first_time, tmp_path, end):
+    pid = proven(env, h, clinic, tmp_path)
+    sent(env, h, visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"], tmp_path, end)
+    assert "was refused" in visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]["to_do"][-1]["why"]
+
+
+def test_a_claim_that_only_waits_says_nothing_yet(env, h, clinic, first_time, tmp_path):
+    pid = proven(env, h, clinic, tmp_path)
+    for _ in range(2):                                                                                         # the other eye a week later, before the first claim went out
+        assert drug_lines(visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]) == [("J2777", 60, ["JZ"], 2310.0)]
+
+
+def test_a_claim_taken_back_or_amended_is_no_proof(env, h, clinic, first_time, tmp_path):
+    pid = proven(env, h, clinic, tmp_path)
+    eid, _, s = visit(clinic, h, "Vabysmo", pid=pid)
+    sent(env, h, s["claim"], tmp_path)
+    assert clinic.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "The Vabysmo was a free sample."}).status_code in (200, 201)
+    assert "changed since" in visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]["to_do"][-1]["why"]
+    pid = proven(env, h, clinic, tmp_path)
+    s = visit(clinic, h, "Vabysmo", pid=pid)[2]
+    sent(env, h, s["claim"], tmp_path)
+    sql(env, "UPDATE billing_claims SET clearinghouse_status = 'paid', paid_amount = 100, patient_responsibility = 0, payer_claim_number = 'ICN77' WHERE claim_id = %s", (s["claim"]["claim_id"],))
+    r = env["client"].post(f"/claims/{s['claim']['claim_id']}/void", headers=h["biller"], json={"reason": "it was a free sample"})
+    assert r.status_code == 201, r.text
+    assert "taken back" in visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]["to_do"][-1]["why"]
+
+
+def test_one_eye_a_sample_last_time(env, h, clinic, first_time, tmp_path):
+    _, pid, s = visit(clinic, h, "Vabysmo", billing=BOTH)
+    assert len(given(clinic, h, pid)) == 2
+    assert say(env, h, s["claim"], code="J2777", units=60).status_code == 200
+    sent(env, h, s["claim"], tmp_path)
+    now = visit(clinic, h, "Vabysmo", billing=BOTH, pid=pid)[2]["claim"]
+    assert drug_lines(now) == [] and "another product or amount" in now["to_do"][-1]["why"]
+
+
+def test_an_amendment_does_not_hide_the_reason_before_it(env, h, clinic):
+    eid, _, s = visit(clinic, h, "Vabysmo", AMD.format("faricimab") + " The rep left us this one.", add=["92083"])
+    add = lambda x: clinic.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": x})      # noqa: E731
+    add("The Vabysmo was a free sample from the rep."), add("Glaucoma is moderate, not severe.")
+    why = one(env, h, s["claim"])["to_do"][-1]["why"]
+    assert all(x in why for x in ("rep left us this one", "free sample from the rep", "Glaucoma is moderate")), why
+
+
+def test_a_refused_claim_whose_drug_changed_is_not_sent_again(env, h, clinic, tmp_path):
+    def refused(**kw):
+        eid, pid, s = visit(clinic, h, "Vabysmo", **kw)
+        return pid, s["claim"]
+    again = lambda c: env["client"].post(f"/claims/{c['claim_id']}/resubmit", headers=h["biller"])         # noqa: E731
+    pid, claim = refused()                                                                                     # nothing changed: goes again
+    sent(env, h, claim, tmp_path, "rejected")
+    assert again(claim).status_code == 200
+    pid, claim = refused()                                                                                     # its lot number, added late
+    sent(env, h, claim, tmp_path, "rejected")
+    assert clinic.post(f"/treatments/{given(clinic, h, pid)[0]['treatment_id']}/fill", headers=h["technician"], json={"lot": "SAMPLE A123"}).status_code == 200
+    assert again(claim).status_code == 409
+    pid, claim = refused()                                                                                     # taken off before the worker had sent it
+    off(clinic, h, given(clinic, h, pid)[0], "never given")
+    sent(env, h, claim, tmp_path, "rejected")
+    assert again(claim).status_code == 409
+    pid, claim = refused(add=["92083"])                                                                        # corrected by hand, and that one taken off
+    off(clinic, h, given(clinic, h, pid)[0], "typing error")
+    t = clinic.post(f"/patients/{pid}/treatments", headers=h["technician"], json={"name": "Intravitreal injection", "eye": "OD", "done_on": str(one(env, h, claim)["date_of_service"]), "drug": "Vabysmo"}).json()
+    price(env, h, "92083", 50)
+    assert say(env, h, one(env, h, claim), code="J2777", units=60).status_code == 200
+    sent(env, h, one(env, h, claim), tmp_path, "rejected")
+    assert again(claim).status_code == 200
+    sql(env, "UPDATE billing_claims SET clearinghouse_status = 'rejected' WHERE claim_id = %s", (claim["claim_id"],))
+    off(clinic, h, given(clinic, h, pid)[0], "never given")
+    assert t and again(claim).status_code == 409
+
+
+def test_two_entries_for_one_drug_are_both_read(env, h, clinic):
+    _, pid, s = visit(clinic, h, ["Avastin", "Avastin, sample from the rep"], AMD.format("Avastin"), billing=BOTH)
+    boxes = one(env, h, s["claim"])["drugs"]
+    assert len(boxes) == 1 and "sample" in boxes[0]["given"] and "Avastin" in boxes[0]["given"]
+
+
+def test_big_surgery_and_the_modifier_the_physician_chose():
+    assert [scribe.exam_modifier([x]) for x in ("67210", "67027", "66985", "67311", "67904", "67917", "65756", "67110", "65855", "66761", "67228", "67105", "67145", "67028", "92083")] == ["57"] * 8 + ["25"] * 6 + [None]
+    assert scribe.exam_modifier(["67028", "67210"]) == "57"
+    assert scribe.exam_said(["57"], ["67210"]) and scribe.exam_said(["57"], ["67880"]) and not scribe.exam_said(["25"], ["67210"]) and not scribe.exam_said(["57"], ["67028"])
+
+
+def test_what_was_thrown_away_last_time_is_filled_in_too(env, h, clinic):
+    text = AMD.format("Avastin")
+    s = visit(clinic, h, "Triesence", text)[2]
+    assert say(env, h, s["claim"], code="J3300", units=4, wasted=36).status_code == 200
+    s = visit(clinic, h, "Triesence", text)[2]
+    assert one(env, h, s["claim"])["drugs"][0]["last_time"] == {"code": "J3300", "units": 4, "wasted": 36, "single_dose": True}
+
+
+def test_another_insurer_before_the_first_sending_asks_again(env, h, clinic):
+    _, pid, s = visit(clinic, h, "Avastin")
+    assert say(env, h, s["claim"], code="J9035", units=1, single_dose=False).status_code == 200
+    clinic.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "DEMO2", "insurance_member_id": "M9"}).raise_for_status()
+    assert approve(env, h, s["claim"]["claim_id"]).status_code == 409 and drug_lines(one(env, h, s["claim"])) == []
+
+
+def test_answers_and_a_price_change_at_the_same_moment(env, h, clinic):
+    from concurrent.futures import ThreadPoolExecutor
+    price(env, h, "J9035", 60)
+    with ThreadPoolExecutor(2) as pool:
+        for i in range(12):
+            claim = one(env, h, visit(clinic, h, "Avastin")[2]["claim"])
+            a = pool.submit(lambda: say(env, h, claim, code="J9035", units=1, single_dose=False, state=claim["state"]).status_code)
+            b = pool.submit(lambda: price(env, h, "67028", 110 + i).status_code)
+            assert (a.result() in (200, 409), b.result()) == (True, 200)
 
 
 def test_the_note_names_another_drug_than_the_chart(env, h, clinic):

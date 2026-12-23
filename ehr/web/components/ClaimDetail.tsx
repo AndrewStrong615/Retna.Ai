@@ -54,7 +54,7 @@ function Drug({ id, d, state, onSaved, onLost }: { id: string; d: any; state: st
   const [edit, setEdit] = useState(!d.lines.length && !d.not_billed);
   const give = d.lines.find((l: any) => !l.modifiers.includes("JW")), waste = d.lines.find((l: any) => l.modifiers.includes("JW"));
   const from = give ? { code: give.code, units: give.units, single_dose: give.modifiers.includes("JZ") || !!waste } : d.last_time ?? { code: d.code ?? "", units: d.units ?? "", single_dose: d.code ? true : null };
-  const [f, setF] = useState<any>({ ...from, wasted: waste?.units ?? 0 });
+  const [f, setF] = useState<any>({ wasted: waste?.units ?? 0, ...from });
   const [no, setNo] = useState(d.not_billed ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
