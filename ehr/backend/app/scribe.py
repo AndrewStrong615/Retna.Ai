@@ -309,7 +309,7 @@ def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
 
 EXAM_SEPARATE = "insurers refuse the exam unless it was separate work. If the physician says it was, add modifier {}; if not, take the exam off"
 # Surgery with 90 days of follow-up in its fee: the exam that decided on it takes 57 there, 25 beside everything smaller.
-MAJOR = re.compile(r"657(?:[135]0|5[56])|65426|65820|6617[0249]|6618[03]|66250|667(?:10|11)|66821|6698[2-9]|6699[01]|670(?:05|10|15|2[57]|31|36|39|4[0-3])|671(?:07|08|1[03])|67210|67220|673(?:1[1-8]|45)|679(?:0[0-9]|1[4-7]|2[1-4])")
+MAJOR = re.compile(r"657(?:[135]0|5[56])|65426|65820|6617[0249]|6618[03]|66250|667(?:10|11)|66821|6698[2-9]|6699[01]|670(?:05|10|15|2[57]|31|36|39|4[0-3])|671(?:07|08|1[03])|67210|67220|6731[1-8]|679(?:0[0-9]|1[4-7]|2[1-4])")
 
 
 def exam_modifier(codes) -> str | None:

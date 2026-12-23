@@ -127,30 +127,41 @@ def _amendments(conn, encounter_id) -> list[str]:
     return [r["text"] or "" for r in conn.execute("SELECT content->>'text' AS text FROM notes WHERE encounter_id = %s AND kind = 'amendment' ORDER BY version", (encounter_id,))]
 
 
-def _new_here(conn, encounter_id, p, payer) -> str | None:
-    """Why the clinic may not have paid for this drug, as far as earlier visits tell, or None: the latest claim about it went to this insurer, billed all of it, was not refused, and nothing changed since.
-    One that only waits to be sent says nothing yet: the one before it counts."""
+def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool] | None:
+    """Why the clinic may not have paid for this drug, as far as earlier visits tell: (reason, nothing is known yet), or None: the latest visit that says something about it billed all of it to this
+    insurer, was not refused, and nothing changed since. A claim that only waits, or asks this same question, says nothing: the visit before it counts."""
     ask = "Did the clinic pay for the drug?"
-    for v in conn.execute("SELECT b.*, e.date_of_service AS dos, b.payer_id = %(payer)s AS same FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN encounters now ON now.encounter_id = %(e)s "
-                          "AND now.patient_id = e.patient_id WHERE e.encounter_id <> now.encounter_id AND e.date_of_service <= now.date_of_service AND b.superseded_at IS NULL "
-                          "ORDER BY e.date_of_service DESC, b.created_at DESC", {"e": encounter_id, "payer": payer}):
-        about = lambda drug: not drug or p[1] in _molecules(drug)        # noqa: E731
-        lines = [x for x in v["cpt_codes"] if "drug" in x and MOLECULE.get(x["code"]) == p[1]]
-        if no := next((x for x in v["drugs_unbilled"] if about(x["given"])), None):
-            return f"on {v['dos']:%m/%d/%Y} it was not billed: \u201c{no['reason'][:160]}\u201d. {ask}"
-        if not lines and not any(x["kind"] == "drug" and about(x["given"]) for x in v["to_do"]):
-            continue                                                     # another drug, or from before drugs were billed
-        if any(x["code"] == p[2] for x in lines) and v["same"] is False:
+    if not payer:
+        return f"no insurer on the patient's chart. {ask}", True
+    visits = {}
+    for v in conn.execute("SELECT b.*, e.date_of_service AS dos FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN encounters now ON now.encounter_id = %s AND now.patient_id = e.patient_id "
+                          "WHERE e.encounter_id <> now.encounter_id AND e.date_of_service <= now.date_of_service ORDER BY e.date_of_service DESC, e.created_at DESC, b.created_at DESC", (encounter_id,)):
+        visits.setdefault(v["encounter_id"], []).append(v)
+
+    def about(x):                                                        # a name nobody can read may be this drug, unless it went with another kind of injection
+        return p[1] in named if (named := _molecules(x["given"])) else x.get("name") in (None, treatments.NAMES["67028"])
+
+    for versions in visits.values():                                     # each: the newest claim row first. What a person said counts whatever became of that row
+        live = next((v for v in versions if not v["superseded_at"]), versions[0])
+        lines = {v["claim_id"]: [x for x in v["cpt_codes"] if "drug" in x and x["code"] == p[2]] for v in versions}
+        told = next((v for v in versions if lines[v["claim_id"]] or any(about(x) for x in v["drugs_unbilled"])), None)
+        if told and (no := next((x for x in told["drugs_unbilled"] if about(x)), None)):
+            return f"on {live['dos']:%m/%d/%Y} it was not billed: \u201c{no['reason'][:160]}\u201d. {ask}", False
+        asked = [x for x in live["to_do"] if x["kind"] == "drug" and about(x)]
+        if not told and all(x.get("first") for x in asked):
+            continue                                                     # another drug, from before drugs were billed, or the same question
+        billed, sent = lines[told["claim_id"]] if told else [], live["clearinghouse_status"] in ("submitted", "accepted", "paid")
+        if told is live and live["payer_id"] not in (None, payer):
             break                                                        # another insurer: the first one here
-        whole = {tuple(sorted(x["drug"])): sum(y["units"] for y in lines if sorted(y["drug"]) == sorted(x["drug"])) for x in lines}
-        if v["frequency_code"] == "8" or v["closed_at"] or v["clearinghouse_status"] in ("rejected", "denied", "error") or not lines or any(x["code"] != p[2] for x in lines) \
-                or any(n != p[3] * len(ids) for ids, n in whole.items()) or changed_since_sent(conn, v):
-            return f"the claim of {v['dos']:%m/%d/%Y} for this drug is still open, was refused or taken back, changed since, or billed another product or amount. {ask}"
-        if v["clearinghouse_status"] in ("submitted", "accepted", "paid"):
-            if v["same"]:
+        whole = {tuple(sorted(x["drug"])): sum(y["units"] for y in billed if sorted(y["drug"]) == sorted(x["drug"])) for x in billed}
+        if told is not live or live["frequency_code"] == "8" or live["closed_at"] or not sent and any(v["clearinghouse_status"] in ("rejected", "denied", "error") for v in versions if lines[v["claim_id"]]) \
+                or any(n != p[3] * len(ids) for ids, n in whole.items()) or changed_since_sent(conn, live):
+            return f"the claim of {live['dos']:%m/%d/%Y} for this drug is still open, was refused or taken back, changed since, or billed another amount. {ask}", False
+        if sent:
+            if live["payer_id"]:
                 return None
             break
-    return f"the first {p[0]} of this patient billed to this insurer. {ask} If yes, the next ones go by themselves" if payer else "no insurer on the patient's chart. " + ask
+    return f"the first {p[0]} of this patient billed to this insurer. {ask} If yes, the next ones go by themselves", True
 
 
 def _given(conn, encounter_id, services) -> list[dict]:
@@ -204,7 +215,7 @@ def drugs_given(conn, encounter_id, services, payer=None, look_back=True) -> lis
         g = {"drug": [t["id"] for t in ts], "given": drug, "name": ts[0]["name"], "eye": eyes[0] if len(set(eyes)) == 1 else "OU", "count": len(ts), "amiss": ts[0]["amiss"],
              "code": p and p[2], "units": p and p[3] * len(ts), "dose": p and p[4], "line": None, "why": ts[0]["amiss"],
              # what an answer rests on: when any of it changes, the question is asked again
-             "basis": hashlib.md5(json.dumps([later, payer, sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or ""] for t in ts)]).encode()).hexdigest()[:12]}
+             "payer": payer, "basis": hashlib.md5(json.dumps([later, sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or ""] for t in ts)]).encode()).hexdigest()[:12]}
         if g["why"]:
             pass
         elif not drug:
@@ -216,7 +227,10 @@ def drugs_given(conn, encounter_id, services, payer=None, look_back=True) -> lis
         elif len(set(eyes)) < len(eyes):
             g["why"] = "the same eye was injected twice"
         else:
-            g["why"] = g["new"] = None if doubt or not look_back else _new_here(conn, encounter_id, p, payer)
+            before, unknown = look_back and _new_here(conn, encounter_id, p, payer) or (None, False)
+            g["why"] = before if not (doubt and unknown) else None
+            g["new"] = bool(before) and not doubt                          # only earlier visits speak against it, and those are looked at again next time
+            g["told"] = None if unknown else before
         if doubt:
             g["why"] = f"{g['why']}. Also: {doubt}" if g["why"] else doubt
         if not g["why"]:
@@ -232,7 +246,12 @@ def _spelled(drug) -> str:
 
 
 def _line(g, code, units, modifiers, words, by=None):
-    return {"code": code, "description": words[:200], "modifiers": modifiers, "units": units, "drug": g["drug"], "given": g["given"], "eye": g["eye"], **({"by": by, "basis": g["basis"]} if by else {})}
+    return {"code": code, "description": words[:200], "modifiers": modifiers, "units": units, "drug": g["drug"], "given": g["given"], "eye": g["eye"], **({"by": by, "basis": g["basis"], "payer": g["payer"]} if by else {})}
+
+
+def _holds(x, g) -> bool:
+    """A person's answer still stands: it was given for exactly these injections, drug and note; how a drug is billed also for this insurer."""
+    return sorted(x["drug"]) == sorted(g["drug"]) and x.get("basis") == g["basis"] and ("code" not in x or x.get("payer") == g["payer"])
 
 
 def _molecules(drug) -> set[str]:
@@ -261,18 +280,17 @@ def settle(conn, c, dos) -> dict:
             for x in [*(x for x in v["cpt_codes"] if "drug" in x and x.get("by")), *v["drugs_unbilled"], *(x for x in v.get("to_do") or [] if x.get("again"))]]
     stale = any(x not in now for x in told)
     for g in groups:
-        same = lambda x: sorted(x["drug"]) == sorted(g["drug"]) and x.get("basis") == g["basis"]          # noqa: E731   # an answer holds for exactly the injections, drug and note it was given for
-        answered, not_ours = [x for x in c["cpt_codes"] if "drug" in x and x.get("by") and same(x)], [x for x in c["drugs_unbilled"] if same(x)]
+        answered, not_ours = [x for x in c["cpt_codes"] if "drug" in x and x.get("by") and _holds(x, g)], [x for x in c["drugs_unbilled"] if _holds(x, g)]
         if not_ours:
             unbilled += not_ours
-        elif answered:
+        elif answered and not g["amiss"]:
             lines += [dict(x) for x in answered]
         elif g["line"] and not stale and sorted(g["drug"]) not in told:
             lines.append(g["line"])
         else:
             again = stale or sorted(g["drug"]) in told                   # remembered until a person answers, whatever else happens to the claim
-            why = {"why": "it was answered before, but the treatments or the insurer changed since: say it again"} if again and (g["line"] or g.get("new")) else {}
-            to_do.append({"kind": "drug", **{k: g[k] for k in ("drug", "given", "name", "eye", "why")}, **why, **({"again": True} if again else {})})
+            why = {"why": "it was answered before, but the treatments or the insurer changed since: say it again" + (f". Also: {g['told']}" if g.get("told") else "")} if again and (g["line"] or g.get("new")) else {}
+            to_do.append({"kind": "drug", **{k: g[k] for k in ("drug", "given", "name", "eye", "why")}, **why, **({"again": True} if again else {"first": True} if g.get("new") else {})})
     fees = prices(conn, dos)
     for x in lines:
         x["charge"] = None if (fee := fees.get(x["code"])) is None else float(fee * x.get("units", 1) * (2 if "50" in x["modifiers"] else 1))   # -50: one line for both eyes
@@ -345,7 +363,7 @@ def changed_since_sent(conn, c) -> bool:
             return True
         for x in told:
             g = groups[tuple(sorted(x["drug"]))]
-            if g["amiss"] or (x["basis"] != g["basis"] if x.get("by") else not g["line"]):
+            if not _holds(x, g) or "code" in x and g["amiss"] if x.get("by") else not g["line"]:
                 return True
     return conn.execute("SELECT EXISTS (SELECT 1 FROM treatments WHERE encounter_id = %(e)s AND removed_at > %(at)s) AS x",
                         {"e": c["encounter_id"], "at": c["last_attempt_at"]}).fetchone()["x"]
@@ -481,7 +499,7 @@ def answer_drug(claim_id: UUID, body: DrugIn, user=Depends(auth.require_role("bi
     lines = [x for x in c["cpt_codes"] if "drug" not in x or sorted(x["drug"]) != ids]
     unbilled = [x for x in c["drugs_unbilled"] if sorted(x["drug"]) != ids]
     if body.not_billed:
-        unbilled.append({"drug": g["drug"], "given": g["given"], "eye": g["eye"], "reason": body.not_billed, "by": user["sub"], "basis": g["basis"]})
+        unbilled.append({"drug": g["drug"], "given": g["given"], "eye": g["eye"], "name": g["name"], "reason": body.not_billed, "by": user["sub"], "basis": g["basis"]})
     else:
         if not (body.code and body.units) or body.single_dose is None:
             raise HTTPException(422, "the code, the units and the kind of container are needed, or the reason why the drug is not billed")
@@ -520,13 +538,13 @@ def drug_box(conn, c) -> list[dict]:
     out = []
     for g in drugs_given(conn, c["encounter_id"], [x for x in c["cpt_codes"] if "drug" not in x], c["payer_id"]):
         ids = sorted(g["drug"])
-        now = [x for x in c["cpt_codes"] if "drug" in x and sorted(x["drug"]) == ids and x.get("basis", g["basis"]) == g["basis"]]
+        now = [x for x in c["cpt_codes"] if "drug" in x and sorted(x["drug"]) == ids and (not x.get("by") or _holds(x, g))]
         last = conn.execute("SELECT x, jsonb_array_length(x->'drug') AS n, (SELECT coalesce(sum((w->>'units')::int), 0) FROM jsonb_array_elements(b.cpt_codes) w WHERE w->'modifiers' ? 'JW' AND w->'drug' = x->'drug')::int AS wasted FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id), "
                             "jsonb_array_elements(b.cpt_codes) x WHERE x ? 'by' AND lower(x->>'given') = lower(%s) AND NOT x->'modifiers' ? 'JW' AND b.claim_id <> %s AND "
                             "coalesce(b.payer_id, payer_key(p.insurance_payer_id)) = (SELECT coalesce(%s, payer_key(insurance_payer_id)) FROM patients JOIN encounters USING (patient_id, clinic_id) WHERE encounter_id = %s) "
                             "ORDER BY b.created_at DESC LIMIT 1", (g["given"], c["claim_id"], c["payer_id"], c["encounter_id"])).fetchone() if g["given"] and not g["code"] and not now else None
         last = last if last and last["x"]["units"] % last["n"] == last["wasted"] % last["n"] == 0 else None    # 3 units for two eyes says nothing about one
         out.append({**{k: g[k] for k in ("drug", "given", "name", "eye", "why", "amiss", "code", "units", "dose")}, "unit": UNIT.get(g["code"]), "lines": now,
-                    "not_billed": next((x["reason"] for x in c["drugs_unbilled"] if sorted(x["drug"]) == ids and x.get("basis") == g["basis"]), None),
+                    "not_billed": next((x["reason"] for x in c["drugs_unbilled"] if _holds(x, g)), None),
                     "last_time": last and {"code": last["x"]["code"], "units": last["x"]["units"] // last["n"] * len(ids), "wasted": last["wasted"] // last["n"] * len(ids), "single_dose": "JZ" in last["x"]["modifiers"] or last["wasted"] > 0}})
     return out

@@ -298,6 +298,7 @@ def test_a_treatment_taken_off_after_approval_tells_the_biller(env, h, clinic):
 def test_a_child_is_asked_about(env, h, clinic):
     eid, pid, note, body = new_visit(clinic, h, AMD.format("faricimab"))
     with psycopg.connect(env["owner"]) as conn:
+        conn.execute("SELECT set_config('app.correction_reason', 'test', true)")
         conn.execute("UPDATE patients SET dob = current_date - 400 WHERE patient_id = %s", (pid,))
     body["treatments"] = [{"code": "67028", "eye": "OD", "drug": "Vabysmo"}]
     assert "under 18" in sign_confirming(clinic, h["provider"], eid, body).json()["claim_review"][-1]
@@ -725,7 +726,7 @@ def test_one_eye_a_sample_last_time(env, h, clinic, first_time, tmp_path):
     assert say(env, h, s["claim"], code="J2777", units=60).status_code == 200
     sent(env, h, s["claim"], tmp_path)
     now = visit(clinic, h, "Vabysmo", billing=BOTH, pid=pid)[2]["claim"]
-    assert drug_lines(now) == [] and "another product or amount" in now["to_do"][-1]["why"]
+    assert drug_lines(now) == [] and "another amount" in now["to_do"][-1]["why"]
 
 
 def test_an_amendment_does_not_hide_the_reason_before_it(env, h, clinic):
@@ -800,6 +801,78 @@ def test_answers_and_a_price_change_at_the_same_moment(env, h, clinic):
             a = pool.submit(lambda: say(env, h, claim, code="J9035", units=1, single_dose=False, state=claim["state"]).status_code)
             b = pool.submit(lambda: price(env, h, "67028", 110 + i).status_code)
             assert (a.result() in (200, 409), b.result()) == (True, 200)
+
+
+def test_a_name_nobody_can_read_may_be_this_drug(env, h, clinic, first_time, tmp_path):
+    for said, asks in (("Vabismo", True), ("anti-VEGF", True), ("Avastin", False)):
+        pid = proven(env, h, clinic, tmp_path)
+        s = visit(clinic, h, said, pid=pid)[2]
+        assert say(env, h, s["claim"], not_billed="white bagged from now on").status_code == 200
+        sent(env, h, one(env, h, s["claim"]), tmp_path)
+        now = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+        assert ("white bagged from now on" in str(now["to_do"])) == asks == (drug_lines(now) == []), said
+
+
+def test_what_was_said_stays_said_when_the_injection_is_taken_off_the_claim(env, h, clinic, first_time, tmp_path):
+    for answer in ({"not_billed": "specialty pharmacy"}, None):
+        pid = proven(env, h, clinic, tmp_path)
+        s = visit(clinic, h, "Vabysmo", pid=pid, add=["92083"])[2]
+        if answer:
+            assert say(env, h, s["claim"], **answer).status_code == 200
+        r = correct(env, h, s["claim"]["claim_id"], **body_of(one(env, h, s["claim"]), cpt_codes=[code("92012")]))
+        assert r.status_code == 201 and r.json()["to_do"] == [] == r.json()["drugs_unbilled"], r.text
+        now = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+        assert drug_lines(now) == [] and ("specialty pharmacy" if answer else "changed since") in now["to_do"][-1]["why"]
+
+
+def test_the_drug_goes_when_its_injection_goes(env, h, clinic):
+    _, pid, s = visit(clinic, h, ["Lucentis", "Avastin"], AMD.format("Avastin"), billing=BOTH)
+    boxes = one(env, h, s["claim"])["drugs"]
+    for b in boxes:
+        r = env["client"].post(f"/claims/{s['claim']['claim_id']}/drug", headers=h["biller"], json={"drug": b["drug"], "given": b["given"], "single_dose": False, "units": 1, "code": "J2778" if b["given"] == "Lucentis" else "J9035"})
+        assert r.status_code == 200, r.text
+    assert len(drug_lines(r.json())) == 2
+    r = correct(env, h, s["claim"]["claim_id"], **body_of(r.json(), cpt_codes=[code("92012", ["25"]), code("67028", ["RT"])]))
+    assert r.status_code == 201 and len(drug_lines(r.json())) == 1 and "does not bill" in r.json()["to_do"][0]["why"], r.text
+
+
+def test_an_answer_about_a_treatment_that_is_off_the_chart_can_be_sent_again(env, h, clinic, tmp_path):
+    _, pid, s = visit(clinic, h, "Vabysmo", add=["92083"])
+    off(clinic, h, given(clinic, h, pid)[0])
+    assert say(env, h, s["claim"], not_billed="the drug came from the rep").status_code == 200
+    price(env, h, "92083", 50)
+    sent(env, h, one(env, h, s["claim"]), tmp_path, "rejected")
+    assert env["client"].post(f"/claims/{s['claim']['claim_id']}/resubmit", headers=h["biller"]).status_code == 200
+
+
+def test_a_biller_one_visit_behind_is_not_asked_for_ever(env, h, clinic, first_time, tmp_path):
+    _, pid, s = visit(clinic, h, "Vabysmo")
+    asked = []
+    for _ in range(5):
+        _, _, nxt = visit(clinic, h, "Vabysmo", pid=pid)
+        asked.append(drug_lines(nxt["claim"]) == [])
+        now = one(env, h, s["claim"])
+        if now["clearinghouse_status"] == "review" and now["to_do"]:
+            assert say(env, h, now, code="J2777", units=60).status_code == 200
+        sent(env, h, one(env, h, now), tmp_path)
+        s = nxt
+    assert asked == [True, False, False, False, False]
+
+
+def test_last_time_is_told_beside_another_doubt(env, h, clinic, first_time, tmp_path):
+    pid = proven(env, h, clinic, tmp_path)
+    s = visit(clinic, h, "Vabysmo", pid=pid, add=["92083"])[2]
+    assert say(env, h, s["claim"], not_billed="specialty pharmacy sends it").status_code == 200
+    why = visit(clinic, h, "Vabysmo", AMD.format("faricimab") + " The rep left us this one.", pid=pid)[2]["claim"]["to_do"][-1]["why"]
+    assert "specialty pharmacy sends it" in why and "The rep left us" in why
+
+
+def test_not_ours_holds_for_every_insurer(env, h, clinic):
+    _, pid, s = visit(clinic, h, "Avastin", add=["92083"])
+    assert say(env, h, s["claim"], not_billed="a free sample").status_code == 200
+    clinic.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "DEMO2", "insurance_member_id": "M9"}).raise_for_status()
+    price(env, h, "92083", 50)
+    assert one(env, h, s["claim"])["to_do"] == [] and approve(env, h, s["claim"]["claim_id"]).status_code == 200
 
 
 def test_the_note_names_another_drug_than_the_chart(env, h, clinic):
