@@ -622,6 +622,48 @@ def test_a_finding_beside_an_eye_called_normal_is_never_lost():
     assert all(any(q in i.message for i in items) for q in said), items
 
 
+ULCER = ("Contact lens wearer, slept in lenses, painful right eye since yesterday, lidsod mild swelling, conjunctiva OD 3 plus injection, cornea OD 2, by 2 millimeter central infiltrate with overlying epithelial defect, "
+         "cornea OS clear, acod1 plus cell, No hypopyon. Assessment: corneal ulcer right eye.")
+UVEITIS = ("Red painful left eye with light sensitivity for four days. She had one episode two years ago in the right eye, conjunctiva, OS 2 plus ciliary flush, cornea, OS fine, keratic precipitates, anterior chamber, OS 3 plus cell, "
+           "1 plus flare, No hypopyon, anterior chamber OD quiped, irisOSNoSinechi, assessment, acute anterior uvades, left eye.")
+
+
+@pytest.mark.parametrize("text, want", [      # the first two as the speech engine wrote them
+    (ULCER, [("conjunctiva", "OD", "3 plus injection"), ("cornea", "OD", "2, by 2 millimeter central infiltrate with overlying epithelial defect"), ("cornea", "OS", "clear")]),
+    (UVEITIS, [("conjunctiva", "OS", "2 plus ciliary flush"), ("cornea", "OS", "fine, keratic precipitates"), ("anterior_chamber", "OS", "3 plus cell, 1 plus flare, No hypopyon")]),
+    ("Red right eye since Monday, vision 20/40 right, 20/20 left, conjunctiva OD 2 plus flush, cornea OU clear.", [("conjunctiva", "OD", "2 plus flush"), ("cornea", "OU", "clear")]),
+    ("Something hit the left eye yesterday while grinding metal, conjunctiva OS injected, cornea OS metallic foreign body, chamber OS quiet.", [("conjunctiva", "OS", "injected"), ("cornea", "OS", "metallic foreign body"), ("anterior_chamber", "OS", "quiet")]),
+    ("Cataract surgery right eye two weeks ago, no pain, cornea OD clear, chamber OD trace cell, macula OU flat.", [("cornea", "OD", "clear"), ("anterior_chamber", "OD", "trace cell"), ("macula", "OU", "flat")])])
+def test_the_history_in_the_same_breath_does_not_take_the_lines(text, want):
+    """Commas instead of full stops: the pain is from yesterday, the exam is not. Offered, never filed without a press."""
+    assert sorted(eyed(text)[0]) == sorted(want) and not filled(text)[1]
+
+
+@pytest.mark.parametrize("text", [
+    "She had one episode two years ago in the left eye, conjunctiva OS injected, cornea OS keratic precipitates, chamber OS 3 plus cell, iris OS synechiae.",
+    "She had an attack last year, chamber OD 3 plus cell, cornea OD KP, iris OD synechiae.", "One attack last year in the right eye, chamber OS 3 plus cell, cornea OS KP, iris OS synechiae, treated with prednisolone.",
+    "Two weeks ago painful right eye, cornea OD ulcer, chamber OD hypopyon.", "On Monday she had pain in the right eye, conjunctiva injected right eye, chamber trace cell right eye.",
+    "Painful right eye since yesterday, went to the ER, conjunctiva OD injected, chamber OD hypopyon.", "Red eye since last week, seen elsewhere, conjunctiva OD injected, cornea OD infiltrate.",
+    "Red eye since yesterday like her mother, conjunctiva OD injected.", "Her daughter has a red eye since yesterday, conjunctiva OD injected, cornea OD clear.", "Last visit red right eye, conjunctiva OD injected, cornea OD infiltrate.",
+    "Pain in the right eye since surgery last week, cornea OD edema, chamber OD 2 plus cell yesterday, today clear.", "Painful left eye last year, cornea OS infiltrate, chamber OS 2 plus cell, iris OS synechiae, today quiet.",
+    "Cataract surgery two weeks ago right eye, cornea OD edema, chamber OD 2 plus cell, lens OD centered, at that time."])
+def test_an_exam_of_another_day_in_the_same_breath_is_only_quoted(text):
+    got, rest = eyed(text)
+    assert not got and rest and not filled(text)[1]
+
+
+def test_what_is_said_of_today_after_a_past_exam_does_not_reach_back():
+    text = "Yesterday cornea abrasion right eye, chamber trace cell right eye, today healed."
+    assert not filled(text)[1] and not eyed(text)[0]
+    got = eyed("Last year iritis left eye, chamber OS 2 plus cell, iris OS synechiae, now conjunctiva OS white, cornea OS clear.")[0]
+    assert ("conjunctiva", "OS", "white") in got and not [x for x in got if re.search("cell|synechiae", x[2])]
+
+
+def test_flush_is_redness_of_the_eye_and_no_rinsing():
+    assert filled("Conjunctiva OS 2 plus flush.")[1] == {"conjunctiva_os": "2 plus flush"} and filled("Conjunctiva OU no flush.")[1]["conjunctiva_od"] == "no flush"
+    assert not filled("Conjunctiva OD flush with saline.")[1] and not eyed("Conjunctiva OD flush with saline.")[0]
+
+
 def test_in_the_running_ehr(env, h):  # noqa: F811
     c = env["client"]
     said = "Cornea clear chamber deep and quiet both eyes. Horseshoe tear in the superotemporal periphery of the right eye. Assessment: retinal tear OD. Plan: observe. Return in one week."
