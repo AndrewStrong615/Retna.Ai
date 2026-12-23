@@ -6,7 +6,6 @@ signed or something that stands on the chart. Where the clinic has not written d
 
 A page that was printed and is not true any more (the note was corrected, a medicine was stopped later) becomes one task for the front desk: the patient has the old one at home.
 """
-import functools
 import hashlib
 import logging
 import re
@@ -80,9 +79,9 @@ _CHANGES = re.compile(r"\b(?:increas\w*|decreas\w*|reduc\w*|cut|taper\w*|stop\w*
                       r"o[dsu]|until|unless|if|pause\w*|double\w*|half|more|less|start\w*|restart\w*|resum\w*|begin\w*|add\w*|come|leave|last|drop|move\w*|for|without|wheez\w*|allerg\w*|\d+(?:\.\d+)?\s?%)\b", re.I | re.A)
 _START = re.compile(r"\b(?:start|starting|begin|add)\b(?! (?:to )?taper)", re.I)
 _MORE = re.compile(r"\b(?:(?:eye ?)?drops?|ointments?|gel|steroids?|antibiotics?|antivirals?|medicines?|medications?|meds|tears|pills?|tablets?|capsules?|vitamins?|supplements?|nsaids?|beta[- ]?blockers?|cream|muro|refresh|systane|"
-                   r"pf|brim|ats|caps?|tapers?|tapering|doses?|(?:once|twice|times) (?:an?|per|each) (?:day|week)|once daily|every other day|(?:right|left) eye only|only (?:in )?the (?:right|left) eye|(?:not|nothing|anything) (?:\w+ ){0,2}(?:in|into) (?:the |your )?(?:(?:right|left|other|operated) )?eyes?|twice|hourly|bid|tid|qid|qhs|from now on|"
+                   r"pf|brim|ats|caps?|tapers?|tapering|doses?|(?:once|twice|times) (?:an?|per|each) (?:day|week)|once daily|every other day|(?:right|left) eye only|only (?:in )?the (?:right|left) eye|(?:not|nothing|anything)(?: else)? (?:in|into) (?:the |your |that |either )?(?:(?:right|left|other|operated) )?eyes?|twice|hourly|bid|tid|qid|qhs|from now on|"
                    r"(?:use|stop|hold|skip|take|cut|start|restart|resume|increase|decrease|reduce) (?:it|them|this|that|these|those|back))\b", re.I | re.A)
-_NO_MEDICINE = re.compile(r"\b(?:compress\w*|scrubs?|wipes?|amsler|hygiene|massage|patch\w*|exercises?|screens?|sunglasses|drops? (?:foot|out))\b", re.I)
+_NO_MEDICINE = re.compile(r"\b(?:compress\w*|scrubs?|wipes?|amsler|hygiene|massage|patch\w*|exercises?|screens?|sunglasses|drops? (?:foot|out)|dilated with)\b", re.I)
 _NO_EYE_NEEDED = re.compile(r"\b(?:\d+ ?g|areds|vitamins?|omega|fish oil|supplements?|lutein|compress\w*|scrubs?|wipes?)\b", re.I)
 _EYE_DRUGS = set("""timolol levobunolol carteolol metipranolol betaxolol dorzolamide brinzolamide brimonidine apraclonidine latanoprost latanoprostene bimatoprost travoprost tafluprost netarsudil pilocarpine omidenepag
     moxifloxacin gatifloxacin besifloxacin ofloxacin levofloxacin ciprofloxacin tobramycin gentamicin polymyxin trimethoprim bacitracin neomycin natamycin prednisolone difluprednate loteprednol fluorometholone dexamethasone
@@ -90,9 +89,8 @@ _EYE_DRUGS = set("""timolol levobunolol carteolol metipranolol betaxolol dorzola
     trifluridine ganciclovir cenegermin""".split())
 _SIDES = re.compile(r"\b(o[dsu])\b|\b(right|left|both) eyes?\b", re.I | re.A)
 _SIDE = {"right": "OD", "left": "OS", "both": "OU"}
-_ENDS = re.compile(r"\b(?:stop\w*|discontinu\w*|d/c|dc|hold\w*|no|off|replac\w*|switch\w*|chang\w*|instead|wean\w*|finish\w*|allerg\w*|remove\w*)\b", re.I)
-_OFTEN = re.compile(r"\b(once|twice|(?:\d+|two|three|four|five|six|eight) times|at bedtime|daily|every (?:morning|evening|day|other day|hour|\d+ (?:to \d+ )?hours))\b", re.I)
-_ONCE = {"once", "at bedtime", "daily", "every morning", "every evening", "every day"}
+_STOP = re.compile(r"^\W*(?:(?:plan|we|i|will|shall|please|patient|pt|to|should|can)\W+)*(?:stop|discontinue|d/c|dc)\b", re.I)
+_TELLS = re.compile(r"^\W*(?:(?:plan|we|i|will|shall|please|patient|pt|to|should|can)\W+)*(?:start|starting|begin|add|prescribe|try|use|take|restart|resume|increase|decrease|reduce)\b", re.I)
 _COUNT = {w: n for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen".split())} | {"another": 1, "twenty": 20, "twenty one": 21, "twenty-one": 21, "thirty": 30}
 _NUMBER = rf"\d{{1,3}}|{'|'.join(sorted(_COUNT, key=len, reverse=True))}"
 _LASTS = re.compile(rf"(?<!every )(?<!q)(?<!in )(?<!\d/)\b(?:(?:for|after|the next) )*({_NUMBER}|(?<=for )an?|(?<=after )an?)\s*(?:(?:to|or|-)\s*({_NUMBER})\s*)?(?:more )?(hour|hr|day|week|wk|month)s?\b", re.I)
@@ -148,10 +146,9 @@ def _goes_on(sentence: str, r) -> bool:
     """"Continue latanoprost at bedtime both eyes, recheck in 3 months": said with this line's own directions, and nothing else said. Every word has to be known: "continue timolol unless she wheezes" is not it."""
     sentence = _LATER.sub("", _WELL.sub("", re.sub(r"\bboth eyes?\b", "OU", sentence, flags=re.I)))
     mine = _drugs(r["name"])
-    known = lambda w: (w in _SMALL or w in _KNOWN or w in _TIMES or w in ("q", "hs", "od", "os", "ou") or bool(re.fullmatch(r"[\d.]+ ?%?|q\d+h?", w))) and w not in _HANGS
     if new := _START.search(sentence):                                       # "continue latanoprost, start timolol twice a day": of another drug, and only that
         rest = _parts(sentence[new.end():], r["name"])
-        if not rest or not rest[0][0] or any(d & mine if d else not known(w[0]) or w[0] in ("same", "all", "each") for d, w in rest):
+        if not rest or not rest[0][0] or any(d & mine if d else not _known(w[0]) or w[0] in ("same", "all", "each") for d, w in rest):
             return False
         sentence = sentence[:new.start()]
     m = _ON.match(sentence)
@@ -159,7 +156,7 @@ def _goes_on(sentence: str, r) -> bool:
     for drug, words in _parts(sentence[m.end():] if m else sentence, r["name"]):
         if drug:
             parts.append((bool(drug & mine), []))
-        elif not known(words[0]):
+        elif not _known(words[0]):
             return False
         elif parts:
             parts[-1][1].append(words[0])
@@ -179,16 +176,51 @@ def _goes_on(sentence: str, r) -> bool:
     return True
 
 
-def _against(sentence: str, lines: list) -> bool:
-    """"Start timolol once a day left eye", and what was prescribed is "right eye, twice a day": the plan or the prescription was corrected, and not the other. `lines`: all of today's lines of this drug. Only what is plain."""
-    mine = frozenset().union(*(_drugs(r["name"]) for r in lines))
-    if any(d and not d & mine for d, _ in _parts(sentence, lines[0]["name"])):
-        return False                                                         # of two drugs: which words belong to which?
-    both = lambda eyes: set().union(*({"OD", "OS"} if x == "OU" else {x} for x in eyes)) if eyes else set()
-    sides, eyes = both({(m[1] or _SIDE[m[2].lower()]).upper() for m in _SIDES.finditer(sentence)}), both({r["eye"] for r in lines})
-    often = lambda text: {"1" if x.lower() in _ONCE else {"two times": "twice", "2 times": "twice", "3 times": "three times", "4 times": "four times"}.get(x.lower(), x.lower()) for x in _OFTEN.findall(functools.reduce(lambda t, p: re.sub(*p, t), _SAME, plain(text, True)))}
-    said, signed = often(sentence), often(" ".join(r["sig"] or "" for r in lines))
-    return bool(sides and "NA" not in eyes and sides != eyes or said and signed and not said & signed)
+def _rate(text: str | None) -> float | None:
+    """How often a day, when the words say it once and plainly. None for a taper, "4 to 6 times", "once a week" and whatever else is not one number."""
+    text = re.sub(rf"\b(?:{'|'.join(sorted((w for w in _COUNT if ' ' not in w), key=len, reverse=True))})\b", lambda m: str(_COUNT[m[0]]), plain(text, True).lower())
+    text = text.replace("once", "1 times").replace("twice", "2 times")
+    if re.search(r"\d ?(?:-|to|or) ?\d|\d \d|\b(?:other|second|third|\d+) (?:day|night|morning|evening)\b|\b(?:a|an|per|each|every|1) (?:week|month)\b|weekly|monthly", text):
+        return None
+    found = {float(n) for n in re.findall(r"\b(\d+) ?(?:times|x)\b", text)} | {24 / int(n) for n in re.findall(r"\bevery (\d+) ?(?:hours|hrs?|h)\b", text) if int(n)} | ({24.0} if re.search(r"\bhourly|every hour\b", text) else set())
+    if not found and re.search(r"\bdaily|nightly|at bedtime|(?:every|each) (?:day|night|morning|evening)\b", text):
+        return 1.0
+    return found.pop() if len(found) == 1 else None
+
+
+def _sides(text: str) -> set:
+    found = {(m[1] or _SIDE[m[2].lower()]).upper() for m in _SIDES.finditer(text)}
+    return {"OD", "OS"} if "OU" in found else found
+
+
+def _known(w: str) -> bool:
+    return (w in _SMALL or w in _KNOWN or w in _TIMES or w in ("q", "hs", "od", "os", "ou") or bool(re.fullmatch(r"[\d.]+ ?%?|q\d+h?", w))) and w not in _HANGS
+
+
+def _only_this(sentence: str, verb: re.Pattern, r) -> str | None:
+    """The words behind the verb, when the sentence names this medicine and no other, and every word is known. None = it says more than we can judge."""
+    sentence = _LATER.sub("", re.sub(r"\bboth eyes?\b", "OU", sentence, flags=re.I))
+    m = verb.match(sentence)
+    parts = _parts(sentence[m.end():] if m else sentence, r["name"])
+    mine = _drugs(r["name"])
+    if [d for d, _ in parts if d] == [mine] and all(d or _known(w[0]) for d, w in parts):
+        return " ".join(w for d, some in parts for w in ([] if d else some))
+    return None
+
+
+def _stops(sentence: str, r) -> bool:
+    """"Stop timolol both eyes." and not a word more. "Continue timolol, no changes", "stop ketorolac", "she is off latanoprost" are not it (a list of such words made "Stop" out of them)."""
+    rest = _STOP.match(sentence) and _only_this(sentence, _STOP, r)
+    return rest is not None and set(re.findall(r"[a-z0-9.%]+", rest)) <= {"od", "os", "ou", "right", "left", "eye", "eyes", "the", "in", "drop", "drops", "today", "now", *r["name"].lower().split()} and (not (said := _sides(rest)) or said >= _sides(r["eye"]) and r["eye"] != "NA")
+
+
+def _against(sentence: str, r) -> bool:
+    """"Start timolol once a day left eye", and what was prescribed is "right eye, twice a day": the plan or the prescription was corrected, and not the other. Only what is plain: one eye, one "how often", every word known."""
+    rest = _only_this(sentence, _TELLS, r)
+    if rest is None:
+        return False
+    said, signed, eyes = _rate(rest), _rate(r["sig"]), _sides(rest)
+    return bool(eyes and r["eye"] in EYES and eyes != _sides(r["eye"]) or said and signed and said != signed)
 
 
 def _loose(sentence: str) -> bool:
@@ -268,12 +300,13 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], fixes: list[str
             r = {**r, "eye": "OU" if len(left) == 2 else left.pop()}
             late = f"on {_day(r['stopped_on'])}, after this visit" if r["stopped_encounter"] not in days and r["stopped_at"] >= e["signed_at"] else None
             # "do not use it any more" only on a physician's word. The staff also take lines off to tidy the list: "Zestril" becomes "lisinopril", one was typed into the wrong chart
-            if r["stopped_encounter"] or r["by_doctor"] or asked(r) or any(_about(x, r["name"]) and _ENDS.search(x) for x in [*plan, *fixes, *(x for _, _, x in old)]):
+            words = [x for x in [*plan, *fixes] if _about(x, r["name"])]
+            if r["stopped_encounter"] or r["by_doctor"] or len(words) == 1 and _stops(words[0], r):
                 line(r, "Stop", was=late and f"stopped {late}")
             elif r["that_day"] and not late and not r["encounter_id"]:
                 pass                                                         # typed in and taken off again before anybody signed
             else:
-                if _eye_medicine(r):
+                if _eye_medicine(r) or r["encounter_id"]:                   # a tablet of another doctor is none of our business; one that was prescribed here is on a paper at home
                     line(r, "Ask us", was=f"taken off your list {late or 'at this visit'}", how=f"{ask} whether you still use it.")
                 tell.append(f"{r['name']} was taken off the list by the staff (\u201c{r['stopped_reason'] or 'no reason'}\u201d); no physician's word for it was found. If the patient has to stop it, say so and write it on the paper.")
     for r in active:
@@ -289,7 +322,8 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], fixes: list[str
         listed = ", ".join(x for x in (EYES.get(r["eye"]), plain(r["sig"], True)) if x)
         # a question of an earlier visit is over when the physician goes on with it today, prescribes it again, or was asked while signing
         question = None if r["encounter_id"] == e["encounter_id"] else next((q for q in asked(r) if q[2] == e["encounter_id"] or not (again or label in kept or about and all(_goes_on(x, r) for x in about))), None)
-        wrong = [x for x in about if _against(x, [a for a in active if a["med_id"] in signed and alike(a, r)])] if r["med_id"] in signed else []
+        # one sentence, one line of this medicine: with two ("four times a day right eye", "twice a day left eye") each may be right
+        wrong = r["med_id"] in signed and len(about) == 1 and not any(a is not r and _drugs(a["name"]) & mine for a in rows if not a["replaced_by"]) and _against(about[0], r)
         began = f"started on {_day(r['recorded_on'])}" if r["before"] and _days(r["sig"]) is not None else None      # "for 1 week, then ...": the patient has to know since when
         if question and not question[1]:
             line(r, "Ask us", how=f"Is it stopped? {ask}.")
@@ -301,8 +335,8 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], fixes: list[str
             line(r, "Ask us", was=f"on your list: {listed}" if listed else None, how=f"This medicine is on your list more than once. {ask} which one counts.")
             tell.append(f"{name} is on the list more than once for the same eye. Ask the physician which one counts, and take the other one off the list.")
         elif wrong:
-            line(r, "Read this", was=f"prescribed: {listed}", eye="", how=f"Your doctor wrote: \u201c{plain(' '.join(wrong))}\u201d")
-            tell.append(f"{name}: the plan says \u201c{' '.join(wrong)}\u201d, but the prescription is \u201c{label}\u201d. Ask the physician which one is right before the patient leaves.")
+            line(r, "Read this", was=f"prescribed: {listed}", eye="", how=f"Your doctor wrote: \u201c{plain(about[0])}\u201d")
+            tell.append(f"{name}: the plan says \u201c{about[0]}\u201d, but the prescription is \u201c{label}\u201d. Ask the physician which one is right before the patient leaves.")
         elif not before and (had := [x for x in old_of.get(r["med_id"], []) if says(x) != says(r) or x["eye"] != r["eye"] or x["name"].lower() != name.lower()]):
             line(r, "Changed", was="before: " + "; ".join(dict.fromkeys(", ".join(([x["name"]] if x["name"].lower() != name.lower() else []) + ([EYES[x["eye"]]] if x["eye"] != r["eye"] and x["eye"] in EYES else [])
                                                                                   + [plain(x["sig"], True) or "no directions on file"]) for x in had)))
