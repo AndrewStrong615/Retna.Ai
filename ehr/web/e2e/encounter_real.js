@@ -272,7 +272,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
 
   // 7. classic view is still there, and the legacy page needs nothing from the workspace
   const p4 = await uiLogin(browser, 'provider@demo.example');
-  await p4.goto(`${WEB}/visit?id=${E3}&view=classic`); await p4.waitForSelector('.card.banner');
+  await p4.goto(`${WEB}/visit?id=${E3}&view=classic`); await p4.waitForSelector('.card.banner'); await p4.waitForSelector('.signbar');   // the stored draft arrives after the banner
   check(await p4.locator('[data-testid=workspace]').count() === 0 && await p4.locator('text=Full chart').count() === 1 && await p4.locator('.signbar').count() === 1, 'classic view still opens with &view=classic, with its stored draft and Review & Sign');
   await p4.click('[data-testid=to-workspace]'); await p4.waitForSelector('[data-testid=note]');
   await p4.click('text=Use the old visit screen'); await p4.waitForSelector('.signbar');

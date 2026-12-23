@@ -145,7 +145,7 @@ jobs:
           - { group: front desk and money, scripts: recalls_real.js followups_real.js tasks_real.js unsigned_real.js intake_real.js arrivals_real.js claims_real.js payments_real.js }
           - { group: records, scripts: imaging_real.js visit_words_real.js privacy_real.js access_real.js }
           - { group: old visit screen, screen: old, scripts: recalls_real.js imaging_real.js lost_answer_real.js unsigned_real.js arrivals_real.js visit_words_real.js encounter_real.js }
-          - { group: workspace, scripts: encounter_real.js scans_real.js trends_real.js add_words_real.js }
+          - { group: workspace, screen: default, scripts: encounter_real.js scans_real.js trends_real.js add_words_real.js }
           - { group: workspace signing, scripts: encounter_readiness_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
           - { group: workspace drafts, scripts: encounter_combined.js }
           # the listening mode is switched on for these test builds only: the real API, then a server that has it off, then the page's own stand-in
@@ -161,7 +161,7 @@ jobs:
     defaults: { run: { working-directory: ehr/web } }
     env:
       EHR_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost/postgres
-      NEXT_PUBLIC_ENCOUNTER_WORKSPACE: ${{ matrix.screen == 'old' && '0' || '1' }}   # which visit screen (lib/encounter/flag.ts)
+      NEXT_PUBLIC_ENCOUNTER_WORKSPACE: ${{ matrix.screen == 'old' && '0' || matrix.screen != 'default' && '1' || '' }}   # which visit screen (lib/encounter/flag.ts); default = a normal build
       NEXT_PUBLIC_AMBIENT: ${{ matrix.ambient }}
       NEXT_PUBLIC_AMBIENT_ADAPTER: ${{ matrix.adapter }}
       AMBIENT_ENABLED: ${{ matrix.api }}

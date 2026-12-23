@@ -139,6 +139,7 @@ async function apiLogin(email) {
     await page.getByLabel('What the payer said').fill('Received, in process');
     await page.screenshot({ path: `${SHOTS}/claims_5_no_answer.png`, fullPage: true });
     await page.click('button:has-text("Keep waiting")'); await page.waitForSelector('text=Back on this list on');
+    await row.waitFor({ state: 'detached' }).catch(() => {});     // the message comes first, then the list is read again
     check(await row.count() === 0 && claims()[2].check_on !== null, 'after asking the payer it is off the list until the chosen day');
     age('check_on = current_date');
     await page.reload(); await page.click('[role=tab]:has-text("No answer")'); await row.locator('button:has-text("Correct")').click();
