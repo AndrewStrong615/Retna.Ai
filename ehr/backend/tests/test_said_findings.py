@@ -668,6 +668,43 @@ def test_an_earlier_exam_gives_itself_away(text):
     assert not got and rest and not filled(text)[1]
 
 
+# found by a second reviewer
+@pytest.mark.parametrize("text, want", [
+    ("Pain left eye since Monday, left eye, conjunctiva injected, cornea ulcer, chamber cell, right eye, all quiet.", [("conjunctiva", "OS", "injected"), ("cornea", "OS", "ulcer"), ("anterior_chamber", "OS", "cell")]),
+    ("Flashes right eye since Sunday, right eye, vitreous PVD, periphery horseshoe tear at 2, left eye, attached.", [("vitreous", "OD", "PVD"), ("periphery", "OD", "horseshoe tear at 2")]),
+    ("Pain left eye since Monday, left eye, cornea ulcer, right eye, scar.", [("cornea", "OS", "ulcer")]),
+    ("Painful left eye since Monday. Conjunctiva injected, cornea ulcer, chamber cell, right eye, all quiet.", []),
+    ("Pain left eye since Monday, slit lamp shows cornea OS ulcer, chamber OS quiet.", [("cornea", "OS", "ulcer"), ("anterior_chamber", "OS", "quiet")])])
+def test_the_eye_said_next_does_not_take_the_finding(text, want):
+    assert sorted(eyed(text)[0]) == sorted(want)
+
+
+@pytest.mark.parametrize("text, lost", [
+    ("Flashes right eye since Monday, the right macula is flat, there is a tear in the periphery.", "tear"), ("Pain right eye since Monday, the right cornea is clear, there is 2 plus cell in the chamber.", "cell"),
+    ("The right cornea is clear, there is cell in the chamber.", "cell"), ("Red left eye since Sunday, the left cornea is clear, there are follicles, there is discharge.", "follicles")])
+def test_there_is_a_finding_in_an_exam_is_no_small_talk(text, lost):
+    d = filled(text)[0]
+    assert [i for i in question(d, text) if lost in i.message]
+
+
+@pytest.mark.parametrize("text", [
+    "Red painful right eye for a week last month, cornea OD dendrite, conjunctiva OD injected.", "Red right eye for ten days last year, conjunctiva OD ciliary flush, chamber OD 2 plus cell, iris OD synechiae.",
+    "Pain and photophobia left eye for two weeks two years ago, cornea OS KP, chamber OS 2 plus cell, iris OS synechiae.", "Fell on Friday three years ago, chamber OD hyphema, iris OD tear, conjunctiva OD injected.",
+    "Cataract surgery right eye last month, lens OD 3 plus nuclear sclerosis, macula OD flat.", "Pain left eye since Monday, cornea OS ulcer on her initial exam, chamber OS quiet.",
+    *(f"Painful right eye since Monday, contact lens wearer, conjunctiva OD 3 plus injection, cornea OD 2 mm ulcer. {later}" for later in (
+        "Exam today: quiet eye.", "On my exam the eye is white and quiet.", "Today vision 20/20, eye white and quiet, patient happy.", "Recheck today, epithelium healed.", "Day four of moxifloxacin, eye white.",
+        "Only a faint scar remains.", "We used moxifloxacin and it went away.", "My partner saw her.", "Here for recheck.", "Finished antibiotics, here for final check."))])
+def test_an_exam_that_is_over_is_only_quoted(text):
+    got, rest = eyed(text)
+    assert not got and rest
+
+
+def test_a_plan_without_its_heading_leaves_the_lines():
+    said = "Painful right eye since Monday, contact lens wearer, conjunctiva OD 3 plus injection, cornea OD 2 mm ulcer. "
+    for plan in ("Start moxifloxacin hourly today. Recheck tomorrow.", "Culture taken today. Return in two days.", "Corneal scraping and cultures sent.", "Vision 20/80 right eye. Assessment: corneal ulcer right eye. Plan: better hygiene, exam tomorrow."):
+        assert ("cornea", "OD", "2 mm ulcer") in eyed(said + plan)[0], plan
+
+
 def test_the_exam_named_as_such_is_todays():
     got, rest = eyed("Red painful left eye since Monday, cornea OS ulcer, chamber OS hypopyon. Exam: cornea OS scar.")
     assert got == [("cornea", "OS", "scar")] and [x for x in rest if "ulcer" in x] and [x for x in rest if "hypopyon" in x]
