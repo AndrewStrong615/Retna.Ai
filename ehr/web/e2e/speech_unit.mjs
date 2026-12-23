@@ -7,6 +7,7 @@ import { echoes, hear, keepsWords, loops } from '../lib/speech/hear.ts';
 import { DRUGS, findNames, sound as key, alike } from '../lib/speech/names.ts';
 import { fill, mark, MISSING, placeKey, placeOf, put, questions } from '../lib/speech/open.ts';
 import { wordList } from '../lib/speech/prompt.ts';
+import { tidy } from '../lib/speech/tidy.ts';
 let n = 0; const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; };
 const eq = (a, b, msg) => check(JSON.stringify(a) === JSON.stringify(b), `${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
 
@@ -119,4 +120,43 @@ for (const t of [`Continue dorzolamite ${mark(0)} Lens clear.`, `Lens clear. ${m
 { const m = mark(0), t = `OD 20/40, ${m}, OS 20/25`; eq(put(t, questions(t, [], new Set())[0], ''), 'OD 20/40, OS 20/25', 'between two commas'); }
 for (const t of ['Lens clear. [words missing 09:04:07 Macula flat.', 'Lens clear. words missing 09:04:07] Macula flat.', '[words missing 9:04:07]']) eq(questions(t, [], new Set()).map((q) => q.kind), ['missing'], 'half a mark is still a question: ' + t);
 eq(questions('He notices words missing when he reads.', [], new Set()), [], 'the same words in a sentence are none');
+// ---- the form of what was heard (tidy.ts). Left: written by the speech engine
+for (const [heard, want] of [
+  ['pressure today 14 right, 15 left, angles open, cornea clear OU, lens 1 plus an SOU, optic nervo d.6 cup.', 'pressure today 14 right, 15 left, angles open, cornea clear OU, lens 1 plus an SOU, optic nervo d 0.6 cup.'],
+  ['Lensod3 plus nuclear sclerosis, OS2 plus nuclear sclerosis, macula flat both eyes, nerves healthy, .3 both eyes, assessment, visually significant cataract, right eye.', 'Lens OD 3 plus nuclear sclerosis, OS 2 plus nuclear sclerosis, macula flat both eyes, nerves healthy, 0.3 both eyes. Assessment: visually significant cataract, right eye.'],
+  ['ACOD trace cell, IOLOD well centered, macula flat both eyes, assessment.', 'AC OD trace cell, IOL OD well centered, macula flat both eyes. Assessment:'], ['Cornea-O-S hazy, vision O-D 20/40', 'Cornea OS hazy, vision OD 20/40'], ['Pressure OD14, OS15.', 'Pressure OD 14, OS 15.'],
+  ['Optic nerve point, 3-pink, and sharp both eyes.', 'Optic nerve 0.3-pink, and sharp both eyes.'], ['nerve-point-three both eyes', 'nerve 0.3 both eyes'], ['Cup to disc point 6 right, zero point seven left.', 'Cup to disc 0.6 right, 0.7 left.'],
+  ['optic nerve OD.8 with inferior notch, OS.5.', 'optic nerve OD 0.8 with inferior notch, OS 0.5.'], ['OS-0.7 cup', 'OS 0.7 cup'], ['discs.2 both eyes', 'discs 0.2 both eyes'], ['Start timolol.5% every morning', 'Start timolol 0.5% every morning'],
+  ['Cornea clear both eyes, impression, blepharitis, both eyes, plan. Lid scrubs.', 'Cornea clear both eyes. Impression: blepharitis, both eyes. Plan: Lid scrubs.'], ['Nerves pink, no glaucoma, assessment, ocular hypertension both eyes.', 'Nerves pink, no glaucoma. Assessment: ocular hypertension both eyes.'],
+  ['Start brimonidine.2% and cyclosporine .05 percent', 'Start brimonidine 0.2% and cyclosporine 0.05 percent'],
+  ['Assessment, stable, [words missing 09:14:07], plan, continue timolol.', 'Assessment: stable, [words missing 09:14:07]. Plan: continue timolol.'],
+]) { eq(tidy(heard), want, 'tidied'); eq(tidy(want), want, 'tidy stays tidy'); }
+for (const s of [   // could mean something else: as heard
+  'at that point 3 weeks ago the nerve was fine', 'the nerve looks fine, at this point 2 drops a day', 'nerve point three five', 'disc point 3 mm away', 'nerve point, 2 cotton wool spots', 'OD-2.50 plus 1.25 axis 90', 'OS -0.75', 'minus 2 .25', 'Pressure OD.15', '20/30 plus 2',
+  'macula flat OS.2 plus sclerosis', 'Nerves normal, return OU.6, months', 'Her last A1C7.1', 'Stable.3 months', 'healed.90%', 'Lidos cream applied', 'Discos and ACOs',
+  'We went over the assessment, plan, and risks.', 'Discussed the diagnosis, plan, follow-up.', 'no change in the plan, continue drops', 'If the pressure is up, plan, laser.', 'Depending on the OCT, plan, inject or observe.', 'On the last visit, impression, early cataract.', 'plan. She agrees.', 'plan, OCT macula both eyes and drops.', 'No change to findings, assessment, plan. Pressure 14 right.',
+  'Right eye, impression, wet macular degeneration, plan, inject Eylea today, left eye, impression, dry macular degeneration, plan, observe.', 'Glaucoma, right eye, plan, SLT, left eye, plan, visual field.', 'Left eye, plan, laser trabeculoplasty.', 'Both eyes, plan, SLT.', 'Right eye, corneal ulcer 3 mm, plan, refer to cornea.', 'Right eye has a corneal ulcer, plan, refer to cornea. Left eye has dry eye.', 'Okay, left eye, angle narrow, plan, laser iridotomy.',
+  'Alright, left eye, macula scar, assessment, wet macular degeneration. Right eye, macula flat.', 'Lens OD 3 plus, OS 2 plus, macula flat both eyes, plan, refer to cornea, right eye normal.', 'Angle narrow left eye, plan, laser iridotomy right away.', 'Macula edema both eyes, plan, Eylea injection today.', 'Macula hole left eye, plan, vitrectomy right after the holidays.', 'Dry eye left eye, plan, start both drops.', 'Corneal ulcer left eye, lens clear both eyes, plan,', 'the angle is narrow, plan, laser iridotomy.', 'Corneal ulcer right eye, correction, impression, corneal ulcer left eye.', 'OCT macula right eye, no, plan, OCT macula left eye.',
+  'Per Dr. Jones, macula edema right eye, plan, inject Eylea right eye', 'As long as the cornea stays clear, plan, taper prednisolone.', 'At the next visit, OCT macula, plan, injection left eye.', 'The optometrist\'s note, cornea infiltrate, impression, corneal ulcer right eye.',
+  'Lens clear both eyes. In 3 months, plan, visual field and OCT nerve both eyes.', 'Cornea clear, family history, assessment, glaucoma in the mother.', 'Cornea hazy. Rule out, assessment, corneal ulcer right eye', 'Cornea clear. Should the pressure rise, plan, SLT',
+  'Start dorzolamide.2% three times a day both eyes.', 'Start dorzolamide .2% three times a day', 'prednisolone.1%', 'Xiidra.5% twice a day', 'Start homatropine.5% twice a day', 'vancomycin.5% every hour', 'She stopped latanoprost.50% of doses were missed.', 'timolol.90% of the time', 'timolol.5% of the time',
+  'Nerves 0.4 both eyes, cataract OD.2, OS.3.', 'Disc edema OD.2, OS.3.', 'Cup 0.4 OU, IOP OD.8', 'Pressure is .14 right', 'Vision right .20/40', 'drops .4 times a day', 'Lens .2 to 3 plus',
+  // a full stop in here would give a finding to the other eye, or cut off an order, an exception or a doubt
+  'Right eye, cornea clear, macula flat, left eye, cornea hazy, macula edema.', 'Order OCT, macula both eyes', 'Normal both eyes except, macula drusen right eye', 'No corneal scar, lens opacity both eyes, or edema', 'Possible lens OD opacity, macula OD edema', 'Lens clear right eye, sorry, lens clear left eye',
+  'Pressure 18 right, 19 left, cornea clear both eyes, nerve 0.3, sorry, 28 right.', 'Pressure 14 right, 15 left, cornea clear, on recheck 15 right.', 'Pressure 14 right, 15 left, lids normal at the last visit',
+]) eq(tidy(s), s, 'left alone');
+eq(tidy('Retina tear at 2 o\'clock, plan, laser retinopexy today.', true), 'Retina tear at 2 o\'clock, plan, laser retinopexy today.', 'the piece before it ("vitreous OS hemorrhage,") may hold the eye');
+eq(tidy('Retina flat. Macula dry, plan, observe.', true), 'Retina flat. Macula dry. Plan: observe.', 'but only for its first sentence');
+{ // Never another word, value, eye or drug, on every invented sentence of the project, also as the engine might write them
+  const bare = (s) => s.toLowerCase().replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (w) => 'zero one two three four five six seven eight nine'.split(' ').indexOf(w)).replace(/\bplus\b/g, '+').replace(/\.(?!\d)/g, ' ')
+    .replace(/-(?=0?\.\d cup)|-(?!\d|\.)/g, ' ').replace(/\bpoint\b/g, '§').replace(/[\s,:]+/g, '').replace(/0?§/g, '.').replace(/(?<!\d)0(?=\.)/g, '');
+  const ends = (s) => s.replace(/\b(assessment|impression|plan)[.:,]/gi, '$1').replace(/0?\.\d|point,?[ -]\d/g, '').split(/[.;?!](?= |$)/).length;
+  const all = new Set(), walk = (x) => { if (typeof x === 'string') all.add(x.replace(/\s+/g, ' ').trim()); else if (x && typeof x === 'object') Object.values(x).forEach(walk); };
+  for (const f of ['whole_visits', 'coverage_floor', 'scan_sentences']) walk(JSON.parse(readFileSync(new URL(`../../backend/tests/${f}.json`, import.meta.url))));
+  let changed = 0;
+  for (const s of all) for (const x of [s, s.replace(/[.;:] (?=[A-Z])/g, ', ').replace(/(\d)\+/g, '$1 plus').replace(/\b0\.(\d)/g, 'point $1'), s.replace(/\b0\.(\d)/g, '.$1').replace(/ (O[DSU]) (?=\d)/g, ' $1').replace(/ (?=O[DSU]\b)/g, '')]) {
+    const t = tidy(x); changed += +(t !== x); eq(bare(t), bare(x), 'only the form of "' + x + '"'); eq(ends(t.replace(/\. (?=(Assessment|Impression|Plan):)/g, ', ')), ends(x.replace(/[.;] (?=(Assessment|Impression|Plan)[,.:])/gi, ', ')), 'a new sentence only before a heading: ' + x); eq(tidy(t), t, 'twice the same');
+  }
+  check(all.size > 1500 && changed > 300, `sentences read: ${all.size}, tidied: ${changed}`);
+}
 console.log(`ok  ${n} checks of dictated speech`);
