@@ -37,7 +37,7 @@ export function PressureGoal({ goals, v, eye, before, edit }: { goals: Pressure;
     {t && <span className={over ? "over" : undefined} title={`Set by ${t.by}`}>{over ? "Pressure above target" : "Target pressure"} {t.mmhg}, set {dateWords(t.on)}</span>}
     {h && <span>Highest here {h.mmhg}{h.amended && " (note amended later)"} · {dateWords(h.on)}</span>}
     {saved && <span role="status">Saved: {saved}</span>}
-    {edit && typed === null && <button className="link" aria-label={`${t ? "Change" : "Set"} the target pressure, ${NAME[eye]}`} onClick={() => { setErr(""); setTyped(""); }}>{t ? "Change target" : "Set target"}</button>}
+    {edit && typed === null && <button className="link" aria-label={`${t ? "Change" : "Set"} target pressure, ${NAME[eye]}`} onClick={() => { setErr(""); setTyped(""); }}>{t ? "Change target" : "Set target"}</button>}
     {typed !== null && <form onSubmit={(e) => { e.preventDefault(); if (ok) put({ [eye]: n }, `target ${n}, ${NAME[eye]}`); }}>
       <label>Target, 5 to 30{" "}<input value={typed} onChange={(e) => setTyped(e.target.value)} inputMode="numeric" maxLength={2} autoFocus aria-label={`Target pressure in mmHg, ${NAME[eye]}`} /></label>
       <button disabled={!ok || busy}>Save for {NAME[eye]}</button>
