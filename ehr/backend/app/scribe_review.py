@@ -294,6 +294,7 @@ GRADE_AFTER = re.compile(r"^\s*(?:\+|plus\b)", re.I)        # "15 left, cornea c
 CUP = re.compile(r"\b(?:nerves?|discs?|cups?|cupping|cup[- ]to[- ]disc|c ?/ ?d|c ?: ?d)\b", re.I)
 LASER = re.compile(r"\b(?:laser|slt|alt|prp|yag|photocoagulation|trabeculoplasty)\b", re.I)
 SPOTS = re.compile(r"^\s*(?:laser )?(?:spots|shots|burns|applications)\b", re.I)
+BEYOND = re.compile(r"\b(?:vice versa|mix(?:ed)? up|wrong|opposite|exchang\w*|sixty|seventy|eighty|ninety|hundred)\b", re.I)     # a correction no other word gives away, or a pressure WORDNUM does not hold
 COMPARE = re.compile(r"\b(higher|lower|more|less|than|difference|above|below|greater|compared)\b", re.I)
 
 
@@ -364,7 +365,8 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
         kept = list(nums)
         while kept and _no_pressure(sent, kept[-1]):
             kept.pop()
-        if kept != nums and not IOP_SENT.search(rest := sent[nums[len(kept)].start():]) and not SWAPPED.search(rest) and not re.search(r"\d", sent[nums[-1].end():]):
+        near = sent + " " + next((transcript[a:b] for a, b in sentences(transcript) if a >= e), "")
+        if kept != nums and not IOP_SENT.search(sent[nums[len(kept)].start():]) and not SWAPPED.search(near) and not BEYOND.search(near) and not re.search(r"\d", sent[nums[-1].end():]):
             own, loose = _pressures(sent, kept)
             nums = kept if all(got[x] or own[x] for x in own) and not loose else nums
         own, unsided = _pressures(sent, nums)

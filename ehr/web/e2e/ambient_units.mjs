@@ -218,12 +218,14 @@ const tests = {
     const slt = (also) => ({ kind: "uncertain", field: "procedures[slt]", code: "not_in_draft", message: 'SLT: a procedure was dictated ("SLT performed left eye today.") but is not in the draft', own: [{ words: "SLT performed left eye today", eye: "OS", also }] });
     for (const why of ["Here for laser", "here for her injection", "She is here today for a YAG laser"]) assert.deepEqual([addWays(note, slt(why))[0].label, addWays(note, slt(why))[0].note.findings.plan_text], ["Laser trabeculoplasty (SLT) done today, left eye", ""], why);
     assert.equal(addWays(note, slt("Here for laser, call if worse"))[0].note.findings.plan_text, "call if worse.");
-    for (const keep of ["Back for laser right eye in two weeks", "call if here for laser alone", "Here for laser counseling on driving", "return here for laser"]) assert.equal(addWays(note, slt(keep))[0].note.findings.plan_text, keep + ".", keep);
+    for (const keep of ["fellow eye next month, here for a second injection", "Back for laser right eye in two weeks", "call if here for laser alone", "Here for laser counseling on driving", "return here for laser"]) assert.equal(addWays(note, slt(keep))[0].note.findings.plan_text, keep + ".", keep);
   },
   "a pause in the middle of the exam is not the end of the visit": () => {
-    for (const t of ["She is here with a new diagnosis of glaucoma from her optometrist.", "No change since the last plan was made. Vision stable.", "Her health plan changed.", "Family history negative for a diagnosis of glaucoma.", "On exam, my impression of the cup is 0.7.",
-      "Impression of the cup is 0.7 right eye", "Macula flat both eyes, plan"]) assert.equal(saidAll(t), false, t);
-    assert.deepEqual(["Cornea clear both eyes.", "Pressure 14 both eyes, planned surgery", "Assessment, dry eye", "Continue drops. Plan: return in a year."].map(saidAll), [false, false, true, true]);
+    const no = ["She is here with a new diagnosis of glaucoma from her optometrist. No plan yet.", "No change since the last plan was made. Vision stable.", "Assessment: cataract both eyes.", "Cornea clear both eyes. Plan, return in a year.",
+      "At the last visit, assessment glaucoma, plan, continue latanoprost. Today she feels fine.", "Per her last note, assessment: glaucoma. Plan: start latanoprost.", "ER visit yesterday: diagnosis corneal abrasion, plan: patch.", "Assessment, dry eye. Macula flat both eyes.", "Her insurance changed, plan does not cover Eylea."];
+    const yes = ["Lens clear both eyes. Assessment, dry eye. Plan, tears, return in a year.", "Macula flat both eyes, assessment, dry eye, tears, return in one year", "Nerves look healthy in both eyes. Assessment is mild retinopathy both eyes. Plan: return in a year."];
+    for (const t of no) assert.equal(saidAll(t), false, t);
+    for (const t of yes) assert.equal(saidAll(t), true, t);
   },
   "a ticked follow-up stays visible when another visit completed it": () => {
     const chart = (...ids) => ({ context: { recalls: ids.map((recall_id) => ({ recall_id })), allergies: [] } }), ids = (e) => e.context.recalls.map((r) => r.recall_id);

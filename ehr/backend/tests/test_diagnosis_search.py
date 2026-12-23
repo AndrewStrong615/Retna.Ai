@@ -267,7 +267,8 @@ def test_a_very_long_assessment_answers_in_time():
     ("POAG both eyes. Drops twice a day.", False), ("Cataract left eye, post-op day 1.", False), ("YAG capsulotomy performed left eye to day, tolerated well. Posterior capsular opacification left eye.", False),
     ("Glaucoma both eyes, latanoprost at night.", False), ("Corneal abrasion right eye. Patch for one day, ointment every night.", False),
     ("Day blindness both eyes.", True), ("Poor vision at night, both eyes.", True), ("Night blindness both eyes.", True), ("Cataract both eyes, glare and halos at night.", True), ("Trouble at night both eyes, early cataract.", True),
-    ("Blind at night both eyes.", True), ("Day-time blindness both eyes.", True)])
+    ("Blind at night both eyes.", True), ("Day-time blindness both eyes.", True),
+    ("Poor vision both eyes, worse at night.", True), ("Trouble seeing with both eyes. Worse at night.", True), ("Retinitis pigmentosa both eyes, she stumbles at night.", True), ("Blindness both eyes, only at night.", True)])
 def test_a_time_of_day_is_no_diagnosis(said, offered):
     rows, _ = ds.for_assessment(said)
     assert any(r.code.startswith(("H53.11", "H53.6")) for r in rows) is offered, codes(rows)

@@ -34,9 +34,11 @@ export type Item = { kind: string; field: string | null; message: string; code?:
 export type Own = { words: string; eye: string; also?: string };
 /** The dictated drug as the medication list would hold it. oral: a tablet has no eye. */
 export type Rx = Own & { name: string; sig: string; oral?: boolean };
-/** Is this a whole visit, not a pause in the middle of one? Its assessment or its plan was said, as a heading: "my impression of the cup", "since the last plan" and
- *  "a new diagnosis of glaucoma" are talk. */
-export const saidAll = (t: string) => /(?:^|[.;,:\n]|\beyes?|\bo[dsu])\s*(?:assessment|impression|diagnosis|plan)\b[\s:.,;]+(?!(?:of|for|from|was|made)\b)[a-z0-9]/i.test(t);
+/** Is this a whole visit, not a pause in the middle of one? Its assessment was said, as a heading, and behind it what happens next. "My impression of the cup"
+ *  is talk, and the assessment of another visit, another person or a clinic ("last visit, assessment ...") does not count. */
+export const saidAll = (t: string): boolean => [...t.matchAll(/(?:^|[.;,:\n]|\beyes?|\bo[dsu])\s*(?:assessment|impression|diagnosis)\b[\s:.,;]+(?!(?:of|for|from|was|made)\b)[a-z0-9]/gi)].some((m) =>
+  !/\b(last|previous|prior|earlier|old|per|yesterday|ago|er|emergency|urgent|hospital|outside|mother|father|brother|sister|notes?|visit)\b/i.test(t.slice(0, m.index + 1).split(/[.;\n](?=\s|$)/).pop()!)
+  && /\b(plan|return|follow[- ]?up|come back|back in|recheck|see (?:her|him|them|you)|start|stop|continue)\b/i.test(t.slice(m.index + m[0].length)));
 /** One finding the server understood in dictated words (backend/app/said_findings.lines), word for word as it would be filed. eye null: the physician picks one of `eyes` (said: its sentence, when that names an eye). */
 export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string; said?: string };
 export type Alert = { id: string; severity: string; message: string; source: string };
@@ -174,7 +176,7 @@ const quoted = (i: Item): string[] => i.code !== NOT_IN_DRAFT ? [] : (i.message.
 /** What a press files of each sentence: the item's own words when the server cut them out of a longer one. */
 const ownWords = (i: Item): string[] => quoted(i).map((w, k) => i.own?.[k]?.words.replace(/^\W*(?:the )?plan\s*(?:[:,]|is\b)\s*/i, "") || w);
 /** Advice from the same sentence that no other question brings up and the plan does not hold yet. */
-const WHY_HERE = /(^|,\s+)(she is |he is |they are )?here (today )?for (a |an |the |her |his |their )?(\w+ )?(laser|injections?|slt|yag|lpi|prp|treatment|procedure|surgery)\b(?=,|\W*$)/i;   // the reason for the visit, no advice
+const WHY_HERE = /^\s*(she is |he is |they are )?here (today )?for (a |an |the |her |his |their )?(\w+ )?(laser|injections?|slt|yag|lpi|prp|treatment|procedure|surgery)\b(?=,|\W*$)/i;   // the reason for the visit, no advice
 const alsoOf = (n: Note, i: Item, from = i.own): string[] => quoted(i).flatMap((w, k) => {
   const a = from?.[k]?.also?.replace(WHY_HERE, "").replace(/^,\s*/, "");
   if (!a || inPlan(n, w, i)) return [];

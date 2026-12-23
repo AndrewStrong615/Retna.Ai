@@ -309,7 +309,13 @@ export function useEncounter(id: string) {
     setGen({ status: "processing" });
     const t0 = performance.now();
     try {
-      if (first && (await srv.getEncounter(id)).notes?.some((x: any) => x.kind === "ai_draft")) { if (alive.current && mine === genSeq.current) { setGen({ status: "idle" }); await load(); setNotice("A note was already made in another window; it is shown here."); } return; }
+      const there = first ? await srv.getEncounter(id) : null;   // signed or cancelled elsewhere: the server refuses below, and the page says so with the words kept
+      if (there && ["queued", "in-progress"].includes(there.status) && there.notes?.some((x: any) => x.kind === "ai_draft")) {
+        if (!alive.current || mine !== genSeq.current) return;
+        await load();
+        if (!noteRef.current) throw Object.assign(new Error("A note was already made in another window, but it could not be read. Reload the page."), { retryable: false });
+        setGen({ status: "idle" }); return setNotice("A note was already made in another window; it is shown here.");
+      }
       const n = await (producer ? producer() : srv.structure(id, text));
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);

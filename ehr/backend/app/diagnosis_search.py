@@ -358,13 +358,13 @@ _LEVEL_AGAIN = re.compile(rf"\b({_LEVEL})([^.;]{{0,40}}?){_SORRY}({_LEVEL})", I)
 _TAKEN_BACK = re.compile(r"\b(?:resolved (?:in |on )?(?:the )?(?:OD|OS|right|left)|sorry|oops|correction|scratch that|no,? wait|excuse me|i meant?|make that|actually)\b", I)
 
 
-_SEES = re.compile(r"\b(?:vision|see(?:s|ing)?|sight|driv\w+|dark\w*|glare|halo\w*|blind\w*|nyctalop\w*|trouble|difficult\w*|problems?)\b", I)
+_SEES = re.compile(r"\b(?:vision|acuity|visual\w*|see(?:s|ing)?|sight|read(?:s|ing)?|driv\w+|dark\w*|glare|halos?|starburst\w*|blur\w*|blind\w*|nyctalop\w*|stumbl\w*|bump\w*|trouble|difficult\w*|problems?)\b", I)
 
 
-def _untimed(text: str) -> str:
-    """"Twice a day", "post-op day 1", "one drop at night" name a time, not day blindness or night blindness. "Poor vision at night" does."""
-    out = lambda when, keep: lambda m: m[0] if re.search(keep, m[0], I) else re.sub(rf"\b{when}s?\b", " ", m[0], flags=I)       # noqa: E731
-    return re.sub(r"[^.;]+", out("night", _SEES.pattern), re.sub(r"[^.;]+", out("day", r"\bblind"), text))
+def _times(text: str) -> re.Pattern:
+    """The words that only name a time in this assessment: "twice a day", "post-op day 1", "one drop at night". Where it speaks of seeing, "night" may be night blindness."""
+    words = [w for w, means in (("days?", r"\bblind"), ("nights?", _SEES.pattern)) if not re.search(means, text, I)]
+    return re.compile(rf"\b(?:{'|'.join(words)})\b" if words else r"(?!)", I)
 
 
 def _spoken(text: str) -> str:
@@ -499,10 +499,11 @@ def _parts(text: str) -> list[tuple[str, set[str]]]:
 def for_assessment(text: str, n: int = 6) -> tuple[list[Diagnosis], int]:
     """The codes for what the assessment says, one for each thing it names, then the next best (another stage); and how many are of the first kind."""
     text = _spoken(text[:3000])
+    times = _times(text)
     claimed: dict[Family, set[str]] = {}
     opened, then, every, one = [], [], sr.sides(text), "type 1 diabetes" in _official(text)
     for words, eyes in _parts(text):
-        words = _untimed(words)
+        words = times.sub(" ", words)
         order = left = _bare(words.replace("type 2", "type 1") if one else words)
         if "me" in order and "retinopathy" not in order and any(w.startswith("diabet") for w in order):   # "diabetes with macular edema"
             order = left = [*order, *_bare("unspecified diabetic retinopathy")]
