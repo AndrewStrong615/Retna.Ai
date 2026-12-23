@@ -16,7 +16,7 @@ ALLERGY_CLASSES = {
     "penicillin": ["penicillin", "amoxicillin", "ampicillin", "dicloxacillin"],
     "fluoroquinolone": ["moxifloxacin", "ofloxacin", "ciprofloxacin", "gatifloxacin", "besifloxacin"],
     "cephalosporin": ["cephalexin", "cefazolin", "cefuroxime", "ceftriaxone", "ceftazidime", "cefdinir"],
-    "nsaid": ["ketorolac", "bromfenac", "nepafenac", "diclofenac", "ibuprofen", "naproxen"],
+    "nsaid": ["ketorolac", "bromfenac", "nepafenac", "diclofenac", "ibuprofen", "naproxen", "indomethacin"],
     "beta blocker": ["timolol", "betaxolol", "levobunolol", "carteolol"],
 }
 # Brand -> generic ingredients, so "Diamox" meets a sulfa allergy and "moxifloxacin" meets an allergy recorded as "Vigamox".
@@ -29,8 +29,8 @@ BRANDS = {
     "rhopressa": "netarsudil", "pred forte": "prednisolone", "durezol": "difluprednate", "lotemax": "loteprednol",
     "tobradex": "tobramycin dexamethasone", "polytrim": "polymyxin trimethoprim", "rocklatan": "netarsudil latanoprost", "vyzulta": "latanoprost",
     "maxitrol": "neomycin polymyxin dexamethasone", "zylet": "loteprednol tobramycin", "levaquin": "levofloxacin", "ocupress": "carteolol",
-    "keflex": "cephalexin", "advil": "ibuprofen", "motrin": "ibuprofen", "aleve": "naproxen", "acular": "ketorolac", "prolensa": "bromfenac", "ilevro": "nepafenac",
-    "restasis": "cyclosporine", "cequa": "cyclosporine", "xiidra": "lifitegrast",
+    "keflex": "cephalexin", "advil": "ibuprofen", "motrin": "ibuprofen", "aleve": "naproxen", "acular": "ketorolac", "prolensa": "bromfenac", "ilevro": "nepafenac", "nevanac": "nepafenac", "bromsite": "bromfenac",
+    "restasis": "cyclosporine", "cequa": "cyclosporine", "verkazia": "cyclosporine", "vevye": "cyclosporine", "valtrex": "valacyclovir", "xiidra": "lifitegrast",
 }
 LUNG = ("J45", "J44", "J43")   # asthma, COPD, emphysema
 _LUNG_WORDS = re.compile(r"\b(?:ast?h?ma\w*|copd|emphysema|chronic (?:obstructive|bronchitis)|reactive airway\w*)\b", re.I)

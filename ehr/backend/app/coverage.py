@@ -318,7 +318,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     """(kind, field, message) for every instruction or abnormal finding the physician spoke that the note does not hold.
     The keyword arguments replace the draft's own lists with the ones being signed. flagged: messages already asking the
     physician about something (a blocking item that names it is enough; it is not asked twice)."""
-    from . import coverage_more, normal_exam, said_findings           # here, not at the top: they read this module's word lists
+    from . import coverage_more, left_out, normal_exam, said_findings           # here, not at the top: they read this module's word lists
     findings = findings or result.findings
     medications = result.medications if medications is None else medications
     orders = result.orders if orders is None else orders
@@ -504,4 +504,6 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     rx = {f"findings[{n}]": r for n, r in LESION_RX}
     words = [q for q in unheld if q not in asked and not any(q in m and (rx[f].search(q) if f in rx else f.startswith("findings[") or not said_findings.exam_words(q)) for _, f, m in items)]
     items += [said_findings.ask(words)] if words else []
-    return items + coverage_more.injections(text, findings, filed, orders, asked, items)
+    items += coverage_more.injections(text, findings, filed, orders, asked, items)
+    # last: a treatment given today or a drug with its own dosing that is in no entry and in no question by now
+    return items + left_out.questions(text, orders, billing or result.billing, " ; ".join(typed), findings.plan_text or "", filed["meds"], asked, items)
