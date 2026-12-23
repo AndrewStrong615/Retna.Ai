@@ -697,7 +697,9 @@ def order_issues(orders, transcript: str) -> list[dict]:
         def add(kind, code, msg, **more):
             out.append({"kind": kind, "field": field, "code": code, "message": msg, "bound": {**base, **more}})
         ot = _wanted(o)
-        said = _same_words(spans, transcript, ot)
+        # a title without the heading it was dictated under ("Plan: OCT left eye." -> "OCT left eye") still belongs to that sentence, not to an earlier one
+        planned = o.title.strip() and re.search(r"\bplan\s*(?:[:,]|is\b)\s*" + r"\s+".join(map(re.escape, o.title.rstrip(" .;").split())) + r"\s*(?:[.;\n]|$)", transcript, re.I)
+        said = _same_words(spans, transcript, ot | {"plan"} if planned else ot)
         best = said[0] if said else None
         if ot and best is None:
             add("unsupported", "not_in_dictation", f"order \"{o.title}\": nothing like it in the dictation")
@@ -779,6 +781,15 @@ WAS_DONE = re.compile(r"\b(?:performed|done|completed|injected|given|administere
 NOT_YET = re.compile(r"\b(?:can|could|will|would|to be|should|may|might|if|when|usually|typically|often|not|want\w*|explain\w*|elsewhere|yesterday|tomorrow|(?:by|at) (?:the|her|his|an?|another|outside))\b", re.I)
 
 
+# Only talk, papers or another day: "consent signed today for cataract surgery" is no surgery done today
+ANOTHER_DAY = re.compile(r"\b(?:yesterday|last (?:mon|tues|wednes|thurs|fri|satur|sun)day|cancel\w*|biometry|pre-?op\w*|approved|authoriz\w*|holding|on hold|held for|skip\w*|recommend\w*)\b", re.I)
+TALK = re.compile(r"\b(?:consent\w*|discuss\w*|talked|counsel\w*|clearance)\b", re.I)
+
+
+def _not_today(clause: str) -> bool:
+    return bool(ANOTHER_DAY.search(clause) or TALK.search(clause) and not WAS_DONE.search(clause))
+
+
 def went_well(clause: str) -> str:
     """The clause without its "without complication", when it plainly says that something was done today; otherwise unchanged."""
     return WENT_WELL.sub(" ", clause) if re.search(r"\btoday\b", clause, re.I) and WAS_DONE.search(clause) and not NOT_YET.search(clause) else clause
@@ -829,7 +840,7 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
                      if rx.search(RED_EYE.sub(" ", transcript[s + a:s + b]))]
             mine = [transcript[a:b] for a, b in spots]
             if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t) or in_plan(transcript, z) and not DONE.search(t)))
-                                and not NEGATED.search(went_well(t)) for t, (_, z) in zip(mine, spots)):
+                                and not NEGATED.search(went_well(t)) and not (name == "procedures" and _not_today(t)) for t, (_, z) in zip(mine, spots)):
                 add("unsupported", "not_done_today", f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")",
                     dictated=mine[0].strip())
             elif not mine:

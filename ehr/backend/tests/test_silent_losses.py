@@ -21,7 +21,8 @@ def lost(text):
     ("Continue the prednisolone. Moxifloxacin and ketorolac four times a day in the left eye.", {"medications[prednisolone acetate]", "medications[moxifloxacin]", "medications[ketorolac]"}),
     ("Plan: moxifloxacin and ketorolac four times a day in the left eye.", {"medications[moxifloxacin]", "medications[ketorolac]"}),
     ("Assessment, bacterial keratitis right eye. Moxifloxacin every hour right eye.", {"medications[moxifloxacin]"}),
-    ("Timolol 0.5% twice a day both eyes.", {"medications[timolol]"}),
+    ("Contact lens wearer. Moxifloxacin every hour right eye around the clock.", {"medications[moxifloxacin]"}),
+    ("She takes latanoprost at night. Assessment: ocular hypertension. Timolol 0.5% twice a day both eyes.", {"medications[timolol]"}),
     ("Let's try Restasis twice a day.", {"medications[cyclosporine]"}),
     ("Plan: stop contact lenses. Moxifloxacin every hour left eye. OCT macula.", {"medications[moxifloxacin]", "orders[oct]"}),
     ("YAG capsulotomy performed right eye today without complication.", {"procedures[YAG capsulotomy]"}),
@@ -43,6 +44,9 @@ def test_it_is_asked_about(said, fields):
 
 
 @pytest.mark.parametrize("said", [
+    # what the patient takes already, told before anything is judged or prescribed
+    "Glaucoma follow-up. Latanoprost at bedtime both eyes. IOP 14 both eyes.", "On timolol twice a day both eyes.", "Diabetic exam. Metformin twice daily.", "Hydroxychloroquine 200 mg twice a day for eight years.",
+    "Medications: lisinopril. Metoprolol. Latanoprost nightly.", "Assessment: glaucoma. Timolol 0.5% twice a day both eyes, stopped in March because of bradycardia.", "Assessment: uveitis. Prednisone 10 mg daily from the rheumatologist.",
     "Latanoprost at bedtime is working well.", "Medications: latanoprost at bedtime. Timolol twice a day.", "She uses latanoprost at night. Timolol twice a day.",
     "OCT today is stable.", "OCT macula both eyes. No fluid.", "Visual field today reliable and full.", "No need for a visual field.",
     "She has not had a visual field in 2 years.", "Visual field deferred to next visit.", "She will do well with an OCT later.",
@@ -197,3 +201,32 @@ def test_an_earlier_question_is_never_lost(said, field):
 ])
 def test_more_talk_stays_quiet(said):
     assert lost(said) == set()
+
+
+def _billed(code, description, *modifiers):
+    return scribe._mock("").billing.model_copy(update={"procedures": [scribe.Code(code=code, description=description, modifiers=list(modifiers))]})
+
+
+@pytest.mark.parametrize("code, name, said", [
+    ("66984", "Cataract surgery", "Consent signed today for cataract surgery right eye."),
+    ("66984", "Cataract surgery", "Cataract surgery right eye done yesterday, vision 20/40 today."),
+    ("66984", "Cataract surgery", "Biometry done today for cataract surgery right eye."),
+    ("66821", "YAG capsulotomy", "YAG capsulotomy right eye approved today by insurance."),
+    ("67028", "Intravitreal injection", "Avastin right eye today cancelled because of the conjunctivitis."),
+    ("67028", "Intravitreal injection", "Holding Eylea today right eye."),
+])
+def test_talk_papers_and_other_days_bill_no_procedure(code, name, said):
+    assert [i["code"] for i in scribe_review.procedure_issues(_billed(code, name, "RT"), said)] == ["not_done_today"]
+
+
+@pytest.mark.parametrize("said", ["Risks and benefits discussed, Eylea injected right eye today.", "Consent obtained and Avastin injected right eye today.", "Avastin right eye today."])
+def test_a_treatment_done_today_is_not_questioned(said):
+    assert not scribe_review.procedure_issues(_billed("67028", "Intravitreal injection", "RT"), said)
+
+
+def test_an_order_without_its_heading_still_belongs_to_the_plan():
+    """The web app files "Plan: cataract surgery right eye." without "Plan:": the earlier sentence about the other eye must not answer for it."""
+    said, order = "Cataract surgery left eye went well. Plan: cataract surgery right eye.", lambda title, eye: scribe.Order(kind="procedure", title=title, eye=eye)
+    for title in ("cataract surgery right eye", "Plan: cataract surgery right eye."):
+        assert not scribe_review.order_issues([order(title, "OD")], said)
+        assert [i["code"] for i in scribe_review.order_issues([order(title, "OS")], said)] == ["eye_mismatch"]

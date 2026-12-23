@@ -298,7 +298,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
                 {still && !pick.plan_new && <button disabled={!editable} onClick={() => focus("plan_text", "finding")} data-testid="edit-plan">Edit the plan</button>}
                 {plan && <button disabled={!canAct} onClick={() => w.take(r, (n) => intoPlan(n, r))} data-testid="into-plan">Add to plan text only</button>}
                 {enough && leave}
-                {!pick && addWays(note, r).map((a, i) => <button key={a.label} className={i || enough ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => addWays(n, r).find((x) => x.label === a.label)?.note ?? n); w.flush(); }} data-testid="add-dictated">{a.label}</button>)}
+                {!pick && addWays(note, r, w.transcript).map((a, i) => <button key={a.label} className={i || enough || !a.sure ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => addWays(n, r, w.transcript).find((x) => x.label === a.label)?.note ?? n); w.flush(); }} data-testid="add-dictated">{a.label}</button>)}
                 {later && !pick && !plan && r.code?.includes(ADDED_WORDS) && !isF && <button disabled={!editable} onClick={() => onCodes("extras")} data-testid="open-lists">Edit orders and prescriptions</button>}
                 {drop && <button className={r.kind === "laterality" ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => dropDiagnosis(n, r)?.note ?? n); w.flush(); }} data-testid="drop-dx">Remove {drop.code}</button>}
                 {r.rest ? <>{edit}{leave}</> : <>{!enough && leave}{edit}</>}
