@@ -466,3 +466,14 @@
 .ws .newtag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--teal-tint); color: var(--teal); font: 600 10.5px/16px var(--sans); vertical-align: middle; }
 .ws table.exam td:has(.newtag) { position: relative; } .ws table.exam .newtag { position: absolute; right: 6px; top: 9px; } .ws table.exam td:has(.newtag) textarea.line { padding-right: 46px; }
 .ws .review .came { margin: 5px 0 9px; font-size: 13px; overflow-wrap: anywhere; }
+
+/* diagnosis codes by words: one box, one press per code */
+.ws .dxpick input[type=search] { width: 100%; }
+.ws .rv .dxpick { margin-top: 6px; }
+.ws .dxpick ul { list-style: none; margin: 4px 0 0; padding: 0; } .ws .dxpick ul.old { opacity: .55; } .ws .dxpick p { margin: 4px 0 0; } .ws .dxpick p:empty { display: none; }
+.ws .dxpick .near { padding: 6px 0 2px; }
+.ws .dxrow { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; width: 100%; min-height: 40px; padding: 7px 8px; border: 0; border-top: 1px solid var(--line2); border-radius: 0; background: none; text-align: left; font-size: 13.5px; font-weight: 400; line-height: 1.35; white-space: normal; color: var(--ink); }
+.ws .dxrow:hover:not(:disabled) { background: var(--teal-tint); } .ws .dxrow:disabled { opacity: 1; }
+.ws .dxrow .tick { color: var(--teal, #0f766e); font-weight: 700; } .ws .dxrow .code { font-weight: 650; font-variant-numeric: tabular-nums; }
+.ws .dxrow[aria-pressed=true] { background: var(--teal-tint); }
+.ws [data-testid=add-service] select { width: auto; }

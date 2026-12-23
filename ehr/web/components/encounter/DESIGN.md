@@ -16,8 +16,7 @@ the review panel title, the sign button and the sign dialog's confirm button all
   line ("line 2 of 2 with this code"), so a valid 67028-RT never hides an invalid 67028, reordering changes nothing, and a removed line that comes back is checked again. Any other
   server message keeps blocking until the physician deliberately chooses "check again when I sign" or the server answers again (new draft or new refusal); an unrelated edit never
   clears it (round 1 cleared it on any edit: that was the gap). Server texts a live rule already covers are not shown twice; unknown texts are never dropped.
-- Direct fixes, never an automatic code: "Restore H25.13 · today's draft" (a code the draft made from TODAY's dictation and the physician removed), "Enter a code" (typed ICD-10,
-  format-checked, eye chosen), "Choose the side" (focuses that procedure line's side), "Write the assessment", "Go to first" in the action bar.
+- Direct fixes, never an automatic code: "Restore H25.13 · today's draft" (a code the draft made from TODAY's dictation and the physician removed), the diagnosis box (below), "Choose the side" (focuses that procedure line's side), "Write the assessment", "Go to first" in the action bar.
 - Problem-list diagnoses (review round 2) are history, not today's assessment. The missing-code requirement quotes today's assessment and does NOT offer problem-list codes as the fix:
   they sit behind "Choose from the problem list (n, earlier visits)", unranked (no clinical matching in the browser), each labelled "recorded <date>". Picking one adds nothing; a
   second step says "Add <code> only if today's assessment supports it" with "It applies today: add <code>" or Cancel. The sign summary marks such codes "added by you from the
@@ -62,7 +61,7 @@ Assessment moved down (exam first): 586 -> 773 px at 1568. At 200% zoom the exam
 **Backend capabilities that would remove client mirroring** (not built: backend is out of scope here):
 1. The physician-draft review (`GET/PUT /encounters/{id}/physician-draft`) should return `scribe.check` problems for the saved content, so billing readiness comes from the server
    instead of rules mirrored in `readiness.ts` (visit code and laterality-by-procedure rules need the coding resource and are only checked at sign).
-2. An ICD-10 search endpoint (description -> codes), so "Enter a code" can suggest beyond the patient's problem list.
+2. (Built 2026-12-23: `POST /diagnosis-codes`, see "Diagnosis box".)
 3. The claim code-set check (`claim_warnings`) exposed before sign.
 
 **Readiness audit (review round 2).** Every path to "Ready to sign" goes through `readinessOf`; tested: refusal then unrelated edit (still blocked: unit + S3), duplicate billing
@@ -84,7 +83,7 @@ arriving while the sign dialog is open). The old code fails S9 on the real stack
 authoritative "does this diagnosis fit today's assessment / encounter" check, if wanted, belongs in the backend's coding review, not in browser text matching; (6) refusal problems
 stored with the working draft, so they survive a reload.
 
-**Remaining limits.** No real microphone or ambient capture here; the visit code is not editable on this screen; a server refusal about unchanged content needs an explicit "check again"
+**Remaining limits.** No real microphone or ambient capture here; a server refusal about unchanged content needs an explicit "check again"
 click; billing rules are mirrored and could drift from `scribe.check` (unit tests pin them); problem-list suggestions may include codes unrelated to today's visit (the physician chooses).
 Tests: `e2e/readiness_unit.mjs` (22, `node e2e/readiness_unit.mjs`), `e2e/encounter_readiness_real.js` (27: dry AMD fixed by a problem-list code and by a typed code; removed code restored;
 server visit-code refusal re-checked after an edit; server recall refusal re-checked by the button; no assessment), `e2e/encounter_a11y.js` (axe WCAG 2.1 A/AA on 4 states + keyboard walk;
@@ -130,3 +129,16 @@ the contract; finalize through the real `/process`). Measured (routine, mock, cl
 confirmation) + 2 admin (Stop, Review & sign), 0 typed characters, Stop -> ready ~0.35 s, Stop -> signed ~0.55 s of machine time,
 interaction latency 16-32 ms. Not measured here: real Whisper on a real microphone (the model host is not reachable from CI), and
 speaker separation (Whisper does not diarize: the speaker toggle in HTTP mode is the physician's; the server attributes).
+
+## Diagnosis box, visit code, missed procedure (2026-12-23, `Codes.tsx`, backend `app/diagnosis_search.py`)
+A note without a diagnosis used to ask for a code, its description and an eye, all from memory. Now one box holds the matches for today's assessment (the official ICD-10-CM names, eye and
+stage included): one press takes a code, another press gives it back. Typing looks for words or the start of a code; a code that is not on the list is typed with its name behind it.
+- Nothing is filed without a press. Enter takes a code only when there is no doubt (the code itself, or one row left). No eye said = every eye is offered, none is chosen.
+- Rows that are being replaced cannot be pressed, so a press never lands on a row that just moved. The card stays after the first press (ticked, "Done" puts it away): a second diagnosis is one press too.
+- The box stands in the card that asks for the diagnosis, so the codes section no longer opens by itself for it (two boxes for one answer). It is in the codes section as well.
+- The visit code is a choice; a missed procedure asks for its eye, a missed test for "Add": choosing alone adds nothing, because the arrow keys walk through the list too. Names are the app's own words, never the AMA's. What was not dictated is asked
+  about once by the server, and a changed or added code goes to billing review, as before.
+- Vision and pressure stand on the eye cards only; in the exam table they appear when the dictation said another number. The grey "Note: vitreous_os: ..." lines are gone: the question above
+  quotes the same words. Everything else the server noticed and does not ask about still gets one plain line.
+- The second half of a double click is no press, and nothing above the rows appears or goes when a code is taken ("Restore" stands below them): two reviewers filed a second, wrong code that way.
+- What a code says and nobody said (macular edema with a vein occlusion, which lid) stands under "More codes", never first as if it had been said.

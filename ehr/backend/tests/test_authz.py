@@ -48,6 +48,8 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/process"): {"provider"},
     ("POST", "/encounters/{encounter_id}/add-words"): {"provider"},        # tested in test_additions
     ("POST", "/encounters/{encounter_id}/check-meds"): {"provider"},
+    ("POST", "/diagnosis-codes"): {"provider"},                             # these two: test_diagnosis_search
+    ("GET", "/billing-codes"): {"provider"},
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
     ("GET", "/encounters/{encounter_id}/physician-draft"): {"provider"},   # tested in test_physician_drafts
     ("PUT", "/encounters/{encounter_id}/physician-draft"): {"provider"},
