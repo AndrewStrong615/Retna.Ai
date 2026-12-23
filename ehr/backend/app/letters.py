@@ -34,11 +34,12 @@ _REFERRING = (r"(?:referring (?:\w+ )?(?:doctor|dr|physician|provider|optometris
               r"(?:her|him|them|the patient))")
 _FIELD = r"(?:p[ae]?ediatric|retinal?|glaucoma|corneal?|uveitis|vitreoretinal|oculoplastics?|cataract|neuro|vascular|transplant|diabetes|kidney|dialysis|heart|sleep|headache|pain|wound|infectious disease)"
 _OTHER = (rf"(?:(?:{_FIELD} )?(?:endocrinolog|cardiolog|rheumatolog|neurolog|nephrolog|oncolog|dermatolog|pulmonolog|hematolog|gyn[ae]?ecolog|urolog|optometr|ophthalmolog)(?:ist|y)|allergist|p[ae]?ediatrician|psychiatrist|"
-          rf"obstetrician|podiatr(?:ist|y)|(?:{_FIELD} )?(?:surgeon|specialist)|(?:{_FIELD}|co-?managing|regular eye|eye|other|outside) (?:doctor|clinic|cent(?:er|re)|team|service|department|group|od|md|optometrist|ophthalmologist)|nursing home|"
+          rf"neuro-?ophthalmolog(?:ist|y)|obstetrician|podiatr(?:ist|y)|(?:{_FIELD} )?(?:surgeon|specialist)|(?:{_FIELD}|co-?managing|regular eye|eye|other|outside) (?:doctor|clinic|cent(?:er|re)|team|service|department|group|od|md|optometrist|ophthalmologist)|nursing home|"
           r"infectious disease|ent|endo|ob(?:-?gyn)?|(?:np|nurse practitioner|pa)(?-i:(?: [A-Z][\w-]+){1,2})?|(?<=(?:.her|.his|your) )(?:own )?(?:doctor|physician|provider)|(?<=their )(?:own )?(?:doctor|physician|provider))")
+_SERVICE = r"(?:retina|cornea|glaucoma|uveitis|oculoplastics|neuro)(?: (?:at|service|clinic)\b| \w+ (?:clinic|associates)\b|(?=\W*$|[.,;)]| (?:about|re|regarding|and|for|with|today)\b))"      # "Dr. Lee, retina", "letter to retina"
 _OF = r"(?:(?:both|the|her|his|their|your|a|an|new|patient'?s|pt'?s) ){0,3}"
 _END = r"\b(?!'s\b(?! (?:office|clinic|team|practice)))"
-_WHO = rf"{_OF}(?:(?:{_REFERRING}|{_PRIMARY}|{_OTHER}){_END}(?:,? {_NAMED}{_END})?|{_NAMED}{_END}(?:,? {_OF}(?:{_REFERRING}|{_PRIMARY}|{_OTHER})\b)?)"
+_WHO = rf"{_OF}(?:(?:{_REFERRING}|{_PRIMARY}|{_OTHER}){_END}(?:,? {_NAMED}{_END})?|{_NAMED}{_END}(?:(?:,| in| from|,? with| at| -| (?=\())?[ (]+{_OF}(?:{_REFERRING}|{_PRIMARY}|{_OTHER})\b|(?:,| in| from| at| -)?[ (]+{_SERVICE})?)"
 _W = r"(?!(?:from|to|no|not|if|because|was|were|been)\b)[\w'/-]+"                      # a word between "letter" and "to"
 _LETTER = r"(?:letters?|ltr|correspondence|reply|messages?|notes?|reports?|cop(?:y|ies)|summary|update|findings|results|fax|e-?mail)"
 _PAPER = rf"(?:{_LETTER}|this|it|everything|photos?|pictures?|images?|octs?|scans?|fields?|records|labs?|chart)"
@@ -49,6 +50,8 @@ _ASKS = [re.compile(p, re.I) for p in (
     rf"\b(?:send|give) (?P<to>{_WHO}) (?:an?|the|this|our|my|today's) (?:\w+ )?{_PAPER}\b",
     rf"\b(?:fax|mail|forward) to (?P<to>{_WHO})",
     rf"\b(?:send|fax|mail|forward) (?:{_W} ){{0,5}}?{_PAPER} (?:{_W} ){{0,5}}?to (?P<to>{_WHO})",
+    rf"\b(?P<noun>letters?|ltr|notes?|copy) to (?P<to>{_SERVICE})",
+    rf"\bcommunicated? (?:{_W} ){{0,5}}?(?:to|with) (?P<to>{_WHO})",
     rf"\bshare (?:{_W} ){{1,5}}?with (?P<to>{_WHO})",
     rf"\b(?P<tell>{_TELL})(?: to)? (?P<to>{_WHO})",
     rf"\b(?P<tell>let) (?P<to>{_WHO})(?:'s office)? know\b",
@@ -63,12 +66,12 @@ _NO = r"(?:no|without|skip|\w+n't|not|never|no longer|cancel\w*|forget|disregard
 _NOT_BEFORE = re.compile(rf"\b{_NO}(?: (?:us|me|we|i|think|believe|bother|be|was|were|let|wish|like|consent|agree|authori[sz]e|permission|need|needs|necessary|required|have|want|wants|to|for|send|write|a|an|the|any|further|more|new|formal|separate|another|this|that|on|with|sending|writing|time|today|going|plan|planning))*\s*$", re.I)
 _NOT_AFTER = re.compile(r"^\W*(?:(?:today|this time|at this time|is|are|actually|sorry|on second thought|wait|no wait|no)\W+)*(?:(?:never ?mind|(?:scratch|strike|cancel) that|forget (?:it|that))(?=\W*(?:$|[.,;]))|"
                         r"(?:not?|never|isn't|won't be|will not be|does not need to be|doesn't need to be|don't|do not|cancel|unnecessary|declined)(?=\W*(?:$|[.,;]| (?:needed|necessary|required|indicated|sent|send|mailed|written|write|it|that|this|the letter)\b)))", re.I)
-_NONE = re.compile(rf"\b{_NO} (?:(?:need|want|wants|to|for|send|sending|write|a|an|any|other|more|further|the|this|that) )*(?:letters?|messages?)\b(?! (?:(?:is |are )?(?:needed |necessary |required )?(?:to|for)|from|was|were|has|had|received|came|yet|sent|on file)\b)", re.I)
+_NONE = re.compile(rf"\b{_NO} (?:(?:need|want|wants|to|for|send|sending|write|a|an|all|any|other|more|further|the|this|that) )*(?:letters?|messages?)\b(?! (?:(?:is |are )?(?:needed |necessary |required )?(?:to|for)|from|was|were|has|had|received|came|yet|sent|on file)\b)", re.I)
 _WAS = r"(?:sent|mailed|faxed|wrote|received|got|reviewed|brought)"
 _OVER = re.compile(rf"(?:\b{_WAS} (?:(?:her|him|them|us) )?(?:a|an|the|our|his|her|their|your|that|this)(?: \w+)? |\b(?:last|previous|prior|old|earlier|recent|per|according to)(?: the| a| our)? )$", re.I)    # history, not a request
 _OVER_AFTER = re.compile(r"^(?:\s+(?!and\b|but\b|not\b|send\b)[\w']+)?\s+(?:already|went out|was sent|were sent|has been sent|last (?:visit|time|week|month|year)|previously(?! not)|reviewed|(?:19|20)\d\d)\b", re.I)
 _PERHAPS_OVER = re.compile(rf"\b(?:{_WAS}|already) (?:(?!and\b|but\b|will\b)\w+ ){{0,2}}$", re.I)
-_PERHAPS_AFTER = re.compile(r"^,? (?:(?:was|were|has|had) (?:not|never)|(?:was |were )?(?:sent|mailed|faxed|done)|can wait|on hold|later|(?:at |by )?(?:the )?next (?:visit|time)|(?:in \w+ )?should have)\b", re.I)
+_PERHAPS_AFTER = re.compile(r"^,? (?:(?:was|were|has|had) (?:not|never)|(?:was |were )?(?:sent|mailed|faxed|done)|can wait|on hold|later(?! today)|(?:at |by )?(?:the )?next (?:visit|time)|(?:in \w+ )?should have)\b", re.I)
 _EYE_CHART = re.compile(r"\b(?:reads?|reading|sees?|chart|lines?|gain\w*|lost|loses|etdrs|vision|acuity|identif\w+)\b", re.I)
 _PATIENT = r"(?:patient|pt|she|he|they|mother|father|daughter|son|wife|husband|family|you|her|him|them)"
 _BY_PATIENT = re.compile(rf"\b{_PATIENT}(?:'s)?(?: (?:also|then|now|still|always|herself|himself))? (?:will|should|to|can|must|may|(?:wants|agrees|plans|is going) to) (?:(?!us\b)\w+ ){{0,2}}$", re.I)
@@ -81,9 +84,9 @@ _US = re.compile(r"\b(?:i|we|us|staff|front desk|office|team|technician|tech)\b"
 _CLAUSE = re.compile(r"[,;:]| (?:and|then|so|but) (?=(?:i|we|will|i'll|we'll|then|let's|please)\b)", re.I)
 _MAYBE = re.compile(r"\b(?:if|consider(?:ing)?|might|(?<!in )(?<!early )(?<!late )may|maybe|possibly|perhaps)\b(?! (?:not )?already)", re.I)
 _IF = re.compile(r"^\W*(?:(?:and|but|also|then) )?(?:if|when|once|unless)\b(?!.*\b(?:call|calls|return|rtc|come|contact|go|er|emergency)\b)", re.I)      # "if vision drops call, letter to PCP" is no condition of the letter
-_MAYBE_AFTER = re.compile(r"^\W*(?:today )?(?:if|(?:when|once|after)(?! (?:this is |the note is |i )?(?:signed|sign|done|finished|complete))|as needed|unless|only)\b", re.I)
+_MAYBE_AFTER = re.compile(r"^\W*(?:today )?(?:if|(?:when|once|after)(?! (?:all\b|today|this visit)| (?:this is |the note is |i )?(?:signed|sign|done|finished|complete))|as needed|unless|only)\b", re.I)
 _SORRY = r"(?:sorry|oops|excuse me|actually|i mean|i meant|correction|or rather|rather|no(?=,| wait| make| just)|wait|make (?:that|it)|(?:scratch|strike) that|change (?:that|it)(?: to)?|on second thought)"
-_INSTEAD = re.compile(rf"^(?:\W*{_SORRY}(?:\W+(?:{_SORRY}|a letter|letter|just|only))*\W+| (?:should|needs to|must|has to) (?:go|be sent|have gone|have been sent|be) )(?:to )?(?P<to>{_WHO})", re.I)
+_INSTEAD = re.compile(rf"^(?:\W*{_SORRY}(?:\W+(?:{_SORRY}|a letter|letter|just|only))*\W+|(?: went to the wrong \w+\W+it)? (?:should|needs to|must|has to) (?:go|be sent|have gone|have been sent|be) )(?:to )?(?P<to>{_WHO})", re.I)
 _UNSURE = re.compile(rf"^\W*{_SORRY}\W+(?:[\w']+\W*){{0,2}}(?:$|[.,;])", re.I)                    # "to Dr. Lee, sorry, Li"
 _TITLE = re.compile(r"(?:dr|doctor|md|phd|fnp|dnp|aprn|facs|faao|jr|sr|i{2,3}|mrs?|ms|miss|prof)", re.I)
 _DEGREE = {"DO", "OD", "NP", "PA", "C", "PA-C", "FNP-C"}                                         # only in capitals: Do is a surname
@@ -102,6 +105,7 @@ def _sentences(text: str) -> list[str]:
     text = re.sub(r"\b(?:drs\.?|doctors) (\w[\w'-]*)(,? and |, )(?:dr\.? )?(\w[\w'-]*)", r"dr \1\2dr \3", text, flags=re.I)
     text = re.sub(r"\bp\.c\.p\b", "pcp", text, flags=re.I)
     text = re.sub(r"\b([Dd][Rr]|re|Re|RE)\.(?=\s*\w)|\b([Pp]t)\.(?=\s*[a-z])", lambda m: m[1] or m[2], text)
+    text = re.sub(r"(?<=[Dd]r )St\.", "St", text)
     text = re.sub(r"(?<=[Dd]r )([A-Z])\.(?=\s*[A-Z])", r"\1", text)
     text = re.sub(r"[, ]*\b(?:uh|um|uhm|erm)\b,?", "", text, flags=re.I)
     text = re.sub(rf"\.\s+(?={_SORRY}|never ?mind\b|cancel that\b|forget (?:it|that)\b|(?:and |also )+(?:one |a copy )?to\b)", ", ", text, flags=re.I)      # "Letter to Dr. Lee. Sorry, Dr. Kim."
@@ -133,7 +137,7 @@ def _who(words: str) -> dict:
         return {"key": "referring", "label": "the referring doctor", "named": name, "role": None}
     if re.search(rf"\b{_PRIMARY}\b", rest, re.I):
         return {"key": "primary care", "label": "primary care", "named": name, "role": None}
-    other = re.search(rf"\b{_OTHER}\b", rest, re.I)
+    other = re.search(rf"\b(?:{_OTHER}|{_SERVICE})(?!\w)", rest, re.I)
     if name:
         return {"key": "dr. " + (_parts(name) or [name.lower()])[-1][:110], "label": name[:120], "named": name, "role": other and other[0].lower()}
     label = re.sub(r"^(?:both|your|an?|patient's|pt's) ", "the ", words.strip(), flags=re.I)
@@ -153,6 +157,8 @@ def _sure(s: str, m, at: int) -> bool | None:
         return False if _SURELY_TOLD.search(own) and " and " not in own[told[-1]:] and re.search(r"\b(?:to|have|will|can|should|'ll|advis\w+|tell|told)\b", own, re.I) else None
     if m.groupdict().get("perhaps") or _UNSURE.match(s[at:]) and not _INSTEAD.match(s[at:]) or _SOMEBODY_WILL.search(own) or _SHE_WILL.search(before):
         return None
+    if re.search(r"\bwrong (?:doctor|address|office|number|person|clinic)\b", s[at:], re.I):
+        return None
     near = " ".join(own.split()[-10:])                                   # speech without punctuation is one endless clause
     if _MAYBE.search(near) or not own.strip() and len(clauses) > 1 and _IF.match(clauses[-2]) or _MAYBE_AFTER.match(s[at:]) or _PERHAPS_OVER.search(before) or _PERHAPS_AFTER.match(s[at:]):
         return None
@@ -166,6 +172,8 @@ def read(text: str | None) -> tuple[list[dict], set[str]]:
     for s in _sentences(text):
         asks, refused, seen = {}, set(), False
         nobody = None if _EYE_CHART.search(s) else _NONE.search(s)
+        if nobody and re.search(r"\b(?:other|more|further)\b", nobody[0], re.I) and (want or any(rx.search(s[:nobody.start()]) for rx in _ASKS) or "other" in nobody[0].lower()):
+            nobody, seen = None, True                                    # "Letter to PCP, no other letters": the one asked for stays
         if nobody:
             want, seen = {}, True
             no.add("*")
@@ -183,7 +191,7 @@ def read(text: str | None) -> tuple[list[dict], set[str]]:
                     refused.add(_who(but["to"])["key"])
                 if other:
                     refused |= {_who(w)["key"] for w in found} - {_who(other["to"])["key"]}
-                    found = [other["to"]]
+                    found, at = [other["to"]], at + other.end()
                 if (sure := _sure(s, m, at)) is False:
                     continue
                 for d in map(_who, found):
@@ -219,20 +227,32 @@ _ONLY = set("please send write dictate a an the this today's todays today now as
             "both right left eyes severe moderate mild poor".split())
 
 
+_TESTS = set("visit exam examination a1c blood pressure sugar glucose".split())
+
+
 def only_a_letter(title: str) -> bool:
     """An order that is nothing but the letter ("Letter to primary care", "Notify PCP of findings"): the letter's own task stands for it. Every other word must be a known harmless one;
     anything else stays an order, because two tasks are better than none."""
     titles = _sentences(title)
     if len(titles) != 1 or not any(a["key"] not in ("letter", "other letter") for a in asked(title)):
         return False
-    rest = re.sub(_WHO, " ", titles[0], flags=re.I)
-    return all(w in _ONLY for w in re.findall(r"[a-z][\w'-]*", rest.lower()))
+    for part in re.split(r"[,;+&]|\b(?:and|plus|with)\b", re.sub(_WHO, " ", titles[0], flags=re.I).lower()):
+        subject = re.search(r"\b(?:about|regarding|re|of|on|for)\b", part)                         # "letter to PCP re A1c" is one thing, "A1c, letter to PCP" is two
+        words = re.findall(r"[a-z][\w'-]*", part)
+        if any(w not in _ONLY for w in words) or any(w in _TESTS for w in re.findall(r"[a-z][\w'-]*", part[:subject.start()] if subject else part)):
+            return False
+    return True
 
 
 def _words(t, surname: str = "") -> str:
     """As signed. The patient's name was masked before the note was structured (also in "Dr. Lee", when the patient is a Lee)."""
     t = re.sub(r"\b(Dr|Doctor)(\.?) \[PATIENT\]", lambda m: f"{m[1]}{m[2]} {surname}".strip(), str(t or ""), flags=re.I)
     return re.sub(r"\[PATIENT\](?:\s+\[PATIENT\])*", "the patient", trim(t))
+
+
+def _apart(a: dict, b: dict) -> bool:
+    """The primary care doctor and a specialist who has the same surname."""
+    return "primary care" in (a["key"], b["key"]) and a["key"] != b["key"] and bool(a["role"] or b["role"])
 
 
 def _addressed(conn, patient_id, some: list[dict]) -> list[dict]:
@@ -244,7 +264,7 @@ def _addressed(conn, patient_id, some: list[dict]) -> list[dict]:
         on = [k for k, name in file.items() if a["named"] and same_doctor(name, a["named"]) and not (k == "primary care" and a["role"])]         # "letter to Dr. Lee", who is on file; two different Lees on file = nobody's address
         key = a["key"] if a["key"] in file or not on or len(on) == 2 and not same_doctor(*file.values()) else on[0]
         name = file.get(key) if file.get(key) and (not a["named"] or same_doctor(file[key], a["named"])) else a["named"]
-        if key not in out and key not in roles and not any(name and same_doctor(name, b["name"]) for b in out.values()):
+        if key not in out and key not in roles and not any(name and same_doctor(name, b["name"]) and not _apart(a, {**b, "key": k}) for k, b in out.items()):
             out[key] = {**a, "key": key, "name": name}
     return list(out.values())
 
@@ -282,7 +302,7 @@ def _public(some: list[dict]) -> list[dict]:
 WHY = {"new": "This referring doctor is new on the patient's file.", "dictation": "The physician asked for it when dictating the visit."}
 
 
-def write(conn, pid, encounter_id, a, corrects=None) -> None:
+def write(conn, pid, encounter_id, a, corrects=None) -> UUID:
     """One letter, and the front desk's task to print it. `named` = the name the physician said; without one, the doctor on file is looked up again when the letter is opened."""
     who = a["label"] + (f": {a['name']}" if a["name"] and a["name"] != a["label"] else "")
     why = "The note or the chart was corrected after the first letter had gone. Print the corrected one and send it the same way." if corrects else \
@@ -292,6 +312,26 @@ def write(conn, pid, encounter_id, a, corrects=None) -> None:
     conn.execute("INSERT INTO letters (clinic_id, patient_id, encounter_id, task_id, recipient, label, named, said, corrects, to_name, to_contact) "
                  "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                  (pid, encounter_id, task, a["key"], a["label"], a["named"], a["said"], corrects and corrects["letter_id"], a["name"], corrects and corrects["to_contact"]))
+    return task
+
+
+_ASK = "Ask the physician first: "
+_SPOKEN_OF = re.compile(rf"\b(?:letters?|ltr|{_WHO})", re.I)
+_TURNED = re.compile(rf"\b(?:{_NO}|wrong|mistake|error|instead|is now|should have|rather)\b", re.I)
+
+
+def _doubt(text: str) -> str | None:
+    """The first sentence of a correction that seems to change something about a letter and was not understood ("The patient does not want this shared with her PCP")."""
+    for s in _sentences(text):
+        want, no = read(s)
+        if not no and not any(not a["off"] for a in want) and (any(a["key"] == "letter" for a in want) or _SPOKEN_OF.search(s) and _TURNED.search(s)) and not re.search(r"\bno other letters?\b", s, re.I):
+            return s[:400]
+    return None
+
+
+def _ask_first(conn, task_id, said: str) -> None:
+    conn.execute("UPDATE tasks SET title = left(%(a)s || replace(title, %(a)s, ''), 300), detail = %(d)s WHERE task_id = %(t)s AND status = 'open'",
+                 {"a": _ASK, "t": task_id, "d": f"The correction of the note says: \u201c{_words(said)}\u201d Ask the physician whether this letter should go."})
 
 
 def note_corrected(conn, encounter_id, text: str = "") -> None:
@@ -302,20 +342,34 @@ def note_corrected(conn, encounter_id, text: str = "") -> None:
     rows = [_to_whom(r) for r in conn.execute(ROWS + "WHERE l.encounter_id = %s ORDER BY l.created_at, l.letter_id", (encounter_id,)).fetchall()]      # after the lock: with what a correction at the same moment wrote
     want, no = read(text)
     pid = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()["patient_id"]
-    new = _addressed(conn, pid, [a for a in want if not a["off"]])
-    same = lambda r, a: r["recipient"] == a["key"] and (not a["named"] or same_doctor(r["to_name"], a["named"])) or same_doctor(r["to_name"], a["name"])
+    doubt = _doubt(text)
+    every = _addressed(conn, pid, want)
+    new = [a for a in every if not a["off"]]
+    same = lambda r, a: r["recipient"] == a["key"] and (not a["named"] or same_doctor(r["to_name"], a["named"])) or \
+        same_doctor(r["to_name"], a["name"]) and not _apart(a, {"key": r["recipient"], "role": None})
     waiting = [r for r in rows if r["task_status"] == "open"]
     back = [r for r in rows if _refused(no, r["recipient"], r["to_name"]) or any(r["recipient"] == a["key"] and not same(r, a) for a in new)      # taken back, or it is for another doctor ("her new PCP, Dr. Shah")
-            or len(waiting) == 1 and new and r is waiting[0] and re.search(r"\binstead\b", text, re.I) and not any(same(r, a) for a in new)]
+            or len(waiting) == 1 and new and r is waiting[0] and any(re.search(r"\binstead\b(?! of)", a["said"], re.I) for a in new) and not any(same(r, a) for a in new)]
     for r in back:
         conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = current_app_user(), resolution = 'The physician took this letter back in a correction of the note.' "
                      "WHERE task_id = %s AND status = 'open'", (r["task_id"],))
+    for r in waiting:
+        if r not in back and any(same(r, a) for a in new):
+            conn.execute("UPDATE tasks SET title = replace(title, %s, '') WHERE task_id = %s", (_ASK, r["task_id"]))      # asked for in plain words now
+        elif r not in back and doubt:
+            _ask_first(conn, r["task_id"], doubt)
     for gone in rows:
         if gone["sent_at"] and gone not in back and not any(r["corrects"] == gone["letter_id"] and r["task_status"] != "cancelled" for r in rows):
-            write(conn, pid, encounter_id, {"key": gone["recipient"], "label": gone["label"], "named": gone["named"], "said": gone["said"], "name": gone["to_name"]}, corrects=gone)
-    for a in new:
-        if not any(r["task_status"] != "cancelled" and r not in back and same(r, a) for r in rows):
-            write(conn, pid, encounter_id, a)
+            task = write(conn, pid, encounter_id, {"key": gone["recipient"], "label": gone["label"], "named": gone["named"], "said": gone["said"], "name": gone["to_name"]}, corrects=gone)
+            if doubt and not any(same(gone, a) for a in new):
+                _ask_first(conn, task, doubt)
+    there = [r for r in rows if r["task_status"] != "cancelled" and r not in back]
+    for a in every:
+        if a["key"] == "other letter" or any(same(r, a) for r in there) or a["key"] == "letter" and (there or _TURNED.search(a["said"])):
+            continue
+        task = write(conn, pid, encounter_id, a)
+        if a["off"]:                                                         # "Letter to PCP if the A1c is high": written, and the front desk asks
+            _ask_first(conn, task, a["said"])
 
 
 EXAM = [("lids", "Lids"), ("conjunctiva", "Conjunctiva"), ("cornea", "Cornea"), ("anterior_chamber", "Anterior chamber"), ("iris", "Iris"), ("lens", "Lens"), ("pupils", "Pupils"), ("visual_fields", "Visual fields"),
@@ -364,7 +418,7 @@ def compose(conn, letter) -> dict:
     return {**out, "corrected": corrected[-1] if corrected else None, "version": hashlib.sha256(repr({**out, "date": None}).encode()).hexdigest()[:16]}
 
 
-ROWS = ("SELECT l.*, t.status AS task_status, t.resolution, u.full_name AS sent_by_name, p.primary_care_name, p.primary_care_contact, p.referring_name, p.referring_contact, "
+ROWS = ("SELECT l.*, t.status AS task_status, t.resolution, t.status = 'open' AND t.title LIKE 'Ask the physician first: %%' AS ask, t.detail AS task_detail, u.full_name AS sent_by_name, p.primary_care_name, p.primary_care_contact, p.referring_name, p.referring_contact, "
         "(SELECT g.sent_at::date FROM letters g WHERE g.letter_id = l.corrects) AS corrects_sent_on FROM letters l JOIN tasks t USING (task_id) JOIN patients p ON p.patient_id = l.patient_id "
         "LEFT JOIN users u ON u.user_id = l.sent_by ")
 
@@ -383,7 +437,7 @@ def of_visit(conn, encounter_id) -> list[dict]:
     """For the signed visit: which letters there are and what became of them."""
     rows = [_to_whom(r) for r in conn.execute(ROWS + "WHERE l.encounter_id = %s ORDER BY l.created_at, l.letter_id", (encounter_id,)).fetchall()]
     audit.read(conn, "letters", rows, "letter_id")
-    return [{**{k: r[k] for k in ("letter_id", "label", "to_name", "how", "corrects", "task_status", "resolution")}, "sent_on": r["sent_at"] and str(r["sent_at"].date())} for r in rows]
+    return [{**{k: r[k] for k in ("letter_id", "label", "to_name", "how", "corrects", "task_status", "resolution", "ask", "task_detail")}, "sent_on": r["sent_at"] and str(r["sent_at"].date())} for r in rows]
 
 
 @app.get("/letters/{letter_id}", dependencies=[Depends(auth.require_role(*FRONT))])

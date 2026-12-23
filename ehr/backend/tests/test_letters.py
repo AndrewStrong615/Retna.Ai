@@ -128,7 +128,7 @@ def test_a_condition_is_only_an_offer(text):
     assert [(a["key"], a["off"]) for a in letters.asked(text)] == [("primary care", True)]
 
 
-@pytest.mark.parametrize("text, key", [("Patient to see PCP, will send letter.", "letter"), ("Letter to retina.", "letter"), ("Letter stating no diabetic retinopathy to PCP", "letter"), ("Letter to Dr. [PATIENT].", "letter"),
+@pytest.mark.parametrize("text, key", [("Patient to see PCP, will send letter.", "letter"), ("Letters to both of her doctors.", "letter"), ("Letter stating no diabetic retinopathy to PCP", "letter"), ("Letter to Dr. [PATIENT].", "letter"),
                                        ("Letter to the school.", "other letter"), ("Letter for the DMV.", "other letter"), ("Letter of medical necessity to insurance.", "other letter")])
 def test_a_letter_nobody_understood_is_still_a_line(text, key):
     assert [(a["key"], a["off"]) for a in letters.asked(text)] == [(key, True)]
@@ -147,6 +147,30 @@ def test_the_same_doctor(a, b, want):
                                          ("Letter to PCP with findings", True), ("Letter to PCP today", True), ("Letter to PCP re: A1c 9.2, hypertension", True), ("Letter to PCP re: carotid doppler, echocardiogram", False), ("Copy of fluorescein angiogram to Dr. Lee", False)])
 def test_an_order_that_is_nothing_but_the_letter(title, want):
     assert letters.only_a_letter(title) is want
+
+
+@pytest.mark.parametrize("title", ["A1c, letter to PCP", "A1c and blood pressure, copy to PCP", "Blood glucose and A1c with results to PCP", "Diabetic eye exam with letter to PCP", "Cataract exam both eyes and letter to Dr. Lee", "Letter to PCP, A1c"])
+def test_a_test_named_beside_the_letter_stays_an_order(title):
+    assert not letters.only_a_letter(title)
+
+
+@pytest.mark.parametrize("text, want, refused", [
+    ("Letter to Dr. Lee, retina.", [("dr. lee", "retina")], set()), ("Letter to Dr. Lee in rheumatology.", [("dr. lee", "rheumatology")], set()), ("Letter to Dr. Lee (rheumatology).", [("dr. lee", "rheumatology")], set()),
+    ("Letter to Dr. Lee, retinal detachment repaired.", [("dr. lee", None)], set()), ("Send note to retina.", [("retina", None)], set()), ("Letter to neuro-ophthalmology.", [("neuro-ophthalmology", None)], set()),
+    ("Patient notes changes to retina.", [], set()), ("Send a letter to her PCP after all.", [("primary care", None)], set()), ("Letter to PCP later today.", [("primary care", None)], set()),
+    ("The letter to primary care should have gone to Dr. Kim.", [("dr. kim", None)], {"primary care"}), ("The letter to primary care went to the wrong doctor, it should go to Dr. Kim.", [("dr. kim", None)], {"primary care"}),
+    ("Letter to PCP, no other letters.", [("primary care", None)], set()), ("Letter to PCP. No other letters needed.", [("primary care", None)], set()), ("Letter to PCP, no further letters.", [("primary care", None)], set()),
+    ("No further letters.", [], {"*"}), ("Cancel all letters.", [], {"*"}), ("Communicate results with primary care provider.", [("primary care", None)], set()), ("Findings to be communicated to PCP.", [("primary care", None)], set())])
+def test_wordings_of_the_last_review(text, want, refused):
+    got, no = letters.read(text)
+    assert ([(a["key"], a["role"]) for a in got], no) == (want, refused) and not any(a["off"] for a in got)
+
+
+@pytest.mark.parametrize("text, doubt", [("The letter is not needed.", True), ("The patient does not want the letter sent.", True), ("Patient does not want her PCP informed.", True), ("Patient asks that we not send anything to her PCP.", True),
+                                         ("Patient does not want this shared with her PCP.", True), ("Do not send the letter yet.", True), ("PCP is Dr. Kim, not Dr. Lee.", True), ("Her primary care doctor is now Dr. Kim.", True), ("Send to Dr. Kim instead of PCP.", True), ("Letter to PCP was mailed to the wrong address.", True),
+                                         ("Right eye pressure was 18, not 28.", False), ("No retinal detachment was seen.", False), ("Cancel the letter to PCP.", False), ("Letter to Dr. Kim too.", False), ("Letter to PCP, no other letters.", False)])
+def test_a_correction_that_was_not_understood(text, doubt):
+    assert bool(letters._doubt(text)) is doubt
 
 
 def test_the_38_whole_visits_ask_for_exactly_two():
@@ -516,11 +540,11 @@ def test_who_the_letter_is_for(env, h):
 
 def test_a_letter_not_understood_and_one_that_is_not_for_a_doctor(env, h):
     c = env["client"]
-    eid, pid, _, body = new_visit(c, h, plan("letter to retina"))
+    eid, pid, _, body = new_visit(c, h, plan("letters to both of her doctors"))
     assert [(a["key"], a["off"]) for a in shown(c, h, eid, body)] == [("letter", True)]
     sign(c, h, eid, body, on=("letter",))
     t, = tasks(c, h, eid)
-    assert t["title"] == "Letter to another doctor" and "letter to retina" in t["detail"] and "No name on file" in t["detail"]
+    assert t["title"] == "Letter to another doctor" and "letters to both of her doctors" in t["detail"] and "No name on file" in t["detail"]
     eid, pid, _, body = new_visit(c, h, plan("letter to the school"))
     sign(c, h, eid, body, on=("other letter",))
     assert not of(c, h, eid)                                                                                     # the visit note is not written to a school, whatever is pressed
@@ -534,6 +558,44 @@ def test_an_order_beside_the_letter_is_never_lost(env, h):
         sign(c, h, eid, body)
         kinds = [t["kind"] for t in owner_rows(env, "SELECT kind FROM tasks WHERE encounter_id = %s ORDER BY kind", eid)]
         assert kinds == sorted(["letter"] + (["referral" if kind == "referral" else "order"] if kept else [])), title
+
+
+LEE = {"primary_care_name": "Dr. Ann Lee", "primary_care_contact": "Fax 555-0101"}
+
+
+def test_a_specialist_with_the_same_surname_never_gets_the_primary_care_address(env, h):
+    c = env["client"]
+    for said in ("letter to Dr. Lee, retina", "letter to Dr. Lee in rheumatology", "letter to PCP and Dr. Lee, her endocrinologist"):
+        eid, _, window = visit(c, h, plan(said), patient=LEE)
+        got = {x["recipient"]: x["to_contact"] for x in (letter(c, h, l["letter_id"]) for l in of(c, h, eid))}
+        assert got == ({"primary care": "Fax 555-0101", "dr. lee": None} if "PCP" in said else {"dr. lee": None}), said
+    eid, *_ = visit(c, h, CATARACT, patient=LEE)
+    assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "Letter to Dr. Lee, retina."}).status_code == 201
+    assert [(x["label"], x["task_status"]) for x in of(c, h, eid)] == [("primary care", "open"), ("Dr. Lee", "open")]
+
+
+def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks(env, h):
+    c = env["client"]
+    amend = lambda text: c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": text}).status_code
+    eid, *_ = visit(c, h, CATARACT, patient=LEE)
+    assert amend("Patient does not want this shared with her PCP.") == amend("The letter is not needed.") == 201
+    t, = tasks(c, h, eid)
+    assert t["title"] == "Ask the physician first: Letter to primary care: Dr. Ann Lee" and "The letter is not needed." in t["detail"]
+    assert of(c, h, eid)[0]["ask"] and letter(c, h, t["letter_id"])["ask"]
+    assert amend("Letter to PCP after all.") == 201                                                                  # the physician decided
+    assert tasks(c, h, eid)[0]["title"] == "Letter to primary care: Dr. Ann Lee" and not of(c, h, eid)[0]["ask"] and len(of(c, h, eid)) == 1
+
+    eid, *_ = visit(c, h, CATARACT, patient=LEE)                                                                     # one that has gone: no second one behind the physician's back
+    first = of(c, h, eid)[0]["letter_id"]
+    assert send(c, h, first, letter(c, h, first)["content"]["version"]).status_code == 200
+    assert amend("Patient does not want her PCP informed.") == 201
+    assert [t["title"] for t in tasks(c, h, eid)] == ["Ask the physician first: Corrected letter to primary care: Dr. Ann Lee"]
+
+    eid, *_ = visit(c, h, CATARACT, patient=LEE)                                                                     # "instead" about a drop is not about the letter
+    assert amend("Brimonidine was started instead of timolol. Letter to Dr. Kim too.") == amend("Contact cardiology if the EKG is abnormal.") == 201
+    assert sorted(t["title"] for t in tasks(c, h, eid)) == ["Ask the physician first: Letter to cardiology", "Letter to Dr. Kim", "Letter to primary care: Dr. Ann Lee"]
+    assert amend("No letter to PCP needed.") == amend("Letter to PCP after all.") == 201
+    assert [x["task_status"] for x in of(c, h, eid) if x["label"] == "primary care"] == ["cancelled", "open"]
 
 
 def test_amendments_after_a_letter_was_decided(env, h):

@@ -45,6 +45,7 @@ export default function LetterPage() {
         {l.sent_at ? <p data-testid="letter-state"><b>{HOW[l.how as keyof typeof HOW]}</b> on {full(day(l.sent_at))}, noted by {l.sent_by_name}. This is the letter as it went. <button className="mini" onClick={() => window.print()}>Print a copy</button></p>
           : !open ? <p data-testid="letter-state">Not sent. {l.resolution}</p> : <>
           {c.corrected && <p className="warn" data-testid="corrected">The physician corrected this note on {full(c.corrected)}. A letter printed before that is out of date: print it again.</p>}
+          {l.ask && <p className="warn" data-testid="ask-first"><b>Ask the physician first.</b> {l.task_detail}</p>}
           {l.said && <p className="muted">The note says: <q>{l.said}</q></p>}
           <div className="grid">
             <label>Doctor or office<input value={name} maxLength={200} onChange={(e) => { changed(); setName(e.target.value); }} placeholder="Ask the patient if it is not known" /></label>
