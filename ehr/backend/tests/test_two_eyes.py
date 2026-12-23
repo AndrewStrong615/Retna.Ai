@@ -194,11 +194,42 @@ def test_nothing_beside_a_test_is_lost(text, quoted, never):
     assert not filed and all(q in rest for q in quoted) and not {x[0] for x in lines} & set(never)
 
 
+@pytest.mark.parametrize("text, quoted", [      # whose exam it is holds for both eyes: the fourth reviewer's; the first six were filed or offered for the second eye
+    ("Dr. Patel's exam noted disc 0.7 right eye, left eye 0.4.", "disc 0.7 right eye"),
+    ("Dr. Kim noted macula right eye epiretinal membrane, left eye edema.", "left eye edema"),
+    ("Outside field right eye tunnel vision, left eye full.", "tunnel vision"),
+    ("Dr. Patel's visual field right eye superior arcuate defect, left eye full.", "right eye superior arcuate defect"),
+    ("Visual field from Dr. Kim right eye arcuate defect, left eye full.", "right eye arcuate defect"),
+    ("Visual field from last year right eye arcuate defect, left eye full.", "right eye arcuate defect"),
+    ("EOM limited abduction right eye per Dr. Kim, full today.", "limited abduction right eye"),
+    ("Outside exam motility limited abduction right eye, today full both eyes.", "limited abduction right eye"),
+])
+def test_another_doctors_or_an_old_exam_is_only_quoted(text, quoted):
+    filed, lines, rest = made(text)
+    assert not filed and not lines and quoted in rest
+
+
+def test_who_sent_the_patient_does_not_make_the_exam_his():
+    assert {("cornea", "OU", "clear"), ("macula", "OS", "drusen")} <= set(made("Referred by Dr. Kim, cornea clear both eyes, macula OS drusen, macula OD flat.")[1])
+
+
+@pytest.mark.parametrize("text", ["Visual field done today right eye superior arcuate, left eye full.", "HVF done today shows right eye superior arcuate, left eye full.",
+                                  "Dilated exam done today macula drusen right eye, left eye flat.", "Right eye, disc pale, visual field tunnel vision, left eye, disc pink, visual field full.",
+                                  "Right eye disc 0.8 with superior arcuate, left eye 0.4 with full field."])
+def test_the_eye_with_the_finding_is_shown_beside_the_normal_one(text):
+    filed, _, rest = made(text)
+    assert any(w in rest for w in ("superior arcuate", "drusen right eye", "tunnel vision")) and "0.4" not in str(filed.get("visual_fields_os"))
+
+
 @pytest.mark.parametrize("text, eom", [
     ("Exotropia 20 prism diopters at distance, motility full, macula flat both eyes.", "Exotropia 20 prism diopters at distance, motility full"),
     ("EOM full, esotropia 25, cornea clear OU.", "full, esotropia 25"),
     ("Motility, minus 3 abduction right eye, pupils equal.", "minus 3 abduction right eye"),
     ("Third nerve palsy left eye, pupil involved, motility minus 4 adduction.", "Third nerve palsy left eye, motility minus 4 adduction"),
+    ("Right eye, lids normal, motility limited abduction, left eye, lids normal, motility full.", "Right eye: motility limited abduction, left eye: motility full"),
+    ("Right eye, motility full, cornea clear, left eye, limited abduction, cornea clear.", "Right eye: motility full, left eye: limited abduction"),
+    ("EOM full, pachymetry 520 and 530, disc 0.5 both eyes.", "full"),
+    ("Motility full, 14, 16, cornea clear both eyes.", "full"),
 ])
 def test_all_that_is_said_of_the_eye_movements_is_kept(text, eom):
     assert made(text)[0]["eom"] == eom

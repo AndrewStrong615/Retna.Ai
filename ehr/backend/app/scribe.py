@@ -437,7 +437,7 @@ EOM = re.compile(r"\b(eom|extraocular|motility)\b", re.IGNORECASE)
 def _mock(text):
     """Keyword parser: '<structure> <OD|OS|OU> <finding>.' per sentence. Demo only."""
     exam, procs, diags, dx, ev, meds, orders, follow = {}, [], [], [], [], [], [], None
-    for sent in re.split(r"(?<=[.;])\s+|\n", text):
+    for sent in re.split(r"(?<=[.;])(?<!\b[Dd]r\.)\s+|\n", text):
         s = sent.strip().rstrip(".;")
         low = s.lower()
         if not s:
@@ -482,7 +482,7 @@ def _mock(text):
             diags.append(Code(code="92250", description="Fundus photography", modifiers=[]))
             continue
         moves = s if normal_exam.says_so(s) or not said_findings.others(s) else said_findings.of_movements(s)      # "pupils equal, motility full": its own part
-        if EOM.search(moves) and not said_findings.HEARSAY.search(s):      # one box for both eyes
+        if EOM.search(moves) and not said_findings.hearsay(s):      # one box for both eyes
             exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", moves, flags=re.I).strip(" ,:-") or moves
             ev.append(Evidence(field="eom", quote=s))
             if moves == s:
