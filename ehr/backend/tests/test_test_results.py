@@ -472,3 +472,14 @@ def test_a_test_named_with_something_odd_is_asked_about_but_not_an_injected_dye(
                  "Patient was given an Amsler grid today for the left eye.",
                  "Phaco with goniotomy left eye done today."):
         assert not asks(text), text
+
+
+@pytest.mark.parametrize("said, asked", [
+    ("OCT macula left eye trace fluid, less than last time.", False), ("OCT macula OS less fluid than last visit.", False),
+    ("OCT macula OS subretinal fluid improved from last visit.", False), ("OCT macula OD central thickness 310, down from 380 last month.", False),
+    ("OCT macula OS from last visit shows fluid.", True), ("OCT macula OS showed more fluid last visit.", True),
+    ("OCT from the retina clinic OS less fluid than last time.", True), ("OCT macula OS worse from the retina clinic.", True)])
+def test_todays_oct_compared_with_the_last_one_is_not_asked_about(said, asked):
+    """Today's own OCT is read beside the scan, also when it is compared with an earlier one; an OCT of another day or place is asked about."""
+    text = said + " Assessment: wet AMD OS. Plan: return in 4 weeks."
+    assert any(r.field == "findings[tests]" for r in scribe.review(scribe._mock(text), text, {})) == asked
