@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { pressSign } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -91,7 +92,7 @@ async function confirmAll(p) {
   await q('latanoprost').locator('button', { hasText: 'Stop OS, OD goes on' }).click();
   check(/1 without an answer: staff will ask you later/.test(await asks.innerText()), 'one answered, one still open: it says so');
   if (process.env.E2E_SHOTS) { require('fs').mkdirSync(process.env.E2E_SHOTS, { recursive: true }); await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_sign_dialog.png' }); }
-  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
   check(JSON.stringify(await list()) === JSON.stringify(['brimonidine OU tid', 'latanoprost OD qhs', 'timolol 0.5% OU twice a day']), 'the list is exactly what the dialog said');
   const tasks = (await api('/tasks', { token: tech })).filter((t) => t.patient_id === P);
   check(tasks.some((t) => t.kind === 'clinical' && /is it stopped\? brimonidine/.test(t.title)) && tasks.some((t) => t.kind === 'rx' && /CHANGED, it replaces: timolol 0.5% OU once daily/.test(t.detail)), 'staff get the unanswered stop and the changed prescription');
@@ -112,10 +113,10 @@ async function confirmAll(p) {
   await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await q('timolol').waitFor();
   await med('aspirin', 'NA', 'daily');
   await q('timolol').locator('button', { hasText: 'Take it off the list' }).click();
-  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('text=changed by someone else');
+  await pressSign(doc); await doc.waitForSelector('text=changed by someone else');
   check((await list()).length === 3 && (await api(`/encounters/${E3}`, { token: prov })).status !== 'signed', 'a list changed meanwhile: nothing is signed');
   await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await q('timolol').locator('button', { hasText: 'Take it off the list' }).click();
-  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
   check(!(await list()).some((m) => /timolol/.test(m)), 'signed again with the list as it is now');
   // ---- words that name no line: which one is meant?
   const E4 = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Stop the glaucoma drop. Return 1 year.');
@@ -123,14 +124,14 @@ async function confirmAll(p) {
   await doc.locator('[data-testid=review-sign]:not([disabled])').click(); const un = doc.locator('[data-testid=med-unclear]'); await un.waitFor();
   await un.locator('.row', { hasText: 'latanoprost' }).locator('button', { hasText: 'Take it off the list' }).click(); await un.locator('button', { hasText: 'That is all it means' }).click();
   if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_unclear.png' });
-  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
   check(JSON.stringify(await list()) === JSON.stringify(['aspirin NA daily']) && !(await api('/tasks', { token: tech })).some((x) => x.patient_id === P && /which medication/.test(x.title)), 'a stop that names no line is answered in the dialog');
   // ---- the chart over time: an eye that was not measured is a gap, an amendment is seen at the next visit, a problem ends with a reason
   const measured = async (vitals) => {
     const E = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Return 1 year.');
     await api(`/encounters/${E}/findings`, { token: tech, method: 'PUT', body: vitals });
     await doc.goto(`${WEB}/visit?id=${E}`); await doc.waitForSelector('[data-testid=workspace]'); await confirmAll(doc);
-    await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+    await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
     return E;
   };
   const A = await measured({ iop_od: 24, iop_os: 18, va_cc_od: '20/40' }); await measured({ iop_os: 17, va_cc_os: '20/25' });
