@@ -40,6 +40,10 @@ POLICY = {
     ("POST", "/patients/{patient_id}/iop-target"): {"provider"},             # the target pressure: test_pressure
     ("GET", "/letters/{letter_id}"): FRONT,                       # the front desk prints it: test_letters
     ("POST", "/letters/{letter_id}/sent"): FRONT,
+    ("GET", "/encounters/{encounter_id}/summary"): FRONT,         # the page the patient takes home: test_summary
+    ("POST", "/encounters/{encounter_id}/summary/printed"): FRONT,
+    ("GET", "/clinic/details"): FRONT | {"biller"},
+    ("PATCH", "/clinic/details"): {"admin"},
     ("POST", "/treatments/{treatment_id}/remove"): CLIN,             # one of a signed note: provider only
     ("POST", "/encounters"): CLIN,
     ("POST", "/encounters/{encounter_id}/intake-done"): {"technician", "provider"},
@@ -259,6 +263,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/iop-target"): {"targets": {"OD": 18}, "was": {}},
         ("POST", "/treatments/{treatment_id}/remove"): {"reason": "entered in error"},
         ("POST", "/letters/{letter_id}/sent"): {"how": "mailed", "to_name": "Dr. Lee", "to_contact": "1 Main St", "version": "x"},
+        ("POST", "/encounters/{encounter_id}/summary/printed"): {"version": "x"},
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
         ("POST", "/encounters/{encounter_id}/urgent-check"): {"iop_od": 12},
         ("POST", "/encounters/{encounter_id}/urgent-noted"): {"seen": ["pressure 58 right eye"]},

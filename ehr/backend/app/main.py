@@ -636,12 +636,14 @@ def remove_allergy(allergy_id: UUID, body: RemoveAllergy, user=Depends(auth.requ
 
 
 @app.post("/patients/{patient_id}/medications", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
-def add_medication(patient_id: UUID, body: MedIn, user=Depends(auth.current_user), conn=conn_for):
+def add_medication(patient_id: UUID, body: MedIn, background: BackgroundTasks, user=Depends(auth.current_user), conn=conn_for):
     """A medication the patient already takes (reconciliation); new prescriptions come from a signed visit."""
     _patient_exists(conn, patient_id)
-    return conn.execute("INSERT INTO medications (clinic_id, patient_id, name, eye, sig, erx_status, source) "
-                        "VALUES (current_clinic(), %s, %s, %s, %s, 'n/a', %s) RETURNING *",
-                        (patient_id, body.name, body.eye, body.sig, user["role"])).fetchone()
+    m = conn.execute("INSERT INTO medications (clinic_id, patient_id, name, eye, sig, erx_status, source) "
+                     "VALUES (current_clinic(), %s, %s, %s, %s, 'n/a', %s) RETURNING *",
+                     (patient_id, body.name, body.eye, body.sig, user["role"])).fetchone()
+    background.add_task(summary.look, user["clinic"], user["sub"], patient_id)
+    return m
 
 
 @app.post("/patients/{patient_id}/asked", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
@@ -662,13 +664,14 @@ class StopMedication(BaseModel):
 
 
 @app.post("/medications/{med_id}/stop", dependencies=[Depends(auth.require_role("provider", "technician", "admin"))])
-def stop_medication(med_id: UUID, body: StopMedication | None = None, user=Depends(auth.current_user), conn=conn_for):
+def stop_medication(med_id: UUID, background: BackgroundTasks, body: StopMedication | None = None, user=Depends(auth.current_user), conn=conn_for):
     """Off the list, with who, when and why. The physician sees it at the next visit (context "stopped_medications")."""
     conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM medications WHERE med_id = %s) FOR NO KEY UPDATE", (med_id,))   # not while a visit is being signed (/sign)
     m = med_list.stop(conn, user, med_id, body.reason if body else None)
     if not m:
         raise HTTPException(409, "medication not found or already stopped")
     med_list.tell_pharmacy(m, lambda kind, title, eye, role, detail: _task(conn, m["patient_id"], m["encounter_id"], kind, title, eye, role, detail=detail))
+    background.add_task(summary.look, user["clinic"], user["sub"], m["patient_id"])
     return m
 
 
@@ -689,7 +692,7 @@ class EndProblem(BaseModel):
 
 
 @app.post("/problems/{problem_id}/end")
-def end_problem(problem_id: UUID, body: EndProblem, user=Depends(auth.require_role("provider", "technician", "admin")), conn=conn_for):
+def end_problem(problem_id: UUID, body: EndProblem, background: BackgroundTasks, user=Depends(auth.require_role("provider", "technician", "admin")), conn=conn_for):
     """Off the active list and out of the prescription checks, for good; row, person and reason stay on file. A physician's own diagnosis (signed
     visit) is ended by a physician only; when someone else ends another entry, the physicians are told."""
     conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM problems WHERE problem_id = %s) FOR NO KEY UPDATE", (problem_id,))   # not while a visit is being signed (/sign)
@@ -704,6 +707,10 @@ def end_problem(problem_id: UUID, body: EndProblem, user=Depends(auth.require_ro
               detail=f"{'Resolved' if body.outcome == 'resolved' else 'Entered by mistake'}: {body.reason}. If that is wrong, record the problem again.")
     back = conn.execute("UPDATE problems SET status = 'active', ended_at = NULL, ended_by = NULL, ended_reason = NULL, replaced_by = NULL WHERE replaced_by = %s "
                         "AND status = 'replaced' RETURNING *", (problem_id,)).fetchall() if body.outcome == "mistake" else []   # the disease does not go with the wrong stage
+    if body.outcome == "mistake" and p["code"]:      # every visit that signed it
+        background.add_task(summary.look, user["clinic"], user["sub"], p["patient_id"], [r["encounter_id"] for r in conn.execute(
+            "SELECT encounter_id FROM notes JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s AND kind = 'signed' AND content->'billing'->'icd10_codes' @> %s",
+            (p["patient_id"], Jsonb([{"code": p["code"]}]))).fetchall()])
     return {**p, "back_on_list": back}
 
 
@@ -1373,7 +1380,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                "medications": [m.model_dump() for m in body.medications], "follow_up": body.follow_up,
                "medication_list": {"changed": [{"from": med_list.label(c["old"]), "to": med_list.label(c["line"])} for c in med_plan if c["old"]],
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
-                                   "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
+                                   "kept": [med_list.label(rows[k]) for k, a in answers.items() if not a.stop], "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
                "letters": going, "letters_off": refused, "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics
@@ -1507,6 +1514,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                  (user["sub"], t and t.active_seconds, t and t.edits, len(rv["accepted"]),
                   Jsonb({**(t.model_dump() if t else {}), "server_structuring_ms": draft["content"].get("structuring_ms"),
                          "corrections": len(r["corrections"])}), encounter_id))
+    background.add_task(summary.look, user["clinic"], user["sub"], pid, signed=encounter_id)
     audit.event(conn, "SIGN", "encounters", encounter_id, {"note_version": version, "acknowledged": len(content["acknowledged"]),
                                                           "corrections": len(r["corrections"])})
     if not (reasons or ask):
@@ -1534,7 +1542,7 @@ class CancelIn(BaseModel):
 
 
 @app.post("/encounters/{encounter_id}/cancel")
-def cancel_encounter(encounter_id: UUID, body: CancelIn, user=Depends(auth.require_role("provider")), conn=conn_for):
+def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundTasks, user=Depends(auth.require_role("provider")), conn=conn_for):
     """A visit opened by mistake (wrong patient, duplicate, nobody seen): off every list, kept in the chart with the reason.
     Final. If it already holds anything, 409 `has_content` names it and nothing changes until the physician has seen that
     list (`seen`), so what someone else entered meanwhile is never cancelled unseen. Images stay with the patient, filed
@@ -1558,11 +1566,12 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, user=Depends(auth.requi
     # The booking it came from is open again: the front desk checks the patient in anew, or says what became of it.
     back = conn.execute("UPDATE appointments SET status = 'scheduled', encounter_id = NULL WHERE encounter_id = %s "
                         "AND status = 'checked-in' RETURNING appointment_id", (encounter_id,)).fetchall()
+    background.add_task(summary.look, user["clinic"], user["sub"], e["patient_id"])
     return {"status": "cancelled", "appointment_reopened": bool(back)}
 
 
 @app.post("/encounters/{encounter_id}/amend", status_code=201)
-def amend(encounter_id: UUID, body: AmendIn, user=Depends(auth.require_role("provider")), conn=conn_for):
+def amend(encounter_id: UUID, body: AmendIn, background: BackgroundTasks, user=Depends(auth.require_role("provider")), conn=conn_for):
     """A signed note is never edited: a correction is added as a new, dated version by its provider."""
     e = conn.execute("SELECT provider_id, status FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()
     if not e:
@@ -1571,8 +1580,9 @@ def amend(encounter_id: UUID, body: AmendIn, user=Depends(auth.require_role("pro
         raise HTTPException(409, "only the signing provider can amend a signed note")
     n = _amendment(conn, user, encounter_id, {"text": body.text})
     letters.note_corrected(conn, encounter_id, body.text)
+    pid = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()["patient_id"]
+    background.add_task(summary.look, user["clinic"], user["sub"], pid, [encounter_id], corrected=True)
     if charges.amended(conn, encounter_id, body.text):
-        pid = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()["patient_id"]
         _task(conn, pid, encounter_id, "claim-review", "The physician added to a note whose claim bills a drug", None, "biller",
               detail=f"Added to the signed note: \u201c{body.text[:300]}\u201d. If the clinic did not pay for the drug, or less was given, correct the claim or take it back.")
     return n
@@ -1681,7 +1691,7 @@ class TaskDone(BaseModel):
 
 
 @app.post("/tasks/{task_id}/done")
-def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), conn=conn_for):
+def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=Depends(auth.current_user), conn=conn_for):
     """Say what happened to a task. done / not-done close it (who, when and what stay on file); waiting (sent, booked, no
     answer yet) keeps it open with the note and a date to look again. An order, referral or prescription that was not
     done goes back to the physicians, and so does a clinical question (an overridden alert): nobody else would tell them.
@@ -1732,6 +1742,8 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
              {"done": "Read the result" if body.result_to_read else None, "not-done": "Not done"} if t["kind"] == "order" else
              {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") else {}).get(body.outcome)
+    if not waiting and t["kind"] == "clinical" and "Medication list:" in t["title"]:
+        background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]] if t["encounter_id"] else ())   # a printed page says "ask us"
     if t["report_study_id"]:
         imaging.sweep(conn)   # an upload cut off long ago must not hold the referral open for good
     pages = {r["status"] for r in conn.execute("SELECT status FROM imaging_instances WHERE study_id = %s", (t["report_study_id"],)).fetchall()}
@@ -2425,6 +2437,7 @@ from . import treatment_routes  # noqa: E402,F401   # Injections and lasers give
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
+from . import summary  # noqa: E402   # The page a patient takes home, the clinic's own address (migration 044): GET /encounters/{id}/summary, /clinic/details
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct

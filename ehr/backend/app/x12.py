@@ -69,7 +69,7 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
         ["NM1", "40", "2", receiver_id, "", "", "", "", "46", receiver_id],          # 1000B receiver
         ["HL", "1", "", "20", "1"],                                                  # 2000A billing provider
         ["NM1", "85", "2", c["clinic_name"], "", "", "", "", "XX", c["clinic_npi"]],
-        ["N3", c["address_line"]], ["N4", c["city"], c["state"], c["zip"]],
+        ["N3", c["address_line"]], ["N4", c["city"], c["state"], (c["zip"] or "").replace("-", "")],
         ["REF", "EI", (c["tax_id"] or "").replace("-", "")],
         ["HL", "2", "1", "22", "0"],                                                 # 2000B subscriber
         ["SBR", "P", "18", "", "", "", "", "", "", "CI"],

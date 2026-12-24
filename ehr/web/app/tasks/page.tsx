@@ -123,6 +123,7 @@ export default function Tasks() {
               {t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span>
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
               {t.letter_id && <button className="primary mini" aria-label={`Open the letter of ${t.last_name}, ${t.first_name}`} onClick={() => go(`/letter?id=${t.letter_id}`)}>Open letter</button>}
+              {t.title.startsWith("Take-home page is out of date") && <button className="primary mini" aria-label={`Open the take-home page of ${t.last_name}, ${t.first_name}`} onClick={() => go(`/summary?id=${t.encounter_id}`)}>Open page</button>}
               {t.kind === "claim-rejected" && <button className="mini" onClick={() => go("/claims")}>Claims</button>}
               {toClaims(t) ? <button className="primary mini" onClick={() => go("/claims")}>{t.kind === "claim-review" ? "Review" : "Answer"}</button> : <>
                 {(["not-done", "waiting", "done"] as How[]).filter((h) => h === "done" ? t.kind !== "letter" : h !== "not-done" || ASKED.includes(t.kind)).map((h) => (

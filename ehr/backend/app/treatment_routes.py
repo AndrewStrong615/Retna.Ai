@@ -3,12 +3,12 @@ import datetime as dt
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, HTTPException
+from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import auth, charges, db
 from .main import CLINICAL, _task, app, conn_for
-from . import letters  # noqa: E402   # after main: it hangs its routes on `app` too
+from . import letters, summary  # noqa: E402   # after main: it hangs its routes on `app` too
 from .textcheck import required_text
 from .treatments import EYE, Said, ask_title
 
@@ -24,7 +24,7 @@ class TreatmentIn(BaseModel):
 
 
 @app.post("/patients/{patient_id}/treatments", status_code=201)
-def add_treatment(patient_id: UUID, body: TreatmentIn, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
+def add_treatment(patient_id: UUID, body: TreatmentIn, background: BackgroundTasks, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
     """One given elsewhere, or before this system. Today's own treatments come with the signed note, never from here twice."""
     born = conn.execute("SELECT dob FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,)).fetchone()   # two clicks on Save wait for each other
     if not born:
@@ -44,6 +44,8 @@ def add_treatment(patient_id: UUID, body: TreatmentIn, user=Depends(auth.require
                          (patient_id, body.name, eye, body.drug, body.lot, body.done_on, body.note, user["role"], user["sub"])).fetchone()
             for eye in eyes]
     charges.chart_changed(conn, rows[0])                      # one entered again after a mistake: the claim of that day, if it waits, takes its drug
+    background.add_task(summary.look, user["clinic"], user["sub"], patient_id, [r["encounter_id"] for r in conn.execute("SELECT encounter_id FROM encounters WHERE patient_id = %s AND date_of_service = %s AND status IN ('signed', 'billed')",
+                                                                               (patient_id, body.done_on)).fetchall()])
     return rows
 
 
@@ -78,7 +80,7 @@ class RemoveTreatment(BaseModel):
 
 
 @app.post("/treatments/{treatment_id}/remove")
-def remove_treatment(treatment_id: UUID, body: RemoveTreatment, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
+def remove_treatment(treatment_id: UUID, body: RemoveTreatment, background: BackgroundTasks, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
     """Recorded by mistake. The row stays on file with who and why. One a physician signed is a physician's to take off."""
     t = conn.execute("SELECT source FROM treatments WHERE treatment_id = %s AND removed_at IS NULL FOR UPDATE", (treatment_id,)).fetchone()
     if not t:
@@ -90,6 +92,8 @@ def remove_treatment(treatment_id: UUID, body: RemoveTreatment, user=Depends(aut
     _asked(conn, user, t, f"taken off the chart: {body.reason}")
     if t["encounter_id"]:
         letters.note_corrected(conn, t["encounter_id"])   # a letter that named it has gone out
+    background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]] if t["encounter_id"] else [r["encounter_id"] for r in conn.execute(
+        "SELECT encounter_id FROM encounters WHERE patient_id = %s AND date_of_service = %s AND status IN ('signed', 'billed')", (t["patient_id"], t["done_on"])).fetchall()])
     if any(str(treatment_id) in x["drug"] for x in charges.chart_changed(conn, t)):
         _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug that was taken off the chart", t["eye"] if t["eye"] != "NA" else None, "biller",
               detail=f"{t['name']}, {t['drug']}, {t['done_on']}: taken off the chart as wrong ({body.reason}), but the visit's claim had already been approved with that drug. Correct the claim, or take it back.")

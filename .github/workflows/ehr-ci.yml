@@ -145,7 +145,7 @@ jobs:
       matrix:            # groups of about equal length; within a group the order matters
         include:
           - { group: sign-in, scripts: auth_real.js sessions_real.js staff_real.js lost_answer_real.js }
-          - { group: refresh and letters, scripts: refresh_real.js refresh_recovery_real.js letters_real.js }
+          - { group: refresh and letters, scripts: refresh_real.js refresh_recovery_real.js letters_real.js summary_real.js }
           - { group: front desk and money, scripts: recalls_real.js followups_real.js tasks_real.js unsigned_real.js intake_real.js arrivals_real.js claims_real.js payments_real.js prices_real.js }
           - { group: records, scripts: front_desk_real.js imaging_real.js visit_words_real.js speech_questions_real.js exam_lines_real.js privacy_real.js access_real.js urgent_real.js }
           - { group: old visit screen, screen: old, scripts: recalls_real.js imaging_real.js lost_answer_real.js unsigned_real.js arrivals_real.js visit_words_real.js speech_questions_real.js encounter_real.js }
