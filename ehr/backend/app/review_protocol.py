@@ -74,6 +74,14 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         raw.append((c["item_id"], c["kind"], c.get("field"), c["message"], c.get("content"), "ambient", None))
         if not c.get("confirmable", True):
             locked.add(c["item_id"])
+    # "exam unchanged": the draft's own review does not know what is on file. What the last exam holds and nobody may copy ("new subretinal hemorrhage") stays asked about
+    # after the rest was filed; and words of that exam that stand here although something speaks against them by now are asked about.
+    if last and not any(row[2] == unchanged.FIELD for row in raw) and (q := unchanged.questions(said, findings, last)):
+        left = unchanged.lines(said, findings, last)
+        if any(x.get("since") for x in left["lines"]) or any(not x["why"].startswith("today:") for x in left["out"]):
+            raw.append((f"{q[0][0]}:{q[0][1]}", q[0][0], q[0][1], q[0][2], None, "finding", None))
+    if last and (odd := unchanged.doubtful(ai.findings, said, findings, last)):
+        raw.append((f"uncertain:{unchanged.DOUBT}", "uncertain", unchanged.DOUBT, odd[0], odd[1], "finding", None))
     # Fail safe, never collapse: two distinct blocking items must never share an id (a dict keyed by id would let one
     # confirmation resolve both). Ids are made unique deterministically by their order (~2, ~3 ...); the fingerprint
     # carries the new id, so a confirmation of one cannot be replayed on the other.
@@ -106,7 +114,7 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         if field == said_findings.FIELD:      # what one press may put into the exam; no part of the fingerprint (it follows from the message)
             items[-1]["lines"], items[-1]["rest"] = said_findings.lines(said, findings, said_findings.quoted(message))
         if field == unchanged.FIELD and category != "ambient":
-            items[-1].update(unchanged.lines(said, findings, last))
+            items[-1].update(unchanged.lines(said, findings, last, {row[2] for row in raw}))
         if field == refraction.FIELD and category != "ambient":
             items[-1]["lines"], items[-1]["rest"] = refraction.lines(said, findings, on_file)
         if codes.get(item_id) == test_results.CODE and kind == "uncertain" and category != "ambient":

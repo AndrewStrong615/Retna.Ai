@@ -1,6 +1,7 @@
 """The patient who comes back unchanged (app/unchanged.py, audit C17.1): the last signed exam is offered line by line when the physician says so, and only then.
 A line that is wrong here is a finding nobody saw, so most of these tests are about what must NOT be offered."""
 import json
+import pathlib
 import time
 import uuid
 
@@ -19,8 +20,8 @@ DAY = "2026-08-03"
 END = " Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 4 months."
 
 
-def then(findings=None, given=(), note=None, amended=(), older=()):
-    return unchanged.judge([{"id": "x", "on": DAY, "provider": "Dr. Lee", "findings": EXAM if findings is None else findings, "note": note or {}, "amended": list(amended)}, *older], list(given))
+def then(findings=None, given=(), note=None, amended=(), older=(), days=None):
+    return unchanged.judge([{"id": "x", "on": DAY, "provider": "Dr. Lee", "findings": EXAM if findings is None else findings, "note": note or {}, "amended": list(amended)}, *older], list(given), days)
 
 
 def offered(said, last=None, end=END):
@@ -97,6 +98,71 @@ def test_words_that_speak_of_that_day():
     assert not {"macula_od", "cornea_os"} & got.keys() and {x["structure"] for x in all_["out"]} == {"macula", "cornea"} and got["optic_nerve_os"] == "0.5"
 
 
+SAID = json.loads((pathlib.Path(__file__).parent / "unchanged_sentences.json").read_text())
+
+
+@pytest.mark.parametrize("part", range(4))
+def test_what_a_reviewer_dictated(part):
+    """1,058 dictations written to break this. [words, the fields that must not be offered | "ask": it is about the exam | "nothing": it is not]. The first version offered a wrong line
+    with nothing beside it 254 times. A line that must not be offered may stand there only beside the words that speak against it (then no answer is highlighted)."""
+    wrong, silent, needless = [], [], []
+    for said, what in SAID[part::4]:
+        text = f"Here for glaucoma check. {said} Assessment: primary open angle glaucoma both eyes, stable. Plan: continue same drops. Return in 4 months."
+        r = scribe.structure(text, {})
+        got = unchanged.lines(coverage.physician_words(text), r.findings, then())
+        off = {f"{x['structure']}_{e}" for x in got["lines"] if x.get("since") for e in (("od", "os") if x["eye"] == "OU" else (x["eye"].lower(),))}
+        if what == "nothing":
+            needless += [said] * bool(off and not got["rest"])
+        elif what == "ask":
+            silent += [said] * (not off)
+        elif off & set(what.split()) and not got["rest"] and not any("findings" in (i.field or "") or (i.field or "").endswith(("_od", "_os")) for i in scribe.review(r, text, {}) if i.field != unchanged.FIELD):
+            wrong.append(said)
+    assert not wrong, wrong
+    assert len(silent) <= 9 and len(needless) <= 1, (silent, needless)         # these numbers may only fall
+
+
+@pytest.mark.parametrize("said, eyes", [("Exam unchanged. Just the right eye.", "od"), ("Exam unchanged from last visit, left eye only.", "os")])
+def test_a_word_afterwards_narrows_it(said, eyes):
+    got, _ = offered(said)
+    assert got and all(k.endswith(eyes) for k in got)
+
+
+@pytest.mark.parametrize("said", ["Exam unchanged. Vision 20/25 both eyes, pressure 15 and 16.", "On latanoprost, no complaints. Exam unchanged from last visit.", "Exam unchanged. She uses her drops every day.", "No pain. Exam the same as last visit. Discussed the importance of drops."])
+def test_ordinary_words_beside_it_are_no_doubt(said):
+    got, all_ = offered(said)
+    assert got and not all_["rest"], all_
+
+
+@pytest.mark.parametrize("given, note, gone, kept", [
+    ({"code": "66984", "name": "Cataract surgery", "eye": "OD", "on": "2026-09-10"}, "", "lens_od", "lens_os"), ({"code": "67228", "name": "PRP", "eye": "OS", "on": "2026-09-10"}, "", "periphery_os", "macula_os"),
+    ({"code": None, "name": "Something new", "eye": "OD", "on": "2026-09-10"}, "", "macula_od", "macula_os"), ({"code": "67028", "name": "Intravitreal injection", "eye": "OD", "on": "2026-09-10"}, "", None, "macula_od"),
+    ({"code": "66984", "name": "Cataract surgery", "eye": "OD", "on": "2025-01-10"}, "", None, "lens_od")])
+def test_what_was_done_since_takes_its_structures_out(given, note, gone, kept):
+    got, all_ = offered("Exam unchanged.", then(given=[given]))
+    assert kept in got and (gone is None or gone not in got and any(x["structure"] == gone[:-3] for x in all_["out"])), all_
+
+
+@pytest.mark.parametrize("words, may", [("subretinal fluid resolved with treatment", False), ("trace residual fluid", False), ("no fluid on today's OCT", False), ("new hemorrhage", False), ("few drusen", True), ("flat, no edema", True), ("mild epiretinal membrane", True)])
+def test_words_about_that_day_only_are_not_copied(words, may):
+    last = then({**EXAM, "macula_od": words})
+    got, all_ = offered("Exam unchanged.", last)
+    assert ("macula_od" in got) == may and (may or any(x["structure"] == "macula" and x["eye"] == "OD" and x["was"] == words for x in all_["out"])), all_
+
+
+def test_a_day_that_is_no_visit_of_this_chart_is_somebody_elses():
+    """Two charts were joined by mistake, "unchanged" was signed, and the charts came apart again: those words were said of the other person."""
+    got, all_ = offered("Exam unchanged.", then(note={"unchanged": {"macula_od": "2025-11-20"}}, days={DAY}))
+    assert "macula_od" not in got and "macula_os" in got and any(x["structure"] == "macula" for x in all_["out"])
+
+
+def test_a_fault_loses_nothing_and_offers_nothing(monkeypatch):
+    monkeypatch.setattr(unchanged, "_today", lambda *_: 1 / 0)
+    r = scribe.structure("Exam unchanged." + END, {})
+    assert unchanged.lines("Exam unchanged.", r.findings, then()) == {"lines": [], "rest": [], "out": [], "last": None}
+    copied = type(r.findings)(**{**r.findings.model_dump(), "cornea_od": "clear"})
+    assert unchanged.taken(r.findings, "Exam unchanged.", copied, then()) == {} and unchanged.doubtful(r.findings, "Exam unchanged.", copied, then())
+
+
 def test_nothing_older_is_mixed_in():
     got, _ = offered("Exam unchanged.", then({"cornea_od": "clear"}, older=[{"id": "y", "on": "2025-08-03", "provider": "", "findings": EXAM, "note": {}, "amended": []}]))
     assert got == {"cornea_od": "clear"}
@@ -108,7 +174,7 @@ def test_a_field_that_holds_something_is_never_offered():
 
 
 def test_the_day_is_the_one_when_it_was_described():
-    last = then(note={"unchanged": {"macula_os": "2025-11-20"}})
+    last = then(note={"unchanged": {"macula_os": "2025-11-20"}}, days={"2025-11-20", DAY})
     assert last.fields["macula_os"]["since"] == "2025-11-20" and last.fields["macula_od"]["since"] == DAY
 
 
@@ -132,6 +198,14 @@ POAG = [{"code": "H40.1132", "description": "Primary open-angle glaucoma, bilate
 def test_the_known_stage_comes_first(words, problems, first, listed):
     r = diagnosis_search.diagnosis_codes(diagnosis_search.Ask(assessment=words, problems=problems))
     assert r["codes"][0].code == first and (first in r["on_list"]) == listed, r
+
+
+@pytest.mark.parametrize("words, code, eye", [
+    ("glaucoma right eye from uveitis", "H40.1112", "OD"), ("type 2 diabetes with diabetic retinopathy, no macular edema, both eyes", "E11.3313", "OU"), ("diabetic retinopathy with neovascularization of the disc right eye", "E11.3291", "OD"),
+    ("macular degeneration right eye, dry again", "H35.3212", "OD"), ("wet macular degeneration right eye with subretinal fluid", "H35.3212", "OD"), ("primary open angle glaucoma both eyes with field progression", "H40.1132", "OU"), ("pseudoexfoliation glaucoma right eye", "H40.1112", "OD")])
+def test_a_known_stage_that_todays_words_do_not_keep_is_not_put_first(words, code, eye):
+    r = diagnosis_search.diagnosis_codes(diagnosis_search.Ask(assessment=words, problems=[{"code": code, "description": "", "eye": eye}]))
+    assert not r["on_list"] and (not r["codes"] or r["codes"][0].code != code), r
 
 
 # ---------- through the server ----------
@@ -255,3 +329,73 @@ def test_every_look_at_the_last_exam_is_logged_and_only_after_the_words(env, h):
         assert conn.execute(q, (old,)).fetchone()[0] == n
         comes_back(env, h, pid)
         assert conn.execute(q, (old,)).fetchone()[0] > n
+
+
+def items(r):
+    return {i["field"]: i for i in r.json()["review"]["items"]}
+
+
+def test_the_rest_filed_the_question_about_what_may_not_be_copied_stays(env, h):  # noqa: F811
+    pid, _ = last_time(env, h, {**EXAM, "macula_od": "new subretinal hemorrhage"})
+    eid, body, item = comes_back(env, h, pid)
+    mine = pressed(body, item)
+    assert not mine["findings"]["macula_od"]
+    r = env["client"].put(f"/encounters/{eid}/physician-draft", headers=h["provider"], json=saved(mine, 1))
+    q = items(r)[unchanged.FIELD]
+    assert q["blocking"] and not q["lines"] and [(x["structure"], x["was"]) for x in q["out"]] == [("macula", "new subretinal hemorrhage")]
+    mine["findings"]["macula_od"] = "hemorrhage smaller"
+    r = env["client"].put(f"/encounters/{eid}/physician-draft", headers=h["provider"], json=saved(mine, 2))
+    assert unchanged.FIELD not in items(r)
+
+
+def test_an_operation_written_down_after_the_press_asks_again(env, h):  # noqa: F811
+    pid, _ = last_time(env, h)
+    eid, body, item = comes_back(env, h, pid)
+    mine = pressed(body, item)
+    r = env["client"].put(f"/encounters/{eid}/physician-draft", headers=h["provider"], json=saved(mine, 1))
+    assert unchanged.DOUBT not in items(r) and unchanged.FIELD not in items(r)
+    t = env["client"].post(f"/patients/{pid}/treatments", headers=h["provider"], json={"name": "Cataract surgery", "eye": "OD", "done_on": "2026-09-10", "note": "elsewhere"})
+    assert t.status_code == 201, t.text
+    r = env["client"].put(f"/encounters/{eid}/physician-draft", headers=h["provider"], json=saved(mine, 2))
+    q = items(r)[unchanged.DOUBT]
+    assert q["blocking"] and "lens, right eye: 2+ nuclear sclerosis" in q["message"] and "left eye" not in q["message"], q
+    r = sign(env["client"], h, eid, {**mine, "working_revision": 3})
+    assert r.status_code == 422 and any(i["field"] == unchanged.DOUBT for i in r.json()["detail"]["review"]["items"])
+
+
+def test_saving_again_does_not_fill_the_log(env, h):  # noqa: F811
+    pid, old = last_time(env, h)
+    q = "SELECT count(*) FROM audit_logs WHERE action = 'READ' AND table_name = 'encounters' AND record_id = %s AND detail->>'route' LIKE '%%physician-draft%%'"
+    eid, body, _ = comes_back(env, h, pid)
+    with psycopg.connect(env["owner"], autocommit=True) as conn:
+        n = conn.execute(q, (old,)).fetchone()[0]
+        for at in range(1, 5):
+            assert env["client"].put(f"/encounters/{eid}/physician-draft", headers=h["provider"], json=saved(body, at)).status_code == 200
+        assert n >= 1 and conn.execute(q, (old,)).fetchone()[0] == n
+
+
+def test_words_of_a_visit_this_chart_does_not_have(env, h):  # noqa: F811
+    pid, _ = last_time(env, h, unchanged_={"lens_od": "2025-01-07", "lens_os": "2025-01-07"})
+    item = comes_back(env, h, pid)[2]
+    assert not any(x["structure"] == "lens" for x in item["lines"]) and any(x["structure"] == "cornea" for x in item["lines"])
+
+
+def test_a_correction_of_the_visit_the_words_come_from_is_shown(env, h):  # noqa: F811
+    pid, first = last_time(env, h, day="2026-02-03")
+    last_time(env, h, pid=pid, unchanged_={k: "2026-02-03" for k in EXAM})
+    with psycopg.connect(env["owner"], autocommit=True) as conn:
+        conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content) SELECT clinic_id, encounter_id, 91, 'amendment', '', %s FROM encounters WHERE encounter_id = %s", (json.dumps({"text": "The eyes were mixed up."}), first))
+    eid, _, item = comes_back(env, h, pid)
+    assert not item["lines"] and any("2026-02-03" in x and "mixed up" in x for x in item["rest"])
+    assert env["client"].get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["last_exam"]["amended"] == ["Visit of 2026-02-03: The eyes were mixed up."]
+
+
+def test_added_to_a_finished_note_it_is_asked_about_once(env, h):  # noqa: F811
+    pid, _ = last_time(env, h)
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, pid=pid, text="Here for glaucoma check." + END)
+    assert c.put(f"/encounters/{eid}/physician-draft", headers=h["provider"], json=saved(body, 0)).status_code == 200
+    r = c.post(f"/encounters/{eid}/add-words", headers=h["provider"], json={"transcript": "Here for glaucoma check." + END + "\nExam unchanged from last visit.", "draft_version": body["draft_version"], "working_revision": 1})
+    assert r.status_code == 200, r.text
+    about = [i for i in r.json()["review"]["items"] if "unchanged" in i["message"].lower()]
+    assert [i["field"] for i in about] == [unchanged.FIELD] and about[0]["lines"], about

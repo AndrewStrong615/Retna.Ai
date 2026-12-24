@@ -108,6 +108,7 @@ jobs:
       - run: node --experimental-transform-types e2e/trend_unit.mjs        # the small lines in the eye cards
       - run: node --experimental-transform-types e2e/people_unit.mjs       # a search becomes the start of a new patient's form
       - run: node --experimental-transform-types e2e/hours_unit.mjs        # opening hours: the same answers as the server
+      - run: node --experimental-transform-types e2e/unchanged_unit.mjs    # "same drops": when the names may be written into the plan
       - run: node --experimental-transform-types e2e/speech_unit.mjs       # dictated speech: where it is cut, lost passages, drug names
       - uses: actions/cache@v4      # the speech model, for the demo too (speech_files.mjs checks every file's fingerprint)
         with: { path: ehr/web/public/speech, key: "speech-${{ hashFiles('ehr/web/speech_files.mjs') }}" }

@@ -587,7 +587,28 @@ def for_words(q: str, assessment: str = "", n: int = 9) -> list[Diagnosis]:
 # ---- the patient's problem list: the stage that is known already ----
 # a code that says no stage (or not which kind), and the codes on the list that say the same with it
 _KINDS_OF = {"H40.9": re.compile(r"H40[1-6]"), "H35.30": re.compile(r"H353[12]"), "E11.319": re.compile(r"E113[2-5]"), "E11.311": re.compile(r"E113[2-5]"), "E10.319": re.compile(r"E103[2-5]"), "E10.311": re.compile(r"E103[2-5]")}
-_MOVED = re.compile(r"\b(?:worse\w*|progress(?:ed|ing|ion|es)|advanc(?:ed|ing)|new|newly|improv\w+|resolv\w+|regress\w+|converted|now|early|mild|moderate|severe|end[- ]stage|proliferative|active|inactive|indeterminate)\b", I)
+# The words today's assessment may say of that disease and still mean the stage on the list. A list of words that speak against it was walked past ("wet, with
+# subretinal fluid", "from uveitis", "neovascularization of the disc"): add words here, never relax the rule that every word is known.
+_SAME_STAGE = {"H40": (re.compile(r"\b(?:glaucoma\w*|poag|coag|ntg|oag)\b", I), "primary open angle chronic normal low tension glaucoma poag coag ntg oag"), "H35": (re.compile(r"\b(?:macular degeneration|amd|armd)\b", I), "age related dry nonexudative non-exudative macular degeneration amd armd"),
+               "E": (re.compile(r"\b(?:retinopathy|npdr|dr)\b", I), "type 1 2 one two diabetes diabetic mellitus dm with retinopathy dr edema macular no without")}
+_STEADY = set("stable controlled well good at goal target pressure pressures iop doing no not progression progressing worse worsening change changes unchanged same as before last visit since the her his a an and is are in of on with drops drop therapy treatment current remains still continue continues left right both eye eyes od os ou bilateral "
+              "assessment impression today on by".split())
+_ANOTHER = re.compile(r"\b(?:cataracts?|dry eyes?|blepharitis|presbyopia|pseudophak\w*|refractive|myopia|hyperopia|astigmatism|pvd|floaters?|drusen of|nevus|pterygium|ocular hypertension|dermatochalasis|ptosis|allergic|mgd|meibomian)\b", I)
+
+
+def _steady(code: str, said: str) -> bool:
+    """Do today's words say this disease, and nothing about it that a stage could hang on?"""
+    rx, own = _SAME_STAGE["E" if code[0] == "E" else code[:3]]
+    parts = [p for p in re.split(r"[.;:\n]+|,", said) if p.strip()]
+    mine = [n for n, p in enumerate(parts) if rx.search(p)]
+    if not mine:
+        return False
+    for p in parts[mine[0]:]:
+        if _ANOTHER.search(p) and not rx.search(p):
+            break
+        if set(re.findall(r"[a-z0-9'-]+", p.lower())) - _STEADY - set(own.split()):
+            return False
+    return not re.search(r"\b(?:not|no longer) (?:stable|controlled|well|at)\b|(?<!no )(?<!not )(?<!without )\b(?:progress\w+|worse\w*|changes?)\b", said, I)
 
 
 def from_chart(found: list[Diagnosis], named: int, assessment: str, problems: list[Diagnosis]) -> tuple[list[Diagnosis], int, list[str]]:
@@ -599,14 +620,15 @@ def from_chart(found: list[Diagnosis], named: int, assessment: str, problems: li
         stage, kinds = problem_list._stage(d.code, d.eye), _KINDS_OF.get(d.code)
         if any(p.code == d.code and (p.eye == d.eye or d.eye == "NA") for p in problems):
             known.append(d.code)
-        if not (kinds or stage and stage[2] == "0") or _MOVED.search(re.sub(r"\bno (?:\w+ )?(?:progression|worsening)\b|\bnot (?:progress\w+|worse\w*)\b", " ", said, flags=I)):
+        if not (kinds or stage and stage[2] == "0") or not _steady(d.code, assessment[:3000]):
             first.append(d)
             continue
         wanted, mine = {"OD", "OS"} & ({d.eye} if d.eye in ("OD", "OS") else {"OD", "OS"} if d.eye == "OU" else sr.sides(said) or {"OD", "OS"}), []
         for p in problems:
             was, at = problem_list._stage(p.code, p.eye), 6 if p.code.startswith("E") else 5
             if not was or was[2] in ("0", "4") or not (kinds.match(p.code.replace(".", "")) if kinds else was[0] == stage[0]) \
-                    or d.code[-2:] == "11" and p.code.replace(".", "")[5] != "1":              # "with macular edema" was said, and the list says without
+                    or p.code[0] == "E" and re.search(r"\bedema\b", said, I) and (p.code.replace(".", "")[5] == "1") == bool(re.search(r"\b(?:no|without) (?:\w+ )?(?:macular )?edema\b", said, I)) \
+                    or p.code.startswith("H35.32"):              # with or without macular edema: as today's words say; a wet eye changes from month to month: never from the list
                 continue
             both = wanted & ({"OD", "OS"} if was[1] == "OU" else {was[1]})
             if not both:

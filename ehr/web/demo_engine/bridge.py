@@ -215,7 +215,7 @@ audit.read = lambda conn, table, rows, key: rows
 imaging.sweep = lambda conn: None
 letters.wanted = lambda *a: []
 main._glasses = lambda *a: None
-unchanged.history = lambda conn, e, audit: (conn.v["exams"], conn.v["given"])      # the earlier signed visits, as lib/demo.ts keeps them
+unchanged.history = lambda conn, e, audit: (conn.v["exams"], conn.v["given"], {str(x["on"]) for x in conn.v["exams"]})      # the earlier signed visits, as lib/demo.ts keeps them
 join_charts.mixed_up = lambda *a: None                    # one patient, one chart
 db.today = lambda conn: conn.v["today"]
 

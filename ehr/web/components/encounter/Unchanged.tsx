@@ -10,10 +10,12 @@ const named = (k: string) => EXAM.find(([x]) => x === k)?.[1] ?? k.replace(/_/g,
 /** "Cataract surgery on 2026-10-01" as the rest of the page writes days. */
 export const withDays = (s: string) => s.replace(/\b\d{4}-\d\d-\d\d\b/g, (d) => dateWords(d));
 
-/** What the last exam holds and one press does not file, each with the reason and its old words. */
+/** What the last exam holds and one press does not file, each with the reason and its old words. What today's words rule out is folded; the rest stands open: it is still to be written. */
 export function NotOffered({ out }: { out: NonNullable<Unchanged["out"]> }) {
-  return out.length === 0 ? null : <details className="why" data-testid="not-offered"><summary>Not offered: {[...new Set(out.map((o) => named(o.structure).toLowerCase()))].join(", ")}</summary>
-    {out.map((o, i) => <div key={i} className="small"><b>{named(o.structure)}</b> <EyeB eye={o.eye} /> {withDays(o.why)}{o.was && <span className="muted"> · then: “{o.was}”</span>}</div>)}</details>;
+  const today = out.filter((o) => o.why.startsWith("today:")), open = out.filter((o) => !o.why.startsWith("today:"));
+  const line = (o: (typeof out)[number], i: number) => <div key={i} className="small"><b>{named(o.structure)}</b> <EyeB eye={o.eye} /> {o.was && <>then “{o.was}” · </>}<span className="muted">{withDays(o.why)}</span></div>;
+  return <>{open.length > 0 && <div data-testid="not-offered-open"><div className="small">Not offered, please write it:</div>{open.map(line)}</div>}
+    {today.length > 0 && <details className="why" data-testid="not-offered"><summary>Not offered: {[...new Set(today.map((o) => named(o.structure).toLowerCase()))].join(", ")}</summary>{today.map(line)}</details>}</>;
 }
 
 /** The last signed exam, as its note has it: to read, never a source for today's note by itself. */

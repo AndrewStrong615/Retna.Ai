@@ -139,6 +139,7 @@ export const BLOCKING = ["uncertain", "contradiction", "unsupported", "lateralit
 // says they belong, unchanged and visible for editing; the server then reviews the result like any other edit. A lost finding is
 // not copied (the words may hold a spoken correction): the physician writes it.
 export const NOT_IN_DRAFT = "not_in_draft";
+export const TAKEN_OVER = "findings[taken over]";      // words of the last exam in this note, and something speaks against them by now
 export const UNCHANGED = "findings[unchanged]";      // "exam same as last visit" was said
 export const TESTS = "test_results";      // what tests measured, in the physician's own words, one text for both eyes (backend/app/test_results.py)
 export const TEST_DONE = "test_done";     // a test done today that is not on the claim
