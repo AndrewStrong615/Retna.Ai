@@ -2,7 +2,7 @@
 // When and with whom: the two fields every booking uses (schedule, follow-ups), with the first free time of that doctor filled in until
 // someone types one, inside the clinic's opening hours (lib/hours.ts), and one line that says who already has that time and what is
 // unusual about it. A warning, never a refusal: clinics do put two patients in one place, and see an emergency on a Sunday.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { days, dayWith, holiday, nextOpen, notFilled, oddTime, offers, opening, places, plusDays, visitMinutes, type Hours, type Offer } from "@/lib/hours";
 import { clock } from "@/lib/time";
@@ -41,8 +41,11 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
     return () => { on = false; };
   }, [date, again]);
   const [asked, setAsked] = useState(0);
+  // React runs the search below once more for the screen BEFORE a key or a press, but after it: its answer then replaced the day just typed
+  const touched = useRef(false), choose = (x: Partial<Slot>) => { touched.current = true; set(x); };
+  useLayoutEffect(() => { touched.current = false; });
   useEffect(() => {
-    if (slot.auto !== "looking" || !h || !slot.provider) return;
+    if (touched.current || slot.auto !== "looking" || !h || !slot.provider) return;
     if (h.failed && besides) return set({ at: "", auto: undefined });   // moved because of a closed day, and nobody knows which days are open: a person chooses
     if (due && want) {      // a follow-up: its days are compared, each with who is booked on it
       const now = `${ymd(new Date())}T${new Date().toTimeString().slice(0, 5)}`, spots = (day: string, who: string) => places({ ...h, holidays: [], now }, day, who);   // on a holiday too: a person can choose it
@@ -72,14 +75,14 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
   const odd = h && slot.provider && !isNaN(d.getTime()) ? oddTime(h, slot.at, slot.provider) : "", start = !want ? from : want > first ? want : first;
   const late = !!limit && !isNaN(d.getTime()) && date > limit && !(besides && date === from && !slot.auto), who = (id: string) => providers.find((p) => p.user_id === id)?.full_name ?? "this doctor";
   return <>
-    <label className="when">When<input type="datetime-local" autoFocus={autoFocus} required value={slot.at} min={`${ymd(new Date())}T00:00`} max="2099-12-31T23:59" onChange={(e) => set({ at: e.target.value, auto: undefined })} /></label>
-    <label>Provider<select value={slot.provider} required onChange={(e) => { afresh(); setOffered([]); setChosen(null); set({ provider: e.target.value, ...(slot.auto && { at: `${from}T09:00`, auto: "looking" }) }); }}>
+    <label className="when">When<input type="datetime-local" autoFocus={autoFocus} required value={slot.at} min={`${ymd(new Date())}T00:00`} max="2099-12-31T23:59" onChange={(e) => choose({ at: e.target.value, auto: undefined })} /></label>
+    <label>Provider<select value={slot.provider} required onChange={(e) => { afresh(); setOffered([]); setChosen(null); choose({ provider: e.target.value, ...(slot.auto && { at: `${from}T09:00`, auto: "looking" }) }); }}>
       {!providers.some((p) => p.user_id === slot.provider) && <option value="">Choose a doctor</option>}
       {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}</select></label>
     {offered.length > 0 && h && <div role="group" aria-label="Which day?" data-testid="offers" className="offers">
       <p className="sm warn" role="status">{dayWords(`${start}T12:00`)}: {notFilled(h, start, offered.at(-1)!.provider)} {who(offered.at(-1)!.provider)} has no free time near that day.</p>
       {offered.map((o) => { const n = days(due!, o.day), off = holiday(h, o.day);
-        return <button key={o.day + o.provider} type="button" aria-pressed={chosen === o && !!slot.auto} onClick={() => { afresh(); setChosen(o); set({ provider: o.provider, at: `${o.day}T09:00`, auto: "looking" }); }}>
+        return <button key={o.day + o.provider} type="button" aria-pressed={chosen === o && !!slot.auto} onClick={() => { afresh(); setChosen(o); choose({ provider: o.provider, at: `${o.day}T09:00`, auto: "looking" }); }}>
           {dayWords(`${o.day}T12:00`)} with {who(o.provider)} <span className="muted">· {o.day <= limit! ? "in time" + (o.full ? ", but that day is full" : "") : `${n} day${n === 1 ? "" : "s"} late`}{off && `. ${off} Ask first.`}</span></button>; })}</div>}
     {slot.provider && (h?.failed || !isNaN(d.getTime())) && <p className={"sm booked-then " + (same.length || over || failed || odd || h?.failed ? "warn" : "muted")} role="status" data-testid="booked-then" style={{ flexBasis: "100%", margin: 0 }}>
       {slot.auto === "looking" ? !due || providers.length ? "Looking for the first free time…" : "Waiting for the list of doctors…" : <>
