@@ -311,7 +311,11 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], fixes: list[str
             late = f"on {_day(r['stopped_on'])}, after this visit" if r["stopped_encounter"] not in days and r["stopped_at"] >= e["signed_at"] else None
             # "do not use it any more" only on a physician's word. The staff also take lines off to tidy the list: "Zestril" becomes "lisinopril", one was typed into the wrong chart
             # and "Stop timolol." in the plan is no proof either: it may be the tablet, the other eye, or taken back a sentence later. It stands above, word for word
-            if r["stopped_encounter"] or r["by_doctor"]:
+            if r["mistake"]:                                                 # never this patient's: said only where a paper that they may have at home names it
+                if r["on_paper"]:
+                    line(r, "Ask us", was=f"taken off your list {late or 'at this visit'}", how="This medicine was on your list by mistake. If you use it, ask us.")
+                    tell.append(f"{r['name']} had been on this patient's list by mistake, and an earlier page may name it. Tell the patient, and take the old page back.")
+            elif r["stopped_encounter"] or r["by_doctor"]:
                 line(r, "Stop", was=late and f"stopped {late}")
             elif r["that_day"] and not late and not r["encounter_id"]:
                 pass                                                         # typed in and taken off again before anybody signed
@@ -450,7 +454,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
         lines = lambda c: {(m["name"], m.get("eye"), m.get("sig") or "") for m in c.get("medications") or []}
         days = {eid: lines(note), **{n["encounter_id"]: lines(n["content"]) for n in said_before if n["kind"] == "signed" and n["date_of_service"] == e["date_of_service"]}}
         everything = conn.execute("SELECT name, recorded_at FROM medications WHERE patient_id = %s", (pid,)).fetchall()
-        rows = get("medications", "med_id", "SELECT *, (SELECT role = 'provider' FROM users WHERE user_id = stopped_by) AS by_doctor, recorded_at >= %(d)s::date::timestamptz AS that_day, recorded_at < %(s)s AS before, recorded_at::date AS recorded_on, stopped_at::date AS stopped_on, encounter_id IS NOT NULL OR EXISTS (SELECT 1 FROM notes n JOIN encounters v USING (encounter_id, clinic_id), "
+        rows = get("medications", "med_id", "SELECT *, EXISTS (SELECT 1 FROM visit_summaries s WHERE s.patient_id = medications.patient_id AND s.kind = 'printed' AND s.made_at BETWEEN recorded_at AND stopped_at) AS on_paper, (SELECT role = 'provider' FROM users WHERE user_id = stopped_by) AS by_doctor, recorded_at >= %(d)s::date::timestamptz AS that_day, recorded_at < %(s)s AS before, recorded_at::date AS recorded_on, stopped_at::date AS stopped_on, encounter_id IS NOT NULL OR EXISTS (SELECT 1 FROM notes n JOIN encounters v USING (encounter_id, clinic_id), "
                    "jsonb_path_query(n.content, '$.medications[*].name') x WHERE v.patient_id = medications.patient_id AND n.kind = 'signed' AND lower(x #>> '{}') = lower(medications.name)) AS ours FROM medications WHERE patient_id = %(p)s "
                    "AND (stopped_at IS NULL OR stopped_at >= least(%(d)s::date::timestamptz, %(s)s)) ORDER BY recorded_at, name, eye", d=e["date_of_service"], s=e["signed_at"])
         meds, other, missing = _medicines(rows, everything, e, days, planned, sentences(*(f["text"] for f in fixes)), (note.get("medication_list") or {}).get("kept") or [], old, _asks(get, ids))

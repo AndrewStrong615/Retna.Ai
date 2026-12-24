@@ -719,8 +719,9 @@ class StopMedication(BaseModel):
 def stop_medication(med_id: UUID, background: BackgroundTasks, body: StopMedication | None = None, user=Depends(auth.current_user), conn=conn_for):
     """Off the list, with who, when and why. The physician sees it at the next visit (context "stopped_medications")."""
     conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM medications WHERE med_id = %s) FOR NO KEY UPDATE", (med_id,))   # not while a visit is being signed (/sign)
-    if body and body.mistake and conn.execute("SELECT 1 FROM medications WHERE med_id = %s AND encounter_id IS NOT NULL", (med_id,)).fetchone():
-        raise HTTPException(409, "this medicine was prescribed at a visit here: stop it instead")
+    if body and body.mistake and conn.execute("SELECT 1 FROM medications m WHERE med_id = %s AND (encounter_id IS NOT NULL OR EXISTS (SELECT 1 FROM tasks t WHERE t.refill_of = m.med_id) OR EXISTS (SELECT 1 FROM notes n JOIN encounters v USING "
+                                              "(encounter_id, clinic_id), jsonb_path_query(n.content, '$.medications[*].name') x WHERE v.patient_id = m.patient_id AND n.kind = 'signed' AND lower(x #>> '{}') = lower(m.name)))", (med_id,)).fetchone():      # also a typed line that was prescribed again word for word
+        raise HTTPException(409, "This medicine was prescribed or refilled here, so it was this patient's: press Stop instead.")
     m = med_list.stop(conn, user, med_id, body.reason if body else None, mistake=bool(body and body.mistake))
     if not m:
         raise HTTPException(409, "medication not found or already stopped")

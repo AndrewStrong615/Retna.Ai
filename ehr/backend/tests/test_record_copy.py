@@ -12,7 +12,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from app import record_copy, scribe, storage
+from app import letters, record_copy, scribe, storage
 from tests.review_util import sign_confirming
 from tests.test_calls import answer, call
 from tests.test_claim_corrections import finish
@@ -126,7 +126,7 @@ def test_every_word_of_a_signed_note_is_in_the_copy(env, h, v):
 
 def test_every_box_of_the_exam_has_a_place():
     """A new box in the note must have a label here, or at least come out under its own name."""
-    known = {f"{k}_{s}" for k, _ in record_copy.PAIRS for s in ("od", "os")} | set(record_copy.WHOLE)
+    known = {f"{k}_{s}" for k, _ in [*record_copy.PAIRS, *letters.EXAM] for s in ("od", "os")} | set(record_copy.WHOLE)
     assert set(scribe.Exam.model_fields) <= known, set(scribe.Exam.model_fields) - known
 
 
@@ -854,3 +854,63 @@ def test_from_a_day_on_holds_what_was_filled_in_or_taken_back_since(env, h):
     r = c.post(f"/treatments/{t0['treatment_id']}/fill", headers=h["technician"], json={"drug": "Eylea", "lot": "LOT77"})
     assert r.status_code == 200, r.text
     assert "LOT77" in late()
+
+
+# ---------- what a sixth reviewer found ----------
+
+def off(env, h, m, why="another patient's", who="technician"):
+    return env["client"].post(f"/medications/{m['med_id']}/stop", headers=h[who], json={"reason": why, "mistake": True})
+
+
+def test_a_medicine_prescribed_or_refilled_here_was_this_patients(env, h):
+    c = env["client"]
+    pid = register(env, h)["patient_id"]
+    typed = listed(env, h, pid, "medications", name="latanoprost 0.005%", eye="OU", sig="at bedtime")
+    eid, _ = visit(env, h, pid=pid)
+    owner(env, "UPDATE notes SET content = content || '{\"medications\": [{\"name\": \"Latanoprost 0.005%%\", \"eye\": \"OU\", \"sig\": \"at bedtime\"}]}' WHERE encounter_id = %s AND kind = 'signed'", eid)
+    assert off(env, h, typed).status_code == 409 and env["client"].post(f"/medications/{typed['med_id']}/stop", headers=h["technician"], json={"reason": "finished"}).status_code == 200
+    m = listed(env, h, pid, "medications", name="timolol 0.5%", eye="OU", sig="bid")
+    said = call(c, h["frontdesk"], pid, "Needs more drops")
+    line = next(x for x in c.get("/calls", headers=h["provider"]).json() if x["call_id"] == said["call_id"])["beside"]["medicines"][0]["line"]
+    assert answer(c, h["provider"], said["call_id"], "refill", refills=[{"med_id": m["med_id"], "line": line, "despite": []}]).status_code < 300
+    assert off(env, h, m).status_code == 409
+
+
+def test_not_hers_said_while_two_people_shared_a_chart_hides_nothing(env, h):
+    a, b = two(env, h)
+    visit(env, h, pid=a)
+    m = listed(env, h, b, "medications", name="digoxin", eye="NA", sig="daily")
+    join = joined(env, h, a, b)
+    assert off(env, h, m, "not hers").status_code == 200
+    assert "digoxin" not in words(paper(env, h, a))
+    assert separate(env, h, join).status_code == 200
+    t = words(paper(env, h, b))
+    assert "digoxin" in part(t, "Earlier medicines", "Problems") and "by mistake is not shown" not in t
+
+
+def test_a_diagnosis_that_was_over_is_not_called_a_mistake(env, h):
+    eid, pid = visit(env, h)
+    line = "INSERT INTO problems (clinic_id, patient_id, encounter_id, code, description, eye, status, ended_at, ended_by, ended_reason) SELECT clinic_id, patient_id, encounter_id, code, description, 'OU', 'mistake', now(), " \
+           "(SELECT user_id FROM users WHERE email = 'provider@demo.example'), 'not that' FROM problems WHERE patient_id = %s AND code = 'H25.12'"
+    [p] = owner_rows(env, "SELECT problem_id FROM problems WHERE patient_id = %s AND code = 'H25.12'", pid)
+    assert env["client"].post(f"/problems/{p['problem_id']}/end", headers=h["provider"], json={"outcome": "resolved", "reason": "cataract removed"}).status_code == 200
+    owner(env, line, pid)
+    assert "it was a mistake" not in words(paper(env, h, pid))
+    owner(env, "DELETE FROM problems WHERE patient_id = %s AND status = 'resolved'", pid)      # the line for both eyes was the only one: then it was this one
+    assert "it was a mistake" in words(paper(env, h, pid))
+
+
+def test_a_corrected_spelling_does_not_answer_the_question(env, h):
+    pid = register(env, h)["patient_id"]
+    m = listed(env, h, pid, "medications", name="timolol 0.5%", eye="OU", sig="bid")
+    visit(env, h, "Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: stop timolol. Return in 1 month.", pid=pid)
+    owner(env, "UPDATE tasks SET title = replace(title, 'timolol', 'timilol') WHERE patient_id = %s", pid)
+    listed(env, h, pid, "medications", name="timolol 0.5%", eye="OU", sig="bid")
+    assert env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["technician"], json={"reason": "spelling corrected"}).status_code == 200
+    assert "timilol" in part(words(paper(env, h, pid)), "Not settled yet", "Problems")
+
+
+def test_a_finding_taken_over_from_an_earlier_exam_says_so(env, h):
+    eid, pid = visit(env, h)
+    owner(env, "UPDATE notes SET content = content || '{\"unchanged\": {\"lens_os\": \"2026-06-02\"}}' WHERE encounter_id = %s AND kind = 'signed'", eid)
+    assert "nuclear sclerosis (unchanged since June 2, 2026)" in words(paper(env, h, pid))

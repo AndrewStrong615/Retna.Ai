@@ -94,7 +94,7 @@ def _checked_lists(conn, pid, role) -> dict:
              "medications": [{k: m[k] for k in ("name", "eye", "sig")} for m in chart_list(conn, pid, "medications", True)]}
     if role in DESK_ONLY:
         return lists
-    stopped = conn.execute("SELECT med_id, name, eye, stopped_reason AS reason FROM medications m WHERE patient_id = %s AND status = 'stopped' AND replaced_by IS NULL AND stopped_reason <> '' AND stopped_encounter IS NULL "
+    stopped = conn.execute("SELECT med_id, name, eye, stopped_reason AS reason FROM medications m WHERE patient_id = %s AND status = 'stopped' AND replaced_by IS NULL AND NOT mistake AND stopped_reason <> '' AND stopped_encounter IS NULL "
                            "AND NOT EXISTS (SELECT 1 FROM medications k WHERE k.patient_id = m.patient_id AND k.status = 'active' AND lower(k.name) = lower(m.name)) ORDER BY stopped_at DESC LIMIT 5", (pid,)).fetchall()
     said = conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND status = 'open' AND starts_with(title, %s) ORDER BY created_at", (pid, said_risks.ALLERGY_TASK)).fetchall()
     return {**lists, "problems": [{k: x[k] for k in ("description", "eye")} for x in chart_list(conn, pid, "problems", True)],

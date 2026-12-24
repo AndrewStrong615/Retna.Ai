@@ -36,7 +36,7 @@ from .textcheck import required_text
 EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 KINDS = {"fundus_photo": "Photo of the retina", "oct_macula": "OCT scan of the macula", "oct_nerve": "OCT scan of the optic nerve", "visual_field": "Visual field test", "outside_report": "Report from elsewhere"}
 FILES = {"dicom": "dcm", "jpeg": "jpg", "png": "png", "pdf": "pdf"}
-PAIRS = [("va_sc", "Vision without correction"), ("va_cc", "Vision with correction"), ("iop", "Eye pressure (mmHg)"), ("refraction", "Glasses measurement"), *letters.EXAM]
+PAIRS = [("va_sc", "Vision without correction"), ("va_cc", "Vision with correction"), ("iop", "Eye pressure (mmHg)"), ("refraction", "Glasses measurement")]      # and the exam, as in letters
 WHOLE = {"eom": "Eye movements", "test_results": "Tests", "dilation_time": "Dilating drops given", "assessment_text": "Assessment", "plan_text": "Plan"}
 ANSWERS = {"today": "The doctor asked the patient to come in the same day.", "week": "The doctor asked the patient to come in that week.", "refill": "The doctor ordered a refill.",
            "callback": "The doctor was going to call the patient.", "spoke": "The doctor spoke with the patient.", "booked": "The booked visit was right as it was."}
@@ -51,18 +51,21 @@ LONGEST = 1400      # pixels of a picture shown in the page; the original is a f
 
 def _loose(conn, pid) -> dict:
     """What was said at a visit and nobody has settled yet (open tasks of signing, also once "not done" sent them on to the physicians): a list that said nothing about it would read as "no allergy", or
-    as "keep taking it". An allergy is said for as long as its task is open: "nausea" on the chart does not answer "hives". A stop is over when no line of that medicine is left, however it is written."""
+    as "keep taking it". An allergy is said for as long as its task is open: "nausea" on the chart does not answer "hives". A stop is over when no line of that medicine is left, nor one typed since
+    (a correction, "PF" to "Pred Forte", is a new line), unless a physician took the line off."""
     out = {"allergies": [], "problems": [], "stops": []}
     kinds = {said_risks.ALLERGY_TASK: "allergies", said_risks.DISEASE_TASK: "problems", OPEN_STOP: "stops"}
-    asked = audit.read(conn, "tasks", conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE ANY(%s) ORDER BY created_at",
+    asked = audit.read(conn, "tasks", conn.execute("SELECT task_id, title, created_at FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE ANY(%s) ORDER BY created_at",
                                                    (pid, [f"{x}{t}%" for x in ("", "Not done: ") for t in kinds])).fetchall(), "task_id")
-    names = [m["name"] for m in conn.execute("SELECT name FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall()]
+    lines = conn.execute("SELECT name, recorded_at FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall()
+    done = conn.execute("SELECT name, eye, sig, stopped_at FROM medications m JOIN users u ON u.user_id = m.stopped_by WHERE patient_id = %s AND u.role = 'provider'", (pid,)).fetchall()
     for t in asked:
         title = t["title"].removeprefix("Not done: ")
         start = next(k for k in kinds if title.startswith(k))
         words = title.removeprefix(start)
         said = words.removeprefix(STOP).lower()
-        if kinds[start] == "stops" and not any(not words.startswith(STOP) or med_list.drugs(n) & med_list.drugs(said) or any(w in said for w in med_list.drugs(n)) for n in names):
+        doctor = any(x["stopped_at"] > t["created_at"] and med_list.label(x).lower().startswith(said) for x in done)      # a physician took this very line off
+        if kinds[start] == "stops" and not any(not words.startswith(STOP) or x["recorded_at"] > t["created_at"] and not doctor or med_list.drugs(x["name"]) & med_list.drugs(said) or any(w in said for w in med_list.drugs(x["name"])) for x in lines):
             continue
         if words not in out[kinds[start]]:
             out[kinds[start]].append(words)
@@ -117,13 +120,16 @@ def gather(conn, pid, since: dt.date | None) -> dict:
         words = [w for w in x["reads"] if w["kind"] == "read"]
         x["words"] = [w for w in words if w["image_revision"] >= off.get(x["study_id"], {"r": 0})["r"]]
         x["withheld"] = len(words) > len(x["words"])
-    slips = [m["med_id"] for m in meds if m["status"] != "active" and m["mistake"]]      # another person's, or a slip of the hand: whoever took it off pressed so. What a visit prescribed stays
+    # "not hers", pressed while two people shared this chart: of whom it was said, nobody knows. Then it is shown, with the reason
+    shared = conn.execute("SELECT joined_at, undone_at FROM chart_joins WHERE %s IN (kept, other) AND undone_at IS NOT NULL", (pid,)).fetchall()
+    shared = [(x["joined_at"], x["undone_at"]) for x in shared]
+    slips = [m["med_id"] for m in meds if m["status"] != "active" and m["mistake"] and not any(a < m["stopped_at"] < b for a, b in shared)]      # never this patient's: whoever took it off pressed so
     taken_back = {x["call_id"] for x in conn.execute("SELECT call_id FROM tasks WHERE patient_id = %s AND kind = 'rx' AND call_id IS NOT NULL AND refill_off IS NOT NULL", (pid,)).fetchall()}      # nobody wrote down on which day: so it is said whatever the day is
     return {"patient": p, "clinic": clinic, "today": db.today(conn), "since": since, "people": {u["user_id"]: u["full_name"] for u in staff}, "visits": visits, "notes": notes, "joins": join_charts_of(conn, pid),
             "former": conn.execute("SELECT DISTINCT f.first_name, f.last_name, f.dob FROM former_identities f JOIN patients p USING (patient_id) WHERE patient_id = %s AND (f.first_name, f.last_name, f.dob) IS DISTINCT FROM (p.first_name, p.last_name, p.dob)", (pid,)).fetchall(),
             "allergies": chart["allergies"](), "asked": chart["asked"](), "said": _loose(conn, pid), "wrong": wrong,
             "medications": [m for m in meds if m["status"] == "active"],
-            "earlier": [m for m in meds if m["status"] != "active" and new(of_day(m["stopped_at"])) and m["med_id"] not in slips], "slips": len(slips),
+            "earlier": [m for m in meds if m["status"] != "active" and new(of_day(m["stopped_at"])) and m["med_id"] not in slips], "slips": len(slips), "over_all": [{k: x[k] for k in ("code", "eye")} for x in problems if x["status"] in ("resolved", "replaced")],
             "problems": [x for x in problems if x["status"] == "active"], "over": [x for x in problems if x["status"] in ("resolved", "replaced") and new(of_day(x["ended_at"]))],
             "targets": audit.read(conn, "iop_targets", conn.execute("SELECT t.target_id, t.eye, t.mmhg, t.set_at, u.full_name AS by FROM iop_targets t JOIN users u ON u.user_id = t.set_by WHERE t.patient_id = %s ORDER BY t.eye, t.set_at DESC", (pid,)).fetchall(), "target_id"),
             "treatments": [t for t in given if not t["removed_at"] and (ours(t) or any(map(new, (t["done_on"], of_day(t["recorded_at"]), of_day(t["filled_at"] or t["recorded_at"])))))], "taken_off": [t for t in given if t["removed_at"] and t["encounter_id"]],
@@ -198,7 +204,10 @@ def _visit(d, v) -> str:
     signed = next(n for n in reversed(d["notes"][v["encounter_id"]]) if n["kind"] == "signed")
     c = signed["content"]
     f = {k: x for k, x in (c.get("findings") or {}).items() if x not in (None, "")}
-    rows = [(label, f.pop(f"{k}_od", "–"), f.pop(f"{k}_os", "–")) for k, label in PAIRS if f"{k}_od" in f or f"{k}_os" in f]
+    for k, since in (c.get("unchanged") or {}).items():      # taken over from the exam of an earlier day with one press: it was not described on this day
+        if f.get(k):
+            f[k] = f"{f[k]} (unchanged since {day(dt.date.fromisoformat(since))})"
+    rows = [(label, f.pop(f"{k}_od", "–"), f.pop(f"{k}_os", "–")) for k, label in [*PAIRS, *letters.EXAM] if f"{k}_od" in f or f"{k}_os" in f]
     whole = [(label, f.pop(k)) for k, label in WHOLE.items() if k in f] + [(k.replace("_", " ").capitalize(), x) for k, x in f.items()]      # a box this page does not know yet is still in the copy
     billing, meds = c.get("billing") or {}, c.get("medication_list") or {}
     try:
@@ -210,7 +219,9 @@ def _visit(d, v) -> str:
     def gone(x):      # a diagnosis that was taken back later as a mistake: the note stays as it was signed, and says so
         one = x.get("eye") if x.get("eye") in ("OD", "OS") else None      # a line for both eyes, or for no eye, is about each of them
         same = lambda w: w["code"] == x["code"] and (not one or w["eye"] not in ("OD", "OS") or w["eye"] == one)      # noqa: E731
-        t = next((w for w in d["wrong"] if same(w) and w["encounter_id"] and w["ended_at"] > v["signed_at"]), None)      # not a second line that somebody had typed by hand
+        exact = lambda w: same(w) and (w["eye"] or "NA") == (x.get("eye") or "NA")      # noqa: E731
+        rest = exact if any(map(same, d["over_all"])) else same      # another line of this disease was right: only the very line of this eye was the mistake
+        t = next((w for w in d["wrong"] if rest(w) and w["encounter_id"] and w["ended_at"] > v["signed_at"]), None)      # not a second line that somebody had typed by hand
         t = None if any(map(same, d["problems"])) else t
         return f": taken off the list of problems on {day(of_day(t['ended_at']))}, it was a mistake" if t else ""
     return ("<article class='visit'>" + f"<h3>Visit on {e(day(v['date_of_service']))}</h3><p class='by'>Signed by {e(d['people'].get(v['provider_id'], 'the physician'))} on {e(day(of_day(v['signed_at'])))}.</p>"
