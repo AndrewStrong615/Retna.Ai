@@ -16,7 +16,7 @@ export function Who({ p }: { p: Patient }) {
     {(p.former_names?.length ?? 0) > 0 && <> · formerly {p.former_names!.join(", ")}</>}</span> <LanguageChip p={p} /></span>;
 }
 
-export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patient) => unknown; action?: string }) {
+export function PatientPicker({ onPick, action = "Select", find }: { onPick: (p: Patient) => unknown; action?: string; find?: boolean }) {   // find: a chart that exists, nobody new
   const [q, setQ] = useState("");
   const [found, setFound] = useState<{ q: string; rows: Patient[] }>({ q: "", rows: [] });   // which words these rows answer
   const [form, setForm] = useState<typeof EMPTY | null>(null);
@@ -65,7 +65,7 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
       <div className="row">
         <input style={{ flex: 1, minWidth: 220 }} placeholder="Name, phone number or birthday (1/22/1960)" value={q} autoComplete="off" autoFocus={action === "Book"}
           onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !form && found.q === q && found.rows.length === 1 && !found.rows[0].loose) pick(found.rows[0]); }} aria-label="Search patients" />
-        <button disabled={busy} onClick={() => { typed.current = false; setErr(""); setDups([]); setForm(form ? null : { ...EMPTY, ...startForm(q) }); }}>{form ? "Cancel" : "New patient"}</button>
+        {!find && <button disabled={busy} onClick={() => { typed.current = false; setErr(""); setDups([]); setForm(form ? null : { ...EMPTY, ...startForm(q) }); }}>{form ? "Cancel" : "New patient"}</button>}
       </div>
       {err && <p className="bad" role="alert">{err}</p>}
       {form && (
@@ -78,7 +78,7 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
           </div>
           {dups.length > 0 && (
             <div className="alert warn" role="alert" data-testid="near-matches">
-              <b>Is it one of these?</b> The chart on file has the allergies and the history. What you typed here is not added to it, and two charts cannot be joined later.
+              <b>Is it one of these?</b> The chart on file has the allergies and the history. What you typed here is not added to it.
               {dups.map((d) => (
                 <div key={d.patient_id} className="row" style={{ marginTop: 8 }}>
                   <span style={{ flex: 1 }}><Who p={d} />{d.why && <span className="m" style={{ display: "block" }}>{d.why}</span>}</span>
@@ -100,7 +100,7 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
           </button>
         ))}</div>}
       {!form && !err && q.trim() && found.q !== q && <p className="muted sm" role="status">Searching…</p>}
-      {!form && !err && q.trim() && found.q === q && found.rows.length === 0 && <p className="muted" style={{ marginTop: 10 }}>No match. Try fewer letters, the phone number or the birthday, or press New patient.</p>}
+      {!form && !err && q.trim() && found.q === q && found.rows.length === 0 && <p className="muted" style={{ marginTop: 10 }}>No match. Try fewer letters, the phone number or the birthday{find ? "." : ", or press New patient."}</p>}
       {!form && found.rows.length >= 50 && <p className="muted sm">Only the first 50 are shown. Type more of the name, or the birthday.</p>}
     </div>
   );

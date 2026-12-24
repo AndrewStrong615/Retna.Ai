@@ -22,6 +22,7 @@ import { carry, changedSince, dropDiagnosis, madeUnder, reworded, MEASURED, newe
 import { editProcedure, givenToday, warnedAbout } from "@/lib/encounter/treatments";
 import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
+import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { CancelledView, CancelVisit, CLOSED } from "@/components/CancelVisit";
 import * as keys from "@/lib/keys";
@@ -483,6 +484,7 @@ export default function Visit() {
           {open && me === "provider" && <div className={"timer " + (secs < 60 ? "ok" : "warn")} title="Your time on this visit (only while the page is visible)">{mmss(secs)}</div>}
         </div>
         {open && <UrgentLine enc={enc} provider={me === "provider"} refresh={refreshChart} />}
+        {open && <OtherChart pid={enc.patient_id} rows={ctx.other_charts} />}
         <div className="row" style={{ marginTop: 8 }}>
           {ctx.allergies.length ? ctx.allergies.map((a: any) => <span key={a.allergy_id} className="chip bad">Allergy: {a.substance}</span>)
             : saidNone(ctx, "allergies") ? <span className="chip">No known allergies · asked {saidNone(ctx, "allergies").asked_on}</span>

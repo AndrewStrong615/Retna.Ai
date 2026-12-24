@@ -7,6 +7,7 @@ import { askBeforeLeaving } from "@/lib/keys";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists } from "@/components/ChartLists";
+import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
 import { say, whenFree } from "@/lib/urgent";
@@ -214,6 +215,7 @@ export default function Intake() {
       )}
       <div className="box" style={{ marginTop: 16 }}>
         <h3>Reconcile with the patient <span className="r">allergies, medications, problems</span></h3>
+        <OtherChart pid={enc.patient_id} rows={enc.context.other_charts} />
         <ChartLists pid={enc.patient_id} lists={enc.context} onChange={() => load()} onTyping={setAdding} />
       </div>
       </fieldset>
