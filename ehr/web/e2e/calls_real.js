@@ -359,7 +359,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.getByTestId('ordered').waitFor({ state: 'detached' });
   check(await keyboard('[data-testid=call]'), 'P12 after "Take it back" the keyboard is still on the card');
   await P.getByRole('button', { name: /^Leave the answer as it is/ }).click();
-  check((await answered.innerText()).includes('come this week, refill taken back: latanoprost'), 'P12 and the answered line promises nothing any more');
+  check((await answered.innerText()).includes('come this week, this refill does not go out any more: latanoprost'), 'P12 and the answered line promises nothing any more');
   check((await deskCalls(hal)).some((t) => t.title === 'Tell the patient: the refill does not come'), 'P12 the desk hears it');
   // somebody else changes the answer while this doctor changes it too
   await P.getByRole('button', { name: 'Change the answer for Hal Imber' + tag }).click();
@@ -374,6 +374,29 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.getByRole('button', { name: /^Come today: Hal/ }).click();
   await answered.filter({ hasText: 'come today' }).waitFor();
   check(true, 'P12 the second press answers what is there now');
+  // the green line follows what becomes of its call
+  const lia = await patient('Lia', 'Marek'); await api(`/patients/${lia}/medications`, { token: T.desk, body: { name: 'timolol 0.5%', eye: 'OU', sig: 'daily' } });
+  const l1 = await call(lia, 'drops are empty');
+  await P.goto(`${WEB}/tasks`);
+  await card('Marek').waitFor();
+  await settle();
+  await P.route('**/api/calls/*/answer', async (r) => { await r.fetch(); await r.abort(); });
+  await P.getByRole('button', { name: `Refill timolol 0.5% OU daily: Lia Marek${tag}` }).click();
+  await P.getByText('If the refill has arrived, it stands until you take it back.').waitFor();
+  await P.unroute('**/api/calls/*/answer');
+  await P.getByRole('button', { name: `Come this week: Lia Marek${tag}` }).click();
+  await answered.filter({ hasText: 'come this week, refill ordered: timolol 0.5% OU daily' }).waitFor();
+  check(true, 'P12 corrected after a lost reply: the line names the refill that goes out all the same');
+  await api(`/patients/${lia}/problems`, { token: T.tec, body: { description: 'Asthma', code: 'J45.909' } });
+  await P.getByRole('button', { name: `Change the answer for Lia Marek${tag}` }).click();
+  await P.getByTestId('ordered').filter({ hasText: 'bronchospasm' }).waitFor();
+  check((await api('/tasks', { token: T.doc })).some((t) => t.patient_id === lia && t.urgent && t.title.startsWith('Not called in yet, and the chart now speaks against it: timolol')), 'P12 asthma written down after the order: said beside the refill, and an urgent task of the doctors');
+  await P.getByRole('button', { name: /^Leave the answer as it is/ }).click();
+  const l2 = (await api(`/calls?call_id=${l1}`, { token: T.doc }))[0];
+  await api(`/calls/${l1}/answer`, { token: T.doc2, body: { answer: 'line', words: 'Use tears.', was: l2.answer_id } });
+  await P.evaluate(() => dispatchEvent(new Event('focus')));
+  await answered.filter({ hasText: 'Marek' }).waitFor({ state: 'detached' });
+  check(true, 'P12 answered anew by another doctor: the old green line goes');
   // the booking is fine, with a line
   const ivy = await patient('Ivy', 'Jarl');
   await api('/appointments', { token: T.desk, body: { patient_id: ivy, provider_id: provider, starts_at: new Date(Date.now() + 2 * 864e5).toISOString(), reason: 'sudden loss of vision right eye' } });

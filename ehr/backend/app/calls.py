@@ -11,14 +11,14 @@ patient, the booking was missed, cancelled or put off, two charts were separated
 """
 import datetime as dt
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Query
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db, drug_check, med_list, said_risks, scribe_review, treatments
+from . import audit, auth, cds, db, drug_check, med_list, said_risks, scribe_review, treatments
 from .call_words import worrying
 from .main import FRONT, _patient_exists, _send_rx, _task, app, chart_lists, conn_for
 from .textcheck import required_text, trim
@@ -156,12 +156,13 @@ def _beside(conn, r: dict) -> dict:
 
 
 @app.get("/calls")
-def calls(brief: bool = False, patient_id: UUID | None = None, call_id: UUID | None = None, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
+def calls(brief: bool = False, patient_id: UUID | None = None, call_id: Annotated[list[UUID], Query(max_length=50)] = [], user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Every call that waits for a doctor, and every "come today" that the patient has not heard for an hour. First the worrying ones, then the doctor's own patients, then by age.
-    call_id: this one call as it stands now, answered or not (a doctor changes the answer; a page asks whether its answer arrived)."""
+    call_id: only these calls, as they stand now, answered or not, with `given`: the reader's own answers (a doctor changes an answer; a page asks whether its answer arrived)."""
     now = conn.execute("SELECT now() AS t").fetchone()["t"]
-    rows = [_public(r, now) for r in conn.execute(f"{_ROWS} WHERE (c.call_id = %(c)s OR %(c)s::uuid IS NULL AND ({_WAITS} OR w.answer IN ('today', 'week') AND EXISTS (SELECT 1 FROM tasks k WHERE k.call_id = c.call_id AND k.kind = 'call' AND k.status = 'open'))) AND (%(p)s::uuid IS NULL OR c.patient_id = %(p)s) ORDER BY c.taken_at", {"p": patient_id, "c": call_id}).fetchall()]
+    rows = [_public(r, now) for r in conn.execute(f"{_ROWS} WHERE (c.call_id = ANY(%(c)s) OR cardinality(%(c)s::uuid[]) = 0 AND ({_WAITS} OR w.answer IN ('today', 'week') AND EXISTS (SELECT 1 FROM tasks k WHERE k.call_id = c.call_id AND k.kind = 'call' AND k.status = 'open'))) AND (%(p)s::uuid IS NULL OR c.patient_id = %(p)s) ORDER BY c.taken_at", {"p": patient_id, "c": call_id}).fetchall()]
     rows = [r for r in rows if call_id or r["state"] != "answered"]
+    given = conn.execute("SELECT call_id, answer_id FROM call_answers WHERE call_id = ANY(%s) AND answered_by = %s", (call_id, user["sub"])).fetchall()
     names = {d["user_id"]: d["full_name"] for d in conn.execute("SELECT user_id, full_name FROM users WHERE role = 'provider'").fetchall()}
     audit.read(conn, "patients", rows, "patient_id")
     audit.read(conn, "patient_calls", rows, "call_id")
@@ -169,6 +170,8 @@ def calls(brief: bool = False, patient_id: UUID | None = None, call_id: UUID | N
     for r in rows:
         r["whose"] = names.get(r["doctor_id"])
         r["mine"] = r["doctor_id"] is None or str(r["doctor_id"]) == user["sub"]
+        if call_id:
+            r["given"] = [g["answer_id"] for g in given if g["call_id"] == r["call_id"]]
         if user["role"] == "provider" and not brief:
             r["beside"] = _beside(conn, r)
         r.pop("dob")
@@ -197,6 +200,17 @@ def _alerts(lists: dict, m: dict, born, today, said: str) -> list[dict]:
     line = {"name": m["name"], "eye": m["eye"], "sig": m["sig"]}
     found = said_risks.alerts(lists, said, [line]) + drug_check.pairs([line], [x for x in lists["medications"] if x["med_id"] != m["med_id"]]) + drug_check.ages([line], born, today)
     return [{"severity": a["severity"], "message": a["message"]} for a in found]
+
+
+def risk_recorded(conn, user, pid, new: dict):
+    """An allergy or a disease has just been written on the chart. A drug it rules out, ordered or signed before and not called in yet, must not go out unseen: the technician who is to call it in
+    reads it there, and the doctors have an urgent task. new: {"allergies": [...], "problems": [...]}, only what is new."""
+    for m in conn.execute("SELECT * FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall():      # for the comparison only: shown to nobody who may not see it
+        stops = [a["message"] for a in cds.alerts(new["allergies"], new["problems"], [{"name": m["name"], "eye": m["eye"], "sig": m["sig"]}]) if a["severity"] == "stop"]
+        if stops and conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', %s::text, detail) WHERE patient_id = %s AND kind = 'rx' AND status = 'open' AND title = ANY(%s) RETURNING 1",
+                                  (f"WAIT, ask the doctor before it is called in. New on the chart: {' '.join(stops)}", pid, [med_list.refill_title(m), med_list.rx_title(m), med_list.rx_title(m, failed=True)])).fetchone():
+            _task(conn, pid, None, "clinical", med_list.ruled_out(m), m["eye"], "provider", due=db.today(conn), urgent=True,
+                  detail=f"{' '.join(stops)} It was written on the chart after this was ordered. Stop the medicine on the chart (then it does not go out), or tell the technician that it may be called in, and close this task.")
 
 
 class Refill(BaseModel):
@@ -269,8 +283,8 @@ def answer_call(call_id: UUID, body: Answer, user=Depends(auth.require_role("pro
     who = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"]
     called = f"The patient called on {_day(conn, c['taken_at'])}: \u201c{c['said']}\u201d"
     for r in refills:
-        at_pharmacy = conn.execute("SELECT 1 FROM tasks WHERE patient_id = %s AND refill_of = %s AND kind = 'rx' AND status = 'open' AND starts_with(title, 'Tell the pharmacy')", (c["patient_id"], r["med_id"])).fetchone()
         if not _ordered_already(conn, c, r["med_id"]) and _send_rx(user, r["med"]) != "sent":
+            at_pharmacy = med_list.pharmacy_note(conn, {"patient_id": c["patient_id"], "refill_of": r["med_id"]}, med_list.ORDERED_AGAIN.strip())
             t = _task(conn, c["patient_id"], None, "rx", med_list.refill_title(r["med"]), r["med"]["eye"], "technician",
                       detail=f"REFILL ordered by {who} on the phone, exactly as it stands on the medication list. {called}" + "".join(f"\nOrdered in spite of: {x}" for x in r["despite"]) +
                              ("\nAn earlier refill of this line is still to be cancelled at the pharmacy. This one is wanted." if at_pharmacy else "") +
@@ -283,12 +297,13 @@ def answer_call(call_id: UUID, body: Answer, user=Depends(auth.require_role("pro
     told = conn.execute("SELECT count(*) > 0 AS any FROM tasks WHERE call_id = %s AND kind = 'call' AND status = 'done' AND news IS NULL", (call_id,)).fetchone()["any"]
     told = told and c["answer"] != "again"
     # who speaks with the patient? "I will call", "I have spoken with them": the doctor. Else the desk, if there is something to say: "the booking is fine" alone is nothing, unless they were told something else before
-    if body.answer in ("today", "week", "line") or body.answer == "booked" and told or words and body.answer in ("refill", "booked"):
+    news = conn.execute("SELECT 1 FROM tasks WHERE patient_id = %s AND news IS NOT NULL AND status = 'open'", (c["patient_id"],)).fetchone()
+    if body.answer in ("today", "week", "line") or body.answer == "booked" and told or words and body.answer in ("refill", "booked") or body.answer == "refill" and not news:
         lines = [f"{who}: \u201c{words}\u201d" if words else f"Answer of {who}.", called, f"Number: {c['call_back'] or 'none on the chart'}"]
         if c["starts_at"] and c["booking"] == "scheduled":
             lines.append(f"Booked for {_day(conn, c['starts_at'])}" + (": move that booking if it is later than the doctor wants." if body.answer in ("today", "week") else "."))
         if refills:
-            lines.append("The refill is a task of its own: tell them both in one call.")
+            lines.append("The refill is a task of its own: tell them both in one call." if news else "The refill was ordered already, and the patient has heard so: " + "; ".join(r["line"] for r in refills))
         if told:
             lines.append("This replaces an earlier answer, which the patient has heard already.")
         t = _task(conn, c["patient_id"], None, "call", SAY.get(body.answer) or ("Tell the patient: keep the booking as it is" if body.answer == "booked" else SAY["line"]), None, "frontdesk", due=db.today(conn),
@@ -306,8 +321,14 @@ def _after(conn, call_id) -> dict:
 
 def _ordered_already(conn, c: dict, med_id: str) -> bool:
     """A refill of this line that nobody has called in yet, by whichever call, is this one: no second bottle. The same for one of this call that has been called in; from a later call that is a new bottle."""
-    return bool(conn.execute("SELECT 1 FROM tasks WHERE patient_id = %s AND refill_of = %s AND kind = 'rx' AND starts_with(title, 'Refill') AND refill_off IS NULL AND (status = 'open' OR status = 'done' AND call_id = %s) FOR UPDATE",
-                             (c["patient_id"], med_id, c["call_id"])).fetchone())
+    return bool(_standing(conn, c["patient_id"], med_id, c["call_id"]))
+
+
+def _standing(conn, pid, med_id, call_id) -> list[dict]:
+    """The refills of this line that a doctor can still take back, seen from this call. Joined charts may list the same line twice: it is one line, so its words count too."""
+    m = conn.execute("SELECT * FROM medications WHERE med_id = %s AND patient_id = %s", (med_id, pid)).fetchone()
+    return conn.execute("SELECT * FROM tasks WHERE patient_id = %s AND (refill_of = %s OR refill_of IS NOT NULL AND title = %s) AND kind = 'rx' AND starts_with(title, 'Refill') AND refill_off IS NULL AND (status = 'open' OR status = 'done' AND call_id = %s) FOR UPDATE",
+                        (pid, med_id, m and med_list.refill_title(m), call_id)).fetchall()
 
 
 @app.post("/calls/{call_id}/refills/{med_id}/take-back")
@@ -315,9 +336,7 @@ def take_back(call_id: UUID, med_id: UUID, user=Depends(auth.require_role("provi
     """The one way a refill ordered on the phone ends without the medicine being stopped: a doctor says so."""
     c = _locked(conn, call_id)
     who = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"]
-    over = conn.execute("SELECT * FROM tasks WHERE patient_id = %s AND refill_of = %s AND kind = 'rx' AND starts_with(title, 'Refill') AND refill_off IS NULL AND (status = 'open' OR status = 'done' AND call_id = %s) FOR UPDATE",
-                                    (c["patient_id"], med_id, call_id)).fetchall()
-    med_list.refills_over(conn, user, over, f"{who} has taken it back", "the doctor has taken it back")      # pressed twice: nothing is left to take back
+    med_list.refills_over(conn, user, _standing(conn, c["patient_id"], med_id, call_id), f"{who} has taken it back", "the doctor has taken it back")      # pressed twice: nothing is left to take back
     return _after(conn, call_id)
 
 

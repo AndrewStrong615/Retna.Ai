@@ -625,6 +625,7 @@ def add_allergy(patient_id: UUID, body: AllergyIn, user=Depends(auth.current_use
                      "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
                      (patient_id, body.substance, body.reaction, body.severity, user["role"])).fetchone()
     _reminders_met(conn, user, patient_id)
+    calls.risk_recorded(conn, user, patient_id, {"allergies": [a], "problems": []})
     return a
 
 
@@ -704,6 +705,7 @@ def add_problem(patient_id: UUID, body: ProblemIn, user=Depends(auth.current_use
                      "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
                      (patient_id, body.code, body.description, body.eye, user["role"])).fetchone()
     _reminders_met(conn, user, patient_id)
+    calls.risk_recorded(conn, user, patient_id, {"allergies": [], "problems": [p]})
     return p
 
 
