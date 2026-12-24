@@ -1,6 +1,6 @@
 "use client";
 // The administrator's box for when the clinic is open (backend/app/hours.py): opening hours, lunch, the length of a visit, closed days, doctors' days away.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { askBeforeLeaving } from "@/lib/keys";
 import { USUAL, type Entered, type Hours } from "@/lib/hours";
@@ -27,7 +27,8 @@ export function ClinicHours() {
   useEffect(() => void Promise.all([api<Hours>("/clinic/hours"), api<Doctor[]>("/providers")]).then(([x, d]) => { show(x); setDocs(d); }).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
   const edited = !!h && JSON.stringify(f) !== JSON.stringify(h.hours ?? USUAL), half = !!(off.from || off.to || off.label || chosen.length);
   useEffect(() => askBeforeLeaving(() => edited ? "The opening hours are not saved yet. Leave without saving them?" : half ? "The closed days are not added yet. Leave without adding them?" : "") as () => void, [edited, half]);
-  const day = (i: number, v: [string, string] | null) => { setM(null); setF({ ...f, days: f.days.map((d, k) => (k === i ? v : d)) }); };
+  const typed = useRef<Record<number, [string, string]>>({});   // a day unticked by mistake gets its times back
+  const day = (i: number, v: [string, string] | null) => { setM(null); if (!v && f.days[i]) typed.current[i] = f.days[i]!; setF({ ...f, days: f.days.map((d, k) => (k === i ? v : d)) }); };
   const lunch = (k: 0 | 1, v: string) => { setM(null); const l: [string, string] = [...(f.lunch ?? ["", ""])] as any; l[k] = v; setF({ ...f, lunch: l[0] || l[1] ? l : null }); };
   const length = (id: string, v: string) => { setM(null); const { [id]: _, ...rest } = f.minutes ?? {}; setF({ ...f, minutes: v === "" ? { ...rest, [id]: "" as any } : { ...rest, [id]: Number(v) } }); };
 
@@ -48,14 +49,15 @@ export function ClinicHours() {
     if (await change("/clinic/closures", [{ from_day: off.from, to_day: off.to || off.from, provider_id: off.who || null, label: off.who ? null : off.label || null }], (x) => `Added.${booked(x.booked)}`)) setOff({ ...NONE, who: off.who });
   };
   const close = async () => { if (await change("/clinic/closures", chosen.map((d) => ({ from_day: d.day, label: d.name })), (x) => `Closed on ${chosen.length} holiday${chosen.length === 1 ? "" : "s"}.${booked(x.booked)}`)) setTicked([]); };
-  const today = ymd(new Date());
+  const now = new Date(), today = ymd(now), at = (timeZone?: string) => now.toLocaleString("en-US", { timeZone }), zone = h?.time_zone && at(h.time_zone) !== at() && h.time_zone;
   return (
     <section className="box" data-testid="clinic-hours" style={{ marginTop: 24, maxWidth: 560 }}>
       <h2>Opening hours</h2>
       {h && <><form onSubmit={save} data-testid="hours-form"><fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "grid", gap: 8 }}>
         <p className="muted sm" style={{ margin: 0 }}>{h.hours ? "Booking fills in the first free time inside these hours. Another time can still be booked." : "Nothing is entered yet: booking assumes Monday to Friday, 9 to 5."}</p>
+        {zone && <p className="warn sm" style={{ margin: 0 }}>The clinic's clock is set to {zone}, this computer's to {Intl.DateTimeFormat().resolvedOptions().timeZone}. Bookings are checked against the clinic's clock: have it corrected on the server before you enter the hours.</p>}
         {WEEK.map((i) => { const d = f.days[i]; return <div key={i} className="row" style={{ gap: 10, minHeight: 36 }}>
-          <label className="row" style={{ width: 130, gap: 8 }}><input type="checkbox" checked={!!d} onChange={(e) => day(i, e.target.checked ? h.hours?.days[i] ?? ["09:00", "17:00"] : null)} />{DAYS[i]}</label>
+          <label className="row" style={{ width: 130, gap: 8 }}><input type="checkbox" checked={!!d} onChange={(e) => day(i, e.target.checked ? typed.current[i] ?? h.hours?.days[i] ?? ["09:00", "17:00"] : null)} />{DAYS[i]}</label>
           {d ? <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><input type="time" required aria-label={`${DAYS[i]} from`} value={d[0]} onChange={(e) => day(i, [e.target.value, d[1]])} style={{ width: 130 }} /> to <input type="time" required aria-label={`${DAYS[i]} to`} value={d[1]} onChange={(e) => day(i, [d[0], e.target.value])} style={{ width: 130 }} /></span> : <span className="muted">closed</span>}</div>; })}
         <div className="row" style={{ gap: 10 }}><span style={{ width: 130 }}>Lunch</span><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><input type="time" aria-label="Lunch from" required={!!f.lunch} value={f.lunch?.[0] ?? ""} onChange={(e) => lunch(0, e.target.value)} style={{ width: 130 }} /> to <input type="time" aria-label="Lunch to" required={!!f.lunch} value={f.lunch?.[1] ?? ""} onChange={(e) => lunch(1, e.target.value)} style={{ width: 130 }} /></span>
           {f.lunch ? <button type="button" className="mini" onClick={() => { setM(null); setF({ ...f, lunch: null }); }}>No lunch</button> : <span className="muted sm">empty: no break</span>}</div>

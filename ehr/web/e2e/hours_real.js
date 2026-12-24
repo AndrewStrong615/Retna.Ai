@@ -71,8 +71,21 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
     check(/Water damage/.test(await row(berta).innerText()) && (await row(berta).innerText()).includes(`${adams} is away that day.`), 'the clinic closed and the doctor away: both are said');
     let said = ''; fd.once('dialog', (d) => { said = d.message(); return d.dismiss(); }); await row(berta).getByRole('button', { name: 'Keep this time' }).click(); await fd.waitForTimeout(300);
     check(said.includes('Berta') && said.includes('is away that day') && await row(berta).count() === 1, 'Keep this time asks once, with the reasons; no answer keeps the patient on the list');
+    // while the question is open, another desk moves the patient: this yes must not fall on the new time
+    const appt = (await api('/appointments/to-move', { token: desk })).find((x) => x.patient_id === berta.patient_id), to = (day, t) => api(`/appointments/${appt.appointment_id}/move?confirm_second=true`, { token: desk, body: { starts_at: `${day}T${t}:00Z` } });
+    fd.once('dialog', async (d) => { await to(plus(mon, 2), '09:00'); await d.accept(); }); await row(berta).getByRole('button', { name: 'Keep this time' }).click(); await list.locator('.msg.bad', { hasText: 'moved meanwhile to' }).waitFor(); await row(berta).waitFor({ state: 'detached' });
+    check(true, 'moved by somebody else while the patient was asked: said, and the list is read again'); await to(mon, '11:00');
     await fd.fill('input[aria-label=Day]', ''); check(!/Invalid Date|undefined/.test(await fd.innerText('main')), 'an emptied day shows no nonsense');
     await fd.route('**/api/appointments/to-move', (x) => x.abort()); await fd.goto(WEB + '/schedule'); await fd.waitForSelector('text=Could not check whether patients are booked on closed days.'); check(true, 'a list that cannot be loaded says so'); await fd.unroute('**/api/appointments/to-move');
+    // the follow-up's day does not depend on the list of that day: without it the form still goes to the day it is due, never to tomorrow
+    await fd.route('**/api/appointments?day=*', (x) => x.abort()); await fd.route('**/api/clinic/hours', (x) => setTimeout(() => x.continue(), 600)); await fd.goto(WEB + '/tasks');
+    const blind = fd.getByTestId('follow-ups').locator('.qlist').last().locator('.li', { hasText: carl.last_name }); await blind.getByRole('button', { name: 'Book', exact: true }).click();
+    await fd.waitForSelector('[data-testid=booked-then]:has-text("Could not check who already has this time")'); check((await when.inputValue()).startsWith(plus(mon, 2)), `the day's list does not load: still the day the follow-up is due (${await when.inputValue()})`);
+    await fd.unroute('**/api/appointments?day=*'); await fd.unroute('**/api/clinic/hours');
+    // a doctor full for weeks, one closed day in between: the search gives up on an open day, not on a weekend
+    await fd.route('**/api/appointments?day=*', (x) => { const d = new URL(x.request().url()).searchParams.get('day'), wd = new Date(`${d}T12:00Z`).getUTCDay(); return x.fulfill({ json: wd % 6 ? Array.from({ length: 24 }, (_, i) => ({ appointment_id: `${d}${i}`, provider_id: B, status: 'scheduled', first_name: 'Full', last_name: 'Day', starts_at: new Date(Date.parse(`${d}T09:00:00Z`) + i * 12e5).toISOString() })) : [] }); });
+    await fd.goto(WEB + '/schedule'); await pick(anna, plus(mon, 4), B); await fd.waitForFunction(() => document.querySelector('input[type=datetime-local]') && !document.body.innerText.includes('Looking for the first'), null, { timeout: 30000 });
+    const gaveUp = await when.inputValue(); check(new Date(`${gaveUp.slice(0, 10)}T12:00Z`).getUTCDay() % 6 > 0 && gaveUp > plus(mon, 20), `a doctor who is full for weeks: ends on a working day (${gaveUp})`); await fd.unroute('**/api/appointments?day=*');
     for (const x of [away, closed]) await api(`/clinic/closures/${x}/remove`, { token: boss, body: {} });
 
     // ---------- the administrator enters it ----------
@@ -84,6 +97,7 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
     check(asks === 1 && ad.url().includes('/balances'), 'leaving with unsaved hours asks once');
     await form.getByLabel('Lunch to').fill('13:00'); await form.getByLabel(`Minutes with ${baker}`).fill('45'); await form.getByRole('button', { name: 'Save hours' }).click();
     await form.locator('.msg.ok').waitFor(); check((await form.innerText()).includes('Saved'), 'hours, lunch and the length of a visit are saved in one press');
+    await form.getByLabel('Tuesday from').fill('07:15'); await form.getByRole('checkbox', { name: 'Tuesday' }).uncheck(); await form.getByRole('checkbox', { name: 'Tuesday' }).check(); check(await form.getByLabel('Tuesday from').inputValue() === '07:15', 'a day unticked by mistake gets its typed times back'); await form.getByLabel('Tuesday from').fill('09:00');
     await off.getByLabel('Who').selectOption(A); await off.getByLabel('From').fill(mon); await off.getByLabel('To (empty: one day)').fill(plus(mon, 1)); check(!(await off.getByLabel('Called (optional)').count()), 'nobody is asked why a doctor is away');
     await off.getByRole('button', { name: 'Add' }).click(); await section.locator('.msg.ok', { hasText: 'Added.' }).waitFor();
     check((await section.innerText()).includes('2 patients are booked then'), "a doctor's days away: the two patients booked on them are counted");

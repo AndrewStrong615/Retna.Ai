@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import audit, auth, db
 from .main import FRONT, app, conn_for
@@ -66,7 +66,9 @@ class ClosureIn(BaseModel):
 
 class KeepIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    keys: Annotated[list[Annotated[str, StringConstraints(pattern=r"^(weekday|hours [0-9:]{5}-[0-9:]{5}|[0-9a-f-]{36})$")]], Field(min_length=1, max_length=50)]     # the reasons that stood on the screen
+    starts_at: AwareDatetime      # the booking that stood on the screen, and the reasons beside it
+    provider_id: UUID
+    keys: Annotated[list[Annotated[str, StringConstraints(pattern=r"^(weekday|hours [0-9:]{5}-[0-9:]{5}|[0-9a-f-]{36})$")]], Field(min_length=1, max_length=50)]
 
 
 # ---------- the rules ----------
@@ -74,6 +76,7 @@ class KeepIn(BaseModel):
 def load(conn) -> dict:
     """The hours as entered (None: not yet), every closure from today on, and the US holidays to come on which the clinic is not marked as closed."""
     known = {"hours": conn.execute("SELECT hours FROM clinics WHERE clinic_id = current_clinic()").fetchone()["hours"],
+             "time_zone": conn.execute("SELECT current_setting('TimeZone') AS z").fetchone()["z"],
              "closures": [{**c, "closure_id": str(c["closure_id"]), "provider_id": c["provider_id"] and str(c["provider_id"])} for c in conn.execute(
                  "SELECT closure_id, provider_id, u.full_name AS provider, from_day, to_day, label FROM closures c LEFT JOIN users u ON u.user_id = c.provider_id "
                  "WHERE removed_at IS NULL AND to_day >= current_date ORDER BY from_day, to_day, closure_id").fetchall()]}
@@ -106,14 +109,14 @@ def odd(known: dict, at: dt.datetime, provider_id) -> tuple[list[str], str]:
     elif entered and end > span[1]:
         why = f"The visit would end after the clinic closes at {clock(span[1])}."
     said = []
-    if clinic:      # says more than a weekday or the hours
+    if clinic:      # says more than a weekday or the hours, which are then neither said nor remembered as told
         label = next((c["label"] for c in clinic if c["label"]), None)
         said.append(f"The clinic is closed that day{f' ({label})' if label else ''}.")
     if away:
         said.append(f"{away[0]['provider']} is away that day.")
     if not clinic:
         said += [f"This is {x['name']}, and the clinic is not marked as closed." for x in known["holidays"] if x["day"] == day] + [why] * bool(why)
-    return [c["closure_id"] for c in clinic + away] + [key] * bool(key and entered), " ".join(said)
+    return [c["closure_id"] for c in clinic + away] + [key] * bool(key and entered and not clinic), " ".join(said)
 
 
 def local(conn, at: dt.datetime) -> dt.datetime:
@@ -243,7 +246,9 @@ def appointments_to_move(conn=conn_for):
 @app.post("/appointments/{appointment_id}/keep", dependencies=[Depends(auth.require_role(*FRONT))])
 def keep_appointment(appointment_id: UUID, body: KeepIn, conn=conn_for):
     """The patient comes all the same. Off the list for the reasons that were shown; a new one brings it back."""
-    a = conn.execute("UPDATE appointments SET closed_ok = %s WHERE appointment_id = %s AND status = 'scheduled' RETURNING *", (body.keys, appointment_id)).fetchone()
+    a = conn.execute("SELECT * FROM appointments WHERE appointment_id = %s AND status = 'scheduled' FOR UPDATE", (appointment_id,)).fetchone()
     if not a:
         raise HTTPException(404, "not an open appointment")
-    return a
+    if (a["starts_at"], a["provider_id"]) != (body.starts_at, body.provider_id):      # the patient was asked about another time than the one that stands
+        raise HTTPException(409, f"this appointment was moved meanwhile to {local(conn, a['starts_at']):%b %-d, %-I:%M %p}: nothing was changed")
+    return conn.execute("UPDATE appointments SET closed_ok = %s WHERE appointment_id = %s RETURNING *", (body.keys, appointment_id)).fetchone()

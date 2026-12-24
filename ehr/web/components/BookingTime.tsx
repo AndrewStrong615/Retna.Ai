@@ -35,17 +35,17 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
     api<any[]>(`/appointments?day=${date}`).then((r) => { if (!gone) setDay({ day: date, rows: r }); }).catch(() => { if (!gone) setDay({ day: date, rows: [], failed: true }); });
     return () => { gone = true; };
   }, [date]);
-  const [from] = useState(date);   // where the search for a free time began: it gives up after three weeks of full days, then the hint says who has the time
+  const [from] = useState(date);   // where the search for a free time began: it gives up after three weeks of full days, never on a closed one, then the hint says who has the time
   const [asked, setAsked] = useState(0);
   useEffect(() => {
-    if (slot.auto === "looking" && failed) return set({ auto: undefined });   // the form works without the list, and says so
     if (slot.auto !== "looking" || !h || !slot.provider) return;
     const best = due ? returnDay(h, due, from, slot.provider, limit) : date;
     if (best !== date) return set({ at: `${best}T${opening(h, best)}` });
+    if (failed) return set({ auto: undefined });   // the form works without the list of the day, and says so
     if (!known) return;
     const worked = !h.hours && rows.some((a) => a.provider_id === slot.provider), closed = !!closedDay(h, date, slot.provider, worked);
     const free = closed && roll ? undefined : places(h, date, slot.provider, closed || worked).find((t) => new Date(t).getTime() > Date.now() && !taken(h, rows, t, slot.provider).length);
-    if (!free && roll && asked < 21) { const to = nextOpen(h, date, slot.provider, true); setAsked(asked + 1); return set({ at: `${to}T${opening(h, to)}` }); }
+    if (!free && roll && asked < (closed ? 25 : 21)) { const to = nextOpen(h, date, slot.provider, asked < 21); setAsked(asked + 1); return set({ at: `${to}T${opening(h, to)}` }); }
     set({ at: free ?? `${date}T${opening(h, date)}`, auto: "ours" });
   }, [slot.auto, slot.provider, slot.at, day, h]);
   const d = new Date(slot.at), same = known ? taken(h, rows, slot.at, slot.provider) : [];

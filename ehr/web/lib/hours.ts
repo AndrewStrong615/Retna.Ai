@@ -2,7 +2,7 @@
 // Days are "YYYY-MM-DD", times "HH:MM", a moment "YYYY-MM-DDTHH:MM" on the clinic's clock.
 export type Closure = { closure_id: string; provider_id: string | null; provider?: string | null; from_day: string; to_day: string; label?: string | null };
 export type Entered = { days: ([string, string] | null)[]; lunch?: [string, string] | null; minutes?: Record<string, number> };   // days: Sunday first
-export type Hours = { hours: Entered | null; closures: Closure[]; holidays?: { day: string; name: string }[] };
+export type Hours = { time_zone?: string; hours: Entered | null; closures: Closure[]; holidays?: { day: string; name: string }[] };
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const open: [string, string] = ["09:00", "17:00"];
@@ -55,11 +55,12 @@ export const nextOpen = (h: Hours, day: string, provider: string, weekends = fal
   for (let n = 1; n <= 1100; n++) { const d = plusDays(day, n); if (!closedDay(h, d, provider, weekends) && places(h, d, provider, weekends).length) return d; }
   return plusDays(day, 1);
 };
-/** The day for a return visit that is due, never before `first`: that day, else the nearest open one at most three days before it (a long weekend), else the
- *  next one after it, unless the doctor cannot wait that long (`limit`): then an earlier one, as many days early as it may be late. Otherwise it is late, and the form says so. */
+/** The day for a return visit that is due, never before `first`: that day, else the nearest open one, as long as the doctor can wait that long (`limit`: the last
+ *  day, at a week's return two days late). Before it: at most as many days early as it may be late, or three (a long weekend). When nothing fits it is late, and the form says so. */
 export const returnDay = (h: Hours, due: string, first: string, provider: string, limit?: string | null) => {
-  const day = due > first ? due : first, back = (most: number) => { for (let n = 0; n <= most && plusDays(day, -n) >= first; n++) if (!closedDay(h, plusDays(day, -n), provider)) return plusDays(day, -n); };
-  const near = back(3), after = near ?? nextOpen(h, day, provider);
-  if (near || !limit || after <= limit) return after;
-  return back(Math.round((Date.parse(limit) - Date.parse(due)) / 864e5)) ?? after;
+  const day = due > first ? due : first, days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+  const most = Math.max(3, limit ? days(due, limit) : 0), after = nextOpen(h, day, provider);
+  for (let n = 0; n <= most && plusDays(day, -n) >= first; n++)
+    if (places(h, plusDays(day, -n), provider).length) return limit && after <= limit && days(day, after) < n ? after : plusDays(day, -n);
+  return after;
 };

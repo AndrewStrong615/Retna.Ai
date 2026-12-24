@@ -81,6 +81,11 @@ def listed(c, h):
     return {a["appointment_id"]: a for a in r.json()}
 
 
+def keeps(row):
+    """What the page sends when "Keep this time" is pressed beside this row."""
+    return {"starts_at": row["starts_at"], "provider_id": row["provider_id"], "keys": row["why_keys"]}
+
+
 def test_nothing_entered_changes_nothing(env, h, clinic):
     c, doc, pid = clinic, doctor(env), patient(clinic, h, "Unset")
     x = c.get("/clinic/hours", headers=h["frontdesk"]).json()
@@ -110,7 +115,7 @@ def test_a_doctors_day_away_lists_the_patients_booked_on_it(env, h, clinic):
     late = book(c, h, patient(c, h, "Knowing"), doc, day, "11:00")
     assert late["unusual"] == a["why"] and late["appointment_id"] not in listed(c, h)
     # one keeps the time, one is moved
-    k = c.post(f"/appointments/{kept['appointment_id']}/keep", headers=h["frontdesk"], json={"keys": rows[kept["appointment_id"]]["why_keys"]})
+    k = c.post(f"/appointments/{kept['appointment_id']}/keep", headers=h["frontdesk"], json=keeps(rows[kept["appointment_id"]]))
     assert k.status_code == 200, k.text
     m = c.post(f"/appointments/{before['appointment_id']}/move", headers=h["frontdesk"], json={"starts_at": f"{day + dt.timedelta(days=1)}T10:00:00Z"})
     assert m.status_code == 200 and m.json()["unusual"] is None
@@ -143,7 +148,7 @@ def test_every_reason_is_told_and_kept_apart(env, h, clinic):
     """One reason must never hide another: a patient who comes although the clinic is closed still has to hear that the doctor is away as well."""
     c, doc, day = clinic, doctor(env), monday()
     a = book(c, h, patient(c, h, "Both"), doc, day)["appointment_id"]
-    keep = lambda: c.post(f"/appointments/{a}/keep", headers=h["frontdesk"], json={"keys": listed(c, h)[a]["why_keys"]})
+    keep = lambda: c.post(f"/appointments/{a}/keep", headers=h["frontdesk"], json=keeps(listed(c, h)[a]))
     close(c, h, {"from_day": day, "label": "Staff day"})
     assert keep().status_code == 200 and listed(c, h) == {}
     assert close(c, h, {"from_day": day, "provider_id": doc}).json()["booked"] == 1
@@ -164,12 +169,43 @@ def test_a_guess_is_no_answer(env, h, clinic):
     rows = listed(c, h)
     assert set(rows) == {sat["appointment_id"], early["appointment_id"]}
     for i, r in rows.items():
-        assert c.post(f"/appointments/{i}/keep", headers=h["frontdesk"], json={"keys": r["why_keys"]}).status_code == 200
+        assert c.post(f"/appointments/{i}/keep", headers=h["frontdesk"], json=keeps(r)).status_code == 200
     assert listed(c, h) == {}
     # agreed for a clinic that opens at 9; now it opens at 11 that day
     now = c.get("/clinic/hours", headers=h["admin"]).json()["hours"]
     assert put(c, h, was=now, days=[None, ["11:00", "17:00"], *WEEK[2:]]).json()["booked"] == 1
     assert set(listed(c, h)) == {early["appointment_id"]}
+
+
+def test_only_what_was_said_counts_as_told(env, h, clinic):
+    """Booked at 7 AM on a closed day: whoever booked heard of the closed day, not that the clinic opens at 9. When it is opened after all, somebody must call."""
+    c, doc, day = clinic, doctor(env), monday()
+    put(c, h)
+    shut = lambda: next(x["closure_id"] for x in close(c, h, {"from_day": day, "label": "Staff day"}).json()["closures"])
+    remove = lambda i: c.post(f"/clinic/closures/{i}/remove", headers=h["admin"], json={})
+    i = shut()
+    a = book(c, h, patient(c, h, "Seven"), doc, day, "07:00")
+    assert a["unusual"] == "The clinic is closed that day (Staff day)." and listed(c, h) == {}
+    remove(i)
+    assert "open 9:00 AM" in listed(c, h)[a["appointment_id"]]["why"]
+    # the same with "Keep this time"
+    shut()
+    r = listed(c, h)[a["appointment_id"]]
+    assert "open 9:00 AM" not in r["why"]
+    assert c.post(f"/appointments/{a['appointment_id']}/keep", headers=h["frontdesk"], json=keeps(r)).status_code == 200 and listed(c, h) == {}
+
+
+def test_keep_means_the_time_that_stood_on_the_screen(env, h, clinic):
+    """While one desk phones the patient, another moves the booking: the first one's yes must not fall on the new time."""
+    c, doc, day = clinic, doctor(env), monday()
+    i = book(c, h, patient(c, h, "Stale"), doc, day)["appointment_id"]
+    close(c, h, {"from_day": day})
+    old = listed(c, h)[i]
+    wed = day + dt.timedelta(days=2)
+    assert c.post(f"/appointments/{i}/move", headers=h["frontdesk"], json={"starts_at": f"{wed}T09:00:00Z"}).status_code == 200
+    r = c.post(f"/appointments/{i}/keep", headers=h["frontdesk"], json=keeps(old))
+    assert r.status_code == 409 and "moved meanwhile to" in r.json()["detail"] and "9:00 AM" in r.json()["detail"]
+    assert close(c, h, {"from_day": wed}).json()["booked"] == 1 and set(listed(c, h)) == {i}
 
 
 def test_the_count_is_what_the_change_caused(env, h, clinic):
@@ -178,7 +214,8 @@ def test_the_count_is_what_the_change_caused(env, h, clinic):
     assert close(c, h, {"from_day": day}).json()["booked"] == 1
     one = put(c, h).json()
     assert one["booked"] == 0 and len(listed(c, h)) == 1      # still on the list, but not because of the hours
-    assert put(c, h, was=one["hours"], days=[None, None, *WEEK[2:]]).json()["booked"] == 1
+    book(c, h, patient(c, h, "Tuesday"), doc, day + dt.timedelta(days=1))
+    assert put(c, h, was=one["hours"], days=[None, None, None, *WEEK[3:]]).json()["booked"] == 1      # Tuesday's; Monday's is on the list already
 
 
 def test_new_opening_hours_list_who_no_longer_fits(env, h, clinic):
@@ -254,9 +291,9 @@ def test_another_clinic_sees_nothing_of_it(env, h, clinic):
     x = c.get("/clinic/hours", headers=them["admin"]).json()
     assert x["hours"] is None and x["closures"] == []
     assert a["appointment_id"] not in {r["appointment_id"] for r in c.get("/appointments/to-move", headers=them["frontdesk"]).json()}
-    key = listed(c, h)[a["appointment_id"]]["why_keys"][0]
-    assert c.post(f"/appointments/{a['appointment_id']}/keep", headers=them["frontdesk"], json={"keys": [key]}).status_code == 404
-    assert c.post(f"/clinic/closures/{key}/remove", headers=them["admin"], json={}).status_code == 404
+    row = listed(c, h)[a["appointment_id"]]
+    assert c.post(f"/appointments/{a['appointment_id']}/keep", headers=them["frontdesk"], json=keeps(row)).status_code == 404
+    assert c.post(f"/clinic/closures/{row['why_keys'][0]}/remove", headers=them["admin"], json={}).status_code == 404
 
 
 def test_the_list_is_on_record_as_a_list(env, h, clinic):
@@ -310,7 +347,7 @@ def test_nobody_is_forgotten_whatever_the_order(env, h, clinic, seed):
 
     def reasons(day, t, who):
         out = {i for i, (a, b, d) in shut.items() if a <= day <= b and d in (None, who)}
-        if week is not None:
+        if week is not None and not any(shut[i][2] is None for i in out):      # on a closed day nobody hears about the hours
             span = week[(day.weekday() + 1) % 7]
             if not span:
                 out.add("no weekday")
@@ -325,14 +362,14 @@ def test_nobody_is_forgotten_whatever_the_order(env, h, clinic, seed):
             if do == "book":
                 a = book(c, h, pid, who, day, t)
                 mine[a["appointment_id"]] = [day, t, who, reasons(day, t, who)]
-                assert a["unusual"] or not reasons(day, t, who)
+                assert bool(a["unusual"]) >= bool(mine[a["appointment_id"]][3]) and ("open" in (a["unusual"] or "")) == any(isinstance(x, tuple) for x in mine[a["appointment_id"]][3])
             elif do == "move" and mine:
                 i = rnd.choice(list(mine))
                 assert c.post(f"/appointments/{i}/move?confirm_second=true", headers=h["frontdesk"], json={"starts_at": f"{day}T{t}:00Z", "provider_id": who}).status_code == 200
                 mine[i] = [day, t, who, reasons(day, t, who)]
             elif do == "keep" and (rows := listed(c, h)):
                 i = rnd.choice(list(rows))
-                assert c.post(f"/appointments/{i}/keep", headers=h["frontdesk"], json={"keys": rows[i]["why_keys"]}).status_code == 200
+                assert c.post(f"/appointments/{i}/keep", headers=h["frontdesk"], json=keeps(rows[i])).status_code == 200
                 mine[i][3] = reasons(*mine[i][:3])
             elif do == "close":
                 last, d = day + dt.timedelta(days=rnd.randrange(3)), rnd.choice([None, doc, two])

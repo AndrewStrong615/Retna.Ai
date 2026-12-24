@@ -301,7 +301,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/tasks/{task_id}/done"): {"resolution": "ok"},
         ("POST", "/appointments/{appointment_id}/status"): {"status": "cancelled"},
         ("POST", "/appointments/{appointment_id}/move"): {"starts_at": when},
-        ("POST", "/appointments/{appointment_id}/keep"): {"keys": ["weekday"]},
+        ("POST", "/appointments/{appointment_id}/keep"): {"keys": ["weekday"], "starts_at": "2030-01-05T09:00:00Z", "provider_id": str(uuid.uuid4())},
         ("POST", "/patients/{patient_id}/prior-auths"): {"cpt_code": "67028"},
         ("POST", "/encounters/{encounter_id}/prescriptions"): {"kind": "contacts", "od": {"sph": 0, "bc": 8.6, "dia": 14.2}, "os": {"sph": 0, "bc": 8.6, "dia": 14.2}},
         ("POST", "/encounters/{encounter_id}/imaging"): {"kind": "oct_macula", "eye": "OD"},

@@ -19,7 +19,8 @@ export function ToMove({ again, busy, onMove }: { again: unknown; busy: boolean;
   const keep = async (a: any) => {
     if (!confirm(`Does ${a.first_name} ${a.last_name} come on ${dayWords(a.starts_at)} at ${clock(a.starts_at)} all the same? ${a.why} The appointment stays as it is and leaves this list.`)) return;
     setSaving(true); setMsg(null);
-    try { await api(`/appointments/${a.appointment_id}/keep`, { body: { keys: a.why_keys } }); await load(false); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    try { await api(`/appointments/${a.appointment_id}/keep`, { body: { starts_at: a.starts_at, provider_id: a.provider_id, keys: a.why_keys } }); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    await load(false);
     setSaving(false);
   };
   if (failed && !rows.length) return <p className="sm warn" role="status">Could not check whether patients are booked on closed days.</p>;
