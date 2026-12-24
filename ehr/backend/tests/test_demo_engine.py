@@ -101,7 +101,8 @@ def sign(a, eid, body):
 
 def chart(a, pid):
     p, pick = ok(a("provider", "GET", f"/patients/{pid}")), lambda rows, *keys: sorted(json.dumps([r.get(k) for k in keys], sort_keys=True) for r in rows)
-    return {"medications": pick(p["medications"], "name", "eye", "sig", "status", "erx_status", "stopped_reason"), "problems": pick(p["problems"], "code", "eye", "status", "ended_reason"),
+    asked = {k: [v[x] for x in ("none", "holds", "mentioned", "known_none")] for k, v in p["asked"].items()}
+    return {"asked": asked, "allergies": [x["substance"] for x in p["allergies"]], "treatments": pick(p["treatments"], "code", "name", "eye", "drug", "lot", "source", "done_on", "va", "iop"), "medications": pick(p["medications"], "name", "eye", "sig", "status", "erx_status", "stopped_reason"), "problems": pick(p["problems"], "code", "eye", "status", "ended_reason"),
             "tasks": pick([{**t, "urgent": bool(t.get("urgent")), "detail": t.get("detail") or None, "due_on": t["due_on"] and t["due_on"][:10]} for t in p["tasks"]], "kind", "title", "eye", "role", "status", "due_on", "urgent", "detail"),
             "recalls": pick([{**r, "due_on": r["due_on"][:10]} for r in p["recalls"]], "due_on", "reason", "status")}
 
@@ -113,11 +114,11 @@ def next_visit(a, pid):
         c = ok(a("provider", "GET", f"/encounters/{eid}"))["context"]
         if not any(x["id"].startswith("demo:") for x in c["alerts"]):
             break
-    return {"alerts": c["alerts"], "previous": [[p["plan_text"], p["iop_od"], [n["text"] for n in p["amendments"]]] for p in c["previous"]],
+    return {"asked": {k: v["known_none"] for k, v in c["asked"].items()}, "treatments": [[t["name"], t["eye"], t["drug"]] for t in c["treatments"]], "tasks": sorted(t["title"] for t in c["open_tasks"]), "recalls": sorted(r["due_on"][:10] for r in c["recalls"]), "alerts": c["alerts"], "previous": [[p["plan_text"], p["iop_od"], [n["text"] for n in p["amendments"]]] for p in c["previous"]],
             **{k: [[m["name"], m["eye"], m["sig"]] for m in c[k]] for k in ("medications", "stopped_medications")}, "problems": [[p["code"], p["eye"]] for p in c["problems"]]}
 
 
-LEFT_OUT = re.compile(r"^Drug given|drug|letter", re.I)      # reasons and tasks about billing the injected drug itself, and letters
+LEFT_OUT = re.compile(r"^(Which drug was given|Drug given|The drug|No drug)|letter to|\bJ\d{4}\b", re.I)      # reasons and tasks about billing the injected drug itself, and letters
 
 
 def plain(x, key=""):
@@ -127,6 +128,7 @@ def plain(x, key=""):
     if isinstance(x, list):
         return [plain(v) for v in x]
     if isinstance(x, str):
+        x = re.sub(r'; say how the injected drug is billed: [^"\\]*', "", x)      # the demo does not bill the drug (LEFT_OUT)
         return re.sub(r"\d{4}-\d\d-\d\d[T ]\d\d:[\d:.]+(Z|[+-]\d\d:\d\d)?", "WHEN", re.sub(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}|^u-\w+$|(?<=#\d:)[0-9a-f]{12}$", "ID", x))
     return x
 
@@ -239,6 +241,89 @@ def test_a_diagnosis_signed_later_ends_the_reminder_about_it(both):
         assert any("sthma" in t and '"open"' in t for t in seen[0]["tasks"]) and not any("sthma" in t and '"open"' in t for t in seen[1]["tasks"]), seen
         return seen
     same(both, "reminder", story)
+
+
+def test_a_diagnosis_entered_by_mistake_gives_back_the_one_it_replaced(both):
+    worse = {**MILD, "code": "H40.1132", "description": "Primary open-angle glaucoma, bilateral, moderate stage"}
+
+    def story(a):
+        pid, eid = new_visit(a, {"problems": [("H40.1131", MILD["description"], "OU")]})
+        _, body = draft(a, eid, "Assessment: primary open angle glaucoma both eyes, moderate stage. Plan: observe. Return in 3 months.", [worse])
+        body["billing"]["icd10_codes"] = [worse]
+        assert sign(a, eid, body)[-1][0] == 200
+        line = next(p for p in ok(a("provider", "GET", f"/patients/{pid}"))["problems"] if p["code"] == worse["code"])
+        end = {"outcome": "mistake", "reason": "wrong stage"}
+        refused = a("technician", "POST", f"/problems/{line['problem_id']}/end", end)[0]
+        ok(a("provider", "POST", f"/problems/{line['problem_id']}/end", end))
+        return refused, chart(a, pid), next_visit(a, pid)
+    same(both, "mistake", story)
+
+
+def test_a_diagnosis_the_staff_typed_belongs_to_the_physician_once_signed(both):
+    def story(a):
+        pid, eid = new_visit(a)
+        bad = a("technician", "POST", f"/patients/{pid}/problems", {"description": "x", "code": "bad"})[0], a("technician", "POST", f"/patients/{pid}/medications", {"name": ""})[0]
+        line = ok(a("technician", "POST", f"/patients/{pid}/problems", {"code": MILD["code"], "description": MILD["description"], "eye": "OU"}))
+        _, body = draft(a, eid, "Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 3 months.", [MILD])
+        body["billing"]["icd10_codes"] = [MILD]
+        assert sign(a, eid, body)[-1][0] == 200
+        return bad, a("technician", "POST", f"/problems/{line['problem_id']}/end", {"outcome": "resolved", "reason": "gone"})[0], chart(a, pid)
+    same(both, "typed", story)
+
+
+def test_no_known_allergies_until_one_is_dictated(both):
+    def story(a):
+        pid, eid = new_visit(a)
+        for name in ("allergies", "medications"):
+            ok(a("technician", "POST", f"/patients/{pid}/asked", {"list": name, "shown": []}))
+        seen = [chart(a, pid)]
+        for say in ("No known allergies. ", "Allergic to penicillin. ", "He is allergic to penicillin. "):
+            _, body = draft(a, eid, say + "Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 3 months.", [MILD])
+            seen.append(chart(a, pid))
+            body["billing"]["icd10_codes"] = [MILD]
+            assert sign(a, eid, body)[-1][0] == 200
+            seen.append(next_visit(a, pid))
+            _, eid = new_visit(a, pid=pid)
+        assert seen[2]["asked"]["allergies"] and not seen[4]["asked"]["allergies"], seen
+        return seen, chart(a, pid)
+    same(both, "asked", story)
+
+
+def test_the_drug_nobody_named(both):
+    def story(a):
+        pid, eid = new_visit(a)
+        _, body = draft(a, eid, "Macula OD subretinal fluid. Intravitreal injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks.", [WET])
+        body["billing"]["icd10_codes"] = [WET]
+        assert sign(a, eid, body)[-1][0] == 200
+        t = ok(a("provider", "GET", f"/patients/{pid}"))["treatments"][0]["treatment_id"]
+        fill = lambda drug: a("technician", "POST", f"/treatments/{t}/fill", {"drug": drug})[0]
+        return fill("unknown"), chart(a, pid), fill("faricimab"), fill("Eylea"), chart(a, pid)
+    same(both, "drug", story)
+
+
+def test_what_the_front_desk_and_billing_see_of_a_chart(both):
+    def story(a):
+        pid, eid = new_visit(a, {"allergies": ["sulfa"], "problems": [("H40.1131", "POAG", "OU")]})
+        _, body = draft(a, eid, "Assessment: primary open angle glaucoma both eyes. Plan: OCT optic nerve next visit. Return in 3 months.", [MILD])
+        body["billing"]["icd10_codes"] = [MILD]
+        assert sign(a, eid, body)[-1][0] == 200
+        out = []
+        for who in ("frontdesk", "biller"):
+            p = ok(a(who, "GET", f"/patients/{pid}"))
+            out.append([sorted(p["sections"]), {k: k in p for k in ("problems", "notes", "treatments", "claims", "allergies", "recalls")}, sorted(t["title"] for t in p["tasks"]), ["chief_complaint" in e for e in p["encounters"]]])
+        return out
+    same(both, "sections", story)
+
+
+def test_what_the_technician_types(both):
+    def story(a):
+        out = []
+        for typed in ({"va_sc_od": "cf@3'", "iop_od": "5.0"}, {"va_sc_od": "20/25-2", "va_cc_os": "hm", "iop_os": "14"}, {"va_sc_od": "20/5"}, {"iop_od": "140"}, {"iop_od": "abc"}, {"cornea_od": "clear"}, {"va_cc_od": "CF at 30 cm", "visual_fields_od": "full"}):
+            _, eid = new_visit(a)
+            status, f = a("technician", "PUT", f"/encounters/{eid}/findings", typed)
+            out.append([status, {k: f.get(k) for k in typed} if status == 200 else None])
+        return out
+    same(both, "typed", story)
 
 
 def test_words_added_to_an_edited_note(both):

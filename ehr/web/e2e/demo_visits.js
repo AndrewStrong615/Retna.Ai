@@ -81,8 +81,15 @@ const draft = (p, id) => p.evaluate((id) => JSON.parse(localStorage.getItem('aet
     const tries = await full.evaluate(() => window.tries); await full.waitForTimeout(1500);
     ok((await full.innerText('body')).includes("this browser cannot keep the demo's data") && await full.evaluate(() => window.tries) - tries <= 2, 'storage that is full: said so, the note is made all the same, nothing runs in a circle');
 
-    // a browser in which the note maker does not start: said so, nothing made up, the words stay
+    // saved edits are there at once when the page is opened again, also in a browser in which the note maker does not start: said so, nothing made up, the words stay
+    await add(p, { name: 'edited', base: { iop_od: 15, iop_os: 15 }, chart: {} }, 104); await p.goto(`${B}/visit/?id=e104`); await p.fill('#tx', V[0].say); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=review-title]');
+    const plan = p.locator('#f-plan_text'); await plan.fill('Observe, my own words.');
+    await p.waitForFunction(() => JSON.parse(localStorage.getItem('aetheris-demo-v3')).drafts?.some((d) => d.encounter_id === 'e104' && JSON.stringify(d.content).includes('my own words')));
+    const again = async () => { await p.goto(`${B}/visit/?id=e104`); return await plan.waitFor({ timeout: 2500 }).then(() => plan.inputValue(), () => 'no note yet') === 'Observe, my own words.' && !await p.locator('[data-testid=ready-dictations]').count(); };
+    ok(await again(), 'a visit opened again shows the note with the saved edits, before the note maker has started');
+    // and one in which it does not start at all
     await p.addInitScript(() => { const W = window.Worker; window.Worker = function (u, o) { if (!String(u).includes('/engine/')) return new W(u, o); const w = { postMessage() {}, terminate() {} }; setTimeout(() => w.onerror({ message: 'blocked by the test' }), 300); return w; }; });
+    ok(await again(), 'and without the note maker as well');
     await add(p, { name: 'no engine', base: {}, chart: {} }, 103); await p.goto(`${B}/visit/?id=e103`);
     await p.fill('#tx', V[0].say); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=gen-failed]');
     ok((await p.innerText('[data-testid=gen-failed]')).includes('could not be started in this browser') && !await draft(p, 'e103') && await p.inputValue('#tx') === V[0].say, 'without the note maker: the demo says so, makes no note and keeps the words');

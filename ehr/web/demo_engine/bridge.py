@@ -80,7 +80,7 @@ class _Routes:
 
 
 def _plain(x):
-    return json.loads(json.dumps(x, default=lambda o: o.model_dump(mode="json") if hasattr(o, "model_dump") else str(o)))
+    return json.loads(json.dumps(x, default=lambda o: o.model_dump(mode="json") if hasattr(o, "model_dump") else o.isoformat() if hasattr(o, "isoformat") else str(o)))
 
 
 def _stand_ins():
@@ -222,16 +222,18 @@ def _sign(conn, visit, body, user):
     ai = x["ai"].billing
     tasks, pid = [], x["pid"]
     med_list.apply(conn, user, pid, visit, x["med_plan"], x["stopped"], lambda line: main._send_rx(user, line), lambda *t: tasks.append(t))
-    problems, on_list = [], x["lists"]["problems"]           # as main.sign does with each diagnosis
+    problems, confirmed, on_list = [], [], x["lists"]["problems"]           # as main.sign does with each diagnosis
     for d in b.icd10_codes:
         add, old = problem_list.step(on_list, d.code, d.eye)
+        if not add and (known := problem_list.confirms(on_list, d.code, d.eye)):
+            confirmed.append(known["problem_id"])
         if add:
             old = [p for p in old if p in x["lists"]["problems"]]
             problems.append({"code": d.code, "description": d.description, "eye": d.eye, "replaces": [p["problem_id"] for p in old], "ended_reason": f"signed as {d.code} on {dos}"})
             on_list = [p for p in on_list if p not in old] + [{**problems[-1], "status": "active", "problem_id": None}]
     changed = signing.list_diff([ai.visit_code, *ai.procedures, *ai.diagnostics], [b.visit_code, *b.procedures, *b.diagnostics], lambda c: c.code)
     return {"fulfilled": x["fulfilled"], "acknowledged": list(x["rv"]["accepted"]), "overridden": list(x["stop_acked"].values()), "corrections": x["r"]["corrections"],
-            "tasks": tasks, "problems": problems, "met": _met(conn, {**x["lists"], "problems": on_list}),
+            "tasks": tasks, "problems": problems, "confirmed": confirmed, "met": _met(conn, {**x["lists"], "problems": on_list}),
             "unanswered": [{"label": label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]} for q in x["unanswered"]], "unclear": x["unclear"],
             "reminders": said_risks.reminders(*said_risks.not_on_chart({**x["lists"], "problems": on_list}, x["masked"])),
             "orders": [{**o.model_dump(), "due": main.order_due(o.title, f.plan_text, dos), "names_a_time": bool(main._NAMES_A_TIME.search(o.title))} for o in body.orders],
