@@ -17,7 +17,7 @@ import { LanguageChip } from "@/components/Language";
 import { PatientPicker } from "@/components/PatientPicker";
 import { shortcutBlocked } from "@/lib/keys";
 import { ageOf, clock, minsSince, span } from "@/lib/time";
-import { nextUrgent, say, waitsFirst } from "@/lib/urgent";
+import { nextUrgent, say, waitsFirst, whenFree } from "@/lib/urgent";
 import { Reason } from "@/components/UrgentLine";
 
 const done = (e: any) => e.status === "signed" || e.status === "billed";
@@ -51,7 +51,7 @@ export default function Worklist() {
         .then((r) => { if (n === sent) { setLate(r); setLateErr(false); } })
         .catch(() => { if (n === sent) setLateErr(true); });
       return api<any[]>("/encounters", { background })
-        .then((r) => { if (n === sent) { setRows(r); setErr(""); } })
+        .then((r) => whenFree(() => { if (n === sent) { setRows(r); setErr(""); } }))
         .catch((x) => { if (n === sent) setErr(errText(x)); });
     };
     load();

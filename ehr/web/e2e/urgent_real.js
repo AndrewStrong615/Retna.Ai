@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { visitScreen } = require('./visit');
+const { pressSign, visitScreen } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -249,6 +249,21 @@ const login = async (email) => {
     check(true, 'U9: "Noted" works before anything was measured');
     await t.goto(WEB + '/worklist'); await t.waitForSelector('[data-testid=nc-urgent]');
     check((await names(t)).slice(0, 2).join() === 'Curtain,Called', 'U9: and does not send the patient back in the technician\'s queue');
+  }
+  // weak words from the phone move nobody, but the visit and the intake still show them
+  const p9 = await api('/patients?confirm_new=true', { token: T.desk, body: { first_name: 'Test', last_name: 'Quiet' + tag, dob: '1950-02-02' } });
+  await api(`/patients/${p9.patient_id}/calls`, { token: T.desk, body: { call_id: crypto.randomUUID(), said: 'red eye, sticky' } });
+  const quiet = (await api('/encounters', { token: T.doc, body: { patient_id: p9.patient_id, chief_complaint: 'Glaucoma follow-up' } })).encounter_id;
+  for (const [page, path] of [[t, '/intake?id='], [d, '/visit?id=']]) {
+    await page.goto(WEB + path + quiet);
+    check(/on the phone: "red eye, sticky"/.test(await page.locator('[data-testid=told]').innerText()), 'U9: weak words from the phone stand on ' + path);
+  }
+  if (screen === 'workspace') {   // after signing, "next" is the urgent patient, though intake is not done and others are ready
+    await d.locator('[data-testid=dictation] textarea').fill('Cornea clear OU. Assessment: cataract OU. Plan: return in 1 year.'); await d.click('[data-testid=structure]'); await d.waitForSelector('[data-testid=note]');
+    await d.waitForSelector('[data-testid=review-sign]:not([disabled])').catch(async () => { throw new Error('cannot sign: ' + (await d.locator('main').innerText()).slice(0, 3000)); });
+    await d.click('[data-testid=review-sign]'); await pressSign(d); await d.waitForSelector('[data-testid=signed-banner]');
+    check(await d.locator(`button:has-text("Open next: Curtain${tag}")`).count() === 1 || await d.waitForSelector(`button:has-text("Open next: Curtain${tag}")`), 'U9: after signing, the next patient is the urgent one');
+    await shot(d, '10_next_after_signing');
   }
   await api(`/encounters/${curtain}/process`, { token: T.doc, body: { transcript: 'Retinal detachment left eye. Assessment: retinal detachment left eye.' } });
   await d.goto(WEB + '/worklist'); await d.waitForSelector('[data-testid=wl-row]');

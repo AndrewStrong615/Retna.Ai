@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
 import { useSpokenWords } from "@/lib/encounter/useSpokenWords";
 import { WordsKept } from "@/components/encounter/WordsKept";
-import { afterLostAnswer, checkMeds, LOST, lostAnswer, signedText } from "@/lib/encounter/adapter";
+import { afterLostAnswer, checkMeds, LOST, lostAnswer, nextReady, signedText } from "@/lib/encounter/adapter";
 import * as dr from "@/lib/encounter/drafts";
 import { api, claim, DEMO, errText, go, leaveTo, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
@@ -368,7 +368,7 @@ export default function Visit() {
         (r.recall_due ? `; follow-up due ${(r.recalls_due ?? [r.recall_due]).join(" and ")}.` : "."), cls: "ok" });
       setNote(null); setSrv(null); load();
       // Straight on to the next patient who is ready (no trip back to the list).
-      api<any[]>("/encounters").then((rs) => setNext(rs.find((e) => e.encounter_id !== id && !e.left_unseen && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null)).catch(() => {});
+      nextReady(id).then(setNext).catch(() => {});
     } catch (x: any) {
       // Nothing is lost: the note, the edits and the ticks stay on screen. A structured refusal lists what the server still wants resolved.
       const e = dr.toError(x), lost = lostAnswer(x) ? await afterLostAnswer(id) : unsure.current && x?.status === 409 ? await afterLostAnswer(id, 1) : null;

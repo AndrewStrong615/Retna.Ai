@@ -9,7 +9,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from app import urgent
-from app.call_words import strongest
+from app.call_words import strongest, worrying
 from tests.test_calls import _reason, answer, call, new_patient
 from tests.test_integrity import h, new_visit, owner_rows, sign  # noqa: F401
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
@@ -299,6 +299,15 @@ def test_what_to_say_before_drops_is_on_the_visit(env, h):
     ("RD OS per optometrist", ["an eye emergency by name"]),
     ("retinal detachment follow up, now cannot see", ["loss of vision"]),
     ("hx RD other eye, same curtain now", ["a curtain or shadow"]),
+    # who is calling, how old the patient is and what they had before say nothing against it (all of these were missed at first)
+    ("mom says son got hit in the eye with a baseball", ["an injury or something in the eye"]),
+    ("78 year old with curtain over left eye", ["a curtain or shadow"]),
+    ("8 year old hit in eye with a stick", ["an injury or something in the eye"]),
+    ("hx of glaucoma with severe eye pain and nausea", ["pain", "feels ill"]),
+    ("had sudden vision loss last year, now sudden vision loss again", ["loss of vision"]),
+    ("suden loss of vison OD", ["loss of vision"]),
+    ("no pain, sudden blurry vision OD", ["loss of vision"]),
+    ("post op day 2 pain getting worse", ["pain"]),
 ])
 def test_the_strongest_words(said, why):
     assert strongest(said) == why
@@ -307,7 +316,10 @@ def test_the_strongest_words(said, why):
 @pytest.mark.parametrize("said", [
     "red eye", "red eye since yesterday", "corneal ulcer, follow-up", "corneal ulcer", "blurry vision OD", "blurry since last night", "new floaters", "eye pain", "irritation, contact lens wearer", "trouble reading small print",
     "can't see far, wants new glasses today", "retinal detachment f/u", "s/p RD repair OS 2024", "history of retinal tear, annual exam", "mother had a detachment, wants a check", "BRVO injection OD", "post op day 1 cataract OD", "1 day post op, a little sore",
-    "no pain, no flashes, no vision loss", "gradual loss of vision over 2 years", "wet AMD, Eylea OD", "dry eyes, burning", "double vision for years, stable", "diabetic exam", "needs to be seen today", "cataract evaluation", "headache, blurry since last night", "", None])
+    "no pain, no flashes, no vision loss", "gradual loss of vision over 2 years", "wet AMD, Eylea OD", "dry eyes, burning", "double vision for years, stable", "diabetic exam", "needs to be seen today", "cataract evaluation", "headache, blurry since last night", "", None,
+    # what was, what is denied, somebody else's, and "and" is not "an d(ay)"
+    "annual eye exam, had sudden vision loss last year", "history of sudden vision loss, routine", "mother had sudden vision loss, wants to be checked", "sudden vision loss 3 yrs ago, stable", "denies sudden vision loss",
+    "no sudden vision loss, just blurry with old glasses", "no flashes no floaters no curtain", "flashes and floaters", "RD surgery today", "6 month f/u after retinal detachment", "works in chemical plant, annual", "can't see without my glasses, lost them today"])
 def test_words_that_leave_everybody_in_their_place(said):
     assert strongest(said) == []
 
@@ -317,6 +329,14 @@ def test_the_reviewers_ordinary_reasons_move_nobody():
     known = json.loads((pathlib.Path(__file__).parent / "call_sentences.json").read_text())
     assert [s for k in ("ordinary", "booking_routine", "booking_errands") for s in known[k] if strongest(s)] == []
     assert sum(bool(strongest(s)) for s in known["booking_first"]) >= 33 and sum(bool(strongest(s)) for s in known["first"]) >= 100
+
+
+def test_a_second_reviewers_reasons():
+    """675 reasons of checked-in patients, sorted into first / colour / ordinary before anything was run. The numbers may only get better."""
+    known = json.loads((pathlib.Path(__file__).parent / "here_sentences.json").read_text())
+    first = {k: [s for s in known[k] if (strongest(s[2:], True) if s.startswith("T:") else strongest(s))] for k in ("first", "colour", "ordinary")}
+    silent = [s for s in known["first"] if s not in first["first"] and not worrying(s.removeprefix("T:"), booked=True, treated=s.startswith("T:"))]
+    assert len(first["first"]) >= 319 and not first["colour"] and len(first["ordinary"]) <= 4 and len(silent) <= 1, (len(first["first"]), first["colour"], first["ordinary"], silent)
 
 
 def _in(c, h, pid, reason, **more):
@@ -334,7 +354,7 @@ def test_checked_in_with_urgent_words(env, h):
     c = env["client"]
     eid, routine, red = (_in(c, h, new_patient(c, h["frontdesk"]), r) for r in ("sudden loss of vision left eye an hour ago, like a curtain", "glaucoma follow-up", "red eye since yesterday"))
     for who in ("technician", "provider"):
-        assert row(c, h, eid, who)["urgent"]["first"] and reasons_of(c, h, eid, who) == ["loss of vision, a curtain or shadow"] and row(c, h, eid, who)["worry"] == []
+        assert row(c, h, eid, who)["urgent"]["first"] and reasons_of(c, h, eid, who) == ["loss of vision, a curtain or shadow, left eye"] and row(c, h, eid, who)["worry"] == []
         assert row(c, h, routine, who)["urgent"] is None and row(c, h, routine, who)["worry"] == []
         assert row(c, h, red, who)["urgent"] is None and row(c, h, red, who)["worry"] == ["red eye since yesterday"]      # in colour, in its place
     call_id = c.get(f"/patients/{row(c, h, eid)['patient_id']}", headers=h["provider"]).json()["calls"][0]["call_id"]
@@ -344,7 +364,7 @@ def test_checked_in_with_urgent_words(env, h):
     assert not u["first"] and u["noted_by"] and u["reasons"][0]["field"] == "said"                     # nothing was measured yet
     # what is measured later is news, and what was noted about the words stays noted when it was a slip
     c.put(f"/encounters/{eid}/findings", headers=h["technician"], json={"iop_os": 52})
-    assert row(c, h, eid)["urgent"]["first"] and reasons_of(c, h, eid) == ["pressure 52 left eye", "loss of vision, a curtain or shadow"]
+    assert row(c, h, eid)["urgent"]["first"] and reasons_of(c, h, eid) == ["pressure 52 left eye", "loss of vision, a curtain or shadow, left eye"]
     c.put(f"/encounters/{eid}/findings?confirm=true", headers=h["technician"], json={"iop_os": 15})
     assert not row(c, h, eid)["urgent"]["first"] and row(c, h, eid)["urgent"]["noted_by"]
     # the same in the technician's words is no news; other urgent words are
@@ -385,13 +405,15 @@ def test_come_today_stays_with_the_visit(env, h):
 
 @pytest.mark.parametrize("what, first, worry", [
     (None, False, True), ("callback", False, True), ("week", False, True), ("booked", False, True), ("today", True, False),
-    ("line", False, False), ("spoke", False, False)])
+    ("line", False, False), ("spoke", False, False), ("mistake", False, False)])
 def test_what_the_doctor_answered_on_the_phone(env, h, what, first, worry):
     c, desk, doc = env["client"], h["frontdesk"], h["provider"]
     pid = new_patient(c, desk)
     cid = call(c, desk, pid, "red eye, sticky")["call_id"]
     a = _reason(c, desk, pid, "glaucoma follow-up").json()
-    if what:
+    if what == "mistake":
+        assert c.post(f"/calls/{cid}/mistake", headers=desk, json={"reason": "another patient"}).status_code < 300
+    elif what:
         assert answer(c, doc, cid, what, **({"words": "use tears"} if what == "line" else {})).status_code == 201
     eid = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"]
     r = row(c, h, eid, "technician")
@@ -413,3 +435,78 @@ def test_pain_soon_after_a_treatment_on_the_chart(env, h):
     pid, plain = new_patient(c, desk), new_patient(c, desk)
     c.post(f"/patients/{pid}/treatments", headers=h["technician"], json={"name": "Intravitreal injection", "drug": "aflibercept (Eylea)", "eye": "OD", "done_on": str(dt.date.today() - dt.timedelta(days=2))})
     assert reasons_of(c, h, _in(c, h, pid, "eye pain, getting worse")) == ["pain"] and reasons_of(c, h, _in(c, h, plain, "eye pain, getting worse")) is None
+
+
+def _answered(env, c, doc, cid, *whats):
+    for w in whats:
+        was = owner_rows(env, "SELECT answer_id FROM call_answers WHERE call_id = %s ORDER BY answered_at DESC LIMIT 1", cid)
+        assert answer(c, doc, cid, w, was=str(was[0]["answer_id"]) if was else None, **({"words": "Go to the ER"} if w == "line" else {})).status_code == 201
+
+
+@pytest.mark.parametrize("whats, first", [(["callback", "spoke"], True), (["today", "spoke"], True), (["today", "callback", "spoke"], True), (["today"], True), (["line"], False), (["today", "line"], False), (["today", "week"], False), (["booked"], False)])
+def test_a_talk_on_the_phone_never_wipes_out_the_strongest_words(env, h, whats, first):
+    """The doctor calls back, says come, and the patient arrives as "check-up": the technician must not let them wait."""
+    c, desk = env["client"], h["frontdesk"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "lost all vision in the right eye suddenly an hour ago")["call_id"]
+    a = _reason(c, desk, pid, "check-up").json()
+    _answered(env, c, h["provider"], cid, *whats)
+    r = row(c, h, c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"], "technician")
+    assert bool(r["urgent"] and r["urgent"]["first"]) is first and (first or len(r["worry"]) == 1 and "lost all vision" in r["worry"][0])
+
+
+@pytest.mark.parametrize("days, said, whats, first, worry", [
+    (10, "eye feels odd", ["today"], False, True), (2, "eye feels odd", ["today"], True, False), (10, "sudden loss of vision", [], True, False), (10, "sudden loss of vision", ["spoke"], False, True),
+    (10, "red eye, sticky", [], False, True), (15, "sudden loss of vision", ["today"], False, False)])
+def test_an_older_call_says_its_day_and_come_today_wears_off(env, h, days, said, whats, first, worry):
+    c, desk = env["client"], h["frontdesk"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, said)["call_id"]
+    _answered(env, c, h["provider"], cid, *whats)
+    owner_rows(env, "UPDATE patient_calls SET taken_at = taken_at - %s * interval '1 day' WHERE call_id = %s RETURNING 1", days, cid)
+    owner_rows(env, "UPDATE call_answers SET answered_at = answered_at - %s * interval '1 day' WHERE call_id = %s RETURNING 1", days, cid) if whats else None
+    r = row(c, h, _in(c, h, pid, "glaucoma follow-up"))
+    assert (bool(r["urgent"]), bool(r["worry"])) == (first, worry)
+    on = dt.date.today() - dt.timedelta(days=days)
+    assert not (first or worry) or f" on {on:%b} {on.day}" in ((r["urgent"] or {"reasons": [{"text": ""}]})["reasons"][0]["text"] + "".join(r["worry"]))
+
+
+def test_another_doctors_visit_that_day_is_not_the_visit_for_the_call(env, h):
+    c, desk = env["client"], h["frontdesk"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "lost all vision in the right eye suddenly")["call_id"]
+    _answered(env, c, h["provider"], cid, "today")
+    field, retina = _in(c, h, pid, "visual field"), _in(c, h, pid, "retina, per Dr")
+    owner_rows(env, "UPDATE encounters SET status = 'signed', signed_at = now(), provider_id = (SELECT user_id FROM users WHERE email = 'admin@demo.example') WHERE encounter_id = %s RETURNING 1", field)
+    assert row(c, h, retina)["urgent"]["first"]
+
+
+def test_seen_yesterday_and_not_signed_yet(env, h):
+    c, desk = env["client"], h["frontdesk"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "sudden loss of vision")["call_id"]
+    eid = _in(c, h, pid, "check-up")
+    assert c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Assessment: dry eye. Plan: tears."}).status_code == 200
+    owner_rows(env, "UPDATE encounters SET created_at = created_at - interval '1 day', date_of_service = date_of_service - 1 WHERE encounter_id = %s RETURNING 1", eid)
+    owner_rows(env, "UPDATE patient_calls SET taken_at = taken_at - interval '25 hours' WHERE call_id = %s RETURNING 1", cid)
+    r = row(c, h, _in(c, h, pid, "glasses check"))
+    assert r["urgent"] is None and r["worry"] == []
+
+
+def test_the_other_eye_is_news(env, h):
+    c = env["client"]
+    eid = _in(c, h, new_patient(c, h["frontdesk"]), "sudden loss of vision right eye")
+    assert c.post(f"/encounters/{eid}/urgent-noted", headers=h["provider"], json={"seen": reasons_of(c, h, eid)}).status_code == 200 and not row(c, h, eid)["urgent"]["first"]
+    c.put(f"/encounters/{eid}/findings?confirm=true", headers=h["technician"], json={"chief_complaint": "now sudden loss of vision LEFT eye as well"})
+    assert row(c, h, eid)["urgent"]["first"] and "loss of vision, left eye" in reasons_of(c, h, eid)
+
+
+def test_a_treatment_long_ago_or_taken_off_the_chart_does_not_count(env, h):
+    c, desk = env["client"], h["frontdesk"]
+    for days, off in ((40, False), (2, True)):
+        pid = new_patient(c, desk)
+        c.post(f"/patients/{pid}/treatments", headers=h["technician"], json={"name": "Intravitreal injection", "drug": "aflibercept (Eylea)", "eye": "OD", "done_on": str(dt.date.today() - dt.timedelta(days=days))})
+        if off:
+            tid, = owner_rows(env, "SELECT treatment_id FROM treatments WHERE patient_id = %s", pid)
+            assert c.post(f"/treatments/{tid['treatment_id']}/remove", headers=h["provider"], json={"reason": "wrong patient"}).status_code < 300
+        assert reasons_of(c, h, _in(c, h, pid, "eye pain")) is None

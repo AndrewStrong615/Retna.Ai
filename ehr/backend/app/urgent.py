@@ -18,6 +18,7 @@ import re
 
 from . import audit
 from .call_words import AFTER_TREATMENT, strongest, worrying
+from .scribe_review import sides
 
 IOP_ABOVE = 35
 LINES_LOST = 6
@@ -132,38 +133,51 @@ def _judge(conn, encounter_id, f, earlier, own=True):
     return found
 
 
+COME_TODAY = 3            # days in which a doctor's "come today" (or a talk on the phone about the strongest words) still puts the patient first: called on Friday, here on Monday. Later it stands in colour. Ours, like the words
+
 # The words this patient came with, as long as the physician has not begun (no note yet; from then on they stand in it). A call belongs to the visit when its own booking is this visit, or when it came in the
-# two weeks before (the check-in, or the booking they came for) and nobody has seen them in between.
+# two weeks before (the check-in, or the booking they came for) and nobody has seen them in between: a visit that same day with another doctor (a field test) does not count as seen.
+# Found through the patient, for whom there is an index.
 _WORDS = ("SELECT e.encounter_id, e.chief_complaint, EXISTS (SELECT 1 FROM treatments t WHERE t.patient_id = e.patient_id AND t.removed_at IS NULL AND t.done_on BETWEEN e.date_of_service - %(lately)s AND e.date_of_service) AS treated, "
-          "c.call_id, c.said, c.urgent, c.appointment_id, w.answer, d.full_name AS doctor FROM encounters e LEFT JOIN patient_calls c ON c.patient_id = e.patient_id "
-          "AND (EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.appointment_id = c.appointment_id) OR c.taken_at > e.created_at - interval '14 days' "
-          "AND (c.taken_at < e.created_at OR EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.created_at > c.taken_at)) "
-          "AND NOT EXISTS (SELECT 1 FROM encounters s WHERE s.patient_id = e.patient_id AND s.encounter_id <> e.encounter_id AND s.created_at > c.taken_at AND s.signed_at IS NOT NULL)) "
+          "c.call_id, c.said, c.urgent, c.appointment_id, w.answer, d.full_name AS doctor, coalesce(d.answered_at, c.taken_at) > e.created_at - %(fresh)s * interval '1 day' AS fresh, "
+          "CASE WHEN coalesce(d.answered_at, c.taken_at)::date <> e.created_at::date THEN to_char(coalesce(d.answered_at, c.taken_at), ' on FMMon FMDD') ELSE '' END AS day "
+          "FROM encounters e LEFT JOIN patient_calls c ON c.patient_id = e.patient_id "
+          "AND (EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = e.patient_id AND a.encounter_id = e.encounter_id AND a.appointment_id = c.appointment_id) OR c.taken_at > e.created_at - interval '14 days' "
+          "AND (c.taken_at < e.created_at OR EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = e.patient_id AND a.encounter_id = e.encounter_id AND a.created_at > c.taken_at)) "
+          "AND NOT EXISTS (SELECT 1 FROM encounters s WHERE s.patient_id = e.patient_id AND s.encounter_id <> e.encounter_id AND s.created_at > c.taken_at AND (s.provider_id = e.provider_id OR s.date_of_service < e.date_of_service) "
+          "AND s.status <> 'cancelled' AND (s.signed_at IS NOT NULL OR EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = s.encounter_id)))) "
           "LEFT JOIN LATERAL (SELECT x.answer FROM call_answers x WHERE x.call_id = c.call_id ORDER BY x.answered_at DESC LIMIT 1) w ON true "
-          "LEFT JOIN LATERAL (SELECT u.full_name FROM call_answers x JOIN users u ON u.user_id = x.answered_by WHERE x.call_id = c.call_id AND x.answer = 'today' ORDER BY x.answered_at DESC LIMIT 1) d ON true "
+          "LEFT JOIN LATERAL (SELECT u.full_name, x.answered_at FROM call_answers x JOIN users u ON u.user_id = x.answered_by WHERE x.call_id = c.call_id AND x.answer = 'today' ORDER BY x.answered_at DESC LIMIT 1) d ON true "
           "WHERE e.encounter_id = ANY(%(ids)s) AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) ORDER BY c.taken_at")
+
+
+def _strong(text, treated) -> list[str]:
+    """The strongest words and the eyes named beside them: the same words about the other eye are news."""
+    why = strongest(text, treated)
+    return why + [{"OD": "right eye", "OS": "left eye"}[x] for x in sorted(sides(text))] if why else []
 
 
 def _words(conn, ids) -> dict:
     """Per visit (reasons that put the patient first, worrying words that only stand out)."""
     out, shown = {}, []
-    for r in conn.execute(_WORDS, {"ids": ids, "lately": AFTER_TREATMENT}).fetchall():
-        reason = r["chief_complaint"] or ""
+    for r in conn.execute(_WORDS, {"ids": ids, "lately": AFTER_TREATMENT, "fresh": COME_TODAY}).fetchall():
+        reason, own = r["chief_complaint"] or "", _strong(r["chief_complaint"] or "", r["treated"])
         if r["encounter_id"] not in out:
-            why = strongest(reason, r["treated"])
-            out[r["encounter_id"]] = ([{"field": "said", "value": ", ".join(why), "text": ", ".join(why)}] if why else [],
-                                      [reason] if not why and worrying(reason, booked=True, treated=r["treated"]) else [])
+            out[r["encounter_id"]] = ([{"field": "said", "value": ", ".join(own), "text": ", ".join(own)}] if own else [],
+                                      [reason] if not own and worrying(reason, booked=True, treated=r["treated"]) else [])
         first, worry = out[r["encounter_id"]]
-        if not r["call_id"] or r["answer"] not in (None, "callback", "again", "today", "week", "booked"):
+        if not r["call_id"] or r["answer"] == "mistake":
             continue
-        said, today = r["said"].strip('"'), r["doctor"] and r["answer"] != "booked"
-        strong = set(strongest(said, r["treated"]))
-        here = said.lower() in reason.lower() or strong and strong <= set(strongest(reason, r["treated"]))      # the reason of the visit says it already
-        quote = f'{"booked for" if r["appointment_id"] else "on the phone"}: "{said}"'
-        if today or not here and r["answer"] not in ("week", "booked") and strong:
-            first.append({"field": f"call {r['call_id']}", "value": "today" if today else "words",
-                          "text": (f'{r["doctor"]} said "come today"' + ("" if here else f", {quote}")) if today else quote})
-        elif r["urgent"] and (reason if here else quote) not in worry and not (here and any(x["field"] == "said" for x in first)):
+        said, strong, waits = r["said"].strip('"'), _strong(r["said"], r["treated"]), r["answer"] in (None, "callback", "again")
+        today = r["doctor"] and r["fresh"] and (waits or r["answer"] in ("today", "spoke"))
+        here = said.lower() in reason.lower() or strong and set(strong) <= set(own)      # the reason of the visit says it already
+        quote = f'{"booked for" if r["appointment_id"] else "on the phone" + ("" if r["doctor"] else r["day"])}: "{said}"'
+        if r["doctor"] and not today and r["answer"] in ("today", "spoke", "again", "callback"):
+            quote = f'{r["doctor"]} said "come today"{r["day"]}, {quote}'
+        if today or not here and strong and (waits or r["answer"] == "spoke" and r["fresh"]):
+            first.append({"field": f"call {r['call_id']}", "value": "today" if today else ", ".join(strong),
+                          "text": (f'{r["doctor"]} said "come today"{r["day"]}' + ("" if here else f", {quote}")) if today else quote})
+        elif (strong or r["urgent"] and (waits or r["answer"] in ("today", "week", "booked"))) and not (here and own) and (reason if here else quote) not in worry:
             worry.append(reason if here else quote)
         else:
             continue
