@@ -91,7 +91,8 @@ def test_words_about_a_medicine_without_its_name(sentence):
 
 
 @pytest.mark.parametrize("sentence", ["Continue current drops.", "Same drops.", "No change in drops.", "Warm compresses twice a day.", "Lid scrubs daily.", "Amsler grid once a day.", "Return in 1 month.", "Pressure at goal, continue present drops, recheck in 3 months.", "Doing well, continue drops.", "Visual field at next visit.", "Shield at night.",
-                                      "Foreign body removed at the slit lamp.", "Dilated with drops today.", "Not much change in the right eye."])
+                                      "Foreign body removed at the slit lamp.", "Dilated with drops today.", "Not much change in the right eye.",
+                                      "Cataract not visually significant in the right eye.", "Do not get water in the eye.", "Injection not needed today in the left eye.", "Dilated with drops today, vision will be blurry."])
 def test_words_that_are_about_no_medicine_in_doubt(sentence):
     assert not summary._loose(sentence)
 
@@ -662,7 +663,15 @@ def test_a_correction_of_a_page_nobody_printed_reaches_who_has_the_older_one(env
     ("Start timolol every 12 hours both eyes.", on("timolol", "OU", "bid"), False), ("Start timolol at bedtime OD.", on("timolol", "OD", "once a day"), False), ("Start timolol twice a week.", on("timolol", "OD", "bid"), False),
     ("Start timolol twice a day right eye, check the pressure of both eyes in 1 month.", on("timolol", "OD", "bid"), False), ("Stop timolol left eye.", on("timolol", "OD", "bid"), False), ("Start timolol twice a day, then once a day.", on("timolol", "OD", "qd"), False),
     ("Stop Cosopt twice a day, start timolol every morning.", on("timolol", "OU", "qam"), False), ("Do not use timolol in the left eye.", on("timolol", "OD", "bid"), False), ("Start timolol twice daily both eyes.", on("timolol", "OU", "every morning and evening"), False), ("Start timolol twice daily.", on("timolol", "OU", "qam and qpm"), False),
-    ("Start timolol twice a day in the right and left eyes.", on("timolol", "OU", "bid"), False), ("Start timolol four times a day.", on("timolol", "OU", "every 4 hours while awake"), False), ("Timolol twice a day makes her tired.", on("timolol", "OD", "qd"), False)])
+    ("Start timolol twice a day in the right and left eyes.", on("timolol", "OU", "bid"), False), ("Start timolol four times a day.", on("timolol", "OU", "every 4 hours while awake"), False), ("Timolol twice a day makes her tired.", on("timolol", "OD", "qd"), False),
+    # the sixth review: no verb, "while awake", parts of the day; and what is said of another eye beside it
+    ("Prednisolone acetate 1% four times a day right eye.", on(PRED, "OS", "qid"), True), ("Timolol hourly OD.", on("timolol", "OD", "qid"), True), ("Continue timolol twice a day right eye.", on("timolol", "OS", "bid"), True),
+    ("Change timolol to twice a day.", on("timolol", "OU", "qd"), True), ("Acetazolamide 250 mg four times a day.", on("acetazolamide 250 mg", "NA", "bid"), True), ("Start timolol twice a day right eye.", on("timolol", "OD", "every hour while awake"), True),
+    ("Start timolol every hour right eye.", on("timolol", "OD", "qid while awake"), True), ("Start timolol nightly at bedtime.", on("timolol", "OU", "bid"), True), ("Start timolol twice a day with meals.", on("timolol", "OU", "qd"), True),
+    ("Start timolol every morning and evening.", on("timolol", "OU", "qid"), True), ("Start timolol twice a day, morning and evening.", on("timolol", "OU", "bid"), False), ("Start timolol three times a day and at bedtime.", on("timolol", "OU", "qid"), False),
+    ("Start timolol 0.5% twice a day, recheck pressure right eye in 4 weeks.", on("timolol 0.5%", "OS", "bid"), False), ("Start timolol for amblyopia of the right eye.", on("timolol", "OS", "qd"), False),
+    ("Start timolol twice a day both eyes, then SLT right eye.", on("timolol", "OU", "bid"), False), ("Start timolol twice a day, see retina for the right eye.", on("timolol", "OU", "bid"), False),
+    ("Start timolol twice a day both eyes, only the right eye was high.", on("timolol", "OU", "bid"), False), ("Start timolol four times a day, right eye, then taper slowly.", on("timolol", "OS", "qid"), True)])
 def test_a_plan_that_says_something_else_than_the_prescription(sentence, line, against):
     assert summary._against(sentence, line) == against
 

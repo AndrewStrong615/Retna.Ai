@@ -79,9 +79,9 @@ _CHANGES = re.compile(r"\b(?:increas\w*|decreas\w*|reduc\w*|cut|taper\w*|stop\w*
                       r"o[dsu]|until|unless|if|pause\w*|double\w*|half|more|less|start\w*|restart\w*|resum\w*|begin\w*|add\w*|come|leave|last|drop|move\w*|for|without|wheez\w*|allerg\w*|\d+(?:\.\d+)?\s?%)\b", re.I | re.A)
 _START = re.compile(r"\b(?:start|starting|begin|add)\b(?! (?:to )?taper)", re.I)
 _MORE = re.compile(r"\b(?:(?:eye ?)?drops?|ointments?|gel|steroids?|antibiotics?|antivirals?|medicines?|medications?|meds|tears|pills?|tablets?|capsules?|vitamins?|supplements?|nsaids?|beta[- ]?blockers?|cream|muro|refresh|systane|"
-                   r"pf|brim|ats|caps?|tapers?|tapering|doses?|(?:once|twice|times) (?:an?|per|each) (?:day|week)|once daily|every other day|(?:right|left) eye only|only (?:in )?the (?:right|left) eye|(?:not|nothing|anything)(?! much| new)(?: \w+){0,3} (?:in|into) (?:the |your |that |either )?(?:(?:right|left|other|operated) )?eyes?|twice|hourly|bid|tid|qid|qhs|from now on|"
+                   r"pf|brim|ats|caps?|tapers?|tapering|doses?|(?:once|twice|times) (?:an?|per|each) (?:day|week)|once daily|every other day|(?:right|left) eye only|only (?:in )?the (?:right|left) eye|(?:(?:nothing|anything)(?! much| new)(?: \w+){0,3}|not(?: else)?(?: (?:put|use|instill)(?: \w+){0,2})?) (?:in|into) (?:the |your |that |either )?(?:(?:right|left|other|operated) )?eyes?|twice|hourly|bid|tid|qid|qhs|from now on|"
                    r"(?:use|stop|hold|skip|take|cut|start|restart|resume|increase|decrease|reduce) (?:it|them|this|that|these|those|back))\b", re.I | re.A)
-_NO_MEDICINE = re.compile(r"\b(?:compress\w*|scrubs?|wipes?|amsler|hygiene|massage|patch\w*|exercises?|screens?|sunglasses|drops? (?:foot|out))\b|\bdilated with drops?(?: today)?\W*$", re.I)
+_NO_MEDICINE = re.compile(r"\b(?:compress\w*|scrubs?|wipes?|amsler|hygiene|massage|patch\w*|exercises?|screens?|sunglasses|drops? (?:foot|out))\b|\bdilated with drops?(?: today)?\W*(?:$|vision\b)", re.I)
 _NO_EYE_NEEDED = re.compile(r"\b(?:\d+ ?g|areds|vitamins?|omega|fish oil|supplements?|lutein|compress\w*|scrubs?|wipes?)\b", re.I)
 _EYE_DRUGS = set("""timolol levobunolol carteolol metipranolol betaxolol dorzolamide brinzolamide brimonidine apraclonidine latanoprost latanoprostene bimatoprost travoprost tafluprost netarsudil pilocarpine omidenepag
     moxifloxacin gatifloxacin besifloxacin ofloxacin levofloxacin ciprofloxacin tobramycin gentamicin polymyxin trimethoprim bacitracin neomycin natamycin prednisolone difluprednate loteprednol fluorometholone dexamethasone
@@ -91,6 +91,7 @@ _SIDES = re.compile(r"\b(o[dsu])\b|\b(right|left|both) eyes?\b", re.I | re.A)
 _SIDE = {"right": "OD", "left": "OS", "both": "OU"}
 _TELLS = re.compile(r"^\W*(?:(?:plan|we|i|will|shall|please|patient|pt|to|should|can)\W+)*(?:start|starting|begin|add|prescribe|try|use|take|restart|resume|increase|decrease|reduce)\b", re.I)
 _ONE_EYE = re.compile(r"\b(?:right|left) eye only\b|\bo[ds] only\b|\bonly (?:in |to )?(?:the )?(?:(?:right|left) eye|o[ds])\b", re.I)
+_ASIDE = re.compile(r"[,;](?!\W*(?:(?:in|to) )?(?:the )?(?:right|left|both|o[dsu])\b)|\b(?:then|and (?!(?:the )?(?:right|left|o[ds])\b)|because|for (?!(?:the )?(?:right|left|both|o[dsu])\b|an?\b|\d|one|two|three|four|five|six|seven|eight|nine|ten))", re.I)
 _COUNT = {w: n for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen".split())} | {"another": 1, "twenty": 20, "twenty one": 21, "twenty-one": 21, "thirty": 30}
 _NUMBER = rf"\d{{1,3}}|{'|'.join(sorted(_COUNT, key=len, reverse=True))}"
 _LASTS = re.compile(rf"(?<!every )(?<!q)(?<!in )(?<!\d/)\b(?:(?:for|after|the next) )*({_NUMBER}|(?<=for )an?|(?<=after )an?)\s*(?:(?:to|or|-)\s*({_NUMBER})\s*)?(?:more )?(hour|hr|day|week|wk|month)s?\b", re.I)
@@ -183,8 +184,10 @@ def _rate(text: str | None) -> float | None:
     if re.search(r"\d ?(?:-|to|or) ?\d|\d \d|\b(?:other|second|third|\d+) (?:day|night|morning|evening)\b|\b(?:a|an|per|each|every|1) (?:week|month)\b|weekly|monthly", text):
         return None
     found = {float(n) for n in re.findall(r"\b(\d+) ?(?:times|x)\b", text)} | {24 / int(n) for n in re.findall(r"\bevery (\d+) ?(?:hours|hrs?|h)\b", text) if int(n)} | ({24.0} if re.search(r"\bhourly|every hour\b", text) else set())
-    parts = set(re.findall(r"\b(morning|noon|afternoon|evening|night|bedtime)s?\b", text.replace("nightly", "night")))
-    if len(parts) > 1 or parts and found - {1.0} or re.search(r"\b(?:awake|wa|meals?)\b", text):         # "every morning and evening"
+    parts = set(re.findall(r"\b(morning|noon|afternoon|evening|night)s?\b", re.sub(r"\bnightly|bedtime\b", "night", text)))
+    if len(parts) > 1 and not found and not re.search(r"\bor\b", text):
+        return float(len(parts))
+    if len(parts) > 1 and found != {len(parts)} or parts and found - {1.0, float(len(parts))}:         # "every morning and evening", "three times a day and at bedtime"
         return None
     if not found and re.search(r"\bdaily|nightly|at bedtime|(?:every|each) (?:day|night|morning|evening)\b", text):
         return 1.0
@@ -214,17 +217,20 @@ def _only_this(sentence: str, verb: re.Pattern, r) -> str | None:
 def _against(sentence: str, r) -> bool:
     """"Start timolol once a day left eye", and what was prescribed is "right eye, twice a day": the plan or the prescription was corrected, and not the other. Only what is plain: "how often" only when every word is known, the eye also
     beside unknown words, when only the wrong one is named ("start prednisolone right eye for 1 week, then stop", prescribed for the left)."""
-    if not _TELLS.match(sentence) or [d for d, _ in _parts(sentence, r["name"]) if d] != [_drugs(r["name"])]:
+    if [d for d, _ in _parts(sentence, r["name"]) if d] != [_drugs(r["name"])]:
         return False                                                         # of two drugs: which words belong to which?
-    mine, eyes = _sides(r["eye"]) if r["eye"] in EYES else set(), _sides(_LATER.sub("", sentence))
-    if mine and eyes and not re.search(r"\b(?:not?|never|except|avoid|stop(?= (?:it|the)))\b", sentence, re.I) and (not eyes & mine or len(eyes) == 1 and len(mine) == 2 and _ONE_EYE.search(sentence)):
+    first = _ASIDE.split(sentence)[0]                                    # "..., recheck pressure right eye", "for amblyopia of the right eye": not the eye of the drug
+    mine, eyes = _sides(r["eye"]) if r["eye"] in EYES else set(), _sides(first)
+    if _TELLS.match(sentence) and mine and eyes and not re.search(r"\b(?:not?|never|except|avoid|stop(?= (?:it|the)))\b", sentence, re.I) and (not eyes & mine or len(eyes) == 1 and len(mine) == 2 and _ONE_EYE.search(first)):
         return True
     if (rest := _only_this(sentence, _TELLS, r)) is None:
         return False
+    eyes = _sides(rest)
     said, signed = _rate(rest), _rate(r["sig"])
     if re.search(r"\b(?:right|left)\b(?! eyes?\b)", rest):                 # "in the right and left eyes"
         eyes = set()
-    return bool(mine and eyes and eyes != mine or said and signed and said != signed)
+    near = 2 if re.search(r"\b(?:awake|wa)\b", f"{rest} {r['sig']}", re.I) else 1       # "every 4 hours while awake" is about four times a day
+    return bool(mine and eyes and eyes != mine or said and signed and max(said, signed) > near * min(said, signed))
 
 
 def _loose(sentence: str) -> bool:
