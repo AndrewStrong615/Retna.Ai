@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, logsafe, med_list, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, logsafe, med_list, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -484,9 +484,9 @@ def _chart(conn, patient_id, queue_role=None):
                 "SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 5"), "check_id"),
             "prior_auths": lambda: audit.read(conn, "prior_auths", q(
                 "SELECT * FROM prior_auths WHERE patient_id = %s ORDER BY created_at DESC"), "auth_id"),
-            "prescriptions": lambda: audit.read(conn, "prescriptions", q(
-                "SELECT r.* FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
-                "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.created_at DESC"), "rx_id"),   # those are void
+            "prescriptions": lambda: glasses_mod.marked(conn, audit.read(conn, "prescriptions", q(
+                "SELECT * FROM (SELECT DISTINCT ON (r.encounter_id, r.kind) r.* FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
+                "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.encounter_id, r.kind, r.created_at DESC) x ORDER BY created_at DESC"), "rx_id")),   # those are void; a corrected one replaces the one before
             "imaging": lambda: audit.read(conn, "imaging_studies", q(
                 "SELECT s.*, coalesce(s.reviewed_at > e.signed_at, false) AS read_after_signing, "
                 "(SELECT bool_or(i.status IN ('deleted', 'withdrawn')) AND bool_and(i.status IN ('deleted', 'withdrawn', 'replaced')) "
@@ -886,7 +886,8 @@ def get_encounter(encounter_id: UUID, user=Depends(auth.current_user), conn=conn
     notes = conn.execute("SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", (encounter_id,)).fetchall()
     return {**e, "findings": f, "prescriptions": audit.read(conn, "prescriptions", rx, "rx_id"),
             "imaging": audit.read(conn, "imaging_studies", im, "study_id"),
-            "notes": audit.read(conn, "notes", notes, "note_id"), "letters": letters.of_visit(conn, encounter_id), "context": context(conn, e)}
+            "notes": audit.read(conn, "notes", notes, "note_id"), "letters": letters.of_visit(conn, encounter_id),
+            "glasses_held": bool(rx_now := glasses_mod.of_visit(conn, encounter_id)) and not rx_now["withdrawn"] and glasses_mod.held(conn, rx_now), "context": context(conn, e)}
 
 
 MEASURED = ("iop_od", "iop_os", "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os")
@@ -941,7 +942,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "last_refraction": refraction.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
+    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -1175,16 +1176,25 @@ class MedListIn(BaseModel):
     plan_text: str | None = Field(None, max_length=20000)
     follow_up: str | None = Field(None, max_length=20000)
     orders: list[scribe.Order] = []
+    refraction_od: str | None = Field(None, max_length=200)      # the glasses numbers of the note
+    refraction_os: str | None = Field(None, max_length=200)
+
+
+def _glasses(conn, encounter_id, note) -> dict | None:
+    """The glasses numbers signing this note can make a prescription of (glasses.offer), as they stand in the note on the screen."""
+    tech = conn.execute("SELECT refraction_od, refraction_os FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
+    return glasses_mod.offer({f: getattr(note, f) or tech.get(f) for f in refraction.FIELDS.values()}, tech)
 
 
 @app.post("/encounters/{encounter_id}/medication-list")
 def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """What signing this note will do to the patient's medication list, what only the physician can answer, and which letters it writes. Saves nothing."""
+    """What signing this note will do to the patient's medication list, what only the physician can answer, and which letters it writes, and the glasses prescription. Saves nothing."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     active = chart_list(conn, e["patient_id"], "medications", active_only=True)
     plan = med_list.changes(active, body.medications, _plan_words(body))
     asked_meds = med_list.questions(active, plan, _plan_words(body), body.medications)
     settled = {q["row"]["med_id"] for q in asked_meds} | {c["old"]["med_id"] for c in plan if c["old"]}
+    draft = _latest_draft(conn, e)
     return {"shown": [m["med_id"] for m in active],
             "changes": [{"from": med_list.label(c["old"]) if c["old"] else None, "to": med_list.label(c["line"])} for c in plan],
             "questions": [{"med_id": q["row"]["med_id"], "label": med_list.label(q["row"]), "eye": q["row"]["eye"], "why": q.get("ask", q["why"])}
@@ -1192,7 +1202,8 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
             "same": [med_list.label(r) for r in med_list.same(active, body.medications) ],   # prescribed again word for word: nothing is sent. Also when it is asked about: the note prescribes it, so the window says so
             "unclear": med_list.unclear(active, _plan_words(body)),
             "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled],
-            "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, _latest_draft(conn, e))}
+            "glasses": _glasses(conn, encounter_id, body),
+            "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft)}
 
 
 class Telemetry(BaseModel):
@@ -1258,6 +1269,7 @@ class SignIn(BaseModel):
     acknowledged: list[str] = Field([], max_length=200)   # OLD protocol: bare ids; refused unless EHR_LEGACY_UNBOUND_ACK=1 (and then only without a working draft)
     medication_list: MedListSeen | None = None   # None: this client did not show it; nothing is replaced, every open question becomes a task
     letters: LettersSeen | None = None           # None: this client did not show them; what was asked for is written, a letter nobody asked for waits for the next visit
+    glasses: glasses_mod.Seen | None = None          # None: this client did not ask about a glasses prescription; none is written, and the front desk is told
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
     telemetry: Telemetry | None = None
 
@@ -1375,6 +1387,9 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     wanted = letters.wanted(conn, e, body.findings.plan_text, body.follow_up, body.orders, {**draft, "transcript": masked})
     if body.letters and body.letters.shown != {a["key"] for a in wanted}:
         raise HTTPException(409, {"code": "medication_list_changed", "message": "The letters for this note changed while the signing window was open, so nothing was signed. Press Review & sign again."})
+    spectacles = _glasses(conn, encounter_id, body.findings)
+    if body.glasses and body.glasses.on and (not spectacles or (spectacles["od"], spectacles["os"]) != (body.glasses.od, body.glasses.os)):
+        raise HTTPException(409, {"code": "medication_list_changed", "message": "The glasses numbers changed while the signing window was open, so nothing was signed. Press Review & sign again."})
     going = [a for a in wanted if a["key"] != "other letter" and (a["key"] in body.letters.on if body.letters else not a["off"] and a["why"] != "new")]
     refused = [a["name"] for a in wanted if body.letters and a["why"] == "new" and a not in going]      # not offered again
     content = {"findings": {k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in signed.items()
@@ -1387,6 +1402,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                "medication_list": {"changed": [{"from": med_list.label(c["old"]), "to": med_list.label(c["line"])} for c in med_plan if c["old"]],
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
                                    "kept": [med_list.label(rows[k]) for k, a in answers.items() if not a.stop], "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
+               "glasses": spectacles and {"od": spectacles["od"], "os": spectacles["os"], "prescribed": body.glasses.on if body.glasses else None},
                "letters": going, "letters_off": refused, "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics
@@ -1405,6 +1421,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                  "VALUES (current_clinic(), %s, %s, 'signed', %s, %s, %s)",
                  (encounter_id, version, draft["transcript"], Jsonb(content), user["sub"]))
 
+    if body.glasses and body.glasses.on:
+        glasses_mod.write(conn, user, encounter_id, dos, body.glasses.od, body.glasses.os)
     # Downstream work, from what the physician just approved (nothing here comes from the AI unreviewed).
     on_list = lists["problems"]
     for d in body.billing.icd10_codes:
@@ -1581,7 +1599,7 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
 @app.post("/encounters/{encounter_id}/amend", status_code=201)
 def amend(encounter_id: UUID, body: AmendIn, background: BackgroundTasks, user=Depends(auth.require_role("provider")), conn=conn_for):
     """A signed note is never edited: a correction is added as a new, dated version by its provider."""
-    e = conn.execute("SELECT provider_id, status FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()
+    e = conn.execute("SELECT provider_id, status FROM encounters WHERE encounter_id = %s FOR NO KEY UPDATE", (encounter_id,)).fetchone()      # one correction after the other (glasses_routes.py too)
     if not e:
         raise HTTPException(404, "encounter not found")
     if e["status"] not in ("signed", "billed") or str(e["provider_id"]) != user["sub"]:
@@ -2158,7 +2176,7 @@ class RxEye(BaseModel):
 
 class RxIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["glasses", "contacts"]
+    kind: Literal["contacts"]          # glasses: written by the signature (glasses.py), so what prints is always what was signed
     od: RxEye
     os: RxEye
     pd_mm: float | None = Field(None, ge=40, le=80)
@@ -2170,10 +2188,10 @@ def prescribe(encounter_id: UUID, body: RxIn, user=Depends(auth.require_role("pr
     for side, eye in (("OD", body.od), ("OS", body.os)):
         if eye.cyl and not eye.axis:
             raise HTTPException(422, f"{side}: a cylinder needs an axis (1-180)")
-        if body.kind == "contacts" and not (eye.bc and eye.dia):
+        if not (eye.bc and eye.dia):
             raise HTTPException(422, f"{side}: contact lenses need base curve and diameter")
     _open_encounter(conn, encounter_id)
-    expires = db.today(conn) + dt.timedelta(days=365)   # 1 year for both here; many states allow 2 for glasses
+    expires = db.today(conn) + dt.timedelta(days=365) 
     return conn.execute(
         "INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, pd_mm, notes, expires_on) "
         "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s) RETURNING *",
@@ -2442,6 +2460,7 @@ from . import imaging  # noqa: E402,F401
 from . import charges  # noqa: E402   # prices, drug lines (migration 041)
 from . import patients as patients_mod  # noqa: E402   # Finding a patient, near matches, corrections (migration 040): POST /patients/{id}/correct
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
+from . import glasses_routes  # noqa: E402,F401   # A corrected or withdrawn glasses prescription (migration 047): POST /encounters/{id}/glasses
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent

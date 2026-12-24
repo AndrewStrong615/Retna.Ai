@@ -1,0 +1,152 @@
+"""The glasses prescription, written from the signed refraction (migration 047).
+
+Nobody types it twice: when the note holds glasses numbers for both eyes, the signing window asks with the numbers beside it, and one press writes the prescription, which prints with the
+take-home page. It is never answered in advance. A first version wrote it by itself unless the note said something against it, by a whitelist of harmless words; its reviewer walked past that
+with 152 of 167 ordinary dictations ("Hold the prescription until the sugars settle.", "Those are for his brother."). Whether glasses are to be made is not in the words. Left open: staff ask.
+
+After signing the row stays. The signing physician can add a corrected one, with a reason, or withdraw it: the newest row counts. When the note is corrected after the prescription was
+written, the page does not print it until the physician has said that it still stands: nobody can tell from words alone whether "OD and OS were swapped" is about it.
+"""
+import datetime as dt
+from typing import Annotated
+from uuid import UUID
+
+from psycopg.types.json import Jsonb
+from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator
+
+from . import audit, refraction
+from .textcheck import required_text
+
+VALID_DAYS = 365                  # from the day of the exam. Some states allow two years for glasses; one is allowed everywhere
+Line = Annotated[str, AfterValidator(refraction.tidy)]
+
+
+class Seen(BaseModel):
+    """The numbers the signing window showed, and the physician's answer: write it, none today, or not answered."""
+    model_config = ConfigDict(extra="forbid")
+    od: str
+    os: str
+    on: bool | None
+
+
+class Corrected(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    od: Line | None = None
+    os: Line | None = None
+    withdrawn: bool = False
+    reason: required_text(3, 300)
+    was: UUID | None              # the prescription that stood on the screen (None: there was none)
+    note_version: int             # the newest version of the note on the screen: a correction made meanwhile must have been seen
+
+    @model_validator(mode="after")
+    def _both(self):
+        if not self.withdrawn and not (self.od and self.os):
+            raise ValueError("a glasses prescription needs both eyes; for an eye that cannot be corrected write balance")
+        return self
+
+
+def offer(measured: dict, technician: dict) -> dict | None:
+    """The numbers signing this note can make a prescription of, and the eyes whose number nobody but the technician has written. None: there are none for one of the two eyes.
+    measured: the refraction as it will be signed; technician: what is on file."""
+    lines = {}
+    for e, f in refraction.FIELDS.items():
+        try:
+            lines[e] = refraction.tidy(measured[f]) if (measured.get(f) or "").strip() else None
+        except ValueError:                                  # signing refuses it anyway
+            return None
+    if not all(lines.values()):
+        return None
+    return {"od": lines["OD"], "os": lines["OS"], "technician": [e for e, f in refraction.FIELDS.items() if lines[e] == technician.get(f)]}
+
+
+def eye(line: str) -> dict:
+    x = refraction.parse(line)
+    out = {"balance": True} if x.balance else {"sph": x.sphere, "cyl": x.cyl or None, "axis": x.axis, "add": x.add, "prism": [list(p) for p in x.prism] or None}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def write(conn, user, encounter_id, exam_day, od: str, os: str, reason: str | None = None) -> dict:
+    return conn.execute("INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, expires_on, written_by, reason) VALUES (current_clinic(), %s, 'glasses', %s, %s, %s, %s, %s) RETURNING *",
+                        (encounter_id, Jsonb(eye(od)), Jsonb(eye(os)), exam_day + dt.timedelta(days=VALID_DAYS), user["sub"], reason)).fetchone()
+
+
+def withdraw(conn, user, row: dict, reason: str) -> dict:
+    return conn.execute("INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, expires_on, written_by, reason, withdrawn) VALUES (current_clinic(), %s, 'glasses', %s, %s, %s, %s, %s, true) RETURNING *",
+                        (row["encounter_id"], Jsonb(row["od"]), Jsonb(row["os"]), row["expires_on"], user["sub"], reason)).fetchone()
+
+
+def of_visit(conn, encounter_id) -> dict | None:
+    """The glasses prescription of a signed visit as it stands: the newest row. note_version is set by the database (migration 047); without it the row is no signed prescription."""
+    return conn.execute("SELECT * FROM prescriptions WHERE encounter_id = %s AND kind = 'glasses' AND note_version IS NOT NULL ORDER BY created_at DESC, rx_id LIMIT 1", (encounter_id,)).fetchone()
+
+
+def held(conn, row: dict) -> bool:
+    """The note was corrected after this prescription was written, and the physician has not said since whether it still stands."""
+    return bool(conn.execute("SELECT 1 FROM notes WHERE encounter_id = %s AND kind = 'amendment' AND NOT content ? 'billing_codes' AND version > %s LIMIT 1", (row["encounter_id"], row["note_version"] or 0)).fetchone())
+
+
+def marked(conn, rows: list[dict]) -> list[dict]:
+    """For the chart: which of them do not stand as they are."""
+    for r in rows:
+        r["held"] = r["kind"] == "glasses" and not r["withdrawn"] and held(conn, r)
+    return rows
+
+
+def line(e: dict) -> str:
+    """The stored numbers of one eye, written the way they are typed."""
+    if e.get("balance"):
+        return "balance"
+    return str(refraction.Lens(e["sph"], e.get("cyl") or 0.0, e.get("axis"), e.get("add"), tuple((a, b) for a, b in e.get("prism") or [])))
+
+
+def last(conn, visit) -> dict | None:
+    """The newest signed glasses numbers before this visit, as they stand now: a prescription corrected after signing takes the place of the note's numbers."""
+    was = refraction.last(conn, visit)
+    row = was and of_visit(conn, was["encounter_id"])
+    if row and row["withdrawn"]:
+        return {**was, "corrected": "the prescription was withdrawn later"}
+    if row and row["reason"] and (row["od"], row["os"]) != tuple(eye(was[k]) if was[k] else None for k in ("od", "os")):
+        return {**was, "od": line(row["od"]), "os": line(row["os"]), "corrected": "corrected after signing", "amended": held(conn, row)}
+    return was
+
+
+def _cells(eye: dict) -> list[str]:
+    """Sphere, cylinder, axis, prism, add, as an optician reads them."""
+    if eye.get("balance"):
+        return ["Balance lens", "\u2013", "\u2013", "\u2013", "\u2013"]
+    power = lambda v: f"{float(v):+.2f}"
+    return [power(eye["sph"]) if eye["sph"] else "Plano", power(eye["cyl"]) if eye.get("cyl") else "", f"{int(eye['axis']):03d}" if eye.get("cyl") else "",
+            ", ".join(f"{a:g} {b}" for a, b in eye.get("prism") or []), power(eye["add"]) if eye.get("add") else ""]
+
+
+# A later signed visit of this patient at which glasses were measured or prescribed: its day, and whether its prescription stands (None: it has none).
+_LATER = """SELECT v.encounter_id, v.date_of_service AS on, v.signed_at, (SELECT NOT r.withdrawn FROM prescriptions r WHERE r.encounter_id = v.encounter_id AND r.kind = 'glasses' AND r.note_version IS NOT NULL ORDER BY r.created_at DESC, r.rx_id LIMIT 1) AS stands
+  FROM encounters v LEFT JOIN clinical_findings f USING (encounter_id) WHERE v.patient_id = %s AND v.status IN ('signed', 'billed') AND (v.date_of_service, v.signed_at) > (%s, %s)
+  AND (f.refraction_od IS NOT NULL OR f.refraction_os IS NOT NULL OR EXISTS (SELECT 1 FROM prescriptions r WHERE r.encounter_id = v.encounter_id AND r.kind = 'glasses' AND r.note_version IS NOT NULL)) ORDER BY v.date_of_service DESC, v.signed_at DESC"""
+
+
+def sheet(conn, e, day, today, shown=True) -> tuple[dict | None, list[str]]:
+    """The prescription as it prints with the take-home page of this signed visit, and what the person who prints it has to know. `state` is not None: it does not print."""
+    row = of_visit(conn, e["encounter_id"])
+    if not row:
+        asked = conn.execute("SELECT content -> 'glasses' AS g FROM notes WHERE encounter_id = %s AND kind = 'signed' ORDER BY version DESC LIMIT 1", (e["encounter_id"],)).fetchone()
+        g = asked and asked["g"]
+        return None, ["Glasses were measured at this visit, and the doctor did not say whether a prescription is to be written. Ask before the patient leaves: after an eye exam for glasses they must get it without asking."] if g and g.get("od") and g.get("os") and g.get("prescribed") is None else []
+    if shown:
+        audit.read(conn, "prescriptions", [row], "rx_id")
+    if row["withdrawn"]:
+        return None, [f"The glasses prescription of this visit was withdrawn by the doctor on {day(row['created_at'].date())}: do not give it out. If the patient has a copy, tell them not to use it."]
+    later = conn.execute(_LATER, (e["patient_id"], e["date_of_service"], e["signed_at"])).fetchall()
+    newer = next((v for v in later if v["stands"]), None)
+    again = next((v for v in later if v["signed_at"] > row["created_at"]), None)      # measured again since the physician last said that this one is right
+    state, tell = None, []
+    if newer:
+        state, tell = "newer", [f"There is a newer glasses prescription, of the visit on {day(newer['on'])}: give the patient that one."]
+    elif row["expires_on"] < today:
+        state, tell = "expired", [f"The glasses prescription of this visit expired on {day(row['expires_on'])} and is not printed any more."]
+    elif again:
+        state, tell = "again", [f"Glasses were measured again on {day(again['on'])}, and that visit has no glasses prescription. So this older one is not printed. Ask the physician which one is right."]
+    elif held(conn, row):
+        state, tell = "held", ["The note was corrected after the glasses prescription was written, so it is not printed. Ask the physician to open the signed visit and press \u201cStill right\u201d or correct it."]
+    return {"state": state, "eyes": [["Right eye (OD)", *_cells(row["od"])], ["Left eye (OS)", *_cells(row["os"])]], "until": day(row["expires_on"]), "corrected": day(row["created_at"].date()) if row["reason"] else None,
+            "notes": row["notes"]}, tell

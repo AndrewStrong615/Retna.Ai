@@ -17,12 +17,15 @@ export const billingCodes = () => api<BillingCodes>("/billing-codes");
 export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounters/${id}/check-meds`, { body: { medications: n.medications, ...givenToday(n) } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
-  same: string[]; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[] };
+  same: string[]; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; glasses?: GlassesOffer | null };
+// The glasses numbers signing can make a prescription of (backend/app/glasses.py), and the eyes whose number only the technician has written. null: none for both eyes.
+export type GlassesOffer = { od: string; os: string; technician: string[] };
+export type GlassesSeen = { od: string; os: string; on: boolean | null };      // on: write it, none today, not answered
 // A letter signing writes (backend/app/letters.py): the note asks for it (`said`), only the dictation does, or it is the first one to a new referring doctor. `off`: only if the physician puts it on. The public demo has none.
 export type Letter = { key: string; label: string; name: string | null; said: string | null; off: boolean; why: "note" | "dictation" | "new" };
 export type LettersSeen = { shown: string[]; on: string[] };
 export type MedListSeen = { shown: string[]; answers: { med_id: string; stop: boolean; eye: "OD" | "OS" | null }[]; unclear_settled: boolean };
-export const medList = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null, follow_up: n.follow_up ?? null, orders: n.orders } });
+export const medList = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null, follow_up: n.follow_up ?? null, orders: n.orders, refraction_od: n.findings.refraction_od || null, refraction_os: n.findings.refraction_os || null } });
 export const sign = (id: string, body: unknown) => api(`/encounters/${id}/sign`, { body });
 // A signature whose answer never arrived (no connection, or a gateway or server error) may still have been stored. Ask, giving a slow server a
 // moment: "signed", "cancelled", "open" (nothing signed) or "unknown" (the server does not answer). A visit can only be signed once, so signing again is safe.
@@ -45,6 +48,7 @@ export const signedText = (sent: Content | null, now: Content | null) => {
   const later = sent && now ? diffContent(now, sent) : [];
   return LOST.signed + (later.length ? ` It does NOT hold what you changed afterwards: ${later.map((d) => `${d.field} (“${d.mine || "removed"}”)`).join("; ")}. Add it as an amendment.` : "");
 };
+export const setGlasses = (id: string, body: { od?: string; os?: string; withdrawn?: boolean; reason: string; was: string | null; note_version: number }) => api(`/encounters/${id}/glasses`, { body });
 export const amend = (id: string, text: string) => api(`/encounters/${id}/amend`, { body: { text } });
 export const nextReady = (not: string) => api<any[]>("/encounters").then((rs) => rs.find((e) => e.encounter_id !== not && !e.left_unseen && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null);
 

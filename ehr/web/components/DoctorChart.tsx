@@ -8,7 +8,8 @@ import { ageOf, clock, dateWords } from "@/lib/time";
 import { daysBetween, EYE_WORDS, span, what, type Given } from "@/lib/encounter/treatments";
 import { ChartLists } from "./ChartLists";
 import { FollowUps, LastVisit } from "./encounter/Context";
-import { Measurements } from "./encounter/Header";
+import { rxLine } from "./encounter/Glasses";
+import { EyeB, Measurements } from "./encounter/Header";
 import { ImagingPanel, KINDS } from "./Imaging";
 import { LanguageChip } from "./Language";
 import { DoneAt, TreatmentHistory, TreatmentsBox } from "./Treatments";
@@ -64,7 +65,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
         {v?.amendments.map((a: any) => <div key={a.at}><b>Amended {dateWords(a.at)}:</b> {a.text}</div>)}
         <DoneAt rows={given} encounterId={e.encounter_id} />
         <Scans list={p.imaging.filter((i: any) => i.encounter_id === e.encounter_id)} taken={(i) => scanDay(i) !== String(e.date_of_service).slice(0, 10) && scanDay(i)} />
-        {p.prescriptions.filter((r: any) => r.encounter_id === e.encounter_id).map((r: any) => <div key={r.rx_id}>{r.kind === "contacts" ? "Contacts" : "Glasses"} Rx, expires {dateWords(r.expires_on)}</div>)}</> }; }),
+        {p.prescriptions.filter((r: any) => r.encounter_id === e.encounter_id).map((r: any) => <div key={r.rx_id}>{r.kind === "contacts" ? "Contacts" : "Glasses"} Rx{r.withdrawn ? " withdrawn" : <>{r.kind === "glasses" && <> <EyeB eye="OD" /> {rxLine(r.od)} <EyeB eye="OS" /> {rxLine(r.os)}</>}, expires {dateWords(r.expires_on)}{r.held && <span className="warn">, not printed: the note was corrected after it</span>}</>}</div>)}</> }; }),
     ...[...scans].map(([at, list]) => ({ at, key: "scans" + at, body: <><span className="muted">Without a visit</span><Scans list={list} /></> })),
     ...given.filter(alone).map((t) => ({ at: t.done_on, key: t.treatment_id, body: <>Done elsewhere: {what(t)} {EYE(t.eye)} {t.note && <span className="muted">{t.note}</span>}</> })),
     ...p.appointments.filter((a: any) => ["scheduled", "no-show"].includes(a.status)).map((a: any) => ({ at: dayOf(a.starts_at), key: a.appointment_id, body: <>Appointment{a.status === "scheduled" && ` ${clock(a.starts_at)}`}{a.reason && ` · ${a.reason}`} <span className={"pill" + (a.status === "no-show" ? " warn" : "")}>{a.status}</span></> })),

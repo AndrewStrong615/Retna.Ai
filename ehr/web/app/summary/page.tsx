@@ -79,6 +79,20 @@ export default function SummaryPage() {
         <List title="Tests and referrals still to come" lines={c.orders} />
         <section className="call"><h2>Questions, or something gets worse</h2><p>{c.phone ? <>Call {c.clinic}: <b>{c.phone}</b></> : <>Contact {c.clinic}.</>}</p></section>
         <footer>Written from the visit note signed by {c.physician}.{/\bO[DSU]\b/.test(JSON.stringify([c.medicines, c.plan, c.corrections, c.follow_up, c.orders])) && " OD = right eye, OS = left eye, OU = both eyes."}</footer>
+        {c.glasses && !c.glasses.state && <section className="rx" data-testid="rx-sheet">
+          <header><div><b>{c.clinic}</b>{c.address && <div>{c.address}</div>}</div>{c.phone && <b className="phone">{c.phone}</b>}</header>
+          <h1>Prescription for eyeglasses</h1>
+          <p className="who">{c.patient}, born {c.dob}. Eyes examined on {c.visit}. <b>Good until {c.glasses.until}.</b>{c.glasses.corrected && <> Confirmed or corrected on {c.glasses.corrected}; it replaces any older copy.</>}</p>
+          <table><thead><tr>{["", "Sphere", "Cylinder", "Axis", "Prism", "Add"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
+            <tbody>{c.glasses.eyes.map((r: string[]) => <tr key={r[0]}>{r.map((x, i) => <td key={i}>{i ? x || <span className="was">none</span> : <b>{x}</b>}</td>)}</tr>)}</tbody></table>
+          {c.glasses.notes && <p>{c.glasses.notes}</p>}
+          <p>Prescribed and signed electronically by {c.physician}.</p>
+          <p>This prescription is yours. You can have your glasses made wherever you like. It is not for contact lenses.</p>
+          <div className="slip" data-testid="rx-slip"><b>For the clinic&apos;s file. Keep it for three years.</b>
+            <p>I was given a copy of my eyeglass prescription at the end of my eye exam on {c.visit}.</p>
+            <p>{c.patient}, born {c.dob}</p>
+            <div className="lines"><span>Patient&apos;s signature</span><span>Date</span></div></div>
+        </section>}
       </article>
     </Shell>
   );

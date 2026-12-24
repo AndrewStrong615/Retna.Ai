@@ -59,7 +59,7 @@ def test_what_it_holds_must_be_seen_first(env, h):
     assert r.status_code == 409 and r.json()["detail"]["has"] == ["measurements"] and status(env, eid) == "in-progress"
     # something was added after the physician saw that list: asked again, with the new item
     assert c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": TEXT}).status_code == 200
-    rx = {"kind": "glasses", "od": {"sph": -1}, "os": {"sph": -1}}
+    rx = {"kind": "contacts", "od": {"sph": -1, "bc": 8.6, "dia": 14.2}, "os": {"sph": -1, "bc": 8.6, "dia": 14.2}}
     assert c.post(f"/encounters/{eid}/prescriptions", headers=h["provider"], json=rx).status_code == 201
     r = cancel(c, h, eid, seen=["measurements"])
     has = r.json()["detail"]["has"]
@@ -77,7 +77,7 @@ def test_it_is_final(env, h):
     has = cancel(c, h, eid).json()["detail"]["has"]
     assert cancel(c, h, eid, seen=has).status_code == 200
     P, T = h["provider"], h["technician"]
-    rx = {"kind": "glasses", "od": {"sph": -1}, "os": {"sph": -1}}
+    rx = {"kind": "contacts", "od": {"sph": -1, "bc": 8.6, "dia": 14.2}, "os": {"sph": -1, "bc": 8.6, "dia": 14.2}}
     tries = [sign(c, h, eid, body), cancel(c, h, eid, seen=has),
              c.post(f"/encounters/{eid}/process", headers=P, json={"transcript": TEXT}),
              c.put(f"/encounters/{eid}/findings", headers=T, json={"iop_os": 12}),
@@ -159,7 +159,7 @@ def test_a_prescription_racing_the_cancellation_is_refused(env, h):
     c = env["client"]
     eid, _ = empty_visit(c, h)
     got = {}
-    rx = {"kind": "glasses", "od": {"sph": -1}, "os": {"sph": -1}}
+    rx = {"kind": "contacts", "od": {"sph": -1, "bc": 8.6, "dia": 14.2}, "os": {"sph": -1, "bc": 8.6, "dia": 14.2}}
     with psycopg.connect(env["owner"]) as doc:
         doc.execute("UPDATE encounters SET status = 'cancelled', cancelled_at = now(), cancelled_by = provider_id, "
                     "cancel_reason = 'Duplicate' WHERE encounter_id = %s", (eid,))

@@ -798,6 +798,8 @@ def parse(typed: str) -> Lens:
         raise ValueError(says if re.search(r"axis|cylinder|steps|possible|add|prism|power$", says) and says != "no power" else HOW) from None
     if note or poor and got["OD"].va or len(got["OD"].prism) > 2 or re.match(r"20/0", got["OD"].va or ""):
         raise ValueError(HOW)
+    if got["OD"].balance and (got["OD"].add or got["OD"].prism or got["OD"].cyl or got["OD"].sphere):
+        raise ValueError("a balance lens has no power of its own (the optician matches the other eye): write balance alone")
     if abs(got["OD"].sphere) >= 15 and "." not in t.split()[0] + t[:4]:
         raise ValueError(f"write a power this strong with its decimals, like {t[0]}{abs(got['OD'].sphere):.2f}")
     return replace(got["OD"], va=poor[1].upper()) if poor else got["OD"]
@@ -829,7 +831,7 @@ def as_written(typed: str | None) -> str | None:
 
 
 def last(conn, visit) -> dict | None:
-    """The newest signed glasses measurements before this visit: {"on", "od", "os", "amended"}."""
+    """The newest signed glasses measurements before this visit: {"encounter_id", "on", "od", "os", "amended"}."""
     row = conn.execute(
         "SELECT e.encounter_id, e.patient_id, e.date_of_service, f.refraction_od, f.refraction_os, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment') AS amended "
         "FROM encounters e JOIN clinical_findings f USING (encounter_id) WHERE e.patient_id = %(p)s AND e.encounter_id <> %(e)s AND e.status IN ('signed', 'billed') "
@@ -838,7 +840,7 @@ def last(conn, visit) -> dict | None:
     if not row:
         return None
     audit.read(conn, "encounters", [row], "encounter_id")
-    return {"on": row["date_of_service"], "od": row["refraction_od"], "os": row["refraction_os"], "amended": row["amended"]}
+    return {"encounter_id": row["encounter_id"], "on": row["date_of_service"], "od": row["refraction_od"], "os": row["refraction_os"], "amended": row["amended"]}
 
 
 # ---------------------------------------------------------------- the draft and the question

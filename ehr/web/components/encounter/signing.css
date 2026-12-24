@@ -56,3 +56,5 @@
 .ws table.signedexam thead th:first-child { width: 30%; }
 .ws table.signedexam tbody th { font-size: inherit; font-weight: 400; color: var(--muted); text-transform: none; letter-spacing: 0; }
 @supports (field-sizing: content) { .ws .paper table.exam textarea.line.hot { width: auto; max-width: 100%; } }
+/* a glasses prescription corrected on the signed note */
+.ws .rxedit { display: grid; gap: 8px; max-width: 460px; margin: 8px 0; } .ws .rxedit input { width: 100%; }

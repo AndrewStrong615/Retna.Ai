@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import audit, auth, cds, coding, db, letters, logsafe, med_list, own_words, treatments
+from . import audit, auth, cds, coding, db, glasses, letters, logsafe, med_list, own_words, treatments
 from .main import FRONT, _task, app, conn_for
 from .textcheck import required_text, trim
 
@@ -495,6 +495,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
             "visits": [f"{v['at']}, with {v['physician']}" for v in visits],
             "to_book": [f"Not booked yet: please book a visit for about {_day(r['due_on'])}." if r["due_on"] >= today else f"Not booked yet: this visit was due on {_day(r['due_on'])}. Please book it now." for r in due],
             "orders": [("Soon: " if t["urgent"] else "") + named(t) for t in orders]}
+    page["glasses"], about_glasses = glasses.sheet(conn, e, _day, today, shown)
     if newer:
         tell.append(f"There is a newer signed visit ({follow}). Its page has the medicines as they are now: give the patient that one.")
     if page["interpreter"]:
@@ -513,6 +514,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
         tell.append("Not at the pharmacy yet: " + "; ".join(re.sub(r"^Prescription not sent electronically: (?:\(sending failed\) )?", "", t["title"]) for t in calls) + ". See the technician's tasks.")
     if due:
         tell.append("A return visit is not booked yet. Book it first, then print: the page will show the day and time.")
+    tell += about_glasses
     if re.search(r"\[[A-Z]{3,}\]", f"{plan} {back} {fixes}"):
         tell.append("A date, name or number is hidden in the doctor's words (in square brackets). Write it on the paper by hand.")
     if not e["phone"]:
@@ -522,7 +524,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
 
 def _medical(page: dict, with_medicines: bool) -> tuple:
     """What a patient would do something wrong with if it were old. A visit that was booked since, the clinic's address, or the drug that was filled in are not worth a call."""
-    return (page["corrections"], page["diagnoses"], [d["name"] for d in page["done"]], *([page["medicines"], page["which_stops"]] if with_medicines else []))
+    return (page["corrections"], page["diagnoses"], [d["name"] for d in page["done"]], (page.get("glasses") or {}).get("eyes"), *([page["medicines"], page["which_stops"]] if with_medicines else []))
 
 
 _ALSO_DROPS = {"triamcinolone", "dexamethasone", "vancomycin", "ceftazidime", "ganciclovir", "methotrexate"}      # injected into eyes, and prescribed for home as well
@@ -572,7 +574,7 @@ def _look(conn, patient_id, encounters, corrected, signed) -> None:
                                       or str(signed) == newest and had["date_of_service"] == _visit(conn, eid)["date_of_service"] and as_used(now) != as_used(had["content"]))
         if news:                                                             # one call to the patient is enough, whatever else it changes
             conn.execute("INSERT INTO visit_summaries (clinic_id, patient_id, encounter_id, kind, content, made_by) VALUES (current_clinic(), %s, %s, 'told', %s, current_app_user())", (patient_id, eid, Jsonb(now)))
-            return _desk(conn, patient_id, eid, f"The patient has a printed page at home. Since then a note was corrected or a medicine was changed. Open the page of the visit on {now['visit']}, tell the patient what is "
+            return _desk(conn, patient_id, eid, f"The patient has a printed page at home. Since then a note was corrected, or a medicine or the glasses prescription was changed. Open the page of the visit on {now['visit']}, tell the patient what is "
                                                 "different and give or mail it to them. Close with how they were told.")
 
 

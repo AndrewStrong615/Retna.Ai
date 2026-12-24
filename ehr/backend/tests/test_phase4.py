@@ -111,17 +111,18 @@ def test_full_patient_trip(env, tmp_path, monkeypatch):
     eid = ci["encounter"]["encounter_id"]
     assert c.post(f"/appointments/{appt['appointment_id']}/check-in", headers=tech).status_code == 409
 
-    # 3. technician orders OCT, provider reads it; glasses Rx with validation
+    # 3. technician orders OCT, provider reads it; contact lens Rx with validation (glasses are written by the signature: test_glasses)
     st = c.post(f"/encounters/{eid}/imaging", headers=tech, json={"kind": "oct_macula", "eye": "OS"}).json()
     assert c.put(f"/imaging/{st['study_id']}", headers=tech, json={"interpretation": "x", "image_revision": 0}).status_code == 403
     assert c.put(f"/imaging/{st['study_id']}", headers=doc,
                  json={"interpretation": "Subretinal fluid OS", "image_revision": 0}).json()["reviewed_by"]
-    bad = {"kind": "glasses", "od": {"sph": -2.25, "cyl": -0.5}, "os": {"sph": -2.0}}
+    bad = {"kind": "contacts", "od": {"sph": -2.25, "cyl": -0.5, "bc": 8.6, "dia": 14.2}, "os": {"sph": -2.0, "bc": 8.6, "dia": 14.2}}
     assert c.post(f"/encounters/{eid}/prescriptions", headers=doc, json=bad).status_code == 422   # cyl without axis
-    rx = {"kind": "glasses", "od": {"sph": -2.25, "cyl": -0.5, "axis": 90, "add": 2.0},
-          "os": {"sph": -2.0, "add": 2.0}, "pd_mm": 63}
+    rx = {"kind": "contacts", "od": {"sph": -2.25, "cyl": -0.5, "axis": 90, "add": 2.0, "bc": 8.6, "dia": 14.2},
+          "os": {"sph": -2.0, "add": 2.0, "bc": 8.6, "dia": 14.2}, "pd_mm": 63}
     assert c.post(f"/encounters/{eid}/prescriptions", headers=doc, json=rx).status_code == 201
     e = c.get(f"/encounters/{eid}", headers=doc).json()
+    assert c.post(f"/encounters/{eid}/prescriptions", headers=doc, json={**rx, "kind": "glasses"}).status_code == 422
     assert len(e["prescriptions"]) == 1 and e["imaging"][0]["interpretation"]
 
     # 4. sign with an injection but NO prior auth -> claim accepted, then the 835 denies it CO-197

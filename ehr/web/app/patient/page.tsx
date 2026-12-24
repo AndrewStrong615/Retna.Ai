@@ -41,7 +41,7 @@ export default function Chart() {
       detail: notesBy(e.encounter_id).map((n: any) => <div key={n.note_id} className="muted">{n.kind} v{n.version} · {new Date(n.created_at).toLocaleString()}
         {n.kind === "signed" && n.content.findings?.assessment_text ? ` · ${n.content.findings.assessment_text}` : ""}{n.kind === "amendment" ? ` · ${n.content.text}${n.content.billing_codes ? ` (confirmed for billing: ${n.content.billing_codes.join(", ")})` : ""}` : ""}</div>) })),
     ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><ScanName i={i} /> <ScanState i={i} /></> })),
-    ...(p.prescriptions ?? []).map((r: any) => ({ at: r.created_at, kind: "glasses Rx", title: <>{r.kind} Rx, expires {r.expires_on}</> })),
+    ...(p.prescriptions ?? []).map((r: any) => ({ at: r.created_at, kind: "glasses Rx", title: <>{r.kind} Rx{r.withdrawn ? " withdrawn" : `, expires ${r.expires_on}${r.held ? ", not printed: the note was corrected after it" : ""}`}</> })),
     ...(p.claims ?? []).map((c: any) => ({ at: c.created_at ?? "", kind: "claim", title: <>Claim ${c.total_charges} <span className="pill">{c.clearinghouse_status}</span> {c.denial_code ?? ""}{c.superseded_at ? " (replaced by a corrected claim)" : c.self_pay_amount != null ? " (billed to the patient)" : c.closed_at ? " (closed)" : ""}</> })),
   ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 

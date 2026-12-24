@@ -17,6 +17,7 @@ import { chosenReads, readsSaving, scansHere, unknownScans } from "@/components/
 import { dateWords, dueWords } from "@/lib/time";
 import "./signing.css";
 import { medList, type MedList } from "@/lib/encounter/adapter";
+import { GlassesQuestion, REFRACTION, RefractionCode } from "./Glasses";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
 type E = ReturnType<typeof useEncounter>;
@@ -93,9 +94,9 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [due, setDue] = useState<Due[]>([]);
   const unread = useUnread(w.enc?.encounter_id);     // also redraws while reads are being saved
   // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
-  const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false), [lettersOn, setLettersOn] = useState<string[]>([]);
+  const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false), [lettersOn, setLettersOn] = useState<string[]>([]), [glassesOn, setGlassesOn] = useState<boolean | null>(null);
   useEffect(() => {
-    setMl(null); setMlErr(false); setAns({}); setSettled(false);
+    setMl(null); setMlErr(false); setAns({}); setSettled(false); setGlassesOn(null);
     if (!dlg || !w.note || !w.enc) return;
     let on = true;
     // Signing waits for the list, not for a server that does not answer. A list that comes later is not shown any more: nothing may move under a finger.
@@ -111,12 +112,12 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
     if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
     sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, unclear_settled: settled, answers: [...ml.questions, ...(ml.unclear.length ? ml.others : [])].filter((q) => q.med_id in ans).map((q) => {
-      const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined, ml?.letters && { shown: ml.letters.map((l) => l.key), on: lettersOn });
+      const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined, ml?.letters && { shown: ml.letters.map((l) => l.key), on: lettersOn }, ml?.glasses ? { od: ml.glasses.od, os: ml.glasses.os, on: glassesOn } : undefined);
   };
   // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length) && !ml.letters?.some((l) => l.off || l.why !== "note")) signNow();   // a letter the note does not ask for is seen first
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length) && !ml.glasses && !ml.letters?.some((l) => l.off || l.why !== "note")) signNow();   // the question about glasses, or a letter the note does not ask for, is seen first
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
@@ -167,8 +168,8 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const work = r.blockers.filter((b) => b.group !== "state").length;
   const rows = n ? doneToday(n) : [], drugs = drugAsks.filter((i) => rows[i]);
   // The questions appear all at once, with the answer about the list: if they came one after the other, a press meant for a drug could stop a medication.
-  const asks = !ml && !mlErr ? 0 : drugs.length + (ml ? ml.questions.length + (ml.unclear.length ? 1 : 0) : 0);
-  const left = drugs.filter((i) => !rows[i].drug).length + (ml ? ml.questions.filter((q) => !(q.med_id in ans)).length + (ml.unclear.length && !settled ? 1 : 0) : 0);
+  const asks = !ml && !mlErr ? 0 : drugs.length + (ml ? ml.questions.length + (ml.unclear.length ? 1 : 0) + (ml.glasses ? 1 : 0) : 0);
+  const left = drugs.filter((i) => !rows[i].drug).length + (ml ? ml.questions.filter((q) => !(q.med_id in ans)).length + (ml.unclear.length && !settled ? 1 : 0) + (ml.glasses && glassesOn === null ? 1 : 0) : 0);
   // The sentences that name a drug stand above its buttons: a drug may be named because it was stopped, or for the other eye.
   const quotes = (n?.drug_quotes ?? []).map((q) => q.text);
   // A drug pressed above is checked at once: what is wrong with it is said here, not only that something is (backend/app/drug_check.py).
@@ -208,6 +209,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               <span className="q"><b>Which medication is meant?</b> <span className="why">{ml.unclear.map((x) => `“${x}”`).join(" ")}</span></span>
               {ml.others.map((q) => <div key={q.med_id} className="row"><span>{q.label}</span><span className="answers">{medButtons(q, false)}</span></div>)}
               <span className="answers"><button aria-pressed={settled} onClick={(e) => { if (e.detail < 2) setSettled(!settled); }}>{ml.others.some((q) => q.med_id in ans) ? "That is all it means" : "None on this list"}</button></span></div>}
+            {ml?.glasses && <GlassesQuestion offer={ml.glasses} on={glassesOn} setOn={setGlassesOn} />}
             {due.map((d) => <div key={d.ids[0]} className="ask" role="group" aria-label={`Follow-up due: ${d.reason}`} data-testid="due-question">
               <span className="q"><b>Follow-up due: {d.reason}</b> <span className="why">{d.say}. Unless it was done today, the front desk books it.</span></span>
               <span className="answers"><button aria-pressed={isDone(d)} data-testid="due-done" onClick={(e) => { if (e.detail > 1) return; setAnswered(true); const g = new Set(w.fulfil ?? []), off = isDone(d); for (const x of d.ids) off ? g.delete(x) : g.add(x); w.setFulfil(g); w.flush(); }}>Done at this visit</button></span></div>)}
@@ -228,6 +230,9 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             {!!ml?.letters?.length && <><dt>Letter</dt><dd data-testid="sum-letters" data-tablast>{ml.letters.map((l) => { const on = lettersOn.includes(l.key), who = `To ${l.label}${l.name && l.name !== l.label ? ` (${l.name})` : ""}`; return <div key={l.key}>{on ? who : <s>{who}</s>}{" "}
               <span className="muted small">· {on ? l.why === "new" ? "new referring doctor, the front desk prints it" : "the front desk prints it" : l.key === "other letter" ? <>this app writes to doctors only{l.said && <>: <q>{l.said}</q></>}</> : l.off && l.why === "dictation" ? "dictated, but not in this note" : l.off ? <>not written: <q>{l.said}</q></> : "will not be written"}</span>{" "}
               {l.key !== "other letter" && <button className="link" aria-label={`${on ? "Take off" : "Write"} the letter to ${l.label}`} onKeyDown={noRepeat} onClick={(e) => { if (e.detail < 2) setLettersOn(on ? lettersOn.filter((k) => k !== l.key) : [...lettersOn, l.key]); }}>{on ? "Take it off" : "Write it"}</button>}</div>; })}</dd></>}
+            {(n.findings.refraction_od || n.findings.refraction_os || ml?.glasses) && <><dt>Refraction</dt><dd data-testid="sum-glasses" data-tablast>
+              <RefractionCode billed={n.billing.diagnostics.some((d) => d.code === REFRACTION.code)} onBill={(add) => { setAnswered(true); w.upd((x) => ({ ...x, billing: { ...x.billing, diagnostics: [...x.billing.diagnostics.filter((d) => d.code !== REFRACTION.code), ...(add ? [REFRACTION] : [])] } })); w.flush(); }} />
+              {mlErr && <div className="warn">The question about a glasses prescription could not be asked, so none is written. You can write one on the signed note.</div>}</dd></>}
             <dt>Codes</dt><dd data-testid="sum-codes"><b className="code">{claimCodes(n.billing).join(" · ")}</b></dd>
           </dl>
           <div className="again" data-tablast><button className="link" aria-expanded={words} onClick={() => setWords(!words)} data-testid="sum-words">{words ? "Hide" : "Show"} assessment and plan</button>

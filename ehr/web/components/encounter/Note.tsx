@@ -91,7 +91,7 @@ export function NoteColumn({ w }: { w: E }) {
   // beside today's glasses numbers: what the technician measured, and the last signed ones
   const lastGlasses = w.enc?.context?.last_refraction;
   const besideGlasses = (e: string) => { const t = tech[`${GLASSES}_${e}`], was = lastGlasses?.[e];
-    return <div className="muted small" data-testid={`glasses-${e}`}>{t && t !== note.findings[`${GLASSES}_${e}`] && <div>Technician today: <b>{t}</b></div>}{was && <div>Last time: {was} · {dateWords(lastGlasses.on)}{lastGlasses.amended ? ", note amended later" : ""}</div>}</div>; };
+    return <div className="muted small" data-testid={`glasses-${e}`}>{t && t !== note.findings[`${GLASSES}_${e}`] && <div>Technician today: <b>{t}</b></div>}{was && <div>Last time: {was} · {dateWords(lastGlasses.on)}{lastGlasses.corrected ? `, ${lastGlasses.corrected}` : ""}{lastGlasses.amended ? ", note amended later" : ""}</div>}</div>; };
   return (
     <div className="note" data-testid="note">
       <section className="sec" aria-labelledby="ex-h" data-testid="exam">

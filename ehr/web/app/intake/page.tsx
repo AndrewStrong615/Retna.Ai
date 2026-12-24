@@ -161,7 +161,7 @@ export default function Intake() {
           <label key={k} className="fld" style={k === "refraction" ? { gridColumn: "1 / -1" } : undefined}>{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}
             <span className="inw"><input value={v[`${k}_${e}`] ?? ""} placeholder={ph} disabled={locked} aria-label={`${label} ${e.toUpperCase()}`}
               inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => type(`${k}_${e}`, ev.target.value)} onBlur={MEASURED.includes(`${k}_${e}`) ? ask : undefined} />{k === "iop" && <span className="u">mmHg</span>}</span>
-            {k === "refraction" && enc.context.last_refraction?.[e] && <span className="src">Last time: {enc.context.last_refraction[e]} · {day(enc.context.last_refraction.on)}</span>}</label>))}
+            {k === "refraction" && enc.context.last_refraction?.[e] && <span className="src">Last time: {enc.context.last_refraction[e]} · {day(enc.context.last_refraction.on)}{enc.context.last_refraction.corrected ? `, ${enc.context.last_refraction.corrected}` : ""}{enc.context.last_refraction.amended ? ", note amended later" : ""}</span>}</label>))}
       </div></div>);
   const onFileNow = filed === say(hot);
   // said before the drops, never refused; after them the pressure can no longer be taken first

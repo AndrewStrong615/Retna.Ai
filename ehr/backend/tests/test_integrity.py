@@ -191,7 +191,7 @@ def test_signed_visit_cannot_change_through_the_api(env, h):
     eid, pid, _, body = new_visit(c, h)
     study = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "oct_macula", "eye": "OS"}).json()
     assert sign(c, h, eid, body).status_code == 200
-    rx = {"kind": "glasses", "od": {"sph": -1.0}, "os": {"sph": -1.0}}
+    rx = {"kind": "contacts", "od": {"sph": -1.0, "bc": 8.6, "dia": 14.2}, "os": {"sph": -1.0, "bc": 8.6, "dia": 14.2}}
     attempts = [
         ("PUT", f"/encounters/{eid}/findings", "provider", {"lens_os": "clear"}),
         ("PUT", f"/encounters/{eid}/findings", "technician", {"iop_od": 30}),
@@ -233,7 +233,7 @@ def test_signed_visit_cannot_change_in_the_database(env, h):
     eid, pid, _, body = new_visit(c, h)
     s = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "oct_macula", "eye": "OS"}).json()
     c.post(f"/encounters/{eid}/prescriptions", headers=h["provider"],
-           json={"kind": "glasses", "od": {"sph": -1.0}, "os": {"sph": -1.0}})
+           json={"kind": "contacts", "od": {"sph": -1.0, "bc": 8.6, "dia": 14.2}, "os": {"sph": -1.0, "bc": 8.6, "dia": 14.2}})
     claim = sign(c, h, eid, body).json()["claim"]
     clinic, user = claim["clinic_id"], c.get("/encounters/" + eid, headers=h["provider"]).json()["provider_id"]
     blocked = [
