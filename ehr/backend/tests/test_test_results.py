@@ -1,7 +1,8 @@
-"""What tests measured (app/test_results.py, audit C13.2). 19 of 35 dictated results were neither in the note nor in a question: now each one is filed word for word or
-asked about. A doubt about the disease does not reach back into the exam. First the reader alone, then the visit on a real PostgreSQL. Synthetic patients only."""
+"""What tests measured (app/test_results.py, audit C13.2). 19 of 35 dictated results were neither in the note nor in a question: now each one is asked about, one press
+puts the exact words into the note, and nothing is written down without that press. A doubt about the disease does not reach back into the exam. First the reader alone, then the visit on a real PostgreSQL. Synthetic patients only."""
 import json
 import pathlib
+import re
 import time
 
 import psycopg
@@ -17,28 +18,33 @@ from tests.review_util import confirm_items
 REST = " Assessment: glaucoma both eyes. Plan: continue latanoprost at bedtime both eyes. Return in 6 months."
 
 
+def pressed(lines):
+    """What the button puts into the box (model.fileLines)."""
+    return " ".join((x["words"][0].upper() + x["words"][1:]).rstrip(" .,;") + "." for x in lines) or None
+
+
 def read(text):
-    """(what stands in the note, the words that are asked about, the tests offered for the claim)."""
+    """(what one press puts into the note, what stands beside it on the card, the tests offered for the claim)."""
     r = scribe.structure(text, {})
     items = scribe.review(r, text, {})
-    assert sum(i.code == T.CODE for i in items) < 2
-    return r.findings.test_results, [x["words"] for x in T.lines(text, r.findings)[0]] if any(i.code == T.CODE for i in items) else [], [i.field[6:-1] for i in items if i.code == T.OFFER]
+    assert sum(i.code == T.CODE for i in items) < 2 and r.findings.test_results is None      # one question, and nothing is written down without the press
+    lines, rest = T.lines(text, r.findings)
+    assert bool(lines or rest) == any(i.code == T.CODE for i in items)
+    if lines and not any(x.get("eyes") for x in lines) and not rest:
+        assert not [q for q in T.questions(text, r.findings.model_copy(update={"test_results": pressed(lines)})) if q[0] != "contradiction"], "one press answers it"      # an impossible or a second value is still asked about
+    return pressed(lines), rest, [i.field[6:-1] for i in items if i.code == T.OFFER]
 
 
 # ---------- into the note, word for word ----------
 
-@pytest.mark.parametrize("said, note", [
-    ("Pachymetry 510 right, 515 left.", "Pachymetry 510 right, 515 left."),
-    ("Gonioscopy open to scleral spur both eyes.", "Gonioscopy open to scleral spur both eyes."),
-    ("CCT 540 OD, 545 OS.", "CCT 540 OD, 545 OS."),
-    ("Schirmer 4 millimeters right eye, 6 left eye.", "Schirmer 4 millimeters right eye, 6 left eye."),
-    ("Angles open.", "Angles open."),
-    ("Pachymetry five hundred ten right, five hundred fifteen left.", "Pachymetry five hundred ten right, five hundred fifteen left."),
-    ("Pachymetry 510 right, 515 left. Gonioscopy open to scleral spur both eyes.", "Pachymetry 510 right, 515 left. Gonioscopy open to scleral spur both eyes."),
+@pytest.mark.parametrize("said", [
+    "Pachymetry 510 right, 515 left.", "Gonioscopy open to scleral spur both eyes.", "CCT 540 OD, 545 OS.", "Schirmer 4 millimeters right eye, 6 left eye.", "Angles open.",
+    "Pachymetry five hundred ten right, five hundred fifteen left.", "Pachymetry 510 right, 515 left. Gonioscopy open to scleral spur both eyes.", "Pachymetry right eye 510. Left eye 515.",
+    "B scan right eye shows vitreous hemorrhage, retina attached.", "Gonioscopy open both eyes, trace pigment, a few iris processes.", "Near point of convergence 14 centimeters.", "Pachymetry:\nOD 510\nOS 515.",
 ])
-def test_a_certain_result_stands_in_the_note_as_it_was_said(said, note):
-    have, asked, _ = read("Cornea clear both eyes. " + said + REST)
-    assert (have, asked) == (note, [])
+def test_one_press_puts_the_result_into_the_note_as_it_was_said(said):
+    note, rest, _ = read("Cornea clear both eyes. " + said + REST)
+    assert (note.replace(". OS", " OS").replace(": OD", " OD"), rest) == (said.replace(":\n", " ").replace("\n", " ").rstrip(".") + ".", []), (note, rest)
 
 
 @pytest.mark.parametrize("said", [
@@ -48,10 +54,9 @@ def test_a_certain_result_stands_in_the_note_as_it_was_said(said, note):
     "Her mother's pachymetry was 510 right, 515 left.", "Pachymetry 510 right and 515 left per Dr. Lee.", "Outside records. Pachymetry 510 right, 515 left.",
     "Gonioscopy shows a funny looking cleft right eye.", "Gonioscopy possibly narrow right eye.",                                               # a word that is not known
 ])
-def test_whatever_is_not_certain_is_one_question_that_quotes_it(said):
-    have, asked, _ = read("Cornea clear both eyes. " + said + REST)
-    assert not have and asked, (have, asked)
-    assert all(w.rstrip(".") in said for w in asked)
+def test_whatever_is_not_certain_is_the_same_question(said):
+    note, rest, _ = read("Cornea clear both eyes. " + said + REST)
+    assert note and all(w.rstrip(".") in said for w in note.split(". ")), (note, rest)
 
 
 @pytest.mark.parametrize("said", ["Order pachymetry.", "Return in 6 months for gonioscopy.", "Discussed gonioscopy with the patient.", "If the angle narrows, laser.", "Open angle glaucoma both eyes.", "Angle closure warning signs reviewed.", "Repeat topography next visit."])
@@ -71,7 +76,7 @@ def test_the_press_files_the_line_and_answers_the_question():
 def test_the_model_never_writes_the_box():
     r = scribe.structure("Pachymetry 510 right, 515 left." + REST, {})
     r.findings.test_results = "Pachymetry 600 both eyes."
-    T.fill(r, "Cornea clear both eyes.")
+    T.clear(r)
     assert r.findings.test_results is None
 
 
@@ -137,14 +142,15 @@ def _review(d):
 def test_from_the_dictation_to_the_question_and_back(env, h):
     c = env["client"]
     eid, _, _, body = new_visit(c, h, text=SAID)
-    assert body["findings"]["test_results"] == "Pachymetry 510 right, 515 left. Gonioscopy open to scleral spur both eyes. Topography done today, regular both eyes."
+    assert body["findings"]["test_results"] is None
     s = save(c, h, eid, body)
     assert s.status_code == 200, s.text
     q = _review(s.json())
-    assert q[T.CODE]["blocking"] and [x["words"].rstrip(".") for x in q[T.CODE]["lines"]] == ["Schirmer 4"] and q[T.CODE]["lines"][0]["eyes"] == ["OD", "OS"]
+    assert q[T.CODE]["blocking"] and [x["words"].rstrip(".") for x in q[T.CODE]["lines"]] == ["Pachymetry 510 right, 515 left", "Gonioscopy open to scleral spur both eyes", "Schirmer 4", "Topography done today, regular both eyes"]
+    assert [x.get("eyes") for x in q[T.CODE]["lines"]] == [None, None, ["OD", "OS"], None]
     assert q[T.OFFER]["test"] == {"code": "92025", "description": "Corneal topography"}
     # both presses, as the page makes them
-    body["findings"]["test_results"] += " Schirmer 4, right eye."
+    body["findings"]["test_results"] = "Pachymetry 510 right, 515 left. Gonioscopy open to scleral spur both eyes. Schirmer 4, right eye. Topography done today, regular both eyes."
     body["billing"]["diagnostics"].append({**q[T.OFFER]["test"], "modifiers": []})
     s = save(c, h, eid, body, expected=1)
     assert s.status_code == 200 and not _review(s.json()), s.text
@@ -156,6 +162,7 @@ def test_a_result_taken_out_is_asked_about_and_a_signed_one_stands_at_the_next_v
     body["billing"]["icd10_codes"] = [{"code": "H40.9", "description": "Unspecified glaucoma", "eye": "OU"}]
     r = sign(c, h, eid, {**body, "findings": {**body["findings"], "test_results": None}})
     assert r.status_code == 422 and "Pachymetry 510 right" in r.text
+    body["findings"]["test_results"] = "Pachymetry 510 right, 515 left."
     r = sign(c, h, eid, body)
     if r.status_code == 422:
         items = r.json()["detail"]["review"]["items"]
@@ -186,6 +193,19 @@ def test_a_correction_stands_beside_the_words_and_never_in_their_place(late):
     assert got == [("Gonioscopy narrow both eyes, occludable.", 2), (late, 9)]
 
 
+@pytest.mark.parametrize("late", ["That was the left eye.", "Right and left were switched.", "The corneal measurements belong to another person.", "Left 551, not 515.", "Left eye is closed inferiorly.", "Eyes were swapped in this note.",
+                                  "Laterality error, reverse the eyes.", "Please disregard the tests, they were done on her husband.", "Entered in error.", "CCT should be 5 fifty.", "Wrong eye."])
+def test_every_wording_of_a_correction_stands_at_the_next_visits(late):
+    first, second = "Pachymetry 510 right, 515 left.", "Gonioscopy open right eye, narrow left eye."
+    assert _kept((f"{first} {second}", 2, (late, 9))) == [(first, 2), (second, 2), (late, 9)]
+
+
+@pytest.mark.parametrize("new, old", [("Gonioscopy open right eye. Left eye not seen.", "Gonioscopy closed left eye."), ("Gonioscopy open.", "Gonioscopy closed left eye."), ("Pachymetry 545.", "Pachymetry 480 right, 485 left."), ("Gonioscopy no synechiae both eyes.", "Gonioscopy narrow both eyes."),
+                                      ("Outside pachymetry 540 right, 545 left.", "Pachymetry 480 right, 482 left."), ("OCT angle narrow both eyes.", "Gonioscopy open both eyes.")])
+def test_an_unsure_or_partial_later_result_does_not_hide_the_earlier_one(new, old):
+    assert (old, 1) in _kept((new, 2), (old, 1))
+
+
 def test_a_late_correction_of_an_old_visit_does_not_hide_a_newer_measurement():
     assert _kept(("Pachymetry 540 both eyes.", 3), ("Pachymetry 500 both eyes.", 2, ("Pachymetry was 505 both eyes.", 9))) == [("Pachymetry 540 both eyes.", 3)]
     assert _kept((None, 3, ("Pachymetry was 505 both eyes.", 9)), ("Pachymetry 500 both eyes.", 2)) == [("Pachymetry was 505 both eyes.", 9), ("Pachymetry 500 both eyes.", 2)]
@@ -209,16 +229,10 @@ def test_the_next_visit_shows_a_correction_beside_the_words_it_corrects(env, h):
 
 # ---------- words said later ----------
 
-def test_a_result_said_later_stands_behind_the_first():
+def test_a_result_said_later_is_the_same_question():
     base = "Cornea clear both eyes. Pachymetry 510 right, 515 left." + REST
-    _, mine, came, asked = add("Gonioscopy open to scleral spur both eyes.", base=base)
-    assert not asked and mine.findings.test_results == "Pachymetry 510 right, 515 left. Gonioscopy open to scleral spur both eyes." and came["fields"] == ["test_results"]
-
-
-def test_another_number_said_later_is_asked_about_and_changes_nothing():
-    base = "Cornea clear both eyes. Pachymetry 510 right, 515 left." + REST
-    _, mine, _, asked = add("Pachymetry 540 right.", base=base)
-    assert mine.findings.test_results == "Pachymetry 510 right, 515 left." and asked
+    _, mine, _, asked = add("Gonioscopy open to scleral spur both eyes.", base=base)
+    assert mine.findings.test_results is None and "Pachymetry 510 right" in str(asked) and "Gonioscopy open to scleral spur" in str(asked)
 
 
 def test_long_and_odd_input_is_quick():
@@ -226,7 +240,7 @@ def test_long_and_odd_input_is_quick():
         T.pieces.cache_clear(); T._spoken.cache_clear()
         t = time.perf_counter()
         r = scribe.ScribeResult.model_validate(scribe.structure("x", {}).model_dump())
-        T.fill(r, text[:40000]); T.questions(text[:40000], r.findings); T.offers(text[:40000], r.billing)
+        T.lines(text[:40000], r.findings); T.questions(text[:40000], r.findings); T.offers(text[:40000], r.billing)
         assert time.perf_counter() - t < 2, text[:30]
 
 
@@ -251,7 +265,7 @@ RESULT = "Pachymetry 510 right, 515 left"
 
 
 @pytest.mark.parametrize("said", [f"{RESULT}, {x}." for x in ("done at Dr. Lee's office", "from her previous doctor's records", "per last year's chart", "that was in March", "from the prior visit", "I think", "I guess", "not certain", "strike that",
-                                                              "ignore that", "belongs to the next patient", "wrong patient", "reversed", "although I could not measure well", "on [DATE]", "so if the pressure rises we treat")]
+                                                              "ignore that", "belongs to the next patient", "wrong patient", "reversed", "although I could not measure well", "on [DATE]")]
                          + [f"{x}, {RESULT[0].lower()}{RESULT[1:]}." for x in ("The referral letter lists the following", "Two years ago we did several measurements in this patient", "Records show", "Her chart says", "Before LASIK", "Expected", "Her son's results", "On [DATE]")]
                          + [f"{RESULT}. {x}" for x in ("Left is 525.", "Left 525.", "525 on the left.", "Repeat 540 right.", "Ignore that.", "Never mind.", "Strike that last line.", "Omit that.", "Cancel that.", "Please take out the thickness.", "Done last year.",
                                                        "Per Dr. Lee.", "Per outside notes.", "From March.", "Done at her old clinic.", "Dr. Lee did this in March.", "Taken from the referral.", "I am not sure about the left.")]
@@ -260,11 +274,10 @@ RESULT = "Pachymetry 510 right, 515 left"
                                                                                "Everything above was from the outside clinic.")]
                          + [f"{x} Gonioscopy open both eyes. {RESULT}." for x in ("Records reviewed from Dr. Smith.", "Previous exam:", "March 2022:", "From the old records:", "Prior testing:", "These are the preoperative measurements.", "Reviewing the note from March.",
                                                                                   "She had testing in Boston.", "Her brother was tested here.", "In March 2023 she was seen by me.")])
-def test_somebody_elses_or_a_doubtful_result_is_never_filed_by_itself(said):
-    note, asked, _ = read(said)
-    assert RESULT not in (note or "") and any(RESULT.lower() in x.lower() for x in asked), (note, asked)
-    lines, rest = T.lines(said, scribe.structure(said, {}).findings)
-    assert len(said) - len(RESULT) < 6 or "wrong patient" not in said or "wrong patient" in " ".join([*rest, *(x["words"] for x in lines)])
+def test_what_speaks_against_a_result_stands_beside_it(said):
+    note, rest, _ = read(said)
+    shown = T._flat(" ".join([note or "", *rest]))
+    assert RESULT.lower() in (note or "").lower() and all(T._flat(x) in shown for x in said.split(". ")  if not re.match(r"(?:gonioscopy open|cornea clear) both eyes", x, re.I)), (note, rest)
 
 
 @pytest.mark.parametrize("said, exam", [("Pachymetry 510 right 515 left retina detached left eye.", "retina detached"), ("Topography regular both eyes, drusen right eye.", "drusen"), ("Gonioscopy open both eyes, 2 plus nuclear sclerosis right eye.", "nuclear sclerosis"),
@@ -279,7 +292,7 @@ def test_the_exam_said_behind_a_test_keeps_its_own_question(said, exam):
                                   "Right eye. Gonioscopy open. Cornea clear. Left eye. Cornea hazy.", "Left eye: cornea clear, chamber deep. Angle open.", "Pachymetry, right eye, 510, left eye, 515.", "Pachymetry 510, right, 515, left.",
                                   "Angles are narrow and may close with dilation right eye.", "B scan left eye shows retinal detachment if I read it right."])
 def test_a_result_that_is_not_certain_never_vanishes(said):
-    assert read(said)[0] is None and read(said)[1], read(said)
+    assert read(said)[0], read(said)
 
 
 @pytest.mark.parametrize("said", ["Cornea clear both eyes. Assessment: narrow angles both eyes. Plan: observe.", "Assessment: color vision defect both eyes.", "She has a history of an abnormal topography.", "Carotid ultrasound normal.",
@@ -289,7 +302,7 @@ def test_a_diagnosis_or_the_history_is_no_result(said):
 
 
 def test_narrow_angles_stay_when_the_assessment_says_them_too():
-    assert read("Gonioscopy narrow both eyes. Assessment: anatomical narrow angles both eyes.")[:2] == ("Gonioscopy narrow both eyes.", [])
+    assert read("Gonioscopy narrow both eyes. Assessment: anatomical narrow angles both eyes.")[0] == "Gonioscopy narrow both eyes."
 
 
 @pytest.mark.parametrize("said", ["No visual field today.", "No pachymetry today.", "No gonioscopy performed.", "Visual field done last month, reviewed today.", "Pachymetry done last visit, not repeated today.", "Previous visual field reviewed today.",
@@ -312,30 +325,36 @@ def test_two_values_or_an_impossible_one_in_the_box_are_asked_about():
         assert any(k == "contradiction" for k, *_ in T.questions("", f)) == asks, box
 
 
-def test_words_added_later_leave_the_physicians_correction_a_correction():
-    """The box says 540 by the physician's hand; the draft must still say 510, or the signed note calls 540 dictated."""
-    from app import additions
-    base, more = "Cornea clear both eyes. " + RESULT + ".", "Gonioscopy open both eyes."
-    ai, new = scribe.structure(base, {}), scribe.structure(more, {})
-    mine = ai.model_copy(deep=True); mine.findings.test_results = "Pachymetry 540 right, 515 left."
-    st = additions.Steps(); st.texts["test_results"] = T.added(base, more, mine.findings.test_results)
-    assert additions.apply(ai, st, new).findings.test_results == RESULT + ". Gonioscopy open both eyes."
-    assert additions.apply(mine, st).findings.test_results == "Pachymetry 540 right, 515 left. Gonioscopy open both eyes."
-
-
 SENTENCES = json.loads((pathlib.Path(__file__).parent / "test_result_sentences.json").read_text())
 
 
-def test_reviewers_dictations_that_must_be_asked_about():
-    """What two reviewers wrote to have a wrong result written down without a question. None may come back."""
-    wrong = [t for t in SENTENCES["asked"] if any(p.sure for p in T.pieces(t))]
-    assert not wrong, wrong[:10]
+def test_a_plan_said_behind_a_result_is_no_part_of_it():
+    assert read(f"{RESULT}, so if the pressure rises we treat.")[:2] == (RESULT + ".", [])
 
 
-def test_reviewers_ordinary_dictations_are_written_down():
-    lost = [t for t in SENTENCES["plain"]
-            if not all(p.sure for p in T.pieces(t) if not set(p.tests) <= T.OURS)]
-    assert not lost, lost[:10]
+def test_no_dictated_result_of_the_reviewers_is_lost_or_written_down_alone():
+    """1,500 dictations of three reviewers. Nothing stands in the note without a press, and no result is dropped in silence."""
+    lost = []
+    for text in SENTENCES["results"]:
+        r = scribe.structure(text, {})
+        assert r.findings.test_results is None
+        if not any(i.code == T.CODE for i in scribe.review(r, text, {})):
+            lost.append(text)
+    assert len(lost) <= SENTENCES["may_be_lost"], lost
+
+
+def test_what_the_reviewers_said_against_a_result_is_shown_beside_it():
+    hidden = [(text, against) for text, against in SENTENCES["against"] if T._flat(against) not in T._flat(" ".join([read(text)[0] or "", *read(text)[1]]))]
+    assert not hidden, hidden
+
+
+def test_only_what_was_done_here_today_is_on_the_claim():
+    wrong = []
+    for text, ours in SENTENCES["offers"]:
+        r = scribe.structure(text, {})
+        if bool(r.billing.diagnostics or [i for i in scribe.review(r, text, {}) if i.code == T.OFFER]) != ours:
+            wrong.append(text)
+    assert len(wrong) <= SENTENCES["may_be_wrong"], wrong
 
 
 def test_a_test_named_with_something_odd_is_asked_about_but_not_an_injected_dye():

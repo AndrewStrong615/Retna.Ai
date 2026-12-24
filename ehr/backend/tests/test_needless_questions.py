@@ -37,7 +37,7 @@ def draft(x) -> scribe.ScribeResult:
         billing=scribe.Billing(visit_code=code(x["visit"], "visit"), procedures=[code(*p) for p in x["proc"]], diagnostics=[code(*p) for p in x["diag"]],
                                icd10_codes=[scribe.Diagnosis(code=c, description=d, eye=e) for c, d, e in x["dx"]], ncci_flags=[]),
         medications=[scribe.MedDraft(name=n, eye=e, sig=s) for n, e, s in x["meds"]], orders=[scribe.Order(kind=k, title=t, eye=e) for k, t, e in x["orders"]])
-    test_results.fill(d, x["say"])      # as structure() does after every provider: this box is never the provider's
+    test_results.clear(d)      # as structure() does after every provider: this box is never the provider's
     return d
 
 

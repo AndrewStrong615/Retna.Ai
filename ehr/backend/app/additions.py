@@ -171,10 +171,6 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
         normal_exam.fill(typed, f"{earlier.rstrip()}\nAssessment: {mine.findings.assessment_text or ''}\n{added}", scribe.Evidence)
     for k, new in more.findings.model_dump().items():
         old, qs, first = getattr(mine.findings, k), quotes.get(k, []), getattr(ai.findings, k)
-        if k == test_results.NOTE:                                       # sentences that stand one behind the other; the same test and eye once more is asked about
-            if words := new and test_results.added(earlier, added, old):
-                st.texts[k] = words
-            continue
         if not new or k not in TEXTS and qs and not any(q in said for q in qs) and any(q in scribe._norm(earlier) for q in qs):
             continue                                                     # nothing, or the earlier dictation read out again
         if k in TEXTS:
@@ -289,7 +285,7 @@ def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str,
     True: it may change what stands in the note; False: it only has no place there."""
     out = []
     shown = st.conflicts
-    exam = [(k, v) for k, v in [*st.findings.items(), *((k, v) for k, v in st.texts.items() if k == test_results.NOTE), *((c["field"], c["new"]) for c in shown if c.get("field") not in (None, "follow_up")),
+    exam = [(k, v) for k, v in [*st.findings.items(), *((c["field"], c["new"]) for c in shown if c.get("field") not in (None, "follow_up")),
                                     *((k, v) for k, v in more.findings.model_dump().items() if v and k not in TEXTS and _same(getattr(mine.findings, k), v))]]
     quotes = [(e.field, e.quote) for e in more.evidence]
     # (words, eyes, what kind) of everything the new words brought, where it now stands or is asked about
@@ -321,7 +317,7 @@ def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str,
     for a, z in sr.sentences(added):
         s = added[a:z].strip()
         if not s or FILLER.fullmatch(s) or any(_holds(getattr(mine.findings, k), re.sub(r"^\W*(?:assessment|plan|impression)\W+", "", s, flags=I)) for k in TEXTS) or refraction.is_shown(s, mine.findings, on_file) \
-                or test_results.is_shown(s, earlier.rstrip() + "\n" + added, {**mine.findings.model_dump(), **st.findings, test_results.NOTE: _join(mine.findings.test_results, st.texts.get(test_results.NOTE, ""))}):
+                or test_results.is_shown(s, earlier.rstrip() + "\n" + added, {**mine.findings.model_dump(), **st.findings}):
             continue                                                     # small talk, it stands there word for word, or the question about the glasses numbers shows it
         rest = OPENS.sub("", s) if any(_heavy(c["say"]) & _heavy(s) for c in shown) else s      # "Actually, lens OS 3+": the question about the lens shows it already
         points = BOTH.sub(" ", rest)

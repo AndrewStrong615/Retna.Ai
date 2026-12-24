@@ -32,7 +32,7 @@ RULES:
 7. Review: list anything unclear (mumbled, hedged like "possibly"/"I think"/"rule out", or ambiguous eye) as kind "uncertain", anything contradicting the technician baseline as "contradiction", and anything a routine eye exam note normally needs but the dictation lacks (e.g. assessment, plan) as "missing". Never resolve these yourself.
 8. Orders: future tests, procedures and referrals the physician asks for (not ones done today). Medications: drugs the physician starts or continues, with eye and directions as dictated. Follow-up: the return interval as dictated.
 9. Glasses measurements (refraction): always leave refraction_od and refraction_os null and never put lens powers into another field. The software reads those numbers itself.
-10. Results of tests (gonioscopy, pachymetry, topography, ultrasound, OCT, Schirmer and others): always leave test_results null and never put them into an exam field. The software files those words itself.
+10. Results of tests (gonioscopy, pachymetry, topography, ultrasound, OCT, Schirmer and others): always leave test_results null and never put them into an exam field. The software asks the physician about those words itself.
 
 Return ONLY the JSON matching the Pydantic schema provided."""
 
@@ -385,7 +385,7 @@ def structure(text: str, baseline: dict) -> ScribeResult:
     normal_exam.fill(result, text, Evidence)      # "exam normal except ...": the same for every provider
     refraction.clear(result)                      # glasses measurements: never the model's; refraction.questions asks about the dictated ones
     spoken_headings.fill(result, text)            # "..., assessment, dry eye": an empty assessment or plan, from behind its own heading
-    test_results.fill(result, text)               # "pachymetry 510 right, 515 left": word for word
+    test_results.clear(result)                     # what a test measured is asked about, never written down by a model
     return result
 
 
@@ -508,7 +508,7 @@ def _mock(text):
             if shot not in procs:
                 procs.append(shot)
             continue
-        if test_results.not_ours(s) and re.search(r"\boct\b|fundus photo", low):      # an OCT from another clinic is not on our claim
+        if (test_results.not_ours(s) or test_results.NO_BILL.search(s)) and re.search(r"\boct\b|fundus photo", low):      # an OCT from another clinic is not on our claim
             continue
         if re.search(r"\boct\b", low):
             nerve = re.search(r"nerve|rnfl|glaucoma", low)
