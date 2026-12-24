@@ -60,5 +60,5 @@ export function useBrowserSpeech(onCommit: (text: string) => void) {
     rec.current?.stop();
   }, []);
 
-  return { status, progress: 0, partial, error, pending: status === "listening", start, stop };
+  return { status, progress: 0, fetching: false, partial, error, pending: status === "listening", start, stop };
 }

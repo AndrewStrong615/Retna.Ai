@@ -7,6 +7,7 @@
 // - 2026-12-18 redesign ("Focus + Paper", from Linear / Notion on Mobbin): under the menu, today's patients as a
 //   timeline (time, name, reason, status dot; the open one dark), J / K jump to the next / previous one.
 import { useEffect, useRef, useState } from "react";
+import { KEY } from "@/lib/demo";
 import { clock } from "@/lib/time";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
 import { byPatient } from "@/lib/late";
@@ -291,7 +292,7 @@ export function DemoReset({ className = "link demo-reset" }: { className?: strin
   if (!DEMO) return null;
   return <button className={className} onClick={() => {
     if (!confirm("Reset the demo?\n\nThis deletes every patient, visit, note and claim created in this browser and starts a fresh clinic day. It cannot be undone.")) return;
-    try { localStorage.removeItem("aetheris-demo-v2"); } catch { /* nothing stored */ }
+    try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
     location.reload();
   }}>Reset demo…</button>;
 }

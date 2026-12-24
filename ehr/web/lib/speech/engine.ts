@@ -3,6 +3,7 @@
 import type { Decode, Token } from "./hear.ts";
 
 export const MODEL = "onnx-community/whisper-base.en_timestamped";
+export const BYTES = 93853021;   // all files in public/speech/ together, for the percentage while they are loaded (checked by speech_files.mjs)
 const PREV = 50360, SOT = 50257, NO_TIMES = 50362, END = 50256, PROMPT_MAX = 222, WORDS_MAX = 200;
 const HEADS = [[3, 3], [4, 7], [5, 1], [5, 5], [5, 7]];   // the attention heads that follow the sound (from the model's own settings), as [layer, head]
 const FRAMES = 1500, SEC = 0.02;

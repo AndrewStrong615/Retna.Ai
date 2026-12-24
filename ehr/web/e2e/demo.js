@@ -75,10 +75,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
   const before = await page.locator('.signbar').innerText();
   await page.fill('input[aria-label="Lens OS"]', 'early nuclear sclerosis');
   if ((await page.locator('.signbar').innerText()) !== before) throw new Error('edit cleared a warning: ' + before);
-  await page.locator('.alert', { hasText: 'lens_os' }).locator('input[type=checkbox]').check();
-  await page.locator('.alert', { hasText: 'technician measured' }).locator('input[type=checkbox]').check();
   await page.fill('input[aria-label="Medication"]', 'latanoprost 0.005%');
   await page.fill('input[aria-label="Directions"]', '1 drop qHS');
+  await page.waitForSelector('.alert:has-text("latanoprost 0.005%: not mentioned in the dictation")');   // the real server's review of the note as it stands now
+  for (const what of ['lens_os', 'technician measured', 'latanoprost']) await page.locator('.alert', { hasText: what }).locator('input[type=checkbox]').check();
   await page.waitForSelector('text=Ready to sign'); await shot('9_ready');
   await page.click('button:has-text("Review & Sign")');
   await page.waitForSelector('text=Signed. Your active time'); await shot('10_signed');

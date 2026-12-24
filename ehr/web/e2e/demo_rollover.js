@@ -15,7 +15,7 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   const page = await ctx.newPage(); page.setDefaultTimeout(8000);
   const errs = []; page.on('pageerror', e => errs.push(e.message));
   page.on('dialog', d => d.accept());
-  const db = () => page.evaluate(() => JSON.parse(localStorage.getItem('aetheris-demo-v2')));
+  const db = () => page.evaluate(() => JSON.parse(localStorage.getItem('aetheris-demo-v3')));
   const rows = async () => { await page.goto(B + '/worklist/'); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]'); return page.locator('[data-testid=wl-row]').count(); };
   await page.goto(B + '/'); await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await page.goto(B + '/');
   await page.fill('input[autocomplete=username]', 'provider@demo.example'); await page.fill('input[type=password]', 'x');
@@ -35,7 +35,7 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   await page.waitForSelector('[data-testid=workspace]');
   const cleoEnc = page.url().split('id=')[1];
   await page.fill('textarea', 'Lids OU normal. Cornea OU clear. Macula OU flat, no edema. Assessment: type 2 diabetes without retinopathy. Plan: return 12 months.');
-  await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review-title]');
+  await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review-title]', { timeout: 30000 });
   for (let i = 0; i < 10 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it")').count(); i++) { await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it")').first().click().catch(() => {}); await page.waitForTimeout(300); }
   await page.waitForSelector('[data-testid=ready]');
   await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]');
@@ -69,10 +69,10 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   // so the count of kept records is taken in the SAME synchronous step as the write. Reading it in a second evaluate was
   // the intermittent failure: a request landing in between had already added today's clinic (60 ms was enough).
   // Today's appointments are matched by LOCAL date, as the app does (not by the UTC prefix of starts_at).
-  const kept = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('aetheris-demo-v2')); delete d.meta;
+  const kept = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('aetheris-demo-v3')); delete d.meta;
     const ymd = (x) => { const t = new Date(x); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
     d.appointments = d.appointments.filter(a => ymd(a.starts_at) !== '2026-12-22'); d.encounters = d.encounters.filter(e => e.date_of_service !== '2026-12-22');
-    localStorage.setItem('aetheris-demo-v2', JSON.stringify(d)); return d.encounters.length; });
+    localStorage.setItem('aetheris-demo-v3', JSON.stringify(d)); return d.encounters.length; });
   const nOld = await rows(); const dOld = await db();
   ok(nOld >= 8 && dOld.encounters.length >= kept + 7 && dOld.encounters.some(e => e.encounter_id === cleoEnc) && dOld.meta.days.includes('2026-12-22'),
     `an older demo database (no day record) gets today's clinic, records kept (${kept} kept + ${dOld.encounters.length - kept} new)`);

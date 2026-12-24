@@ -10,6 +10,14 @@ import type { Unknown } from "@/lib/speech/unknown";
 import type { useDictation } from "@/lib/useDictation";
 
 type Dict = ReturnType<typeof useDictation>;
+/** The wait for the speech model, said in words: a bare percentage beside an empty box looks broken, most of all after Stop. */
+export function SpeechLoading({ dict }: { dict: Pick<Dict, "status" | "progress" | "fetching" | "pending"> }) {
+  if (!dict.fetching) return null;
+  const files = dict.progress > 0 && dict.progress < 99;   // kept on the device after the first time: then nothing is counted
+  return <p className="small" role="status" data-testid="speech-loading"><b>{files ? `Getting speech ready: ${dict.progress}%.` : "Speech is starting…"}</b>{files && " About 95 MB, only the first time on this device."}
+    {dict.status === "loading" ? " Keep talking: your words are kept and appear below as soon as it is ready." : dict.pending ? " What you said is kept and appears below as soon as it is ready. Stay on this page." : " You can start speaking already."}</p>;
+}
+
 export function Heard({ dict, text, from = 0, note, setText, box, off }: { dict: Dict; text: string; from?: number; note?: Note | null; setText: (t: string) => void; box: () => HTMLTextAreaElement | null; off?: boolean }) {
   const sound = useRef<AudioContext | null>(null);
   const open = dict.asks(text, from), all = dict.wrote.map((w) => ({ w, at: placeOf(text, w) })).filter(({ w, at }) => at !== null && (at < 0 ? text.slice(from).includes(w.name) : at >= from));

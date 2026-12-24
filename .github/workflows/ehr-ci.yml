@@ -4,6 +4,7 @@
 #   EHR web build    web typecheck + static demo build
 #   EHR browser e2e  the browser run of that build (one patient's day, with the safety failure cases), then the physician
 #                    workspace of the demo (demo_*.js, a second build with the workspace switched on)
+#   EHR demo = server    38 whole visits through the demo in a browser: the same notes, questions and codes as backend/app
 #   EHR real stack (…)  the production web server (`next start`) against FastAPI + Postgres, split into groups that run at the
 #                    same time, each with its own database (`matrix` below). EHR real-stack e2e = all groups passed. Every group
 #                    builds the new visit screen, except "old visit screen" (the scripts that open a visit, on the classic one).
@@ -71,6 +72,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.13', cache: pip, cache-dependency-path: ehr/backend/requirements.txt }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }   # test_demo_engine.py runs the public demo's backend (lib/demo.ts) beside the server
       - run: pip install -r requirements.txt
       - run: sudo apt-get install -y -qq redis-server age   # the real-worker claim test starts its own Redis; test_backup.py encrypts
       - name: PostgreSQL 16 client tools (the server's version), for test_backup.py
@@ -105,8 +108,10 @@ jobs:
       - run: node --experimental-transform-types e2e/trend_unit.mjs        # the small lines in the eye cards
       - run: node --experimental-transform-types e2e/people_unit.mjs       # a search becomes the start of a new patient's form
       - run: node --experimental-transform-types e2e/speech_unit.mjs       # dictated speech: where it is cut, lost passages, drug names
+      - uses: actions/cache@v4      # the speech model, for the demo too (speech_files.mjs checks every file's fingerprint)
+        with: { path: ehr/web/public/speech, key: "speech-${{ hashFiles('ehr/web/speech_files.mjs') }}" }
       - run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0 npm run build
-      - run: mv out /tmp/demo && rm -rf .next && NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 npm run build && mv out /tmp/demo-workspace
+      - run: rm -rf out/speech && mv out /tmp/demo && rm -rf .next && NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 npm run build && mv out /tmp/demo-workspace
       - uses: actions/upload-artifact@v4
         with: { name: demo-site, path: "/tmp/demo*", retention-days: 3 }
   e2e:
@@ -131,9 +136,34 @@ jobs:
           ln -sfn /tmp/sites/demo-workspace /tmp/site/Retna.Ai
           for s in demo_workspace.js demo_nextcard.js demo_rollover.js demo_shortcuts.js demo_sign_keys.js; do
             E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node "e2e/$s"; done
+      - name: Speaking into the demo on a slow line (the real speech model)
+        run: E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_voice.js
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: e2e-screenshots, path: /tmp/shots }
+  demo-visits:
+    name: EHR demo = server
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: ehr/web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - run: pip install "$(grep '^pydantic==' ../backend/requirements.txt)"   # all that backend/app needs for a note
+      - uses: actions/download-artifact@v4
+        with: { name: demo-site, path: /tmp/sites }
+      - run: bash e2e/install_browser.sh
+      - run: |
+          mkdir -p /tmp/site && ln -s /tmp/sites/demo-workspace /tmp/site/Retna.Ai
+          (cd /tmp/site && python3 -m http.server 8765 &) && sleep 1
+          E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_visits.js
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: demo-visits-screenshots, path: /tmp/shots }
   realstack:
     name: EHR real stack (${{ matrix.group }})
     needs: changes

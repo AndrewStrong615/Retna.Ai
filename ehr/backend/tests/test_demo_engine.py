@@ -1,0 +1,459 @@
+"""The public demo (ehr/web, NEXT_PUBLIC_DEMO=1) must do what the server does. Its backend is web/lib/demo.ts, which keeps the made-up clinic, and this very
+backend/app, run in the visitor's browser through web/demo_engine/bridge.py. Here the same requests go to the real API with Postgres and to the demo's backend
+(web/demo_engine/in_node.mjs: no browser, needs `node`), and the answers and charts afterwards must be the same. If the bridge "does not know" a query, a route
+asks the database something new: add it to its class Db. web/e2e/demo_visits.js then holds the page in a real browser against backend/app.
+
+What the demo leaves out on purpose stands in LEFT_OUT (web/components/Demo.tsx); LEFT_OUT here lists the same parts of an answer."""
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import uuid
+
+import pytest
+
+from tests.review_util import confirm_items
+from tests.test_integrity import h  # noqa: F401
+from tests.test_needless_questions import VISITS
+from tests.test_phase1 import env, pytestmark  # noqa: F401
+
+WEB = pathlib.Path(__file__).parents[2] / "web"
+NOTE = ("draft_version", "findings", "billing", "orders", "medications", "follow_up")
+BASE = {"iop_od": 15, "iop_os": 16, "va_sc_od": "20/20", "va_sc_os": "20/20"}
+MILD = {"code": "H40.1131", "description": "Primary open-angle glaucoma, bilateral, mild stage", "eye": "OU"}
+WET = {"code": "H35.3211", "description": "Exudative age-related macular degeneration, right eye, with active choroidal neovascularization", "eye": "OD"}
+
+
+class Real:
+    def __init__(self, env, h):  # noqa: F811
+        self.c, self.h = env["client"], h
+
+    def __call__(self, role, method, path, body=None):
+        r = self.c.request(method, path, headers=self.h[role], json=body)
+        return r.status_code if r.status_code > 299 else 200, r.json()
+
+
+class Demo:
+    def __init__(self):
+        self.p = subprocess.Popen(["node", "--experimental-transform-types", "--no-warnings", str(WEB / "demo_engine/in_node.mjs")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "DEMO_PYTHON": sys.executable, "TZ": "UTC"})
+
+    def __call__(self, role, method, path, body=None):
+        return self.together((role, method, path, body))[0]
+
+    def together(self, *calls):
+        """All at the same moment, as from two tabs."""
+        self.p.stdin.write(json.dumps(calls) + "\n")
+        self.p.stdin.flush()
+        answers = json.loads(self.p.stdout.readline())
+        assert all(a["status"] < 599 for a in answers), answers
+        return [(a["status"], a["json"]) for a in answers]
+
+
+@pytest.fixture(scope="module")
+def both(env, h):  # noqa: F811
+    demo = Demo()
+    yield Real(env, h), demo
+    demo.p.kill()
+
+
+def ok(answer):
+    assert answer[0] == 200, answer
+    return answer[1]
+
+
+def new_visit(a, chart=None, base=BASE, pid=None):
+    if not pid:
+        last = "Visitor" + "".join(chr(97 + int(c, 16)) for c in uuid.uuid4().hex[:8])
+        pid = ok(a("frontdesk", "POST", "/patients?confirm_new=true", {"first_name": "Vera", "last_name": last, "dob": "1957-03-14", "insurance_payer_id": "DEMO1", "insurance_member_id": "M123"}))["patient_id"]
+        for name, eye, sig in (chart or {}).get("medications", ()):
+            ok(a("technician", "POST", f"/patients/{pid}/medications", {"name": name, "eye": eye, "sig": sig}))
+        for code, text, eye in (chart or {}).get("problems", ()):
+            ok(a("provider", "POST", f"/patients/{pid}/problems", {"code": code, "description": text, "eye": eye}))
+        for s in (chart or {}).get("allergies", ()):
+            ok(a("technician", "POST", f"/patients/{pid}/allergies", {"substance": s}))
+    eid = ok(a("provider", "POST", "/encounters", {"patient_id": pid}))["encounter_id"]
+    ok(a("technician", "PUT", f"/encounters/{eid}/findings", base))
+    return pid, eid
+
+
+def draft(a, eid, say, dx=()):
+    note = ok(a("provider", "POST", f"/encounters/{eid}/process", {"transcript": say}))
+    body = {k: note[k] for k in NOTE}
+    if not body["billing"]["icd10_codes"]:
+        body["billing"] = {**body["billing"], "icd10_codes": list(dx)}
+    return note, body
+
+
+def listed(a, eid, body):
+    return a("provider", "POST", f"/encounters/{eid}/medication-list", {**{k: body[k] for k in ("medications", "orders", "follow_up")}, **{k: body["findings"].get(k) for k in ("assessment_text", "plan_text")}})
+
+
+def sign(a, eid, body):
+    """Every answer on the way: a refusal, and the signature once what it names is confirmed."""
+    out = []
+    for _ in range(3):
+        status, r = a("provider", "POST", f"/encounters/{eid}/sign", body)
+        out.append([status, r])
+        if status != 422 or not isinstance(r["detail"], dict) or not r["detail"].get("review"):
+            break
+        body = {**body, "acknowledgements": body.get("acknowledgements", []) + confirm_items(r["detail"]["review"]["items"])}
+    return out
+
+
+def chart(a, pid):
+    p, pick = ok(a("provider", "GET", f"/patients/{pid}")), lambda rows, *keys: sorted(json.dumps([r.get(k) for k in keys], sort_keys=True) for r in rows)
+    asked = {k: [v[x] for x in ("none", "holds", "mentioned", "known_none")] for k, v in p["asked"].items()}
+    return {"asked": asked, "allergies": [x["substance"] for x in p["allergies"]], "treatments": pick(p["treatments"], "code", "name", "eye", "drug", "lot", "source", "done_on", "va", "iop"), "medications": pick(p["medications"], "name", "eye", "sig", "status", "erx_status", "stopped_reason"), "problems": pick(p["problems"], "code", "eye", "status", "ended_reason"),
+            "tasks": pick([{**t, "urgent": bool(t.get("urgent")), "detail": t.get("detail") or None, "due_on": t["due_on"] and t["due_on"][:10]} for t in p["tasks"]], "kind", "title", "eye", "role", "status", "due_on", "urgent", "detail"),
+            "recalls": pick([{**r, "due_on": r["due_on"][:10]} for r in p["recalls"]], "due_on", "reason", "status")}
+
+
+def next_visit(a, pid):
+    """What the physician is shown when the patient comes back. (The demo's chart checks answer a moment after the page: asked until they are there.)"""
+    eid = ok(a("provider", "POST", "/encounters", {"patient_id": pid}))["encounter_id"]
+    for _ in range(400):
+        c = ok(a("provider", "GET", f"/encounters/{eid}"))["context"]
+        if not any(x["id"].startswith("demo:") for x in c["alerts"]):
+            break
+    return {"asked": {k: v["known_none"] for k, v in c["asked"].items()}, "treatments": [[t["name"], t["eye"], t["drug"]] for t in c["treatments"]], "tasks": sorted(t["title"] for t in c["open_tasks"]), "recalls": sorted(r["due_on"][:10] for r in c["recalls"]), "alerts": c["alerts"], "previous": [[p["plan_text"], p["iop_od"], [n["text"] for n in p["amendments"]]] for p in c["previous"]],
+            **{k: [[m["name"], m["eye"], m["sig"]] for m in c[k]] for k in ("medications", "stopped_medications")}, "problems": [[p["code"], p["eye"]] for p in c["problems"]]}
+
+
+LEFT_OUT = re.compile(r"^(Which drug was given|Drug given|The drug|No drug)|letter to|\bJ\d{4}\b", re.I)      # reasons and tasks about billing the injected drug itself, and letters
+
+
+def plain(x, key=""):
+    """Without what differs from one database to the next: ids, moments, how long it took."""
+    if isinstance(x, dict):
+        return {k: plain(v, k) for k, v in x.items() if k not in ("structuring_ms", "note_id", "clinic_id", "encounter_id", "claim_id", "fingerprint", "basis", "clearinghouse_ref", "letters", "claim", "charge")}
+    if isinstance(x, list):
+        return [plain(v) for v in x]
+    if isinstance(x, str):
+        x = re.sub(r'; say how the injected drug is billed: [^"\\]*', "", x)      # the demo does not bill the drug (LEFT_OUT)
+        return re.sub(r"\d{4}-\d\d-\d\d[T ]\d\d:[\d:.]+(Z|[+-]\d\d:\d\d)?", "WHEN", re.sub(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}|^u-\w+$|(?<=#\d:)[0-9a-f]{12}$", "ID", x))
+    return x
+
+
+def differences(real, demo, at=""):
+    if isinstance(real, dict) and isinstance(demo, dict):
+        return [d for k in sorted({*real, *demo}) for d in differences(real.get(k, "(none)"), demo.get(k, "(none)"), f"{at}.{k}")]
+    if isinstance(real, list | tuple) and isinstance(demo, list | tuple) and len(real) == len(demo):
+        return [d for i, (r, x) in enumerate(zip(real, demo)) for d in differences(r, x, f"{at}[{i}]")]
+    return [] if real == demo else [f"{at}\n   server: {json.dumps(real)}\n   demo:   {json.dumps(demo)}"]
+
+
+def same(both, name, story):
+    real, demo = (plain(json.loads(json.dumps(story(a)))) for a in both)
+    assert not (found := differences(real, demo)), "\n".join([name, *found])
+
+
+def test_38_visits_from_dictation_to_signature(both):
+    signed = []
+
+    def story(x):
+        def run(a):
+            pid, eid = new_visit(a, x["chart"], x["base"])
+            note, body = draft(a, eid, x["say"], [{"code": c, "description": t, "eye": e} for c, t, e in x["dx"]])
+            done = sign(a, eid, body)
+            signed.append(done[-1][0] == 200)
+            r = done[-1][1]
+            if r.get("claim"):
+                r["bill"] = [float(r["claim"]["total_charges"]), r["claim"]["cpt_codes"], r["claim"]["icd10_codes"]]
+                r["claim_review"] = [w for w in r["claim_review"] if not LEFT_OUT.search(w)]
+            return note, done, r.get("bill")
+        return run
+    for name, x in VISITS.items():
+        same(both, name, story(x))
+    assert sum(signed) > 60, signed      # both sides of more than 30 visits
+
+
+STORIES = {   # dictation, chart before, are the questions about the medication list answered with "stopped" (None: nobody was asked), diagnosis
+    "a new frequency": ("Plan: increase timolol 0.5% OU to twice daily. Return in 6 weeks.", {"medications": [("timolol 0.5%", "OU", "once daily")]}, True, MILD),
+    "stopped in one eye": ("Plan: stop latanoprost left eye. Return in 3 months.", {"medications": [("latanoprost 0.005%", "OU", "qHS")]}, True, MILD),
+    "replaced, nobody said": ("Plan: replace timolol with brimonidine 0.2% both eyes twice daily. Return in 3 months.", {"medications": [("timolol 0.5%", "OU", "bid")]}, False, MILD),
+    "replaced, the list not shown": ("Plan: start timolol 0.5% OU twice daily. Return in 3 months.", {"medications": [("timolol 0.5%", "OU", "once daily")]}, None, MILD),
+    "a stop that names no line": ("Plan: stop the antibiotic drop. Return tomorrow, then in 3 months.", {"medications": [("ofloxacin 0.3%", "OD", "qid")]}, True, MILD),
+    "the next stage": ("Plan: continue latanoprost. Return in 3 months.", {"medications": [("latanoprost 0.005%", "OU", "qHS")], "problems": [("H40.1131", MILD["description"], "OU")]}, True, {**MILD, "code": "H40.1132"}),
+    "an earlier stage does not replace": ("Plan: observe. Return in 3 months.", {"problems": [("H40.1133", "POAG severe", "OU")]}, True, MILD),
+    "warnings overridden, orders": ("Plan: start dorzolamide 2% OU three times daily. Start timolol 0.5% OU twice daily. Refer to cornea right eye urgently. Return in 3 months.",
+                                    {"allergies": ["sulfa"], "problems": [("J45.909", "Asthma", "NA")]}, True, MILD),
+    "an allergy said today": ("Allergic to penicillin. He has asthma. Plan: start artificial tears OU four times daily. Return in 3 months.", {}, True, MILD),
+}
+
+
+@pytest.mark.parametrize("name", STORIES)
+def test_what_signing_leaves_behind(both, name):
+    say, before, answer, dx = STORIES[name]
+
+    def story(a):
+        pid, eid = new_visit(a, before)
+        note, body = draft(a, eid, say.replace("Plan:", "Assessment: primary open angle glaucoma both eyes. Plan:"), [dx])
+        body["billing"]["icd10_codes"] = [dx]
+        status, asked = listed(a, eid, body)
+        if answer is not None and status == 200:
+            body["medication_list"] = {"shown": asked["shown"], "answers": [{"med_id": q["med_id"], "stop": True} for q in asked["questions"]] if answer else []}
+        meds = a("provider", "POST", f"/encounters/{eid}/check-meds", {"medications": [{"name": "timolol 0.5%", "eye": "OU", "sig": "bid"}]})
+        done = sign(a, eid, body)
+        assert done[-1][0] == 200, done
+        return {"note": note, "asked": [status, {k: v for k, v in asked.items() if k != "shown"}], "check": meds, "signed": done, "chart": chart(a, pid), "next": next_visit(a, pid)}
+    same(both, name, story)
+
+
+def test_a_prescription_changed_again_and_stopped_on_the_chart(both):
+    def story(a):
+        pid, eid = new_visit(a)
+        for say in ("Plan: start timolol 0.5% OU once daily. Return in 1 week.", "Plan: timolol 0.5% OU twice daily. Return in 6 weeks."):
+            _, body = draft(a, eid, "Assessment: primary open angle glaucoma both eyes. " + say, [MILD])
+            body["billing"]["icd10_codes"] = [MILD]
+            body["medication_list"] = {"shown": ok(listed(a, eid, body))["shown"], "answers": []}
+            assert sign(a, eid, body)[-1][0] == 200
+            first = chart(a, pid)
+            _, eid = new_visit(a, pid=pid)
+        line = next(m for m in ok(a("provider", "GET", f"/patients/{pid}"))["medications"] if m["status"] == "active")
+        ok(a("technician", "POST", f"/medications/{line['med_id']}/stop", {"reason": "patient quit"}))
+        return first, chart(a, pid), next_visit(a, pid)
+    same(both, "changed and stopped", story)
+
+
+def test_an_allergy_recorded_after_the_visit_ends_its_reminder(both):
+    def story(a):
+        pid, eid = new_visit(a)
+        _, body = draft(a, eid, "Allergic to sulfa. Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 3 months.", [MILD])
+        assert sign(a, eid, body)[-1][0] == 200
+        before = chart(a, pid)
+        ok(a("technician", "POST", f"/patients/{pid}/allergies", {"substance": "Sulfa"}))
+        after = chart(a, pid)
+        assert before != after
+        return before, after
+    same(both, "reminder", story)
+
+
+def test_a_diagnosis_signed_later_ends_the_reminder_about_it(both):
+    asthma = {"code": "J45.909", "description": "Asthma", "eye": "NA"}
+
+    def story(a):
+        pid, seen = None, []
+        for say, dx in (("He has asthma. ", [MILD]), ("", [MILD, asthma])):
+            pid, eid = new_visit(a, pid=pid)
+            _, body = draft(a, eid, say + "Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 3 months.", dx)
+            body["billing"]["icd10_codes"] = dx
+            assert sign(a, eid, body)[-1][0] == 200
+            seen.append(chart(a, pid))
+        assert any("sthma" in t and '"open"' in t for t in seen[0]["tasks"]) and not any("sthma" in t and '"open"' in t for t in seen[1]["tasks"]), seen
+        return seen
+    same(both, "reminder", story)
+
+
+def test_a_diagnosis_entered_by_mistake_gives_back_the_one_it_replaced(both):
+    worse = {**MILD, "code": "H40.1132", "description": "Primary open-angle glaucoma, bilateral, moderate stage"}
+
+    def story(a):
+        pid, eid = new_visit(a, {"problems": [("H40.1131", MILD["description"], "OU")]})
+        _, body = draft(a, eid, "Assessment: primary open angle glaucoma both eyes, moderate stage. Plan: observe. Return in 3 months.", [worse])
+        body["billing"]["icd10_codes"] = [worse]
+        assert sign(a, eid, body)[-1][0] == 200
+        line = next(p for p in ok(a("provider", "GET", f"/patients/{pid}"))["problems"] if p["code"] == worse["code"])
+        end = {"outcome": "mistake", "reason": "wrong stage"}
+        refused = a("technician", "POST", f"/problems/{line['problem_id']}/end", end)[0]
+        ok(a("provider", "POST", f"/problems/{line['problem_id']}/end", end))
+        return refused, chart(a, pid), next_visit(a, pid)
+    same(both, "mistake", story)
+
+
+def test_a_diagnosis_the_staff_typed_belongs_to_the_physician_once_signed(both):
+    def story(a):
+        pid, eid = new_visit(a)
+        bad = a("technician", "POST", f"/patients/{pid}/problems", {"description": "x", "code": "bad"})[0], a("technician", "POST", f"/patients/{pid}/medications", {"name": ""})[0]
+        line = ok(a("technician", "POST", f"/patients/{pid}/problems", {"code": MILD["code"], "description": MILD["description"], "eye": "OU"}))
+        _, body = draft(a, eid, "Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 3 months.", [MILD])
+        body["billing"]["icd10_codes"] = [MILD]
+        assert sign(a, eid, body)[-1][0] == 200
+        return bad, a("technician", "POST", f"/problems/{line['problem_id']}/end", {"outcome": "resolved", "reason": "gone"})[0], chart(a, pid)
+    same(both, "typed", story)
+    seeded = ok(both[1]("technician", "GET", "/patients/p0"))["problems"][0]        # the demo's own patients: theirs were signed too
+    assert both[1]("technician", "POST", f"/problems/{seeded['problem_id']}/end", {"outcome": "mistake", "reason": "test"})[0] == 403
+
+
+def test_no_known_allergies_until_one_is_dictated(both):
+    def story(a):
+        pid, eid = new_visit(a)
+        for name in ("allergies", "medications"):
+            ok(a("technician", "POST", f"/patients/{pid}/asked", {"list": name, "shown": []}))
+        seen = [chart(a, pid)]
+        for say in ("No known allergies. ", "Allergic to penicillin. ", "He is allergic to penicillin. "):
+            _, body = draft(a, eid, say + "Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 3 months.", [MILD])
+            seen.append(chart(a, pid))
+            body["billing"]["icd10_codes"] = [MILD]
+            assert sign(a, eid, body)[-1][0] == 200
+            seen.append(next_visit(a, pid))
+            _, eid = new_visit(a, pid=pid)
+        assert seen[2]["asked"]["allergies"] and not seen[4]["asked"]["allergies"], seen
+        return seen, chart(a, pid)
+    same(both, "asked", story)
+
+
+def test_the_drug_nobody_named(both):
+    def story(a):
+        pid, eid = new_visit(a, {"allergies": ["faricimab"]})
+        _, body = draft(a, eid, "Macula OD subretinal fluid. Intravitreal injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks.", [WET])
+        body["billing"]["icd10_codes"] = [WET]
+        assert sign(a, eid, body)[-1][0] == 200
+        t = ok(a("provider", "GET", f"/patients/{pid}"))["treatments"][0]["treatment_id"]
+        fill = lambda drug: a("technician", "POST", f"/treatments/{t}/fill", {"drug": drug})[0]
+        out = fill("unknown"), chart(a, pid), fill("faricimab"), fill("Eylea"), chart(a, pid)
+        assert "Drug warning after the injection" in json.dumps(out[-1]), out[-1]
+        return out
+    same(both, "drug", story)
+
+
+def test_a_drug_given_today_the_patient_is_allergic_to(both):
+    """The check of what goes into the eye today: in the draft, while the drug is chosen, at the signature and on the list of the next visit."""
+    def story(a):
+        pid, eid = new_visit(a, {"allergies": ["Eylea", "iodine"], "medications": [("brimonidine 0.2%", "OU", "bid"), ("phenelzine 15 mg", "NA", "tid")]})
+        note, body = draft(a, eid, "Macula OD subretinal fluid. Eylea injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks.", [WET])
+        body["billing"]["icd10_codes"] = [WET]
+        body["treatments"] = [{"code": "67028", "eye": "OD", "drug": "Eylea", "lot": None}]
+        warned = a("provider", "POST", f"/encounters/{eid}/check-meds", {"medications": [], "procedures": body["billing"]["procedures"], "treatments": body["treatments"], "diagnoses": [WET]})
+        assert ":given:" in json.dumps(warned)
+        done = sign(a, eid, body)
+        assert done[0][0] == 422 and done[-1][0] == 200, done
+        done[-1][1]["claim_review"] = []              # the demo does not bill the drug (LEFT_OUT)
+        before, then = chart(a, pid), next_visit(a, pid)
+        assert not any("overridden" in t for t in before["tasks"]) and "On the medication list: " in json.dumps(then), before      # it is in the eye: nothing to hold back; brimonidine beside an MAO inhibitor
+        return note, warned, done, [{**x, "tasks": [t for t in x["tasks"] if "laim" not in t]} for x in (before, then)]
+    same(both, "given", story)
+
+
+def test_a_corrected_birthday_is_checked_again(both):
+    """brimonidine is ruled out under two years of age: the warnings on the chart must follow the birthday, not an answer kept from before."""
+    def story(a):
+        pid, _ = new_visit(a, {"medications": [("brimonidine 0.2%", "OU", "bid")]})
+        first = next_visit(a, pid)
+        p = ok(a("frontdesk", "GET", f"/patients/{pid}"))
+        was, born = {**{k: p[k] for k in ("first_name", "last_name", "dob")}, "sex": p.get("sex") or "U"}, str(dt.date.today() - dt.timedelta(days=300))
+        ok(a("frontdesk", "POST", f"/patients/{pid}/correct", {**was, "dob": born, "was": was, "reason": "typed the wrong year", "confirm": True}))
+        then = next_visit(a, pid)
+        assert "under 2 years" not in json.dumps(first) and "under 2 years" in json.dumps(then)
+        return first, then
+    same(both, "birthday", story)
+
+
+def test_two_allergies_to_one_drug_and_a_lot_number_typed_at_the_same_moment(both):
+    real, demo = both
+
+    def story(a):
+        pid, eid = new_visit(a, {"allergies": ["Avastin", "bevacizumab"]})
+        _, body = draft(a, eid, "Macula OD subretinal fluid. Intravitreal injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks.", [WET])
+        body["billing"]["icd10_codes"] = [WET]
+        assert sign(a, eid, body)[-1][0] == 200
+        t = ok(a("provider", "GET", f"/patients/{pid}"))["treatments"][0]["treatment_id"]
+        fills = [("technician", "POST", f"/treatments/{t}/fill", b) for b in ({"drug": "Avastin 1.25 mg"}, {"lot": "A1"})]
+        both_saved = demo.together(*fills) if a is demo else [a(*f) for f in fills]
+        assert [s for s, _ in both_saved] == [200, 200], both_saved
+        return chart(a, pid)
+    same(both, "two allergies", story)
+
+
+def test_what_the_front_desk_and_billing_see_of_a_chart(both):
+    def story(a):
+        pid, eid = new_visit(a, {"allergies": ["sulfa"], "problems": [("H40.1131", "POAG", "OU")]})
+        _, body = draft(a, eid, "Assessment: primary open angle glaucoma both eyes. Plan: OCT optic nerve next visit. Return in 3 months.", [MILD])
+        body["billing"]["icd10_codes"] = [MILD]
+        assert sign(a, eid, body)[-1][0] == 200
+        out = []
+        for who in ("frontdesk", "biller"):
+            p = ok(a(who, "GET", f"/patients/{pid}"))
+            out.append([sorted(p["sections"]), {k: k in p for k in ("problems", "notes", "treatments", "claims", "allergies", "recalls")}, sorted(t["title"] for t in p["tasks"]), ["chief_complaint" in e for e in p["encounters"]],
+                        [a(who, *call)[0] for call in (("GET", f"/encounters/{eid}"), ("GET", "/encounters"), ("POST", f"/patients/{pid}/problems", {"description": "x"}))]])
+        return out
+    same(both, "sections", story)
+
+
+def test_what_the_technician_types(both):
+    def story(a):
+        out = []
+        for typed in ({"va_sc_od": "cf@3'", "iop_od": "5.0"}, {"va_sc_od": "20/25-2", "va_cc_os": "hm", "iop_os": "14"}, {"va_sc_od": "20/5"}, {"iop_od": "140"}, {"iop_od": "abc"}, {"cornea_od": "clear"}, {"va_cc_od": "CF at 30 cm", "visual_fields_od": "full"},
+                      {"refraction_od": "-2.25-0.50x90 add 2", "refraction_os": "plano"}, {"refraction_od": "-2.25 -0.50 x 190"}):
+            _, eid = new_visit(a)
+            status, f = a("technician", "PUT", f"/encounters/{eid}/findings", typed)
+            out.append([status, {k: f.get(k) for k in typed} if status == 200 else None])
+        return out
+    same(both, "typed", story)
+
+
+def test_glasses_measurements(both):
+    """Dictated numbers are a question with lines to press; what was pressed stands beside the boxes at the next visit."""
+    def story(a):
+        pid, eid = new_visit(a)
+        note, body = draft(a, eid, "MRx OD -2.25 -0.50 x 090 20/20, OS -1.75 DS 20/20. Assessment: glaucoma suspect both eyes. Plan: return in 1 year.", [MILD])
+        body["billing"]["icd10_codes"] = [MILD]
+        body["findings"] = {**body["findings"], "refraction_od": "-2.25 -0.50 x 090 20/20", "refraction_os": "-1.75 sphere 20/20"}
+        done = sign(a, eid, body)
+        assert done[-1][0] == 200, done
+        again = ok(a("provider", "POST", "/encounters", {"patient_id": pid}))["encounter_id"]
+        last = ok(a("provider", "GET", f"/encounters/{again}"))["context"]["last_refraction"]
+        assert last["od"] == "-2.25 -0.50 x 090 20/20" and "refraction" in json.dumps(note["review"])
+        return {"note": note, "signed": done, "last": last}
+    same(both, "glasses", story)
+
+
+def test_words_added_to_an_edited_note(both):
+    def story(a):
+        first = "Cornea clear both eyes. Lens OD 2+ NS. Assessment: glaucoma suspect OU. Plan: continue latanoprost. Return in 6 months."
+        _, eid = new_visit(a, {"medications": [("latanoprost 0.005%", "OU", "qHS")]})
+        note, body = draft(a, eid, first)
+        mine = {k: body[k] for k in NOTE[1:]} | {"findings": {**body["findings"], "lens_od": "1+ NS"}}
+        save = lambda at: a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": at, "source_draft_version": 1, "content": mine, "review_decisions": [], "request_id": str(uuid.uuid4())})  # noqa: E731
+        out = [save(0), a("provider", "POST", f"/encounters/{eid}/add-words", {"transcript": first + " Macula flat both eyes. Lens OD 3+ NS. Start timolol 0.5% OU twice daily.", "draft_version": 1, "working_revision": 1})]
+        out += [a("provider", "GET", f"/encounters/{eid}/physician-draft"), save(0)]
+        assert [x[0] for x in out] == [200, 200, 200, 409]
+        return out
+    same(both, "added words", story)
+
+
+def test_two_tabs_never_hide_the_newest_edits_or_a_new_warning(both):
+    """The demo keeps the last answer about a working copy: one that was on its way while something changed must not be kept as the newest."""
+    demo = both[1]
+    pid, eid = new_visit(demo)
+    path, chart_path = f"/encounters/{eid}/physician-draft", f"/patients/{pid}"
+    _, body = draft(demo, eid, "Assessment: primary open angle glaucoma both eyes. Plan: start timolol 0.5% OU twice daily. Return in 3 months.", [MILD])
+    save = lambda at, plan: ("provider", "PUT", path, {"expected_revision": at, "source_draft_version": 1, "review_decisions": [], "request_id": str(uuid.uuid4()),  # noqa: E731
+                                                       "content": {k: body[k] for k in NOTE[1:]} | {"findings": {**body["findings"], "plan_text": plan}}})
+    ok(demo(*save(0, "First.")))
+    ok(demo("technician", "POST", chart_path + "/allergies", {"substance": "latex"}))       # the kept answer is out of date
+    read, saved = demo.together(("provider", "GET", path, None), save(1, "Second, the important one."))
+    assert ok(read) and ok(saved)["working"]["revision"] == 2
+    assert ok(demo("provider", "GET", path))["working"]["content"]["findings"]["plan_text"] == "Second, the important one."
+    ok(demo("technician", "POST", chart_path + "/allergies", {"substance": "iodine"}))
+    demo.together(("provider", "GET", path, None), ("technician", "POST", chart_path + "/problems", {"description": "Asthma", "code": "J45.909"}))
+    assert any("timolol" in i["item_id"] for i in ok(demo("provider", "GET", path))["review"]["items"])
+
+
+def test_an_injection_an_amendment_and_a_corrected_claim(both):
+    def story(a):
+        pid, eid = new_visit(a)
+        note, body = draft(a, eid, "Macula OD subretinal fluid. Eylea injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks.", [WET])
+        body["billing"]["icd10_codes"] = [WET]
+        done = sign(a, eid, body)                     # nobody said which drug: a task for the staff
+        assert done[-1][0] == 200, done
+        claim = done[-1][1]["claim"]
+        done[-1][1]["claim_review"] = []              # the demo does not bill the drug (LEFT_OUT)
+        amended = a("provider", "POST", f"/encounters/{eid}/amend", {"text": "Correction: it was the right eye, faricimab."})[1]
+        lines = [{k: c[k] for k in ("code", "description", "modifiers")} for c in claim["cpt_codes"]]
+        wrong = a("biller", "POST", f"/claims/{claim['claim_id']}/correct", {"cpt_codes": [{"code": "6702", "description": "x", "modifiers": []}], "icd10_codes": [WET], "reason": "wrong code"})
+        assert wrong[0] != 200, (type(a), wrong)
+        right = ok(a("biller", "POST", f"/claims/{claim['claim_id']}/correct", {"cpt_codes": [{**lines[0], "code": "92012", "description": "Eye exam, intermediate"}, *lines[1:]], "icd10_codes": [WET], "reason": "intermediate exam"}))
+        return note, done, amended["content"], wrong[0], float(right["total_charges"]), [c["code"] for c in right["cpt_codes"]], [t for t in chart(a, pid)["tasks"] if '"clinical"' in t], next_visit(a, pid)
+    same(both, "injection", story)
+
+
+def test_prices_and_code_search(both):
+    real, demo = ([{x["code"]: float(x["price"]) for x in ok(a("admin", "GET", "/clinic/prices")) if x.get("price") is not None} for a in both])
+    assert demo and {k: real.get(k) for k in demo} == demo
+    for q, assessment in (("", "Primary open angle glaucoma, mild, both eyes."), ("H40.11", ""), ("dry eye right", "")):
+        same(both, q or assessment, lambda a: a("provider", "POST", "/diagnosis-codes", {"q": q, "assessment": assessment}))
+    same(both, "billing codes", lambda a: a("provider", "GET", "/billing-codes"))

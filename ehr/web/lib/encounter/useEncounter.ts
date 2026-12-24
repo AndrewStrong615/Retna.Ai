@@ -101,7 +101,7 @@ export function useEncounter(id: string) {
       if (m.category === "follow_up") return n.follow_up ?? "";
       if (m.category === "finding" && m.field) return String(n.findings[m.field] ?? "");
     }
-    // Without the physician-draft API (old server, the browser demo) there is no server item to look up: a decision-support
+    // Without the physician-draft API (an old server) there is no server item to look up: a decision-support
     // alert ("cds:allergy:...") is about the medication list (or the drugs given today), exactly as decide() records it. Before, its confirmation
     // never matched again and kept reopening.
     if (itemId.startsWith("cds:")) return warnedAbout(n, itemId);

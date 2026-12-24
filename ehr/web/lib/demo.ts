@@ -1,21 +1,25 @@
 // Demo backend that runs in the browser (NEXT_PUBLIC_DEMO=1): the same endpoints as the FastAPI app,
 // kept in localStorage with made-up patients. Used for the public demo site, which has no server.
-// It mirrors backend/app (mock scribe, review checks, decision support, coding checks, claim policy) in
-// simplified form; it has none of the real safeguards (RLS, audit log, real MFA): there is nothing to protect.
-const KEY = "aetheris-demo-v2";
+// Everything a doctor's note goes through (note maker, questions, drug checks, codes, what signing refuses and derives) is backend/app itself, run in the
+// browser (lib/demo_engine.ts); this file stores the clinic and mirrors the rest (schedule, tasks, claims, payments) in simplified form. It has none of the
+// real safeguards (RLS, audit log, real MFA): there is nothing to protect.
+export const KEY = "aetheris-demo-v3";
+const OLD_KEY = "aetheris-demo-v2";   // its drafts came from the demo's former note maker
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = () => ymd(new Date());
 const addDays = (n: number, from = new Date()) => { const d = new Date(from); d.setDate(d.getDate() + n); return d; };
 const now = () => new Date().toISOString();
-const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(16).slice(2) + Date.now().toString(16));
+const uid = () => uuid();
 
 type Row = Record<string, any>;
 import { doneToday, NEEDS_DRUG } from "./encounter/treatments";
-import { DEMO_SERVICES, demoCodes } from "./demo_codes";
+import { detailText } from "./api";
+import { engine, notKept, warm } from "./demo_engine";
+import { uuid } from "./encounter/drafts";
 import { find, near } from "./demo_patients";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[] };
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; drafts?: Row[]; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -160,7 +164,7 @@ function seedToday(db: Db) {
       db.notes.push({ note_id: uid(), encounter_id: e.encounter_id, version: 1, kind: "signed", transcript: null, created_at: at,
         content: { findings: f, billing, orders: [], medications: [], follow_up: "6 months", recalls_fulfilled: [], acknowledged: [], draft_simulated: true } });
       Object.assign(e, { status: "signed", signed_at: at, physician_seconds: 47, edits: 1, uncertain_count: 0 });
-      db.claims.unshift({ claim_id: uid(), encounter_id: e.encounter_id, total_charges: total(billing).toFixed(2), cpt_codes: [billing.visit_code], icd10_codes: dx, clearinghouse_status: "queued",
+      db.claims.unshift({ claim_id: uid(), encounter_id: e.encounter_id, total_charges: "165.00", cpt_codes: [billing.visit_code], icd10_codes: dx, clearinghouse_status: "queued",
         review_reasons: [], clearinghouse_ref: null, status_detail: null, created_at: at, created: Date.now(), environment: "test", coding_version: "demo-2026.1 (demo subset, not authoritative)" });
     }
   });
@@ -173,14 +177,20 @@ function empty(): Db {
 // Loaded on every call: adds today's clinic the first time the demo is used on a new local date (idempotent).
 function load(): Db {
   let d: Db | null = null;
-  try { const x = JSON.parse(localStorage.getItem(KEY) || ""); if (x.appointments) d = x; } catch { /* first visit */ }
+  try { const x = JSON.parse(page ?? localStorage.getItem(KEY) ?? ""); if (x.appointments) d = x; } catch { /* first visit */ }
+  if (!d) try { localStorage.removeItem(OLD_KEY); } catch { /* nothing stored */ }
   d ??= empty();
   const before = d.treatments ? d.meta?.days?.length ?? -1 : -2;
   seedToday(d); seedTreatments(d);
   if ((d.meta?.days.length ?? 0) !== before) save(d);
   return d;
 }
-function save(db: Db) { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* private mode: state lasts this page only */ } }
+let page: string | null = null;   // a browser that cannot store it (full, or switched off): the state lasts as long as this page, and the banner says so
+function save(db: Db) {
+  const s = JSON.stringify(db);
+  try { localStorage.setItem(KEY, s); page = null; } catch { page = s; }
+  notKept(page !== null);
+}
 
 const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, "");
 const tokenFor = (u: (typeof USERS)[number]) => `e30.${b64({ sub: u.user_id, role: u.role })}.demo`;
@@ -188,209 +198,17 @@ const who = (auth: string | null) => { try { return JSON.parse(atob(auth!.split(
 const fail = (msg: string, status = 400, detail?: any): never => { throw Object.assign(new Error(msg), { status, detail: detail ?? msg }); };
 const need = (role: string, ...ok: string[]) => { if (!ok.includes(role)) fail("not allowed for this role", 403); };
 
-// ---- de-identification (backend/app/deid.py, shortened) ----
-const PATTERNS: [RegExp, string][] = [
-  [/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/gi, "[EMAIL]"], [/\bhttps?:\/\/\S+/gi, "[URL]"], [/\b\d{3}-\d{2}-\d{4}\b/g, "[SSN]"],
-  [/(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g, "[PHONE]"], [/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g, "[DATE]"],
-  [/\b\d{4}-\d{2}-\d{2}\b/g, "[DATE]"], [/\b\d{7,}\b/g, "[ID]"],
-];
-function mask(text: string, p: Row) {
-  let out = text.replace(PATTERNS[0][0], PATTERNS[0][1]).replace(PATTERNS[1][0], PATTERNS[1][1]);
-  for (const n of [p.first_name, p.last_name]) out = out.replace(new RegExp(`\\b${n}\\b`, "gi"), "[PATIENT]");
-  out = out.split(p.dob).join("[DOB]");
-  for (const [re, tag] of PATTERNS.slice(2)) out = out.replace(re, tag);
-  return out;
-}
+const newest = (a: Row, b: Row) => String(a.status ?? "").localeCompare(String(b.status ?? "")) || Date.parse(b.recorded_at ?? b.created_at ?? 0) - Date.parse(a.recorded_at ?? a.created_at ?? 0);   // a chart list as the server reads it: by status, newest first
 
-// ---- mock scribe, review checks, coding checks (backend/app/scribe.py) ----
-const EXAM = ["lids", "conjunctiva", "cornea", "anterior_chamber", "iris", "lens", "vitreous", "macula", "optic_nerve", "vessels", "periphery", "pupils", "visual_fields"];
-const SYN: [string, string][] = [["lids", "lids?|lashes"], ["conjunctiva", "conj(?:unctiva)?|sclera"], ["cornea", "cornea|k\\b"],
-  ["anterior_chamber", "a/?c\\b|anterior chamber|cells?|flare"], ["iris", "iris"], ["lens", "lens|cataract"], ["vitreous", "vitreous|pvd|floaters?"],
-  ["macula", "macula|fovea"], ["optic_nerve", "(?:optic )?nerve|disc|c/d"], ["vessels", "vessels?|arteriol|venous"], ["periphery", "periphery|retina"],
-  ["pupils", "pupils?|perrla|apd"], ["visual_fields", "(?:visual )?fields?|cvf"]];
-const DX: [RegExp, Record<string, string>, string][] = [
-  [/wet amd|exudative/i, { OD: "H35.3211", OS: "H35.3221", OU: "H35.3231" }, "Exudative AMD with active choroidal neovascularization"],
-  [/cataract/i, { OD: "H25.11", OS: "H25.12", OU: "H25.13" }, "Age-related nuclear cataract"],
-  [/glaucoma/i, { OD: "H40.1110", OS: "H40.1120", OU: "H40.1130" }, "Primary open-angle glaucoma, stage unspecified"],
-  [/dry eye/i, { OD: "H04.121", OS: "H04.122", OU: "H04.123" }, "Dry eye syndrome"],
-  [/diabet/i, { NA: "E11.9", OD: "E11.9", OS: "E11.9", OU: "E11.9" }, "Type 2 diabetes without complications"],
-];
-const MED = /\b(?:start|begin|prescribe|continue|rx)\s+([^,;]+?)\s+\b(OD|OS|OU)\b\s*([^,;]*)/i;
-const NAMES_A_TIME = /\b(?:in|after|before|at|next|every|each|within|by|on|until|when|if|then|again|repeat|days?|weeks?|months?|years?|today|tomorrow|q ?\d+ ?\w*|\d+ ?(?:d|w|m|y)|(?:\d+ ?)?(?:mo|wk|yr)s?|annual(?:ly)?|yearly|monthly|weekly|daily|pre|post|preop|postop|prior|following|later)\b/i;
-const ORDER = /\b(?:order|schedule|get|obtain|refer)\b/i;
-const FOLLOW = /\b(?:return|follow[- ]?up|rtc|recheck|see (?:her|him|them|back))\b/i;
-const HEDGE = /\b(possibl[ey]|maybe|probabl[ey]|questionabl[ey]|i think|not sure|unclear|r\/o|rule out|cannot rule out|vs\.?|versus)\b|\?/i;
-const FEES: Record<string, number> = { "92012": 110, "92014": 165, "67028": 110, "67210": 520, "67228": 560, "66821": 310, "92134": 45, "92133": 42, "92250": 60 };
-const NCCI: [string[], string][] = [
-  [["92134", "92250"], "92134 (OCT retina) + 92250 (fundus photo) same day: NCCI pair, usually only one is paid"],
-  [["92133", "92134"], "92133 (OCT nerve) + 92134 (OCT retina) same day: mutually exclusive"],
-];
-const BLOCKING = ["uncertain", "contradiction", "unsupported", "laterality"];
-const eyeOf = (s: string) => s.match(/\b(OD|OS|OU)\b/i)?.[1].toUpperCase() ?? null;
-const medOf = (s: string) => { const m = s.match(MED); return m && { name: m[1].trim(), eye: m[2].toUpperCase(), sig: m[3].trim() || "as directed" }; };
-
-function scribe(text: string) {
-  const exam: Row = {}, procs: Row[] = [], diags: Row[] = [], dx: Row[] = [], ev: Row[] = [], meds: Row[] = [], orders: Row[] = [];
-  let follow: string | null = null;
-  for (const sent of text.split(/(?<=[.;])\s+|\n/)) {
-    const s = sent.trim().replace(/[.;]+$/, ""), low = s.toLowerCase(), side = eyeOf(s);
-    if (!s) continue;
-    if (/^(assessment|impression)/.test(low)) { exam.assessment_text = s.split(":").slice(1).join(":").trim() || s; continue; }
-    if (exam.plan_text && !low.startsWith("plan")) exam.plan_text += ". " + s;   // sentences after "Plan:" belong to the plan
-    if (low.startsWith("plan")) {
-      exam.plan_text = s.split(":").slice(1).join(":").trim() || s;
-      if (FOLLOW.test(s)) follow = exam.plan_text;
-      const m = medOf(exam.plan_text); if (m) meds.push(m);
-      continue;
-    }
-    if (FOLLOW.test(s) && /\d|week|month|year/.test(low)) { follow = s; continue; }
-    const m = medOf(s); if (m) { meds.push(m); continue; }
-    if (ORDER.test(s)) { orders.push({ kind: /refer/.test(low) ? "referral" : /oct|photo|field|topograph/.test(low) ? "imaging" : "test", title: s, eye: side ?? "NA" }); continue; }
-    if (/inject|avastin|eylea|lucentis|vabysmo/.test(low) && side) {
-      const mod = { OD: "RT", OS: "LT", OU: "50" }[side];
-      if (!procs.some((x: any) => x.modifiers[0] === mod)) procs.push({ code: "67028", description: "Intravitreal injection", modifiers: [mod] });
-      continue;
-    }
-    if (/\boct\b/.test(low)) {
-      const nerve = /nerve|rnfl|glaucoma/.test(low);
-      diags.push({ code: nerve ? "92133" : "92134", description: nerve ? "OCT optic nerve" : "OCT retina", modifiers: [] }); continue;
-    }
-    if (/fundus photo/.test(low)) { diags.push({ code: "92250", description: "Fundus photography", modifiers: [] }); continue; }
-    if (/\b(eom|extraocular|motility)\b/.test(low)) { exam.eom = s.replace(/^\s*(eoms?|extraocular( movements)?|motility)\b/i, "").replace(/^[\s,:-]+/, "") || s; ev.push({ field: "eom", quote: s }); continue; }
-    for (const [k, pat] of SYN) {
-      if (side && new RegExp(`\\b(?:${pat})`).test(low)) {
-        const f = s.replace(/\b(?:OD|OS|OU)\b/gi, "").replace(new RegExp(`^\\s*(?:${pat})\\b`, "i"), "")
-          .replace(/\s+/g, " ").replace(/^[\s,:-]+|[\s,:-]+$/g, "") || "mentioned";
-        for (const e of side === "OU" ? ["od", "os"] : [side.toLowerCase()]) { exam[`${k}_${e}`] = f; ev.push({ field: `${k}_${e}`, quote: s }); }
-        break;
-      }
-    }
-  }
-  for (const clause of text.split(/[.,;]\s*/)) {
-    const side = eyeOf(clause);
-    for (const [re, codes, desc] of DX) {
-      if (re.test(clause) && (side || codes.NA) && !HEDGE.test(clause)) {
-        const code = codes[side ?? "NA"];
-        if (!dx.some((d) => d.code === code)) dx.push({ code, description: desc, eye: side ?? "NA" });
-      }
-    }
-  }
-  const n = Object.keys(exam).filter((k) => EXAM.includes(k.slice(0, -3))).length;
-  const findings: Row = {};
-  for (const k of EXAM) for (const e of ["od", "os"]) findings[`${k}_${e}`] = exam[`${k}_${e}`] ?? null;
-  findings.eom = exam.eom ?? null; findings.assessment_text = exam.assessment_text ?? null; findings.plan_text = exam.plan_text ?? null;
-  return { findings, evidence: ev, medications: meds, orders, follow_up: follow, review: [] as Row[],
-    billing: { visit_code: { code: n >= 6 ? "92014" : "92012", description: "Eye exam, established patient", modifiers: [] },
-      procedures: procs, diagnostics: diags, icd10_codes: dx, ncci_flags: [] as string[] } };
-}
-// ---- the drugs the dictation names, offered as buttons and never filled in (backend/app/treatments.py) ----
-const DRUG_NAMES: [string, string][] = [["eylea[- ]hd|(?:eylea|aflibercept),? (?:8|eight) ?(?:mg|milligrams?)", "aflibercept 8 mg (Eylea HD)"], ["eylea", "aflibercept (Eylea)"], ["aflibercept", "aflibercept"], ["vabysmo", "faricimab (Vabysmo)"], ["faricimab", "faricimab"],
-  ["avastin", "bevacizumab (Avastin)"], ["bevacizumab", "bevacizumab"], ["lucentis", "ranibizumab (Lucentis)"], ["ranibizumab", "ranibizumab"], ["beovu", "brolucizumab (Beovu)"], ["syfovre", "pegcetacoplan (Syfovre)"],
-  ["izervay", "avacincaptad pegol (Izervay)"], ["ozurdex", "dexamethasone implant (Ozurdex)"], ["triamcinolone", "triamcinolone"]];
-const drugsHeard = (text: string) => [...new Set([...text.matchAll(new RegExp(`\\b(?:${DRUG_NAMES.map(([re]) => re).join("|")})\\b`, "gi"))].map((m) => DRUG_NAMES.find(([re]) => new RegExp(`^(?:${re})$`, "i").test(m[0]))![1]))];
-const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9/+.%]+/g, " ").trim();
-function sideOf(q: string) {
-  const t = ` ${norm(q)} `, r = / (od|right) /.test(t), l = / (os|left) /.test(t);
-  return / (ou|both) /.test(t) || (r && l) ? "OU" : r ? "OD" : l ? "OS" : null;
-}
-function review(r: Row, transcript: string, baseline: Row) {
-  const items: Row[] = [], text = norm(transcript);
-  for (const [field, value] of Object.entries(r.findings)) {
-    if (value == null || field === "assessment_text" || field === "plan_text") continue;
-    const qs = r.evidence.filter((e: Row) => e.field === field && norm(e.quote) && text.includes(norm(e.quote))).map((e: Row) => e.quote);
-    if (!qs.length) { items.push({ kind: "unsupported", field, message: `${field}: no matching words in the dictation; confirm or clear it` }); continue; }
-    const want = /_o[ds]$/.test(field) ? field.slice(-2).toUpperCase() : null;
-    const got = qs.map(sideOf).filter(Boolean);
-    if (want && got.length && !got.some((g: string) => g === want || g === "OU")) items.push({ kind: "laterality", field, message: `${field}: dictated for ${got.join("/")}, filed under ${want}` });
-    if (qs.some((q: string) => HEDGE.test(q))) items.push({ kind: "uncertain", field, message: `${field}: dictation is hedged ("${qs[0]}"); confirm the finding` });
-  }
-  for (const eye of ["od", "os"]) {
-    const m = transcript.match(new RegExp(`\\b(?:iop|pressure)s?\\b[^.]*?\\b${eye}\\b\\s*(?:is|of|=|:)?\\s*(\\d{1,2})\\b`, "i"));
-    const tech = baseline[`iop_${eye}`];
-    if (m && tech != null && Number(m[1]) !== Number(tech)) items.push({ kind: "contradiction", field: `iop_${eye}`, message: `IOP ${eye.toUpperCase()}: dictated ${m[1]}, technician measured ${tech}` });
-  }
-  if (!r.findings.assessment_text) items.push({ kind: "missing", field: "assessment_text", message: "no assessment dictated" });
-  if (!r.findings.plan_text && !r.follow_up) items.push({ kind: "missing", field: "plan_text", message: "no plan or follow-up dictated" });
-  return items;
-}
-function check(b: Row) {
-  const problems: string[] = [];
-  if (!b.icd10_codes.length) problems.push("at least one ICD-10 diagnosis is needed to bill (dictate an assessment)");
-  for (const p of b.procedures)
-    if (p.code === "67028" && p.modifiers.filter((m: string) => ["RT", "LT", "50"].includes(m)).length !== 1)
-      problems.push(`procedure ${p.code} needs exactly one of -RT / -LT / -50`);
-  const shots = doneToday({ billing: b as any, treatments: null }).filter((t) => t.eye !== "NA").map((t) => `${t.code} is listed twice for the ${t.eye === "OD" ? "right" : "left"} eye`);
-  problems.push(...new Set(shots.filter((x, i) => shots.indexOf(x) !== i).map((x) => `procedure ${x}: remove one of the two`)));
-  const codes = new Set([...b.procedures, ...b.diagnostics].map((c: Row) => c.code));
-  for (const [pair, msg] of NCCI) if (pair.every((c) => codes.has(c)) && !b.ncci_flags.includes(msg)) b.ncci_flags.push(msg);
-  return problems;
-}
-const total = (b: Row) => [b.visit_code, ...b.procedures, ...b.diagnostics].reduce((s: number, c: Row) => s + (FEES[c.code] ?? 0), 0);
-
-// ---- decision support (backend/app/cds.py) ----
-const RULES = "aetheris-demo-cds 2026-12-10";
-const CLASSES: Record<string, string[]> = { sulfa: ["sulfa", "acetazolamide", "methazolamide", "dorzolamide", "brinzolamide", "sulfacetamide"],
-  penicillin: ["penicillin", "amoxicillin", "ampicillin"], fluoroquinolone: ["moxifloxacin", "ofloxacin", "ciprofloxacin", "gatifloxacin"],
-  "beta blocker": ["timolol", "betaxolol", "levobunolol", "carteolol"] };
-function alerts(pid: string, db: Db, meds: Row[]) {
-  const out: Row[] = [], al = db.allergies.filter((a) => a.patient_id === pid), pr = db.problems.filter((p) => p.patient_id === pid && p.status === "active");
-  for (const m of meds) {
-    const d = m.name.toLowerCase().replace("sulph", "sulf");
-    for (const a of al) {
-      const s = a.substance.toLowerCase().replace(/\bpcn\b/, "penicillin").replace("sulph", "sulf");
-      if (d.includes(s) || Object.entries(CLASSES).some(([c, frags]) => (s.startsWith(c) || s.includes(c)) && frags.some((f) => d.includes(f))))
-        out.push({ id: `cds:allergy:${d}`, severity: "stop", message: `${m.name}: documented allergy to ${a.substance}${a.reaction ? ` (${a.reaction})` : ""}`, source: `allergy list; ${RULES}` });
-    }
-    if (/timolol|levobunolol|carteolol/.test(d))
-      for (const p of pr) if (p.code ? /^J4[345]/.test(p.code) : /\b(asthma|copd|emphysema)/i.test(p.description))
-        out.push({ id: `cds:disease:${d}`, severity: "stop", message: `${m.name} with ${p.description}: non-selective beta blocker drops can cause bronchospasm in asthma/COPD`, source: `problem list; ${RULES}` });
-  }
-  for (const r of db.recalls) if (r.patient_id === pid && r.status === "due" && r.due_on < today())
-    out.push({ id: `cds:recall:${r.recall_id}`, severity: "info", message: `follow-up was due ${r.due_on} (${r.reason})`, source: `recalls; ${RULES}` });
-  return out;
-}
-
-// ---- the medication list after signing (backend/app/med_list.py) ----
-// Shorter than the server's, never bolder: only the one line of the same name, strength and eye is replaced; every other prescription is added and older lines are asked about.
-const MED_BRAND: Record<string, string> = { xalatan: "latanoprost", trusopt: "dorzolamide", azopt: "brinzolamide", cosopt: "dorzolamide timolol", combigan: "brimonidine timolol", simbrinza: "brinzolamide brimonidine" };
-const MED_FORM = /^(ointment|gel|xe|tablets?|drops?|eye|ophthalmic|solution|maleate|acetate|and|forte|mild|mg|mcg|ml|artificial)$/;
-const medWords = (n: string): string[] => n.toLowerCase().replace(/[a-z]+/g, (w) => MED_BRAND[w] ?? w).match(/[a-z]+/g) ?? [];
-const medDrugs = (n: string) => medWords(n).filter((w) => !MED_FORM.test(w) && w.length > 2);
-const medName = (n: string) => medWords(n).filter((w) => !/^(drops?|eye|ophthalmic|solution|maleate|acetate|and)$/.test(w)).sort().join(" ");
-const medNumber = (n: string) => n.toLowerCase().match(/\d*\.?\d+ ?(%|mg|mcg)?/g)?.join(" ").replace(/ /g, "") ?? "";
-const related = (a: Row, b: Row) => medDrugs(a.name).some((w) => medDrugs(b.name).includes(w));
-const medLabel = (m: Row) => [m.name, m.eye, m.sig].filter((x) => x && x !== "NA").join(" ");
-const sigKey = (s?: string | null) => String(s ?? "").toLowerCase().replace(/\b(as directed|not stated|continue|1 drop|one drop)\b/g, " ").replace(/\b(twice (a|per) day|twice daily)\b/g, "bid").replace(/\b(at bedtime|nightly)\b/g, "qhs").replace(/\s+/g, " ").trim();
-const continues = (r: Row, m: Row) => r.eye === m.eye && medName(r.name) === medName(m.name) && (!sigKey(m.sig) || sigKey(m.sig) === sigKey(r.sig)) && (!medNumber(m.name) || medNumber(m.name) === medNumber(r.name));
-function medChanges(on: Row[], meds: Row[], text: string) {
-  const out: { line: Row; old: Row | null }[] = [], stopped = medRead(on, text).stops.map((q) => q.row);
-  for (const m of meds) {
-    if (on.some((r) => continues(r, m)) || out.some((c) => medLabel(c.line).toLowerCase() === medLabel(m).toLowerCase())) continue;
-    const rows = on.filter((r) => related(r, m)), r = rows[0];
-    const sure = rows.length === 1 && meds.filter((x) => related(x, m)).length === 1 && r.eye === m.eye && m.eye !== "NA" && medName(r.name) === medName(m.name) && !stopped.includes(r)
-      && (!medNumber(m.name) || medNumber(m.name) === medNumber(r.name)) && /\b(bid|tid|qid|qhs|daily|times|every|hourly|q\d+h)\b/.test(sigKey(m.sig));
-    out.push({ old: sure ? r : null, line: { name: sure && !/\d/.test(sigKey(m.sig)) ? r.name : m.name, eye: m.eye, sig: m.sig } });
-  }
-  return out;
-}
-function medRead(on: Row[], text: string) {
-  const stops: { row: Row; why: string }[] = [], unclear: string[] = [];
-  for (const s of text.split(/[;\n]|\.(?!\d)/)) {
-    if (!/\b(stop\w*|discontinu\w*|d\/c|hold|held|quit|no longer|no more|pause|off|instead of|(switch|change|replace)\w*\b.* (to|with) [a-z])/i.test(s.replace(/\b(don'?t|do not|never) (stop|discontinue|hold)\b/gi, " "))) continue;
-    const said = medWords(s), rows = on.filter((r) => /\ball\b/i.test(s) || medDrugs(r.name).some((w) => said.includes(w)));
-    rows.forEach((row) => { if (!stops.some((q) => q.row === row)) stops.push({ row, why: `The plan: “${s.trim()}”` }); });
-    if (!rows.length && on.length && !/smok|contact|lens/i.test(s)) unclear.push(s.trim());
-  }
-  return { stops, unclear };
-}
-function medAsk(on: Row[], plan: { line: Row; old: Row | null }[], text: string, meds: Row[]) {
-  const out = medRead(on, text).stops;
-  for (const row of on) {
-    const by = plan.filter((c) => !c.old && related(row, c.line) && !(row.eye !== c.line.eye && [row.eye, c.line.eye].every((e) => e === "OD" || e === "OS")));
-    if (by.length && !plan.some((c) => c.old === row) && !out.some((q) => q.row === row) && !meds.some((m) => continues(row, m)))
-      out.push({ row, why: `Does the new ${by.map((c) => medLabel({ name: c.line.name, eye: c.line.eye })).join(" or ")} replace it?` });
-  }
-  return out;
+// ---- what backend/app is told about one visit (demo_engine/bridge.py: Db) ----
+function visitOf(db: Db, e: Row, user: string) {
+  const pid = e.patient_id, pt = db.patients.find((x) => x.patient_id === pid)!, before = [...(pt.corrections ?? [])].reverse();
+  const of = (rows: Row[], ...status: string[]) => rows.filter((x) => x.patient_id === pid && (!status.length || status.includes(x.status))).sort(newest);
+  const names = (k: string) => [...new Set([pt[k], ...before.map((c: Row) => c[k])])].join("\n");
+  const notes = db.notes.filter((x) => x.encounter_id === e.encounter_id), draft = notes.filter((x) => x.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
+  return { today: today(), user, encounter: { ...e, first_name: names("first_name"), last_name: names("last_name"), dob: pt.dob }, patient: { first_name: pt.first_name, last_name: pt.last_name, dob: pt.dob }, corrections: before,
+    findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: of(db.tasks, "open"),
+    ai_draft: draft ?? null, last_version: Math.max(0, ...notes.map((x) => x.version)), working: db.drafts?.find((x) => x.encounter_id === e.encounter_id) ?? null };
 }
 
 // ---- workflow helpers ----
@@ -423,16 +241,6 @@ function checkIn(db: Db, a: Row) {
   Object.assign(a, { status: "checked-in", encounter_id: e.encounter_id });
   return { encounter: e, eligibility: elig, joined: !!own };
 }
-const recallDue = (plan: string | null | undefined, visit: string) => {   // counted from the visit date, as the API (which books both when a plan names a next-day and a later return)
-  if (/\b(return|follow[- ]?up|f\/?u|rtc|re-?check|come back|see (me|us|you))\b[^.;,\n\d]{0,60}?\btomorrow\b/i.test(plan ?? "")) return ymd(new Date(new Date(visit + "T12:00:00").getTime() + 864e5));
-  const m = (plan ?? "").match(/(\d+)\s*(day|week|wk|month|mo|year|yr)s?\b/i);
-  if (!m) return null;
-  const days = Number(m[1]) * ({ day: 1, week: 7, wk: 7, month: 30, mo: 30, year: 365, yr: 365 } as Record<string, number>)[m[2].toLowerCase()];
-  const d = new Date(visit + "T12:00:00"); d.setDate(d.getDate() + days);
-  return ymd(d);
-};
-const isUrgent = (title: string) =>   // simplified: the API (order_due) also reads the plan and "within 48 hours"
-  /(?<!not |non[- ])\b(urgent(ly)?|emergen(t|tly|cy)|stat|asap|as soon as possible|immediate(ly)?|now|right away|same[- ]day|today|tonight|tomorrow)\b/i.test(title);
 const task = (db: Db, pid: string, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null, urgent = false) =>
   db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail, urgent });
 // an appointment that carries no open follow-up yet
@@ -446,10 +254,21 @@ const waits = (db: Db, r: Row): [number, string] => {
 };
 const LATE = "Return visit booked late (wanted ";
 
+// as asked() in backend/app/main.py: any allergy word but a plain "no known allergies."; one too many only means asking again
+const speaksOfAllergy = (s: string) => /allerg/i.test(s.replace(/"[a-z_]*allerg[a-z_]*":|\b(no|not|denies|without)( any| known| current| drug| food| medication| history of)* allerg\w*( to (any )?(drugs?|medications?|meds|foods?|anything))?(?=[.;"\\]|\s*$)/gi, ""))
+  || /allerg[^.;]*[.;]\s*(except|but|other than|apart from|besides|only|just)\b|\b(hives|rash|anaphyla\w*|reacts? to|reactions? to)\b/i.test(s);
+// as _said() in backend/app/treatments.py: "unknown" is no answer
+const said = (v: any) => { const s = String(v ?? "").trim(); return !s || /^\W*(?:unknown(?: drug)?|not (?:known|recorded|said|sure|given|documented)|unsure|unclear|same|(?:don['’]?t|do not) (?:know|remember|recall)|can(?:['’]?t|not) (?:remember|recall)|none(?: given)?|no drug|nil|tbd|n[/.]?a)?[\W_]*$/i.test(s) ? null : s; };
+// CHART_SECTIONS in backend/app/main.py: what the front desk and billing see of a chart
+const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointments", "eligibility", "prior_auths", "prescriptions", "recalls", "allergies", "medications", "asked", "tasks"],
+  biller: ["encounters", "eligibility", "prior_auths", "claims", "tasks"] };
+
 // ---- the endpoints ----
+const checking = new Set<string>(), failed = new Map<string, string>();
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
-  await new Promise((r) => setTimeout(r, 120)); // feel like a network call
-  const db = load(), url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
+  if (!/\/(process|add-words|check-meds|medication-list|physician-draft|sign)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
+  let db = load();
+  const url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
   const done = <T,>(x: T) => (save(db), x);
   if (path === "/auth/login") {
     const u = USERS.find((x) => x.email === String(body.email).trim().toLowerCase());
@@ -475,16 +294,39 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   };
   const enc = (id: string) => withName(db, db.encounters.find((x) => x.encounter_id === id) ?? fail("encounter not found", 404));
   const lists = (pid: string, activeOnly = false) => ({
-    allergies: db.allergies.filter((a) => a.patient_id === pid),
-    medications: db.medications.filter((m) => m.patient_id === pid && (!activeOnly || m.status === "active")),
-    problems: db.problems.filter((x) => x.patient_id === pid && (!activeOnly || x.status === "active")),
-    asked: Object.fromEntries((db.asked ?? []).filter((a) => a.patient_id === pid).map((a) => [a.list, { ...a, today: a.asked_on === today(), ...((holds) => ({ holds, known_none: a.none && holds }))(   // the last one wins
-      !(a.list === "allergies" ? db.allergies : db.medications).some((x) => x.patient_id === pid && (x.stopped_at ?? x.recorded_at) > a.reviewed_at)) }])) });
+    allergies: db.allergies.filter((a) => a.patient_id === pid).sort((a, b) => Date.parse(a.recorded_at) - Date.parse(b.recorded_at)),
+    medications: db.medications.filter((m) => m.patient_id === pid && (!activeOnly || m.status === "active")).sort(newest),
+    problems: db.problems.filter((x) => x.patient_id === pid && (!activeOnly || x.status === "active")).sort(newest),
+    asked: Object.fromEntries((db.asked ?? []).filter((a) => a.patient_id === pid).map((a) => [a.list, ((holds, mentioned) => ({ ...a, today: a.asked_on === today(), holds, mentioned, known_none: a.none && holds && !mentioned }))(   // the last one wins
+      !(a.list === "allergies" ? db.allergies : db.medications).some((x) => x.patient_id === pid && (x.stopped_at ?? x.recorded_at) > a.reviewed_at),
+      a.list === "allergies" && db.notes.some((n) => n.created_at > a.reviewed_at && db.encounters.some((e) => e.encounter_id === n.encounter_id && e.patient_id === pid) && speaksOfAllergy(`${n.transcript ?? ""} ${JSON.stringify(n.content)}`)))])) });
   const treated = (pid: string) => db.treatments!.filter((t) => t.patient_id === pid).sort((a, b) => b.done_on.localeCompare(a.done_on) || b.recorded_at.localeCompare(a.recorded_at)).map((t) => {
     const f: Row = db.findings[t.encounter_id] ?? {}, k = String(t.eye).toLowerCase();
     return { ...t, va: f[`va_cc_${k}`] ?? f[`va_sc_${k}`] ?? null, iop: f[`iop_${k}`] ?? null } as Row;
   });
   const drugAsk = (t: Row) => `Which drug was given? ${t.name}, ${t.eye === "OD" ? "right eye" : t.eye === "OS" ? "left eye" : "eye not recorded"}, ${t.done_on}`;
+  // The server's own code answers; what it stores is stored here. It takes a moment, so everything is read again afterwards.
+  const ask = async (name: string, data: unknown, eid?: string, about: Row = {}) => {
+    const r = await engine(name, eid ? visitOf(db, enc(eid), me.sub) : { today: today(), user: me.sub, ...about }, data);
+    db = load();
+    const at_once = now();   // one answer, one time: rows a moment apart would change places in a list
+    if (r.status) fail(detailText(r.detail), r.status, r.detail);
+    for (const [table, row] of r.rows ?? []) {
+      if (eid) openEnc(eid);
+      if (!["notes", "physician_drafts"].includes(table)) {   // the medication list and its prescriptions, as /sign changed them
+        const t = table as "medications" | "tasks", id = t === "tasks" ? "task_id" : "med_id", at = db[t].findIndex((x) => x[id] === row[id]);
+        const full = { ...db[t][at], ...row, ...(row.stopped_by ? { stopped_by_name: "Dr. Demo Provider" } : {}), recorded_at: row.recorded_at ?? at_once };
+        if (at < 0) db[t].push(full); else db[t][at] = full;
+        continue;
+      }
+      if (table === "notes" ? db.notes.some((x) => x.encounter_id === eid && x.version === row.version) : db.drafts?.some((x) => x.encounter_id === eid && x.revision >= row.revision))
+        fail("This visit was changed in another window at the same moment. Try again.", 409);
+      if (table === "notes") db.notes.push(row); else db.drafts = [...(db.drafts ?? []).filter((x) => x.encounter_id !== eid), row];
+    }
+    if (r.rows?.length && name !== "sign") save(db);   // a signature is stored whole, or not at all
+    return r.answer;
+  };
+  const met = (ids: string[]) => db.tasks.filter((t) => ids.includes(t.task_id)).forEach((t) => Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: "recorded on the chart" }));
   const openEnc = (id: string) => {
     const e = enc(id);
     if (role !== "provider" || e.provider_id !== me.sub) fail("only the encounter's provider can process or sign it", 403);
@@ -523,11 +365,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (p[0] === "patients" && p.length === 2) {
     const pt = pat(p[1]), encs = db.encounters.filter((e) => e.patient_id === p[1]);
     const ids = new Set(encs.map((e) => e.encounter_id));
-    return { ...pt, encounters: [...encs].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    const all: Row = { encounters: [...encs].sort((a, b) => b.created_at.localeCompare(a.created_at)),
       appointments: db.appointments.filter((a) => a.patient_id === p[1]), eligibility: db.eligibility.filter((e) => e.patient_id === p[1]).reverse(),
-      prior_auths: [], prescriptions: [], imaging: [], recalls: db.recalls.filter((r) => r.patient_id === p[1]), ...lists(p[1]), ...(["frontdesk", "biller"].includes(role) ? {} : { treatments: treated(p[1]) }),
+      prior_auths: [], prescriptions: [], imaging: [], recalls: db.recalls.filter((r) => r.patient_id === p[1]), ...lists(p[1]), treatments: treated(p[1]),
       notes: db.notes.filter((n) => ids.has(n.encounter_id) && n.kind !== "ai_draft").reverse(),
-      tasks: db.tasks.filter((t) => t.patient_id === p[1]), claims: db.claims.filter((c) => ids.has(c.encounter_id)) };
+      tasks: db.tasks.filter((t) => t.patient_id === p[1] && (!SECTIONS[role] || t.role === role)), claims: db.claims.filter((c) => ids.has(c.encounter_id)) };
+    if (!SECTIONS[role]) return { ...pt, ...all };
+    return { ...pt, ...Object.fromEntries(SECTIONS[role].map((k) => [k, all[k]])), sections: SECTIONS[role], encounters: all.encounters.map(({ chief_complaint, ...e }: Row) => e) };
   }
   if (p[0] === "balances" || p[2] === "account" || p[2] === "payments" || p[0] === "payments") need(role, "frontdesk", "biller", "admin");
   if (path === "/clinic/billing-rules") {
@@ -538,7 +382,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (path === "/clinic/prices") {
     need(role, ...(body ? ["admin"] : ["biller", "admin"]));
     if (body) fail("the demo keeps its sample prices");
-    return Object.entries(FEES).map(([code, price]) => ({ code, words: [...DEMO_SERVICES.visit, ...DEMO_SERVICES.procedures, ...DEMO_SERVICES.tests].find((x) => x.code === code)?.description ?? code, price, from: null, source: "sample", next: null, waiting: 0, unit: null, dose: null }));
+    const { prices, names } = await ask("codes", {});
+    return Object.entries(prices).filter(([code]) => code !== "99024").map(([code, price]) => ({ code, words: names[code] ?? code, price: Number(price), from: null, source: "sample", next: null, waiting: 0, unit: null, dose: null }));
   }
   if (p[0] === "balances") return db.patients.map((x) => ({ ...account(db, x.patient_id), first_name: x.first_name, last_name: x.last_name, phone: x.phone, language: x.language, needs_interpreter: x.needs_interpreter }))
     .filter((x) => Number(x.balance)).sort((a, b) => String(a.owed_since).localeCompare(String(b.owed_since)));
@@ -567,16 +412,23 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     all.push(row); return done(row);
   }
   if (p[0] === "patients" && ["allergies", "medications", "problems"].includes(p[2])) {
-    pat(p[1]);
+    pat(p[1]); need(role, "provider", "technician", "admin", ...(p[2] === "problems" ? [] : ["frontdesk"]));
     const words = String(body.substance ?? body.name ?? "").toLowerCase().replace(/[./]/g, "").split(/[\s,;:]+/).filter(Boolean);
     if (p[2] !== "problems" && words.some((w) => /^(no|none|nil|na|nk[dfm]?a|denies)$/.test(w)) && words.every((w) => /^(no|none|nil|na|nk[dfm]?a|denies|any|known|current(ly)?|reported|food|drugs?|environmental|other|and|or|to|meds?|medications?|medicines?|allerg(y|ies)|patient|pt)$/.test(w))) fail("if the patient has none, use the button that says so", 422);
+    if (p[2] === "problems" ? !body.description || (body.code != null && !/^[A-Z]\d{2}(\.\w{1,4})?$/.test(body.code)) : !words.length) fail(p[2] === "problems" ? "write what it is, and a code like H40.1131 or none" : "write what it is", 422);
     const row = { patient_id: p[1], source: role, recorded_at: now(), ...body,
       ...(p[2] === "allergies" ? { allergy_id: uid() } : p[2] === "medications" ? { med_id: uid(), status: "active", erx_status: "n/a" } : { problem_id: uid(), status: "active" }) };
-    (db as any)[p[2]].push(row); return done(row);
+    (db as any)[p[2]].push(row); save(db);
+    // what a visit asked to record is on the chart now: its reminder is over (the server's words decide; only asked when there is one)
+    const waiting = db.tasks.filter((t) => t.patient_id === p[1] && t.status === "open" && t.role === "technician" && t.kind === "clinical"), l = lists(p[1], true);
+    if (waiting.length && p[2] !== "medications") {
+      met(await ask("met", {}, undefined, { tasks: waiting, allergies: l.allergies, problems: l.problems }).catch(() => [])); save(db);
+    }
+    return row;
   }
   if (p[2] === "treatments" || p[0] === "treatments") {
     need(role, "provider", "technician", "admin");
-    const by = USERS.find((u) => u.role === role)!.full_name, said = (v: any) => String(v ?? "").trim() || null;
+    const by = USERS.find((u) => u.role === role)!.full_name;
     if (p[0] === "patients") {
       pat(p[1]);
       if (!said(body.name) || !body.done_on) fail("say what was done and when", 422);
@@ -590,10 +442,17 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const t = db.treatments!.find((x) => x.treatment_id === p[1] && !x.removed_at) ?? fail("treatment not found or already taken off", 409);
     const answered = (how: string) => db.tasks.filter((x) => x.encounter_id === t.encounter_id && x.title === drugAsk(t) && x.status === "open").forEach((x) => Object.assign(x, { status: "done", done_at: now(), done_by: me.sub, resolution: how }));
     if (p[2] === "fill") {
+      if (!said(body.drug) && !said(body.lot)) fail("nothing to add", 422);
       if ((said(body.drug) && t.drug) || (said(body.lot) && t.lot)) fail("already recorded: if it is wrong, take the treatment off with a reason and enter it again", 409);
-      Object.assign(t, { drug: t.drug ?? said(body.drug), lot: t.lot ?? said(body.lot), filled_at: now() });
-      if (said(body.drug)) answered(`recorded on the chart: ${t.drug}`);
-      return done(t);
+      const drug = said(body.drug), lot = said(body.lot);
+      // nobody could compare it before the signature: the physician hears of a clash with the chart now
+      const wrong: string[] = drug ? await ask("filled", { ...t, drug }, undefined, visitOf(db, { ...t }, me.sub)) : [];
+      const full = db.treatments!.find((x) => x.treatment_id === t.treatment_id && !x.removed_at && !(drug && x.drug) && !(lot && x.lot));   // read again: while the check ran, another window may have been quicker
+      if (!full) return fail("already recorded: if it is wrong, take the treatment off with a reason and enter it again", 409);
+      Object.assign(full, { drug: full.drug ?? drug, lot: full.lot ?? lot, filled_at: now() });
+      if (drug) answered(`recorded on the chart: ${full.drug}`);
+      if (wrong.length) task(db, t.patient_id, t.encounter_id, "clinical", `Drug warning after the injection: ${full.drug}`, t.eye !== "NA" ? t.eye : null, "provider", null, `The drug was recorded after the visit was signed. ${wrong.join(". ")}.`.slice(0, 2000), true);
+      return done(full);
     }
     if (String(body.reason).trim().length < 3) fail("give a reason", 422);
     if (role !== "provider" && t.source === "signed visit") fail("this treatment is part of a signed note: only a physician can take it off", 403);
@@ -604,9 +463,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, "provider", "technician", "admin");
     const x = db.problems.find((y) => y.problem_id === p[1] && y.status === "active") ?? fail("problem not found or already ended", 409);
     if (String(body.reason).trim().length < 3) fail("give a reason", 422);
-    if (role !== "provider" && x.source === "signed visit") fail("this diagnosis was signed by a physician: only a physician can end it", 403);
+    if (role !== "provider" && (x.encounter_id || x.source === "signed visit")) fail("this diagnosis was signed by a physician: only a physician can end it", 403);
     if (role !== "provider") task(db, x.patient_id, null, "clinical", `Problem taken off the list: ${x.description}`, x.eye, "provider", null, `${body.outcome === "resolved" ? "Resolved" : "Entered by mistake"}: ${body.reason}. If that is wrong, record the problem again.`);
-    return done(Object.assign(x, { status: body.outcome, ended_at: now(), ended_reason: body.reason }));
+    const back = body.outcome === "mistake" ? db.problems.filter((y) => y.replaced_by === x.problem_id && y.status === "replaced") : [];   // the disease does not go with the wrong stage
+    for (const y of back) Object.assign(y, { status: "active", ended_at: null, ended_by_name: null, ended_reason: null, replaced_by: null });
+    return done({ ...Object.assign(x, { status: body.outcome, ended_at: now(), ended_reason: body.reason }), back_on_list: back });
   }
   if (p[0] === "allergies" && p[2] === "remove") {
     need(role, "provider", "technician", "admin");
@@ -627,7 +488,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (p[0] === "medications" && p[2] === "stop") {
     const m = db.medications.find((x) => x.med_id === p[1] && x.status === "active") ?? fail("medication not found or already stopped", 409);
     need(role, "provider", "technician", "admin");
-    return done(Object.assign(m, { status: "stopped", stopped_at: now(), stopped_reason: body?.reason ?? null, stopped_by_name: USERS.find((u) => u.role === role)!.full_name }));
+    const by = USERS.find((u) => u.role === role)!.full_name;
+    if (m.source === "signed visit" && m.encounter_id) {   // prescribed here: it may still wait to be sent, or be at the pharmacy
+      const tasks = await ask("stop-med", { reason: body?.reason ?? null }, undefined, { medications: [m], tasks: db.tasks.filter((t) => t.patient_id === m.patient_id && t.status === "open") });
+      for (const [kind, title, eye, to, detail] of tasks) task(db, m.patient_id, m.encounter_id, kind, title, eye, to, null, detail);
+      return done(Object.assign(db.medications.find((x) => x.med_id === p[1])!, { stopped_by_name: by }));
+    }
+    return done(Object.assign(m, { status: "stopped", stopped_at: now(), stopped_reason: body?.reason ?? null, stopped_by_name: by }));
   }
 
   // scheduling
@@ -677,6 +544,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
 
   // encounters
+  if (p[0] === "encounters" && p.length < 3) need(role, "provider", "technician", "admin");
   if (path === "/encounters" && method === "POST") {
     const e = { encounter_id: uid(), patient_id: body.patient_id, provider_id: body.provider_id ?? (role === "provider" ? me.sub : PROVIDER),
       date_of_service: today(), status: "queued", chief_complaint: null, created_at: now(), intake_done_at: null };
@@ -685,25 +553,36 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const leftUnseen = (e: Row) => db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left") && !db.notes.some((n) => n.encounter_id === e.encounter_id);
   const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id];   // as the API: measured, a physician still has to look
   if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e) }));
-  if (path === "/diagnosis-codes") return demoCodes(body.q ?? "", body.assessment ?? "");
-  if (path === "/billing-codes") return DEMO_SERVICES;
+  if (path === "/diagnosis-codes") return ask("diagnosis-codes", body);
+  if (path === "/billing-codes") return ask("billing-codes", {});
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
     && !gone(e))
     .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (p[0] === "encounters" && p.length === 2) {
     const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
     const earlier = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status) && x.date_of_service <= e.date_of_service)
-      .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service)).slice(0, 8)
+      .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service) || b.signed_at.localeCompare(a.signed_at))
       .map((x) => ({ ...x, provider: "Dr. Demo Provider", ...(db.findings[x.encounter_id] ?? {}),
         amendments: db.notes.filter((n) => n.encounter_id === x.encounter_id && n.kind === "amendment").map((n) => ({ text: n.content.text, at: n.created_at })) })) as Row[];
-    const previous = earlier.slice(0, 3), trend = earlier.map((x) => ({ ...x, amended: x.amendments.length > 0 }));
+    const previous = earlier.slice(0, 3), trend = earlier.slice(0, 8).map((x) => ({ ...x, amended: x.amendments.length > 0 }));
+    const glasses = earlier.find((x) => x.refraction_od || x.refraction_os);
     const el = [...db.eligibility].reverse().find((x) => x.patient_id === pid) ?? null;
-    const al = [...alerts(pid, db, []), ...alerts(pid, { ...db, recalls: [] }, l.medications).map((a) => ({ ...a, id: `chart:${a.id}`, severity: "warn", message: `On the medication list: ${a.message}` }))];
+    if (role === "provider" && ["queued", "in-progress"].includes(e.status)) warm();
+    // The chart's own warnings, by the server's code. While that is still loading the page opens without them, says so, and reads the chart again when they are there.
+    const about = visitOf(db, e, me.sub), key = JSON.stringify([about.today, e.date_of_service, about.patient.dob, about.allergies, about.medications, about.problems, about.recalls]);
+    const known = db.checked?.[pid]?.key === key ? db.checked[pid].found : null;
+    if (!known && !checking.has(key) && !failed.has(key)) {
+      checking.add(key);
+      ask("alerts", {}, p[1]).then((found) => { (db.checked ??= {})[pid] = { key, found }; save(db); })
+        .catch((x) => failed.set(key, x.message)).finally(() => { checking.delete(key); dispatchEvent(new Event("demo-checked")); });   // a failure is said too; a reload tries again
+    }
+    const al: Row[] = known?.alerts ?? [failed.has(key) ? { id: "demo:failed", severity: "warn", message: `This chart was not checked. ${failed.get(key)}`, source: "demo" }
+      : { id: "demo:loading", severity: "info", message: "The demo is loading the checks of this chart (about 10 MB, once).", source: "demo" }];
     const stopped = db.medications.filter((m) => m.patient_id === pid && m.status === "stopped" && !m.replaced_by && (!previous.length || m.stopped_at.slice(0, 10) >= (previous[0] as Row).date_of_service));
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: { ...l, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
-        open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: RULES } };
+      context: { ...l, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, last_refraction: glasses ? { on: glasses.date_of_service, od: glasses.refraction_od ?? null, os: glasses.refraction_os ?? null, amended: glasses.amendments.length > 0 } : null, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
+        open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: known?.rules_version ?? null } };
   }
   if (p[2] === "cancel") {
     openEnc(p[1]);
@@ -718,16 +597,19 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[2] === "findings") {
     need(role, "provider", "technician");
+    const glasses = Object.fromEntries(["refraction_od", "refraction_os"].filter((k) => body[k] != null).map((k) => [k, body[k]]));
+    if (Object.keys(glasses).length) Object.assign(body, await ask("glasses", glasses));   // before the visit is looked at: the note maker may have to start first
     const e = db.encounters.find((x) => x.encounter_id === p[1]);
+    if (role === "technician" && Object.keys(body).some((k) => !/^(refraction_o[ds]|va_[sc]c_o[ds]|iop_o[ds]|dilation_time|pupils_o[ds]|eom|visual_fields_o[ds]|chief_complaint|replaces)$/.test(k))) fail("technicians enter vitals only", 403);
     if (!e || !["queued", "in-progress"].includes(e.status)) fail("encounter not found, already signed or cancelled", 409);
     for (const k of ["iop_od", "iop_os"]) if (body[k] != null) {
-      if (!/^\d{1,2}$/.test(body[k]) || Number(body[k]) > 99) fail(`${k}: a whole number from 0 to 99`, 422);
+      if (!/^\d{1,2}(\.0*)?$/.test(body[k])) fail(`${k}: a whole number from 0 to 99`, 422);
       body[k] = Number(body[k]);
     }
     for (const k of ["va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os"]) if (body[k] != null) {
-      const m = String(body[k]).trim().toUpperCase().match(/^(20\/[1-9]\d{1,2})\s*([+-]\s*\d)?$|^(CF|HM)(?:\s*@?\s*(\d{1,2})\s*FT)?$|^(LP|NLP)$/);
+      const m = String(body[k]).trim().toUpperCase().replace(/[−–]/g, "-").replace(/’/g, "'").match(/^(20\/[1-9]\d{1,2})\s*([+-]\s*\d)?$|^(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?$|^(LP|NLP)$/);
       if (!m) fail(`${k}: write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP`, 422);
-      body[k] = m![5] ?? (m![1] ? m![1] + (m![2] ? " " + m![2].replace(/\s/g, "") : "") : m![3] + (m![4] ? ` ${m![4]} FT` : ""));
+      body[k] = m![6] ?? (m![1] ? m![1] + (m![2] ? " " + m![2].replace(/\s/g, "") : "") : m![3] + (m![4] ? ` ${m![4]} ${["'", "FEET"].includes(m![5]) ? "FT" : m![5]}` : ""));
     }
     if (body.chief_complaint != null) body.chief_complaint = String(body.chief_complaint).trim() || null;
     const old: Row = { ...db.findings[p[1]], chief_complaint: e!.chief_complaint }, conflicts: Row = {}, replaces: Row = body.replaces ?? {}; delete body.replaces;
@@ -745,56 +627,31 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const e = db.encounters.find((x) => x.encounter_id === p[1])!;
     e.intake_done_at = now(); return done(e);
   }
-  if (p[2] === "process") {
-    const e = openEnc(p[1]), sent = mask(body.transcript, e), f = db.findings[p[1]] ?? {};
-    const baseline: Row = {}; for (const k of ["va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os"]) if (f[k] != null) baseline[k] = f[k];
-    const r = scribe(sent);
-    r.review = review(r, sent, baseline);
-    const out = { ...r, drugs_heard: drugsHeard(sent), problems: check(r.billing), alerts: alerts(e.patient_id, db, r.medications), total_charges: total(r.billing),
-      model: "mock keyword parser (simulated, not AI)", simulated: true, prompt_version: "demo" };
-    // While dictating: a preview only, never stored, so it can never be signed (same rule as the API).
-    if (q.get("provisional") === "true") return { sent_to_llm: sent, baseline, provisional: true, draft_version: null, ...out };
-    const version = Math.max(0, ...db.notes.filter((n) => n.encounter_id === p[1]).map((n) => n.version)) + 1;
-    db.notes.push({ note_id: uid(), encounter_id: p[1], version, kind: "ai_draft", transcript: body.transcript, content: out, model: "mock keyword parser", created_at: now() });
-    return done({ sent_to_llm: sent, baseline, provisional: false, draft_version: version, ...out });
-  }
-  if (p[2] === "check-meds") return alerts(enc(p[1]).patient_id, db, body.medications ?? []).filter((a) => a.severity === "stop");
-  if (p[2] === "medication-list") {
-    const on = lists(openEnc(p[1]).patient_id, true).medications, text = `${body.assessment_text ?? ""}\n${body.plan_text ?? ""}`, meds: Row[] = body.medications ?? [];
-    const plan = medChanges(on, meds, text), asked = medAsk(on, plan, text, meds), rest = on.filter((r) => !asked.some((q) => q.row === r) && !plan.some((c) => c.old === r));
-    return { shown: on.map((m) => m.med_id), changes: plan.map((c) => ({ from: c.old && medLabel(c.old), to: medLabel(c.line) })),
-      questions: asked.map((q) => ({ med_id: q.row.med_id, label: medLabel(q.row), eye: q.row.eye, why: q.why })), same: on.filter((r) => !plan.some((c) => c.old === r) && meds.some((m) => continues(r, m))).map(medLabel),
-      unclear: medRead(on, text).unclear, others: rest.map((r) => ({ med_id: r.med_id, label: medLabel(r), eye: r.eye })) };
+  if (p[2] === "process") { openEnc(p[1]); return ask(q.get("provisional") === "true" ? "preview" : "process", body, p[1]); }
+  if (p[2] === "check-meds" || p[2] === "medication-list" || p[2] === "add-words") { openEnc(p[1]); return ask(p[2], body, p[1]); }
+  if (p[2] === "physician-draft") {
+    // A page load asks for the working copy first, and the note maker needs seconds to start: while nothing changed the last answer stands. Without the note
+    // maker it is shown too, so that saved edits never look lost (signing asks it again anyway).
+    // The answer is filed under what was SENT and the copy it holds, never under what another window made of it meanwhile.
+    const { ai_draft, working, tasks, ...v } = visitOf(db, enc(p[1]), me.sub), version: number = ai_draft?.version ?? 0, key = (revision?: number) => JSON.stringify([v, revision ?? 0]);
+    const had = method === "PUT" ? undefined : db.bodies?.[p[1]];
+    if (had && had.key === key(working?.revision) && had.version === version) return had.body;
+    try {
+      const b = await ask(method === "PUT" ? "put-draft" : "get-draft", body, p[1]);
+      if (!b.replayed) { (db.bodies ??= {})[p[1]] = { key: key(b.working?.revision), version, body: b }; save(db); }
+      return b;
+    } catch (x: any) { if (had && had.version === version && (had.body.working?.revision ?? 0) === (working?.revision ?? 0) && x.status === 503) return had.body; throw x; }
   }
   if (p[2] === "sign") {
-    const e = openEnc(p[1]), pid = e.patient_id, ack: string[] = body.acknowledged ?? [];
-    const draft = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
-    if (!draft) fail("structure the dictation first: there is no draft to sign", 422);
-    if (body.draft_version !== draft.version) fail(`draft ${body.draft_version} is not the latest (version ${draft.version}); review the latest draft`, 409);
-    const problems = check(body.billing);
-    if (problems.length) fail(problems.join("; "), 422);
-    // As backend/app/signing.py: items re-derived from the stored draft; clearing a field drops that field's
-    // unsupported/laterality/uncertain items; nothing else is cleared by an edit; only explicit acks count.
-    const cleared = (f: string | null) => f != null && body.findings[f] in { "": 1, null: 1, undefined: 1 } && draft.content.findings[f] != null;
-    const items = review(draft.content, mask(draft.transcript, e), Object.fromEntries(["iop_od", "iop_os"].map((k) => [k, db.findings[p[1]]?.[k]])))
-      .filter((i: Row) => BLOCKING.includes(i.kind) && !(cleared(i.field) && i.kind !== "contradiction"));
-    const open = [...items.filter((i: Row) => !ack.includes(`${i.kind}:${i.field ?? "-"}`)).map((i: Row) => i.message),
-      ...(String(body.findings.assessment_text ?? "").trim() ? [] : ["an assessment is required before signing"]),
-      ...alerts(pid, db, body.medications ?? []).filter((a) => a.severity === "stop" && !ack.includes(a.id)).map((a) => a.message)];
-    if (open.length) fail(open.map((m) => "resolve before signing: " + m).join("; "), 422);
+    openEnc(p[1]);
+    const x = await ask("sign", body, p[1]);   // every refusal, and what follows from the note; below it is only stored
+    const e = openEnc(p[1]), pid = e.patient_id, dos = e.date_of_service, draft = db.notes.find((n) => n.encounter_id === p[1] && n.kind === "ai_draft" && n.version === body.draft_version)!;
     if (db.claims.some((c) => c.encounter_id === p[1])) fail("this visit already has a claim", 409);
-    // As the API: only the recalls the physician names are completed; checked before anything is written.
-    const fulfilled: string[] = [...new Set<string>(body.fulfilled_recalls ?? [])].filter((id) => !db.recalls.some((r) => r.recall_id === id && r.patient_id === pid && r.status === "closed"));
+    const fulfilled: string[] = x.fulfilled;
     for (const rid of fulfilled)
       if (!db.recalls.some((r) => r.recall_id === rid && r.patient_id === pid && ["due", "scheduled"].includes(r.status)))
         fail(`recall ${rid} is not an open recall of this patient`, 422);
-    const onList = lists(pid, true).medications, seen = body.medication_list, planText = `${body.findings.assessment_text ?? ""}\n${body.findings.plan_text ?? ""}`,
-      medPlan = medChanges(onList, body.medications ?? [], planText).map((c) => (seen ? c : { ...c, old: null }));
-    if (seen && (seen.shown.length !== onList.length || onList.some((m) => !seen.shown.includes(m.med_id))))
-      fail("The patient's medication list was changed by someone else meanwhile. Nothing was saved: open Review & sign again to see the list as it is now.", 409, { code: "medication_list_changed" });
-    const answers: Record<string, Row> = Object.fromEntries((seen?.answers ?? []).map((a: Row) => [a.med_id, a]));
-    const asked = medAsk(onList, medPlan, planText, body.medications ?? []);
-    db.findings[p[1]] = { ...db.findings[p[1]], ...Object.fromEntries(Object.entries(body.findings).filter(([, v]) => v != null)) };
+    db.findings[p[1]] = { ...db.findings[p[1]], ...Object.fromEntries(Object.entries(body.findings).filter(([, v]) => v != null && v !== "")) };
     const given = doneToday({ billing: body.billing, treatments: body.treatments }).map((t) => ({ ...t, drug: t.drug?.trim() || null, lot: t.lot?.trim() || null }));
     for (const t of given) {
       db.treatments!.push({ treatment_id: uid(), patient_id: pid, encounter_id: p[1], ...t, done_on: e.date_of_service, note: null, source: "signed visit", recorded_by_name: "Dr. Demo Provider", recorded_at: now() });
@@ -804,59 +661,53 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const version = Math.max(0, ...db.notes.filter((n) => n.encounter_id === p[1]).map((n) => n.version)) + 1;
     db.notes.push({ note_id: uid(), encounter_id: p[1], version, kind: "signed", transcript: draft?.transcript ?? null, created_at: now(),
       content: { findings: db.findings[p[1]], billing: body.billing, orders: body.orders ?? [], medications: body.medications ?? [], follow_up: body.follow_up,
-        treatments: given, recalls_fulfilled: fulfilled, acknowledged: ack, draft_version: draft.version, draft_simulated: true } });
-    for (const d of body.billing.icd10_codes)
-      if (!db.problems.some((x) => x.patient_id === pid && x.code === d.code && x.status === "active" && (x.eye === d.eye || x.eye === "OU" || [x.eye, d.eye].includes("NA"))))   // shortcut: the server also ends an outdated stage
-        db.problems.push({ problem_id: uid(), patient_id: pid, encounter_id: p[1], code: d.code, description: d.description, eye: d.eye, status: "active", source: "signed visit", recorded_at: now() });
+        treatments: given, recalls_fulfilled: fulfilled, acknowledged: x.acknowledged, corrections: x.corrections, draft_version: draft.version, draft_simulated: true, coding_version: x.coding_version } });
+    for (const { replaces, ended_reason, ...d } of x.problems) {
+      const problem_id = uid();
+      db.problems.filter((y) => replaces.includes(y.problem_id)).forEach((y) => Object.assign(y, { status: "replaced", ended_at: now(), ended_by_name: "Dr. Demo Provider", ended_reason, replaced_by: problem_id }));
+      db.problems.push({ ...d, problem_id, patient_id: pid, encounter_id: p[1], status: "active", source: "signed visit", recorded_at: now() });
+    }
+    db.problems.filter((y) => x.confirmed.includes(y.problem_id) && !y.encounter_id).forEach((y) => Object.assign(y, { encounter_id: p[1] }));   // typed by the staff, now the physician's own
+    met(x.met);
     db.recalls.filter((r) => fulfilled.includes(r.recall_id))
       .forEach((r) => Object.assign(r, { status: "done", fulfilled_by_encounter: p[1], done_at: now(), done_by: me.sub }));
     db.recalls.filter((r) => fulfilled.includes(r.recall_id)).forEach(lateOver);
     const from = db.appointments.find((a) => a.encounter_id === p[1] && a.status === "checked-in")?.recall_id;   // booked from it, left open: book again
     db.recalls.filter((r) => r.recall_id === from && r.status === "scheduled").forEach((r) => { r.status = "due"; lateOver(r); });
-    const add = (m: Row, erx: string) => { const row = { ...m, med_id: uid(), patient_id: pid, encounter_id: p[1], status: "active", erx_status: erx, source: "signed visit", recorded_at: now() }; db.medications.push(row); return row; };
-    const stopMed = (m: Row, why: string, by: string | null = null) => {
-      const at = db.medications.findIndex((x) => x.med_id === m.med_id);
-      db.medications[at] = { ...db.medications[at], status: "stopped", stopped_at: now(), stopped_reason: why, stopped_by_name: "Dr. Demo Provider", replaced_by: by };
-    };
-    for (const q of asked.filter((x) => !(x.row.med_id in answers)))
-      task(db, pid, p[1], "clinical", `Medication list: is it stopped? ${medLabel(q.row)}`, q.row.eye, "technician", null, `${q.why} It is still on the patient's list, and nobody said at signing. Ask the physician; if it is stopped, press Stop on the chart. Close with the answer.`);
-    const unclear = seen?.unclear_settled ? [] : medRead(onList, planText).unclear;
-    if (unclear.length)
-      task(db, pid, p[1], "clinical", "Medication list: which medication does the plan stop?", null, "technician", null, `The plan: ${unclear.map((x) => `“${x}”`).join(" ")} No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; if one is stopped, press Stop on the chart. Close with the answer.`);
-    for (const m of onList.filter((x) => answers[x.med_id]?.stop && !medPlan.some((c) => c.old === x))) {
-      const eye = m.eye === "OU" ? answers[m.med_id].eye : null;
-      stopMed(m, eye ? `stopped for the ${eye === "OD" ? "right" : "left"} eye at a signed visit, the other eye goes on` : "stopped at a signed visit");
-      if (eye) add({ name: m.name, sig: m.sig, eye: eye === "OD" ? "OS" : "OD" }, "n/a");
+    for (const [title, words, ask] of x.reminders as string[][]) {
+      const old = db.tasks.filter((t) => t.patient_id === pid && t.role === "technician" && t.title === title && t.status === "open");
+      for (const t of old) t.detail = [t.detail, `Said again on ${today()}: “${words}”`].filter(Boolean).join("\n");
+      if (!old.length) task(db, pid, p[1], "clinical", title, null, "technician", null, `Said at the visit: “${words}” Ask the patient and ${ask}; close with what was found.`);
     }
-    for (const c of medPlan) {
-      const m = c.line, row = add(m, "not-sent");
-      if (c.old) stopMed(c.old, "directions changed at a signed visit", row.med_id);
-      task(db, pid, p[1], "rx", `Prescription not sent electronically: ${[m.name, m.eye, m.sig].filter((x) => x && x !== "NA").join(" ")}`, m.eye, "technician", null,
-        "Electronic prescribing is not live. Print it for the physician's signature or call it in; close with the pharmacy and how it was sent.");
-    }
-    for (const o of body.orders ?? []) {
-      const kind = o.kind === "referral" ? "referral" : "order", plain = (s: string) => s.toLowerCase().replace(/[ .]+$/, ""), soon = isUrgent(o.title) ? enc(p[1]).date_of_service : null;
+    for (const m of x.overridden) task(db, pid, p[1], "clinical", "Alert overridden at signing: " + m, null, "technician", null,
+      "The physician acknowledged this decision-support alert and kept the medication. Confirm with the patient (reaction history) before the prescription leaves the clinic; close with what was found.");
+    for (const q of x.unanswered)
+      task(db, pid, p[1], "clinical", `Medication list: is it stopped? ${q.label}`, q.eye, "technician", null, `${q.why} It is still on the patient's list, and nobody said at signing. Ask the physician; if it is stopped, press Stop on the chart. Close with the answer.`);
+    if (x.unclear.length)
+      task(db, pid, p[1], "clinical", "Medication list: which medication does the plan stop?", null, "technician", null, `The plan: ${x.unclear.map((s: string) => `“${s}”`).join(" ")} No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; if one is stopped, press Stop on the chart. Close with the answer.`);
+    for (const [kind, title, eye, to, detail] of x.tasks) task(db, pid, p[1], kind, title, eye, to, null, detail);   // prescriptions to send, and what the pharmacy must hear
+    for (const o of x.orders) {
+      const kind = o.kind === "referral" ? "referral" : "order", plain = (s: string) => s.toLowerCase().replace(/[ .]+$/, ""), soon = o.due;
       // ordered again while the first one is still open: that task stays; a title that names a time can be a second, later order (as in the API)
-      const old = NAMES_A_TIME.test(o.title) ? [] : db.tasks.filter((t) => t.status === "open" && t.patient_id === pid && t.kind === kind && t.eye === o.eye && plain(t.title) === plain(o.title) && t.encounter_id !== p[1]);
+      const old = o.names_a_time ? [] : db.tasks.filter((t) => t.status === "open" && t.patient_id === pid && t.kind === kind && t.eye === o.eye && plain(t.title) === plain(o.title) && t.encounter_id !== p[1]);
       for (const t of old) Object.assign(t, { detail: [t.detail, `Ordered again on ${today()}.`].filter(Boolean).join("\n"), urgent: t.urgent || !!soon, due_on: t.due_on ? [t.due_on, soon ?? today()].sort()[0] : soon });
       if (!old.length) task(db, pid, p[1], kind, o.title, o.eye, kind === "referral" ? "frontdesk" : "technician", soon, null, !!soon);
     }
-    const due = recallDue(body.follow_up, enc(p[1]).date_of_service) ?? recallDue(body.findings.plan_text, enc(p[1]).date_of_service);
-    if (due) {
-      const reason = (body.findings.assessment_text ?? "follow-up").slice(0, 200);
-      db.recalls.push({ recall_id: uid(), patient_id: pid, encounter_id: p[1], due_on: due, reason, status: "due", created_at: now() });
-    } else task(db, pid, p[1], "follow-up", "No return interval in the signed plan", null, "frontdesk", null,
+    const due = x.returns[0] ?? null;
+    if (due) for (const day of x.returns)   // "in 1 week for pressure, then in 6 months": each is a visit of its own
+      db.recalls.push({ recall_id: uid(), patient_id: pid, encounter_id: p[1], due_on: day, reason: (body.findings.assessment_text || "follow-up").slice(0, 200), status: "due", created_at: now() });
+    else task(db, pid, p[1], "follow-up", "No return interval in the signed plan", null, "frontdesk", null,
       "The signed note names no follow-up interval. Check the plan; book a return visit if one is expected, otherwise close with 'none needed per plan'.");
     const cover = [...db.eligibility].reverse().find((x) => x.patient_id === pid);
-    const b = body.billing, reasons = [...b.ncci_flags, ...(!pat(pid).insurance_payer_id ? [NO_INSURER] : cover?.active === false ? [`insurance was not active when checked on ${ymd(new Date(cover.checked_at))}: update it before sending, or the payer may refuse`] : [])];
-    const claim = { claim_id: uid(), encounter_id: p[1], total_charges: total(b).toFixed(2), cpt_codes: [b.visit_code, ...b.procedures, ...b.diagnostics], icd10_codes: b.icd10_codes,
+    const b = x.billing, reasons = [...x.claim_reasons, ...(!pat(pid).insurance_payer_id ? [NO_INSURER] : cover?.active === false ? [`insurance was not active when checked on ${ymd(new Date(cover.checked_at))}: update it before sending, or the payer may refuse`] : [])];
+    const claim = { claim_id: uid(), encounter_id: p[1], total_charges: Number(x.total_charges).toFixed(2), cpt_codes: [b.visit_code, ...b.procedures, ...b.diagnostics], icd10_codes: b.icd10_codes,
       clearinghouse_status: reasons.length ? "review" : "queued", review_reasons: reasons, clearinghouse_ref: null, status_detail: null, created_at: now(), created: Date.now(),
-      environment: "test", coding_version: "demo-2026.1 (demo subset, not authoritative)" };
+      environment: "test", coding_version: x.coding_version };
     db.claims.unshift(claim);
-    if (reasons.length) task(db, pid, p[1], "claim-review", "Review claim: " + reasons.join("; "), null, "biller");
+    if (reasons.length) task(db, pid, p[1], "claim-review", "Review claim: " + reasons.join("; "), null, "biller", null, "Approve on the Claims page if the codes look right, or correct them there: the physician is asked about any code they did not sign.");
     Object.assign(db.encounters.find((x) => x.encounter_id === p[1])!, { status: "signed", signed_at: now(), physician_seconds: body.telemetry?.active_seconds ?? null,
-      edits: body.telemetry?.edits ?? null, uncertain_count: ack.length, telemetry: body.telemetry ?? null });
-    return done({ status: "signed", note_version: version, claim, ncci_flags: b.ncci_flags, claim_review: reasons, recall_due: due, recalls_fulfilled: fulfilled });
+      edits: body.telemetry?.edits ?? null, uncertain_count: x.acknowledged.length, telemetry: body.telemetry ?? null });
+    return done({ status: "signed", note_version: version, claim, ncci_flags: b.ncci_flags, claim_review: reasons, recall_due: due, recalls_due: x.returns, recalls_fulfilled: fulfilled, corrections: x.corrections });
   }
   if (p[2] === "amend") {
     const e = enc(p[1]);
@@ -955,6 +806,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[0] === "claims") {
     need(role, ...(p.length === 2 ? ["biller", "admin", "provider"] : p[2] === "answer" ? ["provider"] : ["biller", "admin"]));
+    const priced = p[2] === "correct" && await ask("codes", { visit_code: body.cpt_codes[0], procedures: body.cpt_codes.slice(1), diagnostics: [], icd10_codes: body.icd10_codes, ncci_flags: [] });
     const c = db.claims.find((x) => x.claim_id === p[1]) ?? fail("claim not found", 404);
     const closeTasks = () => db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.status === "open" && (t.kind === "claim-review" || t.title === ASK)).forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
     // as claim_cancelled, _standing and _voidable in backend/app/claims.py; db.claims is newest first
@@ -982,12 +834,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     }
     if (p[2] === "correct") {   // as backend/app/claims.py, with the demo's shorter code checks
       if (!["review", "rejected", "error", "denied", "paid"].includes(c.clearinghouse_status)) fail(`a claim that is ${c.clearinghouse_status} cannot be corrected yet`, 409);
-      const problems = check({ visit_code: body.cpt_codes[0], procedures: body.cpt_codes, diagnostics: [], icd10_codes: body.icd10_codes, ncci_flags: [] });
-      problems.push(...body.cpt_codes.filter((l: Row) => !(l.code in FEES)).map((l: Row) => `${l.code} is not in the demo code set`));
+      const { problems, total } = priced;
       if (problems.length) fail(problems.join("; "), 422);
       const ref = body.payer_claim_number ?? (cancelled(c) ? null : c.payer_claim_number ?? c.original_ref) ?? null;
       const n: Row = { claim_id: uid(), encounter_id: c.encounter_id, cpt_codes: body.cpt_codes, icd10_codes: body.icd10_codes,
-        total_charges: body.cpt_codes.reduce((s: number, l: Row) => s + (FEES[l.code] ?? 0), 0).toFixed(2), clearinghouse_status: "review",
+        total_charges: Number(total).toFixed(2), clearinghouse_status: "review",
         review_reasons: ["corrected claim: approve before it is sent", ...(pt.insurance_payer_id ? [] : [NO_INSURER])], correction_reason: body.reason, replaces_claim_id: c.claim_id, corrected_by_name: "demo biller",
         frequency_code: ref ? "7" : "1", original_ref: ref, prior_auth_number: body.prior_auth_number, clearinghouse_ref: null, status_detail: null,
         created_at: now(), created: Date.now(), environment: "test", coding_version: c.coding_version };
@@ -1042,10 +893,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     return done(c);
   }
   if (path.startsWith("/reports/metrics")) {
-    const s = db.encounters.filter((e) => e.signed_at), t = s.filter((e) => e.physician_seconds != null).map((e) => e.physician_seconds).sort((a, b) => a - b);
+    const from = Date.now() - 30 * 864e5, s = db.encounters.filter((e) => e.signed_at && Date.parse(e.signed_at) > from), t = s.filter((e) => e.physician_seconds != null).map((e) => e.physician_seconds).sort((a, b) => a - b);
     const med = t.length ? (t.length % 2 ? t[(t.length - 1) / 2] : (t[t.length / 2 - 1] + t[t.length / 2]) / 2) : null;
     const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
-    const live = db.claims.filter((c) => !c.superseded_at);
+    const live = db.claims.filter((c) => !c.superseded_at && Date.parse(c.created_at) > from);
     const by: Row = {}; for (const c of live) { const k = c.closed_at ? "closed" : c.frequency_code === "8" && c.clearinghouse_status === "paid" ? "taken back" : c.clearinghouse_status; by[k] = (by[k] ?? 0) + 1; }
     return { days: 30, visits: { signed: s.length, timed: t.length, median_seconds: med, share_under_60s: avg(t.map((x) => +(x < 60))),
       mean_edits: avg(s.filter((e) => e.edits != null).map((e) => e.edits)), share_with_review_items: avg(s.map((e) => +((e.uncertain_count ?? 0) > 0))) },

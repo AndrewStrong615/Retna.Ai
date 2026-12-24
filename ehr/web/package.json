@@ -3,8 +3,8 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "dev": "node speech_files.mjs && next dev",
-    "build": "node speech_files.mjs && next build",
+    "dev": "node speech_files.mjs && node demo_files.mjs && next dev",
+    "build": "node speech_files.mjs && node demo_files.mjs && next build",
     "start": "next start"
   },
   "dependencies": {
@@ -19,6 +19,7 @@
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "pyodide": "314.0.8",
     "typescript": "^5.9"
   }
 }

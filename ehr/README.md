@@ -327,7 +327,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   or photos of its pages when closing the referral (`POST /tasks/{id}/report`), and it stays on that list until it is read. A technician closes an order
   (blood test, MRI) the same way; without a file the physicians get the task "Read the result", unless the technician says there is nothing left to read. The file's
   patient name is not checked by the system. If its last page is removed from the chart, the referral opens again.
-- **Speech**: the real app transcribes on the device (Whisper in the browser, with the model served by this app). The public demo is built without the model files and takes them from their public home.
+- **Speech**: the real app transcribes on the device (Whisper in the browser, with the model served by this app; the public demo carries the same files).
   The browser's own speech recognition (Chrome sends audio to Google) is used only in the demo build, never with PHI.
 
 ## Imaging Center (Phase 2A, migration 014)
