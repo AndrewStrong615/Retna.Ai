@@ -44,6 +44,8 @@ _NEW = r"(?:(?:any|significant|interval|other|new|real|appreciable|major|further
 SAME = re.compile(rf"\b(?:(?:do(?:es)? not|don't|did not|didn't|cannot|can't) (?:really )?(?:see|notice|find|appreciate) (?:a |an |any ){_NEW}(?:changes?|difference)|unchanged|identical|(?:has|have|had) ?(?:not|n't) changed|(?:hasn't|haven't) changed|did ?(?:not|n't) change|(?:no|without|zero) {_NEW}(?:changes?|difference)|not(?:hing| anything)? (?:else )?(?:is |has |looks )?(?:new|different|changed)"
                   rf"|no new (?:findings|changes)|{_VERY}(?:the )?same|(?:just |exactly |much )?(?:as|like) {_SEEN}{_REF}|as before|(?:has|have) not (?:progressed|changed)|no (?:interval )?progression(?: of)?|(?:as |per |as per )(?:previously )?(?:documented|noted|described|recorded)(?: (?:previously|before|{_REF}))|(?:as )?per {_LAST}|as previously (?:documented|noted|described|recorded)|(?:similar|comparable) to {_REF}|consistent with {_LAST}|(?:nothing|everything)'?s? (?:has )?(?:not )?changed(?<!everything changed)|at (?:her |his |the )?baseline|ditto(?: {_LAST})?|nc)\b", I)
 I_SAW = re.compile(rf"\b(?:as|to|from) (?:what|when|how) (?:i|we) (?:last )?(?:saw|documented|noted|described|recorded|found|wrote|dictated|examined)(?: (?:her|him|them|it|this patient|the patient))?\b(?: (?:in|on|at)\b)?", I)      # "the same as what I documented in August"
+_ALMOST = r"(?:mostly|almost|more or less|nearly|fairly|relatively|largely|pretty much|basically|probably|roughly|about)"
+LOOSE = re.compile(rf"\b(?:(?:eye |slit lamp |dilated |fundus )?exam(?:ination)? (?:is |was |looks |looked |today |remains? |has been |essentially )*(?:{_ALMOST} )?(?:unchanged|stable|(?:the )?same(?= as)|similar|no changes?)(?: ?,? ?(?:as|from|since|to|with|compared to|at)? ?{_WHEN})?|(?:{_ALMOST} )?(?:unchanged|stable) (?:eye |slit lamp |dilated |fundus )?exam(?:ination)?(?: (?:as|from|since) {_WHEN})?)(?!\w)", I)
 STABLE = re.compile(r"\b(?:stable|unchanging|(?:holding )?steady|static)\b", I)
 COPY = re.compile(r"\b(?:copy|carry (?:forward|over)|bring (?:forward|over)|pull (?:forward|over|in)|repeat|use|import) (?:over )?(?:the |her |his |my )?(?:exam(?:ination)?|findings)? ?(?:of |from )?(?:the |her |his |my )?(?:last|previous|prior) (?:exam(?:ination)?|visit|findings|time|note)(?:'s (?:exam|findings))?(?: forward| over)?\b|\b(?:copy|carry|bring|pull) (?:forward|over) (?:the |her |his |my )?exam(?:ination)?\b|\b(?:copy|carry|bring|pull) (?:the |her |his |my )?exam(?:ination)? (?:forward|over)\b", I)
 THE_OTHER = re.compile(r"^(?!.*\bexam)(?=.*\b(?:same|identical|like|difference)\b)(?=.*\b(?:left|right|both|od|os|ou|eyes?|bilaterally|sides?)\b)|\b(?:same|identical|like|different|difference)\b.*\b(?:the |her |his )?(?:left|right|other|fellow|between|od|os)\b|\b(?:left|right|od|os)\b.*\b(?:same|identical|like)\b", I)
@@ -65,9 +67,10 @@ OF_THAT_DAY = re.compile(r"\b(?:residual|persist\w+|remaining|new|newly|worse\w*
                          r"hyphema|hypopyon|ulcer\w*|infiltrat\w+|abrasion|epithelial defect|foreign body|dendrit\w+|lacerat\w+|(?<!no )(?<!without )detach(?:ed|ment)|(?:dis[ck]|drance|vitreous|flame|subretinal|subconj\w*) (?:h(?:a)?em\w+)|(?:3|4|three|four) ?(?:\+|plus) (?:cells?|flare)|"
                          r"previous\w*|prior|last|post-?op\w*|pod\W?\d*|day \d+|week \d+|status post|s/p|following|after|dilated|not (?:seen|examined|done|checked|dilated|assessed|visuali[sz]ed)|unable|deferred|no view|"
                          r"limited|fresh|acute|just|injection site|bubble|sutures?|flap|(?:\d{1,2}/){1,2}\d{2,4})\b", I)
+STANDS = re.compile(r"\bno new vessels\b|\bno new\b|\bposterior vitreous detachment\b", I)
 CHANGE = re.compile(r"\b(?:worse\w*|new|newly|progress(?:ed|ing|ion|es)|increas\w+|enlarg\w+|chang(?:ed|es|ing)|developed|bleeding|recurred|recurrence|not (?:the same|unchanged|stable)|un ?stable|grew|grown|spread(?:ing)?|advanc(?:ed|ing))\b", I)
 CHANGE_THERE = re.compile(rf"{CHANGE.pattern}|\b(?:larger|bigger|smaller|more|less|denser|better|decreas\w+|improv\w+|resolved|healed|gone|cleared|different|now|today|leaking|no longer)\b", I)      # counts beside a structure
-NO_CHANGE = re.compile(r"\b(?:no|not|without|den(?:ies|ied)|nothing|never)\b(?: any)?(?: \w+){0,2}? (?:new|worse\w*|chang(?:es?|ed)|progress(?:ion|ed)|increased?|recurrence)\b(?! (?:the same|stable))[^.,;]*", I)
+NO_CHANGE = re.compile(r"\b(?:no|not|without|den(?:ies|ied)|nothing|never)\b(?: any)?(?: \w+){0,2}? (?:new|worse\w*|chang(?:es?|ed)|progress(?:ion|ed)|increased?|recurrence)\b(?! (?:the same|stable))(?:(?! (?:other than|except\w*|but|save|apart|aside|besides|though|although|however|only|yet|beyond)\b)[^.,;\d])*", I)
 # not a change since the last visit: one eye beside the other, when it bothers, what was done today after the exam
 BESIDE = re.compile(r"\b(?:more|worse|greater|denser|larger|less|better) (?:in the \w+ )?than (?:in |on )?(?:the |her |his )?(?:left|right|fellow|other|od|os)\b|\b(?:worse|better|more|less) (?:in the|at|with|when|while|on|after|by|during)\b(?! (?:the |her |his )?(?:left|right|od|os))", I)
 RECENT = re.compile(rf"\b(?:{_N} (?:day|week|month)s? (?:ago|out)|last (?:week|month)|recent(?:ly)?|post-?op\w*|since (?:the |her |his )?(?:last|surgery)|day \w+ after)\b", I)
@@ -92,11 +95,48 @@ _CUP = re.compile(r"(?<![\d.])0?\.[1-9]\d?(?!\d|\s?(?:%|percent))", I)
 _PLAN_LINE = re.compile(r"^\W*(?:(?:assessment|impression|plan|the plan(?: is)?|and|then|so|also|okay|we|i|she|he|will|we'll|i'll|she'll|he'll|to|should|can|please|today|first|second|\d) ?[:,.]? )*(?:plan|continue|keep|stay|start|stop|hold|use|add|switch|taper|refill|resume|return|follow|"
                         r"come|rtc|re-?check|repeat|see|call|refer\w*|schedule|order|obtain|get|oct|visual fields?|fields?|photos?|imaging|discuss\w*|counsel\w*|educat\w*|review\w*|recommend\w*|observ\w*|monitor\w*|watch|warm|artificial|preservative|lid hygiene|eyelid hygiene|areds|letter|send|same|no (?:new )?(?:drops?|"
                         r"treatment|surgery|laser|injection)|no changes? (?:to|in)|new glasses|glasses|update|inject\w*|bring|write|prescribe|good control|precautions|importance|plan is|cataract surgery|laser|next|risks?|patient|wear|sunglasses|ultraviolet)\b", I)
+# Nothing said anywhere in the dictation goes unmentioned unless every word of it is here (`_harmless`), whatever it begins with and wherever it stands. A third reviewer
+# got 168 wrong lines past rules that knew where a plan begins ("Refer to retina for subretinal fluid left eye.", "Patient was squeezing the whole time."). A word that
+# can describe an eye, an exam that went badly, an operation done or an exception ("only", "but", "not") does not belong here.
+_DISEASE_WORDS = set("glaucoma cataract cataracts poag ntg oht amd retinopathy diabetes myopia hypertension suspect suspects nuclear sclerosis cortical syndrome mellitus severe advanced".split()) - {"diabetes", "hypertension", "mellitus", "myopia"}      # safe when the last visit's assessment has them
+_SAFE = (_KNOWN | set("""me my our us him hers its there here who which what how about into over under after before until during between per via along together each other's another more-than up down out off onto than too also again already yet always usually often sometimes
+    mr mrs ms miss sir lady gentleman man woman male female old year-old yo born work works working retired drives school job home family husband wife son daughter mother father sister brother live lives lived feeling comes came coming back seen saw see sees
+    come go goes going gets get getting keep keeps kept take took taken give given gives put puts use used like likes want wants need needs ask asked asks tell told say says said know knows think thinks let make made makes
+    check checked checkup exam routine annual yearly regular scheduled appointment clinic office visit visits last next previous since past morning evening afternoon tomorrow january february march april may june july august september october november december monday tuesday
+    wednesday thursday friday saturday sunday spring summer fall winter hour hours minute minutes am pm noon first second third half couple few several number total
+    history medical social allergies allergy allergic known nkda penicillin sulfa latex asthma copd hypertension hypertensive hyperlipidemia cholesterol thyroid hypothyroidism arthritis gout reflux blood sugar glucose insulin metformin lisinopril statin atorvastatin aspirin smoker smoking smokes tobacco alcohol
+    height weight heart kidney stable-angina atrial fibrillation prediabetes prediabetic diabetic diabetics type1 type2 one doses dose missed misses forgets refilled pharmacy insurance generic brand samples bottle tablet tablets capsule mg percent ml od's gtt gtts qhs qd bid tid qid prn hs am/pm
+    problem problems issue issues concern concerns complaint complain complains bothered bothersome reading read reads computer screen phone television tv distance near bifocals progressives readers rx new-glasses frames lens-wearer wearer wears wear wearing hygiene
+    plan plans assessment impression follow-up followup following recheck rechecked repeat repeated order ordered schedule scheduling obtain send sent refer referral referred letter fax copy primary care physician pcp doctor dr doctors specialist endocrinologist cardiologist rheumatologist
+    oct octs rnfl gcc hvf vf field fields visual testing test tests photo photos photography fundus topography pachymetry gonioscopy imaging biometry a-scan b-scan macula macular nerve disc retina retinal cornea corneal lens iris vitreous angiography autofluorescence faf dilate dilated dilation dilating
+    call calls called precautions precaution detachment warning signs return-precautions reviewed review counseled counselled counseling educated education explained explain recommend recommended recommends advised advise encouraged encourage understands understand agrees agree agreed declines
+    start started starting stop add added resume restart switch maintain maintenance observe observation monitor monitoring monitored watch surveillance therapy treatment treat treated regimen adherence importance long term goals protection sunglasses uv polycarbonate safety shield
+    warm compresses compress lid lids scrubs scrub artificial tears tear preservative free ointment gel omega fish oil areds vitamins vitamin supplement supplements amsler grid daily weekly monthly healthy diet exercise quit
+    aflibercept eylea avastin bevacizumab lucentis ranibizumab vabysmo faricimab injection injections interval extend extended treat-and-extend intravitreal
+    thank thanks thankyou please sorry-for-waiting answered questions' answering time spent discussed discussion talked options option risks risk benefits benefit alternatives alternative consent consented future electively elective anytime ready readiness referral-placed handout given summary
+    done-today control controlled well-controlled good excellent great adequate acceptable tolerates tolerated tolerating burning-free side effects effect without-problems happily steady ongoing chronic longstanding long-standing age age-related years' presbyopic myopic hyperopic
+    noted-again confirmed consistent similar identical baseline comparison compared comparable everything else rest remainder otherwise nothing further anything else needed sooner soon needed-sooner if-needed necessary week's month's appt ov f/u fu hx pt pts c/o w/ w/o
+    pupils pupil reactive perrl perrla apd rapd brisk symmetric extraocular movements muscles confrontation versions orthophoric alignment orthotropic full-to
+    stage stages borderline forgot ran running high low trouble without helps helped moved cold falls water waters wind sleep slept cool breaks counter glare driving burning itching itchy stinging gritty blurry noticeable reliable knee hip stroke
+    manifest auto autorefraction cycloplegic sphere cylinder axis""".split())) - set("after since again seen saw see detachment dilated operated tear capsule off lost not now shield oil like put given take open without quick brief look".split()) - _DISEASE_WORDS
+_SAFE_PLAN = set("""after since again see off now take given put surgery laser cataract slt lpi procedure operation candidate significant visually considered consider considering defer deferred hold early late later sooner possible possibly might would could if when should symptoms
+    flashes floaters curtain shadow worsen worsens worsening worse changes change changed new decrease decreased loss any vision pain redness develop develops occur occurs notice notices emergency er immediately right-away urgent urgently as-needed needed target below under above mid teens low twenties progression progress prevent
+    slow stays steady unless until glasses prescription update dispense dispensed optical optician contact contacts fit fitting trial cosmetic specialist's retina cornea service partner colleague lee kim""".split())
+_SAFE_WORDS = [re.compile(p, I) for p in (                                      # words that are safe only together
+    r"\bnot (?:yet )?(?:visually )?significant\b", r"\b(?:no|denies|without) (?:any )?(?:new )?(?:pain|flashes|floaters|curtains?|shadows?|complaints?|concerns?|symptoms?|problems?|changes? in (?:vision|medications?|health)|headaches?|redness|discharge|itching|tearing|light sensitivity|photophobia|double vision|vision loss|trauma|surgeries|side effects)"
+    r"(?:(?:,| or| and|, or|, and|,? no) (?:new )?(?:pain|flashes|floaters|curtains?|shadows?|complaints?|concerns?|symptoms?|problems?|headaches?|redness|discharge|itching|tearing|light sensitivity|photophobia|double vision|vision loss|trauma|side effects))*\b",
+    r"\bdilated (?:exam|fundus)\b", r"^\W*(?:she |he |patient |eyes )?(?:was |were )?dilated(?: today)?\W*$", r"\bwell[- ]controlled\b", r"\b(?:retinal|detachment|rd|retinal detachment|retinal tear)(?: (?:and|or) (?:tear|detachment))? (?:warnings?|precautions|warning signs|symptoms)\b", r"\bno (?:evidence of )?progression\b", r"\b(?:retinopathy of )?dr\.? [a-z][a-z'-]+\b",
+    r"\bno (?:apd|rapd|afferent (?:pupillary )?defect)\b", r"\b(?:dilated|dilate) with (?:tropicamide|phenylephrine|drops)(?: and (?:phenylephrine|tropicamide))?\b", r"\bnot (?:bothered|bothering|interested|ready|smoking)\b", r"\bfamily doctor\b", r"\b(?:knee|hip|back|shoulder|heart|dental|gallbladder|foot|hand) (?:surgery|replacement|operation)\b")]
+_SHORT = {"npdr": "nonproliferative diabetic retinopathy", "pdr": "proliferative diabetic retinopathy", "poag": "primary open angle glaucoma", "ntg": "normal tension glaucoma", "oht": "ocular hypertension", "amd": "macular degeneration", "armd": "macular degeneration", "mgd": "meibomian gland dysfunction",
+          "pvd": "posterior vitreous detachment", "ns": "nuclear sclerosis", "nsc": "nuclear sclerosis cataract", "dme": "diabetic macular edema", "csme": "macular edema", "des": "dry eye syndrome", "erm": "epiretinal membrane", "pco": "posterior capsule opacification", "dm": "diabetes", "dr": "diabetic retinopathy", "wet": "neovascular exudative", "neovascular": "wet", "nonexudative": "dry", "dry": "nonexudative"}
+_STAGES = {"mild", "moderate", "severe", "early", "intermediate", "advanced"}
+_BESIDE_LOOSE = _TOPIC | set("doing well feeling fine good she he is and stable no complaints complaint pressure both right left continue continues same drops return returns follow up recheck month months week weeks here for check glaucoma diabetes with of unchanged assessment plan an a the in there's there s patient".split())
 _ABOUT = set("just only at least that is for meaning i mean anyway one though part portion this said".split())
+WHICH_EYE = re.compile(r"\b(?:this|that|the|her|his) (?:good|well|quiet|better|healthy|same|great)? ?eye\b", I)
 OF_THE_EXAM = re.compile(r"\b(?:scratch|leave out|ignore|delete|forget|strike|disregard|remove|skip|cancel|redo|correct|change|wrong|not|never mind)\b[^.]*\bexam", I)
 HE_SAYS = re.compile(r"\b(?:she|he|they|patient|pt|mom|dad|mother|father|wife|husband|daughter|son|tech\w*) (?:just |also )?(?:says?|said|tells?|told|feels?|felt|reports?|reported|thinks?|states?|stated|notes?|believes?|denies)\b", I)
 RETINA_SAW = re.compile(r"\b(?:saw|seen by|sees|seeing|went to|visit(?:ed)?(?: with)?|per|with) (?:the |her |his )?(?:retinal?|glaucoma|corneal?|oculoplastics?|neuro\w*)(?: (?:specialist|doctor|clinic|service|doc|people|team))\b|\b(?:saw|seen by|per) (?:the |her |his )?(?:retina|cornea|glaucoma)\b|\b(?:retina|cornea|glaucoma)(?: (?:specialist|doctor|clinic|service))? (?:saw|sees|says|said|thinks|examined|did|injected)\b", I)
-NOT_TODAY = re.compile(rf"\b(?:was|were)\b(?!.*\b(?:as|from|since|than|to|with|compared)\b).*\b(?:at|in|on)? ?{_WHEN}|^\W*(?:(?:at|in|on) )?(?:{_WHEN})\W+(?:the |her |his |my |on )?(?:\w+ )?(?:exam\w*|everything|it|slit lamp|fundus|dis[ck]s?|nerves?|macula\w*|dilated)\b(?!.*\b(?:from|since|than|to|compared) )|\b(?:stable|unchanged) (?:at|in|on) {_WHEN}", I)      # "The exam was stable at the last visit."
+NOT_TODAY = re.compile(rf"\bexam\w* (?:at |on |in |from )?{_LAST}(?: (?:in|on|of) \w+)? (?:was|were)\b|^\W*(?:at|in|on) {_WHEN} (?:in|on|of) {_WHEN}\W+(?:the |her |his )?exam|\b(?:was|were) (?:unchanged|stable|the same) (?:at|in|on|with)\b|\b(?:was|were)\b(?!.*\b(?:as|from|since|than|to|with|compared)\b).*\b(?:at|in|on)? ?{_WHEN}|^\W*(?:(?:at|in|on) )?(?:{_WHEN})\W+(?:the |her |his |my |on )?(?:\w+ )?(?:exam\w*|everything|it|slit lamp|fundus|dis[ck]s?|nerves?|macula\w*|dilated)\b(?!.*\b(?:from|since|than|to|compared) )|\b(?:stable|unchanged) (?:at|in|on) {_WHEN}", I)      # "The exam was stable at the last visit."
 PARTLY = re.compile(r"\bdilat\w*|\b(?:is|was|will be) driving\b(?! at night)|\b(?:has|had|needs?|wants?) to drive\b|\bdriv(?:es?|ing|ove) (?:herself|himself|home|today|back|here)\b|\bno drops (?:today|in)\b|\bonly (?:\w+ )?(?:looked|did|checked|examined|saw)\b|\bskip\w*|\b(?:tele|video|phone)\w*\b|\bnot done\b|\bdefer\w*|\bpatched\b|\bhold still\b|\bcooperat\w+|\bsegment only\b", I)
 DONE_DILATED = re.compile(r"\b(?:was |were |is |are )?dilated (?:today|with|at|both eyes|ou|exam|fundus|eye)\b|^\W*(?:she |he |patient |eyes )?(?:was |were |is |are )?dilated\W*$|\bon dilat\w+", I)
 # taken back or somebody else's: the words were no exam of today by this physician
@@ -109,6 +149,30 @@ _OPS = [(re.compile(p, I), f) for p, f in (
     (r"\b(?:focal laser|grid laser|macular laser)\b", ("macula",)), (r"\b(?:prp|panretinal|retinopexy|barrier laser|laser retinopexy)\b", ("periphery",)), (r"\b(?:keratoplasty|corneal transplant|dsaek|dmek|pkp?|lasik|crosslinking|foreign body)\b", ("cornea", "anterior_chamber", "conjunctiva")),
     (r"\bpterygium (?:excision|removal|surgery)\b", ("conjunctiva", "cornea")), (r"\b(?:blepharoplasty|ptosis repair|chalazion|entropion|ectropion|lid (?:surgery|repair))\b", ("lids",)))]
 OPERATION = {"65855": (), "66761": ("iris", "anterior_chamber"), "66821": ("lens", "vitreous"), "67210": ("macula",), "67228": ("periphery",), "68761": ("lids", "conjunctiva", "cornea"), "67820": ("lids", "conjunctiva", "cornea"), "67028": (), "68200": (), "67500": (), "67515": (), "67516": (), "67027": ("vitreous",)}
+# What a finding may be made of when it is offered again later. A list of words that speak of one day only let 91 of 108 of a reviewer's phrases pass ("2 trichiatic
+# lashes epilated", "flat as far as visible", "pending culture"), so it is this way round: a word that is not here is not copied, and the old words stand beside the reason.
+_STANDING = set("""normal clear white quiet flat deep formed open round regular reactive intact healthy unremarkable good wnl within limits sharp pink distinct attached centered well positioned position stable-looking smooth lustrous dry wet moist full brisk sluggish equal
+    no not none without neg negative and or with of in at on the a an to from by for as is are its both each eye eyes od os ou right left bilateral bilaterally nasal nasally temporal temporally superior superiorly inferior inferiorly superotemporal superonasal inferotemporal inferonasal superotemporally
+    inferotemporally superonasally inferonasally central centrally paracentral peripheral peripherally mid mid-peripheral midperipheral anterior posterior upper lower inner outer medial lateral corner quadrant quadrants quad all four two three one few rare several multiple many scattered diffuse focal local single isolated
+    small medium large tiny trace mild moderate severe minimal early advanced slight slightly mildly moderately dense thin thick thinned thickened shallow narrow wide broad visually significant insignificant old chronic longstanding long-standing inactive grade stage type mm um dd da disc-diameter diameter diameters disk o'clock clock hour hours degrees percent x by approximately about
+    lid lids lash lashes margin margins blepharitis collarettes crusting scurf debris telangiectasia telangiectasias telangiectatic meibomian gland glands plugging plugged capped inspissated dysfunction mgd ptosis dermatochalasis ectropion entropion trichiasis lagophthalmos papilloma lesion lesions floppy laxity rosacea madarosis poliosis scalloped
+    conjunctiva sclera pinguecula pingueculae pterygium melanosis nevus freckle bleb diffuse avascular papillae follicles conjunctivochalasis concretions injection
+    cornea corneal arcus senilis guttata guttae guttate scar scars scarring opacity opacities stromal epithelial epithelium endothelial endothelium endothelial-dystrophy subepithelial map dot fingerprint dystrophy fuchs abmd ebmd pannus neovascularization vascularization kps kp keratic precipitates pigmented krukenberg spindle flap lasik rk incisions incision radial keratotomy cone ectasia
+    fleischer striae vogt haze lipid deposits deposition punctate staining stain pee pees spk erosions erosion verticillata band keratopathy interpalpebral keratoconus graft button dsaek dmek pk tube tubes valve plate covered shunt stent stents
+    chamber cell cells flare angle angles van herick
+    iris irides pi lpi iridotomy iridotomies patent iridectomy transillumination defect defects atrophy atrophic synechiae synechia nvi rubeosis pxf pseudoexfoliation pseudoexfoliative material pupillary border ruff coloboma heterochromia brown blue green hazel sectoral
+    lens nuclear sclerosis sclerotic ns nsc nso cortical cc spokes spoking subcapsular psc cataract cataracts phakic pseudophakic pseudophakia aphakic aphakia iol pciol pc acl aciol pcl implant intraocular toric multifocal capsule capsular bag sulcus opacification pco polar vacuoles brunescent phacodonesis pseudophakodonesis
+    vitreous syneresis pvd detachment weiss ring floaters floater asteroid hyalosis strands vitrectomized vitrectomy cup cups cupping cupped disc disk discs nerve optic ratio c d cd c/d rim rims notch notching notched ppa peripapillary tilted pallor pale drusen excavation excavated saucerized nerves perfused bayoneting laminar lamina dots hypoplasia anomalous crescent myopic gliosis collaterals nvd
+    macula macular foveal fovea parafoveal reflex pigment pigmentary pigmentation mottling changes change clumping rpe epiretinal membrane erm pucker wrinkling hole lamellar pseudohole geographic ga disciform fibrosis fibrotic hard soft intermediate confluent reticular exudate exudates exudation microaneurysm microaneurysms ma mas edema cme csme dme fluid srf irf heme hemorrhage hemorrhages dbh blot flame cotton wool spot spots vitelliform bull's-eye bull's
+    vessel vessels attenuated attenuation tortuous tortuosity copper silver wiring av nicking crossing arteriolar narrowing caliber sheathing nve nv irma beading venous plaque hollenhorst emboli occlusion
+    periphery retina retinal lattice degeneration holes tear tears cobblestone paving stone pavingstone reticular chrpe scars laser prp retinopexy demarcated surrounded barricade barricaded buckle encircling retinoschisis schisis choroidal choroid nevi elevated thickness lipofuscin orange overlying pars plana snowflake white-without-pressure wwop wp pressure tufts tuft bear tracks oral bays ora serrata laser-scars superficial marks treated fibrosed myopia posterior staphyloma lacquer cracks
+    bullous bulla layer superficial deep area areas patch patches appearing appearance looking looks extending involving adjacent near along around edge
+    thinning center subluxed wrinkling cystic arcuate fine faint some apd rapd perrl perrla confrontation to finger counting fields field ductions versions eom eoms ortho orthophoric steepening chalazion firm nontender pearly lower-lid upper-lid scleral depression involving
+    pharmacologically mm-reactive""".split())
+# These are there today and gone tomorrow: who saw them again says so again. Offered only when they were denied.
+_COMES_AND_GOES = set("""cell cells flare edema swelling swollen fluid srf irf subretinal intraretinal cme csme dme heme hemorrhage hemorrhages dbh exudation spk pee pees erosion erosions stain staining injection injected infection hypopyon hyphema leak leakage infiltrate
+    nvi nvd nve nv neovascularization rubeosis tear tears detachment break breaks new discharge follicles papillae ulcer abrasion inflammation vitritis traction""".split())
+_STANDING -= _COMES_AND_GOES | set("od os ou right left both eye eyes each".split())
 WORDS = {"anterior_chamber": "anterior chamber", "optic_nerve": "optic nerve"}
 IN = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 
@@ -122,6 +186,7 @@ class Claim:
     named: bool                      # a structure was named: only its own fields answer it
     scoped: bool                     # the exam or a part of it was named, or a structure
     sure: bool                       # the exam, a part of it or the last visit was named: it asks even when some of the exam was dictated
+    loose: bool = False              # found inside a longer run of words ("doing well exam unchanged continue drops"): lines only when all the rest of it is harmless
     but: str = ""                    # what stands beside it as an exception, in its own words
 
     @property
@@ -139,6 +204,8 @@ class Last:
     out: dict = field(default_factory=dict)              # name -> why it is not offered
     was: dict = field(default_factory=dict)              # name -> its words that day, for those
     amended: list = field(default_factory=list)          # corrections written after signing, as (day of the visit, words): nothing is offered beside them
+    later: list = field(default_factory=list)            # signed visits after that exam that hold no exam, as (day, what was assessed)
+    planned: list = field(default_factory=list)          # operations that visit's own words speak of
     note: str = ""                                       # everything that note says, lower case: an operation it knows of changed nothing since
     assessment: str = ""                                 # its assessment: the same disease said again is no news
 
@@ -234,6 +301,9 @@ def claims(text: str) -> tuple:
                     before, held, at = before + part, "", b + 1
                 if but:
                     break
+        if not judged and not (out and out[-1].at == n) and len(sent) < 600 and (m := LOOSE.search(" ".join(sent.split()))) and not cov.QUESTION.search(sent) and not THE_OTHER.search(m[0]):
+            fams, _, _, _ = _scope(m[0])
+            out.append(Claim(m[0].strip(" .,;:"), fams or ne.WHOLE, frozenset({"OD", "OS"}), n, named=False, scoped=True, sure=True, loose=True))
         said = sent
     return tuple(out)
 
@@ -312,10 +382,10 @@ def questions(text: str, findings, last: Last | None = None) -> list[sr.Item]:
     return [("uncertain", FIELD, f"Exam: {said} was dictated. Nothing is copied from the last visit by itself")]
 
 
-def _structures(words: str) -> set:
-    """What these words are about, by name, by finding or by disease."""
+def _structures(words: str, last: Last | None = None) -> set:
+    """What these words are about, by name, by finding or by disease (a disease the last visit knew is no news of its structure)."""
     words = re.sub(r"\b(?:contact|spectacle|progressive|bifocal|scleral) lens(?:es)?\b", " ", words, flags=I)
-    return {f for f in ne._named(words)} | {f for *_, fams in ne._hits(words) for f in fams} | set(ne._diseased(words)) | set(_scope(words)[0])
+    return {f for f in ne._named(words)} | {f for *_, fams in ne._hits(words) for f in fams} | set(ne._diseased(" ".join(w for w in words.split() if w.lower().strip(".,;:") not in _spelled(last.assessment)) if last else words)) | set(_scope(words)[0])
 
 
 def _quiet(words: str, known: str = "", judged: bool = False) -> bool:
@@ -329,6 +399,33 @@ def _quiet(words: str, known: str = "", judged: bool = False) -> bool:
     return toks <= _KNOWN | (_DISEASES if judged else set()) | set(re.findall(r"[a-z]+", known)) and bool(toks & (_TOPIC | _DISEASES) or toks & set(known.split()) or "20/" in low)
 
 
+def _spelled(words: str) -> set:
+    """These words, and what their short forms stand for."""
+    w = set(re.findall(r"[a-z]+", words.lower()))
+    return w | {y for x in w for y in _SHORT.get(x, "").split()} | {k for k, v in _SHORT.items() if set(v.split()) <= w}
+
+
+def _harmless(words: str, last: Last | None, judged: bool, planned: bool) -> bool:
+    """Is every word of this known to say nothing about an exam that is not "unchanged"? judged: from the assessment on; planned: in the plan."""
+    low = " ".join(words.lower().replace("’", "'").split())
+    if _FINDING_NOW.search(low) or PARTLY.search(low) and not (DONE_DILATED.search(low) or planned and not re.search(r"\bno\b|\bnot\b|\btoday\b", low)):
+        return False
+    for rx in _SAFE_WORDS:
+        low = rx.sub(" ", low)
+    low = _DOSE.sub(" ", ne.ANY_MED.sub(" drops ", re.sub(r"\[[a-z_ ]+\]", " ", low)))
+    toks = {t.strip("-'") for t in re.sub(r"[^a-z'-]+", " ", low).split()} - {""}
+    was = _spelled(CHANGE.sub(" ", re.sub(r"\b(?:no|not|without|rule out)\b[^.,;]*", " ", last.assessment))) if last else set()
+    ok = _SAFE | (_SAFE_PLAN if planned else set()) | was
+    bad = {t for t in toks if t not in ok and not set(t.split("-")) <= ok and not (t in _SHORT and set(_SHORT[t].split()) <= ok)}
+    if sr.sides(low) and not toks & (_TOPIC | was - _STAGES | {"drops"} | _SAFE_PLAN if planned else _TOPIC | was - _STAGES | {"drops"}):
+        return False                                                          # "The right eye.": of what?
+    return not bad and not (was & _STAGES and toks & _STAGES - was) and not (re.search(r"\bno\b", low) and re.search(r"\bdrops\b", low) and not planned)
+
+
+def _calm(words: str, last: Last | None, judged: bool, planned: bool) -> bool:
+    return _quiet(words, last.assessment if last else "", judged) or _harmless(words, last, judged, planned)
+
+
 def _treats(words: str) -> bool:
     """A drug, an injection or a return visit, in the assessment or the plan, and no grade or change beside it."""
     return bool(ne.ANY_MED.search(words) or cov.RETURN.search(words) or re.search(r"\binject\w*|\bback in\b", words, I)) and not _FINDING_NOW.search(words) and not CHANGE.search(words)
@@ -338,16 +435,17 @@ def _only(words: str) -> tuple[tuple, set] | None:
     """"Just the right eye.", "slit lamp that is": these words say how far "unchanged" goes, and nothing else. (the structures, the eyes)"""
     fams, left, _, _ = _scope(words)
     eyes = sr.sides(words)
-    if not (fams or eyes) or set(re.findall(r"[a-z0-9'+/.]+", sr.SIDE.sub(" ", left))) - FILL - _ABOUT - {"."}:
+    if not (fams or eyes) or set(re.findall(r"[a-z0-9'+/.]+", sr.SIDE.sub(" ", left))) - (FILL - {"quiet", "great", "good", "well", "had", "bit"}) - _ABOUT - {"."}:
         return None
     return fams or ne.WHOLE, eyes or {"OD", "OS"}
 
 
-def _today(text: str, mine: tuple, last: Last | None = None) -> tuple[dict, list[str], bool]:
-    """What today's words say against "unchanged": (fields nothing is offered for, with those words; sentences to read beside the lines; no lines at all?).
+def _today(text: str, mine: tuple, last: Last | None = None) -> tuple[dict, list[str], bool, list[str]]:
+    """What today's words say against "unchanged": (fields nothing is offered for, with those words; sentences to read beside the lines; no lines at all?; the other
+    sentences that are not surely harmless).
     Before the words only what is known to matter counts; from the words on everything counts that is not surely about something else (`_quiet`, `_PLAN_LINE`)."""
-    shut, beside, none, spans = {}, [], False, sr.sentences(text)
-    both, was, dx = ("OD", "OS"), last.note if last else "", last.assessment if last else ""
+    shut, beside, none, also, spans = {}, [], False, [], sr.sentences(text)
+    both, was = ("OD", "OS"), last.note if last else ""
 
     def close(fams, eyes, why):
         for k in (f"{f}_{e.lower()}" for f in fams or ne.WHOLE for e in eyes or both):
@@ -357,7 +455,7 @@ def _today(text: str, mine: tuple, last: Last | None = None) -> tuple[dict, list
     plan = next((n for n, s in enumerate(flat) if re.match(r"\W*(?:the )?plan\b", s, I)), len(flat))
     for x in sf.read(text, True):                                             # a finding of today is today's, whether the note holds it or not; the assessment only names the disease
         q = " ".join(x.quote.split())
-        if q and x.aside != "all" and (fams := set(x.families) & set(ne.WHOLE)) and not is_claim(text, x.quote) and any(q in s for s in flat[:judged]):
+        if q and x.aside != "all" and not (_harmless(q, last, False, False) and not _FINDING_NOW.search(q)) and (fams := set(x.families) & set(ne.WHOLE)) and not is_claim(text, x.quote) and any(q in s for s in flat[:judged]):
             close(fams, x.eyes, q)
     at = {c.at for c in mine}
     first = min(at)
@@ -366,6 +464,13 @@ def _today(text: str, mine: tuple, last: Last | None = None) -> tuple[dict, list
         sent = words = flat[n]
         for c in mine:                                                        # what else its sentence says; the exception goes by itself
             if c.at == n:
+                if c.loose:
+                    left = words.replace(c.quote, " ", 1).strip(" .,;:")
+                    if re.search(r"\w", left) and (set(re.findall(r"[a-z]+", left.lower())) - _BESIDE_LOOSE or not _harmless(left, last, True, True)):
+                        none = True
+                        beside.append(sent)
+                    elif re.search(rf"\b(?:{_ALMOST}|similar)\b", c.quote, I):
+                        beside.append(c.quote)
                 if c.but:
                     close(_structures(c.but), sr.sides(c.but), c.but)
                     if c.but in words:
@@ -376,14 +481,17 @@ def _today(text: str, mine: tuple, last: Last | None = None) -> tuple[dict, list
             none = True
             told(sent)
             continue
+        every = BESIDE.sub(" ", NO_CHANGE.sub(" ", words))
         if cond := cov.CONDITION.search(words):                               # "return sooner if it gets worse"
             if n >= plan or not there and n not in {x + 1 for x in at}:
                 words = words[:cond.start()]
         words = " ".join(BESIDE.sub(" ", NO_CHANGE.sub(" ", words)).split()).strip(" .,;:")
         words = re.sub(r"^(?:and|so|then|but)\b\W*", "", words, flags=I) if there else words
         if not (re.search(r"[a-z]", words, I) or _CUP.search(words)) or not _CUP.search(words) and set(re.sub(r"[^a-z ]", " ", words.lower()).split()) <= {"assessment", "plan", "impression"} or set(words.lower().split()) <= {"and", "so", "then", "however", "well", "okay", "ok", "otherwise", "overall", "assessment", "plan"}:
+            if re.search(r"[a-z]", every, I) and sent not in beside and not _harmless(every, last, n >= judged, n >= plan):      # "I could not see the back.": the condition was cut off
+                also.append(sent)
             continue
-        eyes, fams, near = sr.sides(words), _structures(words), there or n - 1 in at or n - 2 in at and WITHDRAWN.search(words)
+        eyes, fams, near = sr.sides(words), _structures(words, last), there or n - 1 in at or n - 2 in at and WITHDRAWN.search(words)
         ops = [(rx, f) for rx, f in _OPS if rx.search(words) and not (ne.PLANS.search(words) or cov.REFERRAL.search(words) or sr.NOW.search(words) or re.search(r"\bdiscuss\w*|\bcandidate\b|\brisks?\b", words, I))]
         # --- the words are taken back, are somebody else's, or go less far
         if n >= first and OF_THE_EXAM.search(words) or near and re.match(r"\W*(?:nope|nah|no)\W*$", words, I):
@@ -430,7 +538,7 @@ def _today(text: str, mine: tuple, last: Last | None = None) -> tuple[dict, list
                     close(fams, eyes, sent)
                 told(sent)
         elif n >= judged:                                                     # --- the assessment: the same diseases as last time are no news
-            if not _quiet(re.sub(r"^\W*(?:the )?(?:assessment|impression|a/p|diagnos[ie]s)\b\W*", "", words, flags=I), dx, True):
+            if not _calm(re.sub(r"^\W*(?:the )?(?:assessment|impression|a/p|diagnos[ie]s)\b\W*", "", words, flags=I), last, True, False):
                 if fams and CHANGE_THERE.search(words):
                     close(fams, eyes, sent)
                 told(sent)
@@ -442,9 +550,18 @@ def _today(text: str, mine: tuple, last: Last | None = None) -> tuple[dict, list
         if re.search(r"\b(?:pseudophak|aphak|pc ?iol|iol)\w*", words, I):
             for e in eyes or both:
                 shut.setdefault(f"iol_{e.lower()}", sent)
+        # --- everything else that is not surely harmless, wherever it stands and whatever it begins with
+        if sent not in beside and not _harmless(every, last, n >= judged, n >= plan):
+            new = _news(words, last)
+            if new:
+                close({f for *_, fs in new for f in fs}, eyes, sent)
+            (told if new else also.append)(sent)
         # --- what could not be looked at
         if ne.NO_VIEW.search(words) or ne.UNDILATED.search(words) or ne.ONE_EYE.search(words):
-            close(fams or (ne.BACK if ne.UNDILATED.search(words) else ()), eyes, sent)
+            m = ne.ONE_EYE.search(words)
+            if m:                                                             # "I only looked at the right eye.": the other one was not looked at
+                eyes = {"OS" if next(g for g in m.groups() if g).lower() == "right" else "OD"}
+            close(ne.BACK if ne.UNDILATED.search(words) or m and "dilat" in m[0].lower() else () if m else fams, eyes, sent)
             told(sent)
         elif PARTLY.search(words) and n < plan and not DONE_DILATED.search(words):
             if re.search(r"\bdilat|\bdriv|\bno drops", words, I):
@@ -455,7 +572,28 @@ def _today(text: str, mine: tuple, last: Last | None = None) -> tuple[dict, list
             told(sent)
     if sf.MIXED_UP.search(text):
         none = True
-    return shut, list(dict.fromkeys(beside)), none
+    for c in mine:
+        if WHICH_EYE.search(c.quote) and not sr.sides(c.quote):               # "Exam of the good eye unchanged."
+            none = True
+            beside.append(c.quote)
+        elif last and _another_day(c.quote, last.on):
+            beside.append(f"{c.quote} (the lines are of {last.on})")
+    beside = list(dict.fromkeys(beside))
+    return shut, beside, none, [s for s in dict.fromkeys(also) if s not in beside]
+
+
+def _another_day(quote: str, day: str) -> bool:
+    """Does "unchanged from ..." name another day than the exam the lines come from?"""
+    low = quote.lower()
+    months = {m[:3] for m in re.findall(rf"\b{_MONTH}", low)} - {"may" if re.search(r"\bmay (?!\d)", low) and not re.search(r"\b(?:in|from|since|of|last) may\b", low) else ""}
+    year, month = day[:4], "jan feb mar apr may jun jul aug sep oct nov dec".split()[int(day[5:7]) - 1]
+    return bool(months and month not in months or set(re.findall(r"\b(?:19|20)\d\d\b", low)) - {year} or re.search(r"\byears? ago\b|\blast dilated\b|\bbaseline\b", low))
+
+
+def _news(words: str, last: Last | None) -> list:
+    """The findings these words name that the last visit's note does not have (normal_exam._hits)."""
+    seen = _spelled(last.note + " " + last.assessment) if last else set()
+    return [h for h in ne._hits(words) if set(re.findall(r"[a-z]+", words[h[0]:h[1]].lower())) - seen - _DISEASE_WORDS - _DISEASES - _TOPIC]
 
 
 def _careful(instead):
@@ -472,11 +610,11 @@ def _careful(instead):
     return around
 
 
-@_careful(lambda text, *_: {"lines": [], "rest": [], "out": [], "last": None})
+@_careful(lambda text, *_: {"lines": [], "rest": [], "also": [], "out": [], "last": None})
 def lines(text: str, findings, last: Last | None, asked=()) -> dict:
     """asked: the fields other questions are about: a press here must not answer them. What one press may file, and what stands beside it: {"lines", "rest", "last", "out"}. Empty when there is no exam on file."""
     note, mine = findings.model_dump(), claims(text)
-    out: dict = {"lines": [], "rest": [], "out": [], "last": {"on": last.on, "provider": last.provider} if last else None}
+    out: dict = {"lines": [], "rest": [], "also": [], "out": [], "last": {"on": last.on, "provider": last.provider} if last else None}
     first = []
     if not mine:
         return out
@@ -485,9 +623,12 @@ def lines(text: str, findings, last: Last | None, asked=()) -> dict:
             got, rest = sf.lines(f"{words}.", findings, sf.lost(f"{words}.", findings))
             first += got
             out["rest"] += rest or ([] if got and not re.search(r"[,;]|\b(?:and|also|plus)\b", words) else [words])
-    shut, beside, none = _today(text, mine, last)
+    shut, beside, none, out["also"] = _today(text, mine, last)
     out["rest"] += [b for b in beside if b not in out["rest"]]
     wanted = [k for k in FIELDS if any(k in _open(c, note, last) for c in mine)]
+    if last:
+        out["rest"] += [f"The visit of {on}, after that exam: {a}" for on, a in last.later]
+        out["also"] += [f"Planned on {last.on}: {a}" for a in last.planned]
     if last and last.amended:
         out["rest"] += [f"The visit of {on} was corrected later: {a}" for on, a in last.amended]
         none = True
@@ -539,7 +680,7 @@ def taken(ai_findings, text: str, findings, last: Last | None) -> dict:
     copied = _copied(ai_findings, text, findings, last)
     if not copied or last.amended:
         return {}
-    shut, _, none = _today(text, claims(text), last)
+    shut, _, none, _ = _today(text, claims(text), last)
     return {} if none else {k: last.fields[k]["since"] for k, w in copied.items() if k in last.fields and w == last.fields[k]["words"] and k not in shut}
 
 
@@ -551,7 +692,7 @@ def doubtful(ai_findings, text: str, findings, last: Last | None) -> tuple[str, 
     odd = {k: w for k, w in copied.items() if k not in ok}
     if not odd:
         return None
-    shut, beside, none = _today(text, claims(text), last)
+    shut, beside, none, _ = _today(text, claims(text), last)
     why = [f"The visit of {on} was corrected later: {a}" for on, a in last.amended] or list(dict.fromkeys([*(last.out[k] for k in odd if k in last.out), *(f"today: {shut[k]}" for k in odd if k in shut), *(beside if none else ())]))
     names = "; ".join(f"{WORDS.get(sr.family(k), sr.family(k))}, {IN[sr.eye_of(k)]}: {w}" for k, w in odd.items())
     return f"Copied from the last exam: the note says what it said on {last.on} ({names}), but something speaks against it: {' | '.join(why)}", odd
@@ -562,6 +703,16 @@ def doubtful(ai_findings, text: str, findings, last: Last | None) -> tuple[str, 
 def _since(field_: str, words: str, note: dict | None, day: str) -> str:
     """The day these words were really described: a visit that took them over itself says so."""
     return ((note or {}).get("unchanged") or {}).get(field_) or day
+
+
+def _odd(words: str) -> str | None:
+    """The first word that is not known to describe an eye for good. What was denied ("no edema") may name what comes and goes."""
+    for part in re.split(r"[,;.]| but | with |(?=\bwithout\b)", _DOSE.sub(" ", words.lower())):
+        may = _STANDING | _COMES_AND_GOES if re.match(r"\s*(?:no|not|without|neg|negative)\b", part) else _STANDING
+        for t in re.findall(r"[a-z][a-z'-]*", part):
+            if t.strip("-'") not in may and not set(t.split("-")) <= may:
+                return t
+    return None
 
 
 def judge(visits: list[dict], given: list[dict], days: set | None = None) -> Last | None:
@@ -579,6 +730,12 @@ def judge(visits: list[dict], given: list[dict], days: set | None = None) -> Las
     out.note = " ".join([*(str(w) for w in {**said, **v["findings"]}.values() if w), *(str(o.get("title") or "") for o in content.get("orders") or []), *(str(p.get("description") or "") for k in ("procedures", "icd10_codes") for p in (content.get("billing") or {}).get(k) or []),
                          *(f"{g['name']} {g['code'] or ''}" for g in given if str(g["on"]) < out.on)]).lower()
     out.assessment = str(said.get("assessment_text") or v["findings"].get("assessment_text") or "").lower()
+    for x in newer[:-1]:
+        f = {**x["findings"], **((x["note"] or {}).get("findings") or {})}
+        if words := " ".join(str(f.get(k) or "").strip() for k in ("assessment_text", "plan_text")).strip():
+            out.later.append((str(x["on"]), words))
+    plan = str(said.get("plan_text") or v["findings"].get("plan_text") or "")
+    out.planned = [plan[s:e].strip() for s, e in sr.sentences(plan) if any(rx.search(plan[s:e]) for rx, _ in _OPS)]
     ordered = [(o.get("title") or "", o.get("eye") or "") for x in newer for o in ((x["note"] or {}).get("orders") or [])]
     for k in FIELDS:
         if not _full(v["findings"], k):
@@ -596,12 +753,15 @@ def judge(visits: list[dict], given: list[dict], days: set | None = None) -> Las
             out.amended += [a for a in old if a not in out.amended]
         op = next((g for g in given if str(g["on"]) >= out.on and (g["eye"] or eye) in (eye, "OU", "NA") and fam in _changes(g["code"], g["name"])), None)
         plan = next((t for t, e in ordered if (eye in sr.sides(t) if sr.sides(t) else e in (eye, "OU", "NA", "")) and any(rx.search(t) and fam in f for rx, f in _OPS)), None)
+        done = next((d for d, w in out.later for s, e in sr.sentences(w) if any(rx.search(w[s:e]) and fam in f for rx, f in _OPS) and (eye in sr.sides(w[s:e]) or not sr.sides(w[s:e]))), None)
         if op:
             out.out[k] = f"{op['name']} on {op['on']}"
+        elif done:
+            out.out[k] = f"the visit of {done} speaks of an operation"
         elif plan:
             out.out[k] = f"ordered since: {plan}"
-        elif m := OF_THAT_DAY.search(re.sub(r"\bno new\b", "", words, flags=I)):
-            out.out[k] = f"\u201c{m[0]}\u201d speaks of that day"
+        elif m := OF_THAT_DAY.search(STANDS.sub("", words)) or _odd(STANDS.sub("", words)):
+            out.out[k] = f"\u201c{m if isinstance(m, str) else m[0]}\u201d speaks of that day"
         else:
             out.fields[k] = {"words": words, "since": since}
     return out
@@ -657,7 +817,7 @@ def history(conn, e, audit) -> tuple[list[dict], list[dict], set]:
     """What `judge` reads: the signed visits before this one that count, newest first (the last one with an exam, those after it, and the ones its
     findings were taken over from), every treatment on the chart, and the days of all signed visits."""
     pid = e["patient_id"]
-    cols = ", ".join(f"f.{k}" for k in FIELDS)
+    cols = ", ".join(f"f.{k}" for k in (*FIELDS, "plan_text"))
     rows = conn.execute(f"SELECT e.encounter_id, e.date_of_service, u.full_name AS provider, f.assessment_text, {cols} FROM encounters e JOIN users u ON u.user_id = e.provider_id LEFT JOIN clinical_findings f ON f.encounter_id = e.encounter_id "
                         "WHERE e.patient_id = %s AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') AND (e.date_of_service < %s OR (e.date_of_service = %s AND e.signed_at < coalesce(%s, now()))) "
                         "ORDER BY e.date_of_service DESC, e.signed_at DESC NULLS LAST", (pid, e["encounter_id"], e["date_of_service"], e["date_of_service"], e["signed_at"])).fetchall()
@@ -675,7 +835,7 @@ def history(conn, e, audit) -> tuple[list[dict], list[dict], set]:
     notes += read(older)
     used = audit.read(conn, "encounters", [*rows[:n + 1], *older], "encounter_id")
     given = audit.read(conn, "treatments", conn.execute("SELECT treatment_id, code, name, eye, done_on FROM treatments WHERE patient_id = %s AND removed_at IS NULL", (pid,)).fetchall(), "treatment_id")
-    return [{"id": r["encounter_id"], "on": r["date_of_service"], "provider": r["provider"], "findings": {k: r[k] for k in (*FIELDS, "assessment_text")},
+    return [{"id": r["encounter_id"], "on": r["date_of_service"], "provider": r["provider"], "findings": {k: r[k] for k in (*FIELDS, "assessment_text", "plan_text")},
              "note": next((x["content"] for x in notes if x["encounter_id"] == r["encounter_id"] and x["kind"] == "signed"), None),
              "amended": [x["content"].get("text") or "" for x in notes if x["encounter_id"] == r["encounter_id"] and x["kind"] == "amendment" and not {"glasses", "billing_codes"} & x["content"].keys()]} for r in used], \
         [{"code": g["code"], "name": g["name"], "eye": g["eye"], "on": g["done_on"]} for g in given], {str(r["date_of_service"]) for r in rows}

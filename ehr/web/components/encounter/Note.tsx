@@ -308,7 +308,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
         const lines = r.lines ?? [], ek = (i: number) => [note.draft_version, r.id, lines[i].structure, lines[i].words, lines.slice(0, i).filter((l) => l.structure === lines[i].structure && l.words === lines[i].words).length].join(" "),
           eyes = lines.map((l, i) => canPick(l).find((e) => e === eyeOf[ek(i)])),   // a pick counts only while that eye is still on offer
            ready = lines.filter((l, i) => l.eye ?? eyes[i]).length;
-        const doubted = (tests || same) && !!r.rest?.length;      // something else was said about this result: read it first, no answer is highlighted
+        const doubted = (tests || same) && !!(r.rest?.length || r.also?.length);      // something else was said about this result: read it first, no answer is highlighted
         const rx = !pick && canPrescribe(r), ask = !pick && !done && asksEye(r, w.transcript), eyeKey = `${note.draft_version} ${r.id} ${r.message}`, eye = ask ? eyeOf[eyeKey] : undefined;
         const write = !pick && !rx && r.write?.length ? r.write : null;      // no sure line: the physician writes it, from the words
         const code = askedSide(r.message), side = code && LATERAL.includes(code) ? note.billing.procedures.findIndex((p) => p.code === code && !sideOk(p.modifiers)) : -1;      // a procedure without its side: only the side answers that
@@ -329,6 +329,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
                 if (same && !done) return <><div className="msg" data-testid="unchanged">You said: {[...r.message.matchAll(/"([^"]+)"/g)].map((m) => `“${m[1]}”`).join(" and ")}</div>
                   <div className="small">{lines.some((l) => l.since) ? <>The exam of <b>{dateWords(r.last!.on)}</b>{r.last!.provider && `, ${r.last!.provider}`}. Nothing is in the note before you press.</> : <>{(r.out ?? []).some((o) => !o.why.startsWith("today:")) ? "Not filled in" : "Nothing can be offered"} from the exam of <b>{dateWords(r.last!.on)}</b>{(r.out ?? []).some((o) => !o.why.startsWith("today:")) && ": what does it look like today?"}</>}</div>
                   <ExamLines last={r.last!.on} lines={lines} rest={r.rest ?? []} eyes={eyes} disabled={!canAct} pick={(i, e) => setEyeOf((m) => ({ ...m, [ek(i)]: m[ek(i)] === e ? undefined : e }))} />
+                  {!!r.also?.length && <div className="muted small" data-testid="also-today">Also today: {r.also.map((q) => `“${withDays(q)}”`).join(" · ")}</div>}
                   <NotOffered out={r.out ?? []} /></>;
                 if (lines.length + (r.rest?.length ?? 0) > 0 && !done) return <><div className="msg">{otherwise ? "Glasses numbers: the note says something else" : `${glasses ? "Glasses numbers" : tests ? "Test result" : "Exam"}: said, not in the note yet`}</div>{otherwise && <div className="small" data-testid="glasses-otherwise">In the note: <b>{otherwise}</b></div>}{glasses && whyNot && <div className="warn small">{whyNot}</div>}<ExamLines lines={lines} rest={r.rest ?? []} eyes={eyes} disabled={!canAct}
                   pick={(i, e) => setEyeOf((m) => ({ ...m, [ek(i)]: m[ek(i)] === e ? undefined : e }))} /></>;

@@ -56,7 +56,7 @@ export const saidAll = (t: string): boolean => [...t.matchAll(/(?:^|[.;,:\n]|\be
 /** One finding the server understood in dictated words (backend/app/said_findings.lines), word for word as it would be filed. eye null: the physician picks one of `eyes` (said: its sentence, when that names an eye). */
 export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string; said?: string; instead?: string | null; since?: string };
 /** "Exam unchanged" was said: the exam the lines come from, and what of it is not offered, with the reason (backend/app/unchanged.py). A line with `since` is that exam's, described on that day. */
-export type Unchanged = { last?: { on: string; provider: string } | null; out?: { structure: string; eye: "OD" | "OS" | "OU"; why: string; was: string | null }[] };
+export type Unchanged = { also?: string[]; last?: { on: string; provider: string } | null; out?: { structure: string; eye: "OD" | "OS" | "OU"; why: string; was: string | null }[] };
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;
 export type Note = {
