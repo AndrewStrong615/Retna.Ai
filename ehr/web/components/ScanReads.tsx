@@ -163,18 +163,18 @@ export function ScanReads(props: ReadsProps) {
     <div className="scans" data-testid="scan-reads">
       {rows.map((r) => (
         <article key={r.key} className="scan" data-testid="scan" data-study={r.key} aria-label={r.name}>
-          <header><EyeTag eye={r.eye} big /> <b>{kind(r.kind)}</b><a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" aria-label={`Open large: ${r.name}`}>Open large</a></header>
+          <header><EyeTag eye={r.eye} big /> <b>{kind(r.kind)}</b><a className="btn" href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" aria-label={`Open large: ${r.name}`}>Open large</a></header>
           {r.pairs.map(({ eye, imgs, prior }) => (
             <div key={eye} className={"pair" + (prior ? "" : " alone")}>
               {!["OD", "OS", "OU"].includes(eye) ? <div className="nopic">The eye of this picture is not recorded, so no earlier one is shown beside it.</div> : prior ? <div data-testid="scan-prior"><div className="cap">Last time · {studyDate(prior.s)}{eye !== r.eye && <> <EyeTag eye={eye} /></>}</div>{prior.imgs.slice(0, eye === "OU" ? 2 : Math.max(1, imgs.length)).map((i: any) => <div key={i.instance_id}>{i.laterality !== eye && <EyeTag eye={i.laterality} />}<ImageTile i={i} urls={urls} get={get} lean /></div>)}
-                {prior.imgs.length > (eye === "OU" ? 2 : imgs.length) && prior.all.map((s: any) => <p key={s.study_id} className="then"><a href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">All pictures of that day{prior.all.length > 1 ? ` (${s.eye})` : ""}</a></p>)}
+                {prior.imgs.length > (eye === "OU" ? 2 : imgs.length) && prior.all.map((s: any) => <p key={s.study_id} className="then"><a className="btn" href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">All pictures of that day{prior.all.length > 1 ? ` (${s.eye})` : ""}</a></p>)}
                 {prior.all.filter((s: any) => s.read_status === "current" && s.interpretation).map((s: any) => <p key={s.study_id} className="then">{(prior.all.length > 1 || s.eye !== eye) && <><EyeTag eye={s.eye} /> </>}{s.interpretation}</p>)}
                 {prior.newer && <p className="then warn">A scan without a date was filed after this one.</p>}</div>
                 : <div className="nopic">No earlier {kind(r.kind)} of {eye === "OD" || eye === "OS" ? "this eye" : "either eye"}.</div>}
               <div data-testid="scan-today"><div className="cap now">This visit · {studyDate(r.study)}{eye !== r.eye && <> <EyeTag eye={eye} /></>}</div>{imgs.map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} lean onShown={(ok) => saw(i.instance_id, ok)} />)}</div>
             </div>))}
-          {r.more.map(([st, n]) => <p key={st} className="warn sm">{st === "failed" ? `${plural(n, "more picture")} of this scan could not be uploaded.` : `${plural(n, "more picture")} of this scan ${n === 1 ? "is" : "are"} still being uploaded.`} <a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer">Open the scan</a></p>)}
-          {r.viewer ? <p className="sm">Not every file of this scan can be shown here. <a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer">Open it to read it</a>{r.k.text?.trim() ? <> Your words: “{r.k.text}”</> : ""}</p> : <>
+          {r.more.map(([st, n]) => <p key={st} className="warn sm">{st === "failed" ? `${plural(n, "more picture")} of this scan could not be uploaded.` : `${plural(n, "more picture")} of this scan ${n === 1 ? "is" : "are"} still being uploaded.`} <a className="btn" href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer">Open the scan</a></p>)}
+          {r.viewer ? <p className="sm">Not every file of this scan can be shown here. <a className="btn" href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer">Open it to read it</a>{r.k.text?.trim() ? <> Your words: “{r.k.text}”</> : ""}</p> : <>
             <label className="sm">Your read{r.o.from && r.text === r.o.text ? <span className="from"> · {r.o.from}</span> : ""}
               <textarea rows={1} maxLength={2000} value={r.text} disabled={busy} aria-label={`Your read: ${r.name}`} onChange={(e) => put(r.key, { text: e.target.value, from: undefined, refused: "", name: r.name })} placeholder="Say it in your dictation, or type it here" data-testid="scan-text" /></label>
             {r.gone && !stale && <p className="warn sm">The note was changed after you picked these words. Choose again.</p>}
@@ -212,7 +212,7 @@ export function VisitScans({ encounterId, onPatient }: { encounterId: string; on
   return <>
     {Err}
     <ScanReads words={w} studies={d.studies} encounterId={encounterId} reload={reload} late={["signed", "billed"].includes(w.status)} stale={notCurrent(w, ready, werr, null, false, "")} />
-    {other.map((s: any) => <p key={s.study_id} data-testid="scan-other"><EyeTag eye={s.eye} /> <b>{kind(s.kind)}</b> <ReadPill s={s} /> <a href={link(`/imaging?id=${s.study_id}`)}>{s.read_status === "outdated" ? "Read it again" : "Open it"}</a>{stored(s).length ? "" : " (no picture yet)"}</p>)}
-    {!w.studies.length && <p data-testid="scans-done">{w.status === "cancelled" ? "This visit was cancelled. Its scans are on the patient's chart." : read ? "Every scan of this visit is read." : here.length ? "Nothing more to read on this page." : "This visit has no scans."} <a href={link("/tasks")}>Back to Tasks</a></p>}
+    {other.map((s: any) => <p key={s.study_id} data-testid="scan-other"><EyeTag eye={s.eye} /> <b>{kind(s.kind)}</b> <ReadPill s={s} /> <a className="btn" href={link(`/imaging?id=${s.study_id}`)}>{s.read_status === "outdated" ? "Read it again" : "Open it"}</a>{stored(s).length ? "" : " (no picture yet)"}</p>)}
+    {!w.studies.length && <p data-testid="scans-done">{w.status === "cancelled" ? "This visit was cancelled. Its scans are on the patient's chart." : read ? "Every scan of this visit is read." : here.length ? "Nothing more to read on this page." : "This visit has no scans."} <a className="btn" href={link("/tasks")}>Back to Tasks</a></p>}
   </>;
 }

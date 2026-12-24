@@ -21,7 +21,7 @@ function Visit({ id }: { id: string }) {
   return (
     <Shell wide crumb={<><span>Imaging</span>{at && <><span aria-hidden="true">›</span><a href={link(`/patient?id=${at.p.patient_id}`)}><b>{at.p.last_name}, {at.p.first_name}</b></a></>}</>}>
       {at && <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{at.p.last_name}, {at.p.first_name}</h1><div className="sub">DOB {at.p.dob} · scans of the visit of {day(at.w.date_of_service)}</div></div>
-        <div className="r"><a href={link(`/visit?id=${id}`)}>Open the note</a></div></div>}
+        <div className="r"><a className="btn" href={link(`/visit?id=${id}`)}>Open the note</a></div></div>}
       <VisitScans encounterId={id} onPatient={(p, w) => setAt({ p, w })} />
     </Shell>);
 }
@@ -96,7 +96,7 @@ function Viewer() {
       <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{KINDS[s.kind] ?? s.kind} · <EyeTag eye={s.eye} /></h1>
           <div className="sub">{p.last_name}, {p.first_name} · DOB {p.dob} · {studyDate(s)}{s.source_device ? ` · ${s.source_device}` : ""} · filed by {s.created_by_name ?? "unknown"} {when(s.created_at)}</div></div>
-          <div className="r"><a href={link(`/patient?id=${p.patient_id}`)}>Chart</a></div></div>
+          <div className="r"><a className="btn" href={link(`/patient?id=${p.patient_id}`)}>Chart</a></div></div>
         <Msg m={msg} />
         {!s.storage.production_ready && <p className="callout" style={{ margin: "0 0 12px" }}>Development image storage ({s.storage.backend}): not for real patients</p>}
         <h2 className="sr">Images</h2>

@@ -68,7 +68,7 @@ export default function Login() {
           <label>Email<input value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></label>
           <label style={{ marginTop: 12 }}>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
           <button className="primary big" style={{ width: "100%", marginTop: 16 }}>Continue <kbd>↵</kbd></button>
-          {!DEMO && <p className="sm" style={{ marginTop: 14 }}><button type="button" className="link" style={{ padding: 0 }} onClick={() => setSetup(true)}>I have a one-time code</button><br /><span className="muted">Forgot your password or lost your phone? Your clinic&apos;s administrator gives you one.</span></p>}
+          {!DEMO && <p className="sm" style={{ marginTop: 14 }}><button type="button" className="link" style={{ marginBottom: 6 }} onClick={() => setSetup(true)}>I have a one-time code</button><br /><span className="muted">Forgot your password or lost your phone? Your clinic&apos;s administrator gives you one.</span></p>}
           <p className="muted sm" style={{ marginTop: 16 }}>Demo accounts: frontdesk@, technician@, provider@, biller@, admin@demo.example, password demo-password-1234.{DEMO && " In this demo any password and any 6-digit code work."}</p>
         </form>
       ) : (
