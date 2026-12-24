@@ -281,7 +281,7 @@ def test_who_is_recognized(env, h):
     was = {k: x[k] for k in ("first_name", "last_name", "dob", "sex")}
     assert env["client"].post(f"/patients/{b}/correct", headers=h["frontdesk"], json={**was, "last_name": "Vandersloot", "reason": "married", "confirm": True, "was": was}).status_code == 200
     assert others(a) == [b] and others(b) == [a]
-    maiden = "Oldmaiden" + uuid.uuid4().hex[:5].translate(str.maketrans("0123456789", "ghijklmnop"))
+    maiden = "Oldmaiden" + uuid.uuid4().hex[:16].translate(str.maketrans("0123456789", "ghijklmnop"))
     a, b = two(env, h, None, {"last_name": maiden})
     joined(env, h, a, b)
     third = register(env, h, last_name=maiden)["patient_id"]
@@ -290,7 +290,7 @@ def test_who_is_recognized(env, h):
 
 
 def test_who_is_recognized_with_a_slip_a_nickname_or_a_short_phone_number(env, h):
-    name = lambda: "Zq" + uuid.uuid4().hex[:7].translate(str.maketrans("0123456789", "ghijklmnop"))      # noqa: E731
+    name = lambda: "Zq" + uuid.uuid4().hex[:16].translate(str.maketrans("0123456789", "ghijklmnop"))      # noqa: E731
     phone = "555-010-7711"
 
     def pair(first, second, n=None):
