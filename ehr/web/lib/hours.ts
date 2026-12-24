@@ -66,10 +66,10 @@ export const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.p
  *  wanted: the day it was booked for, when that is moved: the nearest one to it, back to the day it was due. */
 export const returnDay = (h: Hours, due: string, first: string, provider: string, limit?: string | null, wanted = due) => {
   const day = wanted > first ? wanted : first;
-  const soon = !!limit && (!!h.hours || !!clinicClosed(h, day) || !!doctorAway(h, day, provider) || !!holiday(h, day));      // a weekend of a clinic without hours: the Friday before, as ever
-  const most = Math.max(3, limit ? days(due, limit) : 0, days(due, day)), after = nextOpen(h, day, provider);
+  const soon = !!limit && (!!h.hours || !!clinicClosed(h, day) || !!doctorAway(h, day, provider) || !!holiday(h, day)) || !!h.full?.(day, provider);      // a weekend of a clinic without hours: the Friday before, as ever
+  const most = days(due, day) + Math.max(3, limit ? days(due, limit) : 0), last = limit ?? plusDays(day, 30), after = nextOpen(h, day, provider);
   for (let n = 0; n <= most && plusDays(day, -n) >= first; n++)
-    if (places(h, plusDays(day, -n), provider).length) return soon && after <= limit && days(day, after) < n ? after : plusDays(day, -n);
+    if (places(h, plusDays(day, -n), provider).length) return soon && after <= last && days(day, after) < n ? after : plusDays(day, -n);
   return after;
 };
 
@@ -77,9 +77,10 @@ export type Offer = { day: string; provider: string; full?: boolean };
 /** The day with this doctor (returnDay). full: they are here in time, but have no free place left then. */
 export const dayWith = (h: Hours, due: string, first: string, provider: string, limit?: string | null, wanted?: string): Offer => {
   const day = returnDay(h, due, first, provider, limit, wanted);
-  if (!limit || !h.full || day <= limit) return { day, provider };
+  const last = limit ?? plusDays(due > first ? due : first, 30);      // nobody said how long it can wait: after a month of full days, the day itself
+  if (!h.full || day <= last) return { day, provider };
   const there = returnDay({ ...h, full: undefined }, due, first, provider, limit, wanted);
-  return there <= limit ? { day: there, provider, full: true } : { day, provider };
+  return there <= last ? { day: there, provider, full: true } : { day, provider };
 };
 /** The doctor has no free place before the visit is too late (`limit`), but there is an earlier one: a holiday if the clinic is open then, another doctor, and
  *  last what this doctor has. A person chooses; nothing is filled in. [] when there is nothing to choose. */

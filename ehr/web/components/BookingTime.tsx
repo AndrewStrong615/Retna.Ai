@@ -31,6 +31,7 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
   const known = !!h && !!lists[date], failed = lists[date] === null;
   const [from] = useState(date);   // where the search for a free time began: it gives up after three weeks of full days, never on a closed one, then the hint says who has the time
   const tomorrow = plusDays(ymd(new Date()), 1), first = from < tomorrow ? from : tomorrow, want = due && (besides && from <= (limit ?? from) ? from : due), onward = roll && !due;
+  const [again, setAgain] = useState(0), afresh = () => { setAsked(0); setLists({}); setAgain(again + 1); };      // another doctor, or a line pressed after the phone call: who is booked is read again
   const [offered, setOffered] = useState<Offer[]>([]), [chosen, setChosen] = useState<Offer | null>(null);
   useEffect(() => void api<Hours>("/clinic/hours").then(setH).catch(() => setH({ hours: null, closures: [], failed: true })), []);
   const read = (days: string[], on: () => boolean) => void Promise.all(days.map((x) => api<any[]>(`/appointments?day=${x}`).then((r) => [x, r], () => [x, null]))).then((got) => { if (on()) setLists((l) => ({ ...l, ...Object.fromEntries(got) })); });
@@ -38,7 +39,7 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
     if (!/^20\d\d-/.test(date)) return;   // a year still being typed
     let on = true; read([date], () => on);
     return () => { on = false; };
-  }, [date]);
+  }, [date, again]);
   const [asked, setAsked] = useState(0);
   useEffect(() => {
     if (slot.auto !== "looking" || !h || !slot.provider) return;
@@ -71,13 +72,13 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
   const late = !!limit && !isNaN(d.getTime()) && date > limit && !(besides && date === from), who = (id: string) => providers.find((p) => p.user_id === id)?.full_name ?? "this doctor";
   return <>
     <label className="when">When<input type="datetime-local" autoFocus={autoFocus} required value={slot.at} min={`${ymd(new Date())}T00:00`} max="2099-12-31T23:59" onChange={(e) => set({ at: e.target.value, auto: undefined })} /></label>
-    <label>Provider<select value={slot.provider} required onChange={(e) => { setAsked(0); setOffered([]); setChosen(null); set({ provider: e.target.value, ...(slot.auto && { at: `${from}T09:00`, auto: "looking" }) }); }}>
+    <label>Provider<select value={slot.provider} required onChange={(e) => { afresh(); setOffered([]); setChosen(null); set({ provider: e.target.value, ...(slot.auto && { at: `${from}T09:00`, auto: "looking" }) }); }}>
       {!providers.some((p) => p.user_id === slot.provider) && <option value="">Choose a doctor</option>}
       {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}</select></label>
     {offered.length > 0 && h && <div role="group" aria-label="Which day?" data-testid="offers" className="offers">
       <p className="sm warn" role="status">{dayWords(`${start}T12:00`)}: {notFilled(h, start, offered.at(-1)!.provider)} {who(offered.at(-1)!.provider)} has no free time near that day.</p>
       {offered.map((o) => { const n = days(due!, o.day), off = holiday(h, o.day);
-        return <button key={o.day + o.provider} type="button" aria-pressed={chosen === o && !!slot.auto} onClick={() => { setAsked(0); setChosen(o); set({ provider: o.provider, at: `${o.day}T09:00`, auto: "looking" }); }}>
+        return <button key={o.day + o.provider} type="button" aria-pressed={chosen === o && !!slot.auto} onClick={() => { afresh(); setChosen(o); set({ provider: o.provider, at: `${o.day}T09:00`, auto: "looking" }); }}>
           {dayWords(`${o.day}T12:00`)} with {who(o.provider)} <span className="muted">· {o.day <= limit! ? "in time" + (o.full ? ", but that day is full" : "") : `${n} day${n === 1 ? "" : "s"} late`}{off && `. ${off} Ask first.`}</span></button>; })}</div>}
     {slot.provider && (h?.failed || !isNaN(d.getTime())) && <p className={"sm booked-then " + (same.length || over || failed || odd || h?.failed ? "warn" : "muted")} role="status" data-testid="booked-then" style={{ flexBasis: "100%", margin: 0 }}>
       {slot.auto === "looking" ? !due || providers.length ? "Looking for the first free time…" : "Waiting for the list of doctors…" : <>

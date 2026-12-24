@@ -6,6 +6,7 @@ import { api, errText, link } from "@/lib/api";
 import { clock } from "@/lib/time";
 import { Msg } from "@/components/Shell";
 import { LanguageChip } from "@/components/Language";
+import { days } from "@/lib/hours";
 import { alsoThen, BookingTime, canBook, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 
 const when = (s: string) => `${new Date(s).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} ${clock(s)}`;
@@ -35,8 +36,9 @@ export function FollowUps() {
     setBusy(false);
   };
   const start = (r: any, how: "book" | "close") => {   // from tomorrow on; BookingTime goes to the day it is due, or the nearest open one
+    const now = ymd(new Date()), urgent = r.due_on <= now && r.late_after && (r.late_after === now || days(r.due_on, r.late_after) < 3);   // today is its last day, or it was wanted within days
     const provider = r.provider_id ?? providers[0]?.user_id ?? "";
-    setOpen({ id: r.recall_id, how, at: `${ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking", n: Date.now() });      // n: pressed again, the form begins anew
+    setOpen({ id: r.recall_id, how, at: `${urgent ? now : ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking", n: Date.now() });      // n: pressed again, the form begins anew
   };
   const today = ymd(new Date()), who = (r: any) => <a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a>;
   const late = (r: any, at: string) => r.late_after && at.slice(0, 10) > r.late_after;   // later than the plan can wait: the server tells the physicians
