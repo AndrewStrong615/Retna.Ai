@@ -411,7 +411,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     all.push(row); return done(row);
   }
   if (p[0] === "patients" && ["allergies", "medications", "problems"].includes(p[2])) {
-    pat(p[1]);
+    pat(p[1]); need(role, "provider", "technician", "admin", ...(p[2] === "problems" ? [] : ["frontdesk"]));
     const words = String(body.substance ?? body.name ?? "").toLowerCase().replace(/[./]/g, "").split(/[\s,;:]+/).filter(Boolean);
     if (p[2] !== "problems" && words.some((w) => /^(no|none|nil|na|nk[dfm]?a|denies)$/.test(w)) && words.every((w) => /^(no|none|nil|na|nk[dfm]?a|denies|any|known|current(ly)?|reported|food|drugs?|environmental|other|and|or|to|meds?|medications?|medicines?|allerg(y|ies)|patient|pt)$/.test(w))) fail("if the patient has none, use the button that says so", 422);
     if (p[2] === "problems" ? !body.description || (body.code != null && !/^[A-Z]\d{2}(\.\w{1,4})?$/.test(body.code)) : !words.length) fail(p[2] === "problems" ? "write what it is, and a code like H40.1131 or none" : "write what it is", 422);
@@ -456,7 +456,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, "provider", "technician", "admin");
     const x = db.problems.find((y) => y.problem_id === p[1] && y.status === "active") ?? fail("problem not found or already ended", 409);
     if (String(body.reason).trim().length < 3) fail("give a reason", 422);
-    if (role !== "provider" && x.encounter_id) fail("this diagnosis was signed by a physician: only a physician can end it", 403);
+    if (role !== "provider" && (x.encounter_id || x.source === "signed visit")) fail("this diagnosis was signed by a physician: only a physician can end it", 403);
     if (role !== "provider") task(db, x.patient_id, null, "clinical", `Problem taken off the list: ${x.description}`, x.eye, "provider", null, `${body.outcome === "resolved" ? "Resolved" : "Entered by mistake"}: ${body.reason}. If that is wrong, record the problem again.`);
     const back = body.outcome === "mistake" ? db.problems.filter((y) => y.replaced_by === x.problem_id && y.status === "replaced") : [];   // the disease does not go with the wrong stage
     for (const y of back) Object.assign(y, { status: "active", ended_at: null, ended_by_name: null, ended_reason: null, replaced_by: null });
@@ -537,6 +537,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
 
   // encounters
+  if (p[0] === "encounters" && p.length < 3) need(role, "provider", "technician", "admin");
   if (path === "/encounters" && method === "POST") {
     const e = { encounter_id: uid(), patient_id: body.patient_id, provider_id: body.provider_id ?? (role === "provider" ? me.sub : PROVIDER),
       date_of_service: today(), status: "queued", chief_complaint: null, created_at: now(), intake_done_at: null };
@@ -621,14 +622,15 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (p[2] === "physician-draft") {
     // A page load asks for the working copy first, and the note maker needs seconds to start: while nothing changed the last answer stands. Without the note
     // maker it is shown too, so that saved edits never look lost (signing asks it again anyway).
-    const now_ = () => { const { ai_draft, working, tasks, ...v } = visitOf(db, enc(p[1]), me.sub); return { key: JSON.stringify([v, working?.revision]), version: ai_draft?.version ?? 0 }; };
-    const had = method === "PUT" ? undefined : db.bodies?.[p[1]], at = now_();
-    if (had && had.key === at.key && had.version === at.version) return had.body;
+    // The answer is filed under what was SENT and the copy it holds, never under what another window made of it meanwhile.
+    const { ai_draft, working, tasks, ...v } = visitOf(db, enc(p[1]), me.sub), version: number = ai_draft?.version ?? 0, key = (revision?: number) => JSON.stringify([v, revision ?? 0]);
+    const had = method === "PUT" ? undefined : db.bodies?.[p[1]];
+    if (had && had.key === key(working?.revision) && had.version === version) return had.body;
     try {
       const b = await ask(method === "PUT" ? "put-draft" : "get-draft", body, p[1]);
-      if (!b.replayed) { (db.bodies ??= {})[p[1]] = { ...now_(), body: b }; save(db); }
+      if (!b.replayed) { (db.bodies ??= {})[p[1]] = { key: key(b.working?.revision), version, body: b }; save(db); }
       return b;
-    } catch (x: any) { if (had && had.version === at.version && x.status === 503) return had.body; throw x; }
+    } catch (x: any) { if (had && had.version === version && (had.body.working?.revision ?? 0) === (working?.revision ?? 0) && x.status === 503) return had.body; throw x; }
   }
   if (p[2] === "sign") {
     openEnc(p[1]);

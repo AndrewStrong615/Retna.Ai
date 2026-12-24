@@ -41,11 +41,15 @@ class Demo:
                                   env={**os.environ, "DEMO_PYTHON": sys.executable, "TZ": "UTC"})
 
     def __call__(self, role, method, path, body=None):
-        self.p.stdin.write(json.dumps([role, method, path, body]) + "\n")
+        return self.together((role, method, path, body))[0]
+
+    def together(self, *calls):
+        """All at the same moment, as from two tabs."""
+        self.p.stdin.write(json.dumps(calls) + "\n")
         self.p.stdin.flush()
-        answer = json.loads(self.p.stdout.readline())
-        assert answer["status"] < 599, answer
-        return answer["status"], answer["json"]
+        answers = json.loads(self.p.stdout.readline())
+        assert all(a["status"] < 599 for a in answers), answers
+        return [(a["status"], a["json"]) for a in answers]
 
 
 @pytest.fixture(scope="module")
@@ -269,6 +273,8 @@ def test_a_diagnosis_the_staff_typed_belongs_to_the_physician_once_signed(both):
         assert sign(a, eid, body)[-1][0] == 200
         return bad, a("technician", "POST", f"/problems/{line['problem_id']}/end", {"outcome": "resolved", "reason": "gone"})[0], chart(a, pid)
     same(both, "typed", story)
+    seeded = ok(both[1]("technician", "GET", "/patients/p0"))["problems"][0]        # the demo's own patients: theirs were signed too
+    assert both[1]("technician", "POST", f"/problems/{seeded['problem_id']}/end", {"outcome": "mistake", "reason": "test"})[0] == 403
 
 
 def test_no_known_allergies_until_one_is_dictated(both):
@@ -310,7 +316,8 @@ def test_what_the_front_desk_and_billing_see_of_a_chart(both):
         out = []
         for who in ("frontdesk", "biller"):
             p = ok(a(who, "GET", f"/patients/{pid}"))
-            out.append([sorted(p["sections"]), {k: k in p for k in ("problems", "notes", "treatments", "claims", "allergies", "recalls")}, sorted(t["title"] for t in p["tasks"]), ["chief_complaint" in e for e in p["encounters"]]])
+            out.append([sorted(p["sections"]), {k: k in p for k in ("problems", "notes", "treatments", "claims", "allergies", "recalls")}, sorted(t["title"] for t in p["tasks"]), ["chief_complaint" in e for e in p["encounters"]],
+                        [a(who, *call)[0] for call in (("GET", f"/encounters/{eid}"), ("GET", "/encounters"), ("POST", f"/patients/{pid}/problems", {"description": "x"}))]])
         return out
     same(both, "sections", story)
 
@@ -338,6 +345,24 @@ def test_words_added_to_an_edited_note(both):
         assert [x[0] for x in out] == [200, 200, 200, 409]
         return out
     same(both, "added words", story)
+
+
+def test_two_tabs_never_hide_the_newest_edits_or_a_new_warning(both):
+    """The demo keeps the last answer about a working copy: one that was on its way while something changed must not be kept as the newest."""
+    demo = both[1]
+    pid, eid = new_visit(demo)
+    path, chart_path = f"/encounters/{eid}/physician-draft", f"/patients/{pid}"
+    _, body = draft(demo, eid, "Assessment: primary open angle glaucoma both eyes. Plan: start timolol 0.5% OU twice daily. Return in 3 months.", [MILD])
+    save = lambda at, plan: ("provider", "PUT", path, {"expected_revision": at, "source_draft_version": 1, "review_decisions": [], "request_id": str(uuid.uuid4()),  # noqa: E731
+                                                       "content": {k: body[k] for k in NOTE[1:]} | {"findings": {**body["findings"], "plan_text": plan}}})
+    ok(demo(*save(0, "First.")))
+    ok(demo("technician", "POST", chart_path + "/allergies", {"substance": "latex"}))       # the kept answer is out of date
+    read, saved = demo.together(("provider", "GET", path, None), save(1, "Second, the important one."))
+    assert ok(read) and ok(saved)["working"]["revision"] == 2
+    assert ok(demo("provider", "GET", path))["working"]["content"]["findings"]["plan_text"] == "Second, the important one."
+    ok(demo("technician", "POST", chart_path + "/allergies", {"substance": "iodine"}))
+    demo.together(("provider", "GET", path, None), ("technician", "POST", chart_path + "/problems", {"description": "Asthma", "code": "J45.909"}))
+    assert any("timolol" in i["item_id"] for i in ok(demo("provider", "GET", path))["review"]["items"])
 
 
 def test_an_injection_an_amendment_and_a_corrected_claim(both):
