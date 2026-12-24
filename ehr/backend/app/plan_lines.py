@@ -480,6 +480,7 @@ def _stands(p: str, entries: tuple, asked: tuple, resulted: tuple) -> bool:
     return any(_holds(e, p) or plain in " ".join(e.lower().split()) for e in (*entries, *asked))
 
 
+_SENT_ON = re.compile(r"\W*(?:(?:please|then|we will|i will|we'll|i'll) )*(?:transfer|send|admit|refer|call|fax|page|e-?mail|drive|fly)\b", I)
 # "Corneal scraping and culture taken today": one act, its result is on the list
 _SCRAPED = re.compile(r"\W*(?:the )?(?:(?:corneal|conjunctival) )?(?:scrap(?:es?|ings?)|smears?|gram stain)\W*", I)
 
@@ -490,7 +491,7 @@ def lines(text: str, draft_plan: str | None, plan: str | None, orders, billing, 
         return []
     entries = tuple(dict.fromkeys([o.title for o in orders] + [c.description for c in (*billing.procedures, *billing.diagnostics)]))
     resulted = tuple(o.title.lower() for o in orders if re.search(r"\bresults?\b", o.title, I))
-    asked = _asked(items)
+    asked, no_drug = _asked(items), _asked([i for i in items if not (i[1] or "").startswith("medications[")])
     mine = _sentences(plan or "")
     had = _key(draft_plan or "")
     said = [s for s in spoken_plan(text) if (k := _key(s)) and len(k & had) * 2 < len(k) and s not in mine]      # what the draft's plan lost; what the physician took out of the plan is out
@@ -499,7 +500,8 @@ def lines(text: str, draft_plan: str | None, plan: str | None, orders, billing, 
         before = None                                               # the last part taken: (start, end)
         for a, b in _wanted(s):
             p = s[a:b]
-            if _stands(p, entries, asked, resulted) or resulted and _SCRAPED.fullmatch(p) and _TAKEN.search(t := re.split(r"[,;]", s[a:])[0]) and not _NOT_TAKEN.search(t):
+            # "Transfer to Johns Hopkins": a name taken for a drug never answers for somebody who has to be told
+            if _stands(p, entries, no_drug if _SENT_ON.match(p) else asked, resulted) or resulted and _SCRAPED.fullmatch(p) and _TAKEN.search(t := re.split(r"[,;]", s[a:])[0]) and not _NOT_TAKEN.search(t):
                 before = None
             elif before and s[before[1]:a].strip(" ,&").lower() in ("", "and", "plus") and not re.match(rf"\W*{_VERB}\b", p, I) and b - before[0] <= 160 and _kind(p)[0] == _kind(out[-1])[0] != "referral" and not sr.sides(s[before[0]:before[1]]):
                 before = (before[0], b)                             # "ESR, CRP and platelets stat" is one line

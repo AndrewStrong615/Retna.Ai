@@ -27,7 +27,8 @@ def h(env, store):  # noqa: F811
 
 
 def register(env, h, **b):
-    b = {"first_name": "Rosa", "last_name": "Marchetti" + uuid.uuid4().hex[:6].translate(str.maketrans("0123456789", "ghijklmnop")), "dob": "1948-03-05", **b}
+    # 16 random letters: with 6, two made-up names were now and then two typing slips apart, which is "maybe the same person"
+    b = {"first_name": "Rosa", "last_name": "Marchetti" + uuid.uuid4().hex[:16].translate(str.maketrans("0123456789", "ghijklmnop")), "dob": "1948-03-05", **b}
     r = env["client"].post("/patients?confirm_new=true", headers=h["frontdesk"], json=b)
     assert r.status_code == 201, r.text
     return r.json()

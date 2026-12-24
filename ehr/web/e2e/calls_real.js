@@ -565,6 +565,17 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
 
   // P13
   {
+  // These steps book for today, at whatever hour the script runs: after closing time no free time is left (the form says so, or goes on to the next day), and the desk types one.
+  let ahead = 5;      // minutes: every booking gets a time of its own
+  const today = async () => {
+    const at = D.locator('input[type=datetime-local]');
+    await D.getByTestId('booked-then').filter({ hasNotText: 'Looking for' }).waitFor();
+    const soon = await at.evaluate((e, minutes) => {
+      const now = new Date(), day = now.toLocaleDateString('en-CA'), t = new Date(now.getTime() + minutes * 6e4);
+      return e.value.slice(0, 10) === day && new Date(e.value) > now ? '' : `${day}T${t.toLocaleDateString('en-CA') === day ? t.toTimeString().slice(0, 5) : '23:59'}`;
+    }, ahead += 5);
+    if (soon) await at.fill(soon);
+  };
 
   const rosa = await patient('Rosa', 'Vega'), c13 = await call(rosa, 'eye pain since this morning');
   await api(`/calls/${c13}/answer`, { token: T.doc2, body: { answer: 'today' } });
@@ -578,6 +589,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
     && (await D.getByLabel('Provider').locator('option:checked').innerText()).includes('Omar Kim') && (await D.locator('input[type=datetime-local]').inputValue()).slice(0, 10) === ago(0),
     'P13 "Book" on a "come today" call: patient, doctor, today and their words stand there; no number stays in the address');
   await shot(D, '14_book_from_call');
+  await today();
   await bookIt.click();
   await D.locator('.msg', { hasText: 'The task to call them is closed.' }).waitFor();
   check((await api('/calls', { token: T.doc })).every((c) => c.call_id !== c13 || c.state !== 'waiting'), 'P13 one press books; the call is answered');
@@ -593,6 +605,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
     await D.locator('.picker .li', { hasText: name }).click();
     await why.waitFor();
     if (!await D.getByLabel('Provider').inputValue()) await D.getByLabel('Provider').selectOption({ index: 1 });
+    await today();
   };
   const odd = D.getByRole('button', { name: 'Eye problem: put it first' }), later = D.getByRole('button', { name: 'Can wait (refill, booking, papers)' });
   await openForm(sol, 'Hale' + tag);
@@ -639,6 +652,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   // worse news typed into the form of a call: the page says what the server did
   await D.goto(`${WEB}/tasks`);
   await D.getByRole('button', { name: `Book Drew${tag}, Cal` }).click(); await why.waitFor();
+  await today();
   await why.fill('half of it is gone now'); await odd.click();
   await D.locator('.msg', { hasText: 'The doctors see it now' }).waitFor();
   check((await api('/calls', { token: T.doc })).some((c) => c.patient_id === cal && c.said === 'half of it is gone now'), 'P13 worse news typed into the form of a call stands on the doctors\' list');
