@@ -7,6 +7,8 @@
 //  P6  a worrying reason of a new booking reaches the doctor the same way
 //  P8  while a doctor types nothing moves: a new call waits behind "Show", typed words survive it; a refill leaves only with a button that names it
 //  P9  no answer from the server: sent again by itself or by hand, and it is still one call and one answer
+//  P10 the desk decides with one press whether a call can wait; words that are known to be bad win; nothing is cut off; the desk hears the answer without a reload
+//  P11 a refill stands until the doctor takes it back; an answer can be changed from the chart after a reload; a list never changes under an open form
 //  P7  typed words are asked about before leaving; a call on the wrong chart is taken off
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -141,17 +143,36 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await shot(P, '6_doctor_chart');
   await P.getByRole('button', { name: /^Refill…/ }).click();
   check(await P.getByRole('button', { name: /^Come today/ }).count() === 0, 'P8 with the refill list open only a button that names the refill sends anything');
-  await P.getByLabel('timolol 0.5% OU twice a day').check();
-  check((await P.getByTestId('call').innerText()).includes('Asthma') && await P.getByRole('button', { name: /^Refill in spite of the warning:/ }).isVisible(), 'P4 the drug check speaks beside the line');
+  await P.getByRole('checkbox', { name: 'timolol 0.5% OU twice a day' }).check();
+  check((await P.getByTestId('call').innerText()).includes('Asthma') && await P.getByRole('button', { name: /^Refill in spite of the warning: timolol 0.5% OU twice a day: / }).isVisible(), 'P4 the drug check speaks beside the line');
   await shot(P, '7_refill_warning');
-  await P.getByLabel('timolol 0.5% OU twice a day').uncheck();
-  await P.getByLabel('latanoprost 0.005% OU at bedtime').check();
-  await P.getByRole('button', { name: /^Order this refill:/ }).click();
+  await P.getByRole('checkbox', { name: 'timolol 0.5% OU twice a day' }).uncheck();
+  await P.getByRole('checkbox', { name: 'latanoprost 0.005% OU at bedtime' }).check();
+  await P.getByRole('button', { name: /^Order latanoprost 0.005% OU at bedtime: / }).click();
   await P.getByTestId('answered-call').waitFor();
   const rx = (await api('/tasks', { token: T.tec })).filter((x) => x.patient_id === ada && x.kind === 'rx');
   check(rx.length === 1 && rx[0].title === 'Refill not sent electronically: latanoprost 0.005% OU at bedtime', 'P4 the refill is exactly the line on the list');
   await P.getByTestId('call-history').getByText('Refill: latanoprost').waitFor();
   check((await P.getByTestId('call-history').innerText()).includes('Refill: latanoprost 0.005% OU at bedtime'), 'P4 the call and its answer stand on the chart');
+  // P11: ordered stands, seen from the next call too, until it is taken back by a press
+  await P.reload();
+  await P.getByTestId('call-history').waitFor();
+  await P.getByRole('button', { name: 'Change the answer to “I need more of my drops”' }).click();
+  await P.getByTestId('call').filter({ hasText: 'Your answer until now: refill ordered' }).waitFor();
+  check(await P.getByRole('button', { name: /^Leave the answer as it is/ }).isVisible(), 'P11 after a reload the answer can still be changed, from the chart');
+  await P.waitForTimeout(800);
+  await P.getByRole('button', { name: /^Come this week: / }).click();
+  await P.getByTestId('answered-call').filter({ hasText: 'come this week' }).waitFor();
+  check((await api('/tasks', { token: T.tec })).filter((x) => x.patient_id === ada && x.kind === 'rx').length === 1, 'P11 another answer does not take the refill away');
+  await call(ada, 'and when do I come');
+  await P.goto(`${WEB}/patient?id=${ada}`);
+  await P.getByTestId('ordered').waitFor();
+  check((await P.getByTestId('ordered').innerText()).includes('latanoprost 0.005% OU at bedtime, not called in yet'), 'P11 the next call shows the refill that is ordered');
+  await P.waitForTimeout(800);
+  await shot(P, '11_refill_ordered');
+  await P.getByRole('button', { name: /^Take it back: latanoprost/ }).click();
+  await P.getByTestId('ordered').waitFor({ state: 'detached' });
+  check((await api('/tasks', { token: T.tec })).filter((x) => x.patient_id === ada && x.kind === 'rx').length === 0, 'P11 taken back with one press');
 
   // P5
   const ben = await patient('Ben', 'Olsen'), b = await call(ben, 'new floaters today');
@@ -197,6 +218,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.evaluate(() => dispatchEvent(new Event('focus')));      // what happens every 20 seconds
   const bar = P.getByTestId('new-calls');
   await bar.waitFor();
+  check((await card('Novak').boundingBox()).y === top, 'P8 the news stands at the bottom and pushes nothing away');
   check((await bar.innerText()).includes('New urgent call: Abbott' + tag) && await card('Abbott').count() === 0, 'P8 a new urgent call is said, and nothing moves under the doctor');
   await shot(P, '9_new_call_while_typing');
   await bar.getByRole('button', { name: 'Show' }).click();
@@ -210,24 +232,81 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.getByRole('button', { name: `Come today: Eve Abbott${tag}` }).click();
   await P.getByText('it is not known yet whether this arrived').waitFor();
   check(cut === 3, 'P9 it is sent again by itself first');
+  P.asked.length = 0;
+  await P.getByRole('link', { name: 'Patients' }).first().click();
+  await P.waitForURL((u) => u.pathname === '/patients');
+  check(P.asked.length === 1 && P.asked[0].includes('not known yet whether your answer'), 'P9 leaving before it is known asks');
   await P.unroute('**/api/calls/*/answer');
-  await P.getByRole('button', { name: `Come today: Eve Abbott${tag}` }).click();
-  await P.getByTestId('answered-call').filter({ hasText: 'Abbott' }).waitFor();
-  check((await api('/tasks', { token: T.desk })).filter((x) => x.patient_id === eve && x.kind === 'call').length === 1, 'P9 four times sent, one answer');
+  // the same, and then the doctor corrects it instead: the first one had arrived
+  const gil = await patient('Gil', 'Sorel'), g1 = await call(gil, 'sudden loss of vision');
+  await P.goto(`${WEB}/tasks`);
+  await card('Sorel').waitFor();
+  await P.waitForTimeout(800);
+  await P.route('**/api/calls/*/answer', async (r) => { await r.fetch(); await r.abort(); });
+  await P.getByRole('button', { name: `Come this week: Gil Sorel${tag}` }).click();
+  await P.getByText('it is not known yet whether this arrived').waitFor();
+  await P.unroute('**/api/calls/*/answer');
+  await P.getByRole('button', { name: `Come today: Gil Sorel${tag}` }).click();
+  await P.getByTestId('answered-call').filter({ hasText: 'Sorel' }).waitFor();
+  const gils = (await api('/tasks', { token: T.desk })).filter((x) => x.patient_id === gil && x.kind === 'call');
+  check(gils.length === 1 && gils[0].title === 'Call the patient: come today', 'P9 corrected after a lost reply: the last press counts');
+  await P.getByTestId('answered-call').filter({ hasText: 'Sorel' }).waitFor();
+  check((await api('/tasks', { token: T.desk })).filter((x) => x.patient_id === eve && x.kind === 'call').length === 1, 'P9 three times sent, one answer');
   check(await P.evaluate(() => document.activeElement?.dataset.testid) === 'answered-call', 'P9 the keyboard goes on from the answered line');
   const fay = await patient('Fay', 'Quill');
   await D.goto(`${WEB}/patient?id=${fay}`);
-  await D.getByTestId('take-call').getByLabel('What do they say?').fill('something about the left one');
-  await D.getByTestId('vague').waitFor();
-  await shot(D, '10_not_clear');
-  check((await D.getByTestId('vague').innerText()).includes('so it goes first'), 'P1 words the app does not know go first, unless the desk says that the eye is fine');
+  const said = D.getByTestId('take-call').getByLabel('What do they say?'), wait = D.getByRole('button', { name: /^Can wait/ }), eye = D.getByRole('button', { name: 'Eye problem: put it first' });
+  await said.fill('something about the left one');
+  await D.waitForTimeout(600);
+  check(await wait.isVisible() && await eye.isVisible() && await D.getByTestId('tell-now').count() === 0, 'P10 words the app does not know: the desk says which it is');
+  await shot(D, '10_which');
+  await eye.click();
+  await D.getByTestId('waiting-call').waitFor();
+  const f1 = (await api(`/calls?patient_id=${fay}`, { token: T.desk }))[0];
+  check(f1.first && (await D.getByTestId('waiting-call').innerText()).includes('eye problem'), 'P10 "Eye problem" goes first');
+  await api(`/calls/${f1.call_id}/answer`, { token: T.doc2, body: { answer: 'line', words: 'Use the drops twice.' } });
+  await D.evaluate(() => dispatchEvent(new Event('focus')));
+  await D.getByTestId('told-call').waitFor();
+  check((await D.getByTestId('told-call').innerText()).includes('Dr. Omar Kim has answered: “Use the drops twice.”'), 'P10 the desk sees the answer on the page it is on');
+  await said.fill('needs a new appointment');
+  await wait.click();
+  await D.getByText("On the doctors' list.").waitFor();
+  const f2 = (await api(`/calls?patient_id=${fay}`, { token: T.desk }))[0];
+  check(!f2.first, 'P10 "Can wait" does not go first');
+  await api(`/calls/${f2.call_id}/answer`, { token: T.doc2, body: { answer: 'week' } });
+  await D.route('**/calls/check', (r) => r.abort());
+  await said.fill('cannot see since noon');   // the look while typing fails: the press alone must not make it wait
+  await D.waitForTimeout(500);
+  await wait.click();
+  await D.getByText(/Put first because of: loss of vision/).waitFor();
+  await D.unroute('**/calls/check');
+  check(true, 'P10 bad words win over "Can wait", and the page says so');
+  await api(`/calls/${(await api(`/calls?patient_id=${fay}`, { token: T.desk }))[0].call_id}/answer`, { token: T.doc2, body: { answer: 'today' } });
+  await said.fill('a'.repeat(520));
+  check(await D.getByText('Too long by 20 letters').isVisible() && await eye.isDisabled(), 'P10 a long text is said to be too long, never cut');
+  await D.reload();
   await D.route('**/api/patients/*/calls', async (r) => { await r.fetch(); await r.abort(); });
   await D.getByTestId('take-call').getByLabel('What do they say?').fill('sees flashes');
   await D.getByRole('button', { name: 'Send to the doctor' }).click();
   await D.getByTestId('waiting-call').waitFor();
   await D.getByText("On top of the doctors' lists now").waitFor();
-  check((await api(`/calls?patient_id=${fay}`, { token: T.desk })).length === 1 && await D.getByTestId('take-call').getByLabel('What do they say?').inputValue() === '', 'P9 the desk: every reply lost, still one call, and the page finds out that it arrived');
+  check((await api(`/calls?patient_id=${fay}`, { token: T.desk })).filter((c) => c.said === 'sees flashes').length === 1 && await D.getByTestId('take-call').getByLabel('What do they say?').inputValue() === '', 'P9 the desk: every reply lost, still one call, and the page finds out that it arrived');
   await D.unroute('**/api/patients/*/calls');
+
+  // P11: the desk's open form keeps its place and its words
+  await D.goto(`${WEB}/tasks`);
+  await D.getByRole('button', { name: `Patient told… Call the patient: come today, Gil Sorel${tag}` }).click();
+  const form = D.locator('form').filter({ hasText: `Gil Sorel${tag}` });
+  check(await form.isVisible(), 'P11 the form names the patient');
+  await form.getByLabel(/What did you tell them/).fill('told the son, two o clock');
+  const at = (await form.boundingBox()).y;
+  await api(`/calls/${g1}/answer`, { token: T.doc, body: { answer: 'week', was: (await api(`/patients/${gil}`, { token: T.doc })).calls.find((c) => c.call_id === g1).answer_id } });
+  await D.evaluate(() => dispatchEvent(new Event('focus')));
+  await D.getByText('The tasks have changed').waitFor();
+  check((await form.boundingBox()).y === at && await form.getByLabel(/What did you tell them/).inputValue() === 'told the son, two o clock', 'P11 a newer list waits while a form is open');
+  await form.getByRole('button', { name: 'Patient told' }).click();
+  await D.getByText('You had written: “told the son, two o clock”').waitFor();
+  check((await api('/tasks', { token: T.desk })).some((x) => x.patient_id === gil && x.title === 'Call the patient: come this week'), 'P11 the old answer is not closed as told, the new one stands, the words are not lost');
 
   // P7
   await D.goto(`${WEB}/patient?id=${dee}`);

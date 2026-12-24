@@ -24,7 +24,7 @@ FIRST = [
 ]
 LATER = [
     "I need more of my drops", "Refill latanoprost please", "Out of timolol, uses CVS on Main", "Wants to reschedule Friday", "When is my next appointment?", "Glasses are not ready yet?", "Needs copy of records for new doctor", "Vision insurance changed to VSP",
-    "Question about bill", "Blood pressure medicine, which one?", "No pain, no redness. Needs refill of drops.", "Denies flashes or floaters. Wants her appointment moved.", "Wants to see the doctor sooner", "Can't see the doctor on Tuesday, wants Thursday",
+    "Question about bill", "Blood pressure medicine, which one?", "No pain, no redness. Needs refill of drops.", "Denies flashes or floaters. Wants her appointment moved.", "Wants to see the doctor sooner", "Can't see the doctor on Tuesday, wants Thursday", "had cataract surgery last year, wants glasses", "when can she drive after surgery",
     "letter for school", "Lost the bottle, needs a new one", "itchy, wants to know which tears to buy",
 ]
 
@@ -52,34 +52,29 @@ def test_the_reason_of_a_booking(reason, first):
 SENTENCES = json.loads((pathlib.Path(__file__).parent / "call_sentences.json").read_text())      # two reviewers' notes of a front desk, written to break the lists
 
 
-def test_no_urgent_call_is_taken_for_an_ordinary_one():
-    """What no bad word says is "not clear" and goes first all the same. Only a call of known harmless words is ordinary: none of these may be."""
-    assert not [x for x in SENTENCES["first"] if not call_words.worrying(x) and call_words.only_office(x, True)]
-    assert not [x for x in SENTENCES["first"] if call_words.only_office(x)]
-
-
-def test_ordinary_calls_do_not_wear_the_doctor_out():
-    """Floors: the first may only fall, the second only rise."""
-    said = SENTENCES["ordinary"]
-    assert sum(bool(call_words.worrying(x)) for x in said) <= 16
-    assert sum(not call_words.worrying(x) and call_words.only_office(x, True) for x in said) >= 144      # of 187
-    assert sum(bool(call_words.worrying(x)) for x in SENTENCES["first"]) >= 440      # of 670: the desk reads why
+def test_the_words_know_most_of_it():
+    """Floors: the bad words may only find more of the urgent calls, and only fewer of the ordinary ones. What they miss is what the front desk is there for (they press "Eye problem")."""
+    assert sum(bool(call_words.worrying(x)) for x in SENTENCES["ordinary"]) <= 17      # of 345
+    assert sum(bool(call_words.worrying(x)) for x in SENTENCES["first"]) >= 641      # of 1032
+    assert sum(bool(call_words.worrying(x)) for x in SENTENCES["natural"]) >= 145      # they look like a real front desk's notes
 
 
 def test_the_reasons_of_bookings():
-    assert sum(not call_words.worrying(x, booked=True) for x in SENTENCES["booking_first"]) <= 2      # of 82
-    assert sum(bool(call_words.worrying(x, booked=True)) for x in SENTENCES["booking_routine"]) <= 3      # of 53
+    assert sum(not call_words.worrying(x, booked=True) for x in SENTENCES["booking_first"]) <= 2      # of 177
+    assert sum(bool(call_words.worrying(x, booked=True)) for x in SENTENCES["booking_routine"]) <= 3      # of 152
 
 
-@pytest.mark.parametrize("said", ["she is not doing well today", "drops do not work for her", "it came back today", "visual changes", "can not drive at night", "she took too many drops", "her eye is out", "no pain just lost vision", "no pain medicine helps",
-                                  "dr kim, eye feels odd", "moved to the left", "it changed again today", "ran out of the room and hit her head"])
-def test_harmless_words_that_say_something_else_together(said):
-    assert call_words.worrying(said) or not call_words.only_office(said, True)
+@pytest.mark.parametrize("said", ["cannot see today", "can't see tomorrow's date on the calendar", "needs dr asap", "visual field is going", "broken glasses in the fall", "ER f/u, still cant see", "cannot read", "20/40 last month, 20/400 today", "one is dilated, the other is not",
+                                  "vitreous heme", "eye popping out", "sees half", "grey area in vision", "orbital fx"])
+def test_a_harmless_expression_does_not_swallow_an_alarm(said):
+    assert call_words.worrying(said), said
+    assert call_words.worrying(said, booked=True), said
 
 
-@pytest.mark.parametrize("said", ["no pain or problems, refill", "no eye pain or vision changes just needs refill", "pain is gone, needs refill", "no more floaters, wants appt", "new phone number is 555 0199", "red cap drops refill", "double booked, needs to change", "had cataract surgery last year, needs refill"])
+@pytest.mark.parametrize("said", ["no pain or problems, refill", "no eye pain or vision changes just needs refill", "pain is gone, needs refill", "no more floaters, wants appt", "new phone number is 555 0199", "red cap drops refill", "double booked, needs to change",
+                                  "had cataract surgery last year, needs refill", "glaucoma is stable, needs refill", "portal password not working"])
 def test_everyday_expressions(said):
-    assert not call_words.worrying(said) and call_words.only_office(said, True), said
+    assert not call_words.worrying(said), said
 
 
 def test_odd_input_is_quick():
@@ -87,7 +82,6 @@ def test_odd_input_is_quick():
     t = time.time()
     for x in ("no pain, " * 60, "see " * 130, "a" * 500, "lost " * 100, "😀" * 200, "after " * 90, "'" * 500):
         call_words.worrying(x)
-        call_words.only_office(x)
     assert time.time() - t < 2
 
 
@@ -139,10 +133,11 @@ def test_from_the_desk_to_the_doctor_and_back(env, who):
     c.post(f"/patients/{pid}/medications", headers=desk, json={"name": "latanoprost 0.005%", "eye": "OU", "sig": "at bedtime"})
     c.post(f"/patients/{pid}/allergies", headers=desk, json={"substance": "sulfa"})
     said = "Right eye very painful and red since last night, cannot see"
-    assert c.post(f"/patients/{pid}/calls/check", headers=desk, json={"said": said}).json()["first"] == ["pain", "loss of vision", "red or bleeding", "treated 2 days ago"]
+    assert c.post(f"/patients/{pid}/calls/check", headers=desk, json={"said": said}).json() == {"first": ["pain", "loss of vision", "red or bleeding"], "treated": "treated 2 days ago"}
     assert not [x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid]          # typing saves nothing
     cid = call(c, desk, pid, said)["call_id"]
     row = c.get("/calls", headers=doc).json()[0]
+    assert row["words"] == ["pain", "loss of vision", "red or bleeding", "treated 2 days ago"]
     assert (row["call_id"], row["first"], row["state"], row["said"], row["call_back"], row["taken_by_name"]) == (cid, True, "waiting", said, "555-0142", row["taken_by_name"])
     b = row["beside"]
     assert [(t["name"], t["drug"], t["eye"], t["ago"]) for t in b["treatments"]] == [("Intravitreal injection", "aflibercept (Eylea)", "OD", "2 days ago")]
@@ -189,35 +184,37 @@ def test_sent_twice_is_one_call(env, who):
         assert c.post(f"/patients/{pid}/calls", headers=desk, json={"call_id": str(uuid.uuid4()), "said": bad}).status_code == 422
 
 
-def test_order_and_first_by_hand(env, who):
+def test_the_desk_says_whether_it_can_wait(env, who):
+    """Two buttons. Nothing pressed (an older page) = first. Words that are known to be bad count more than "Can wait"."""
     c, desk, doc = env["client"], who["frontdesk"], who["provider"]
     pid = new_patient(c, desk)
-    plain = call(c, desk, pid, "Needs more drops")
-    by_hand = call(c, desk, pid, "Says it feels strange", first=True)
-    words = call(c, desk, pid, "new floaters")
-    vague = call(c, desk, pid, "something about the left one")
-    waits = call(c, desk, pid, "wants the brochure", can_wait=True)
-    assert vague["urgent"] and vague["words"] == [call_words.UNCLEAR] and not waits["urgent"] and waits["words"] == []      # nobody here knows these words: first, unless the desk has read them again
-    assert call(c, desk, pid, "eye pain", can_wait=True)["urgent"]                                                         # what is known to be bad cannot be put back
-    owner_rows(env, "DELETE FROM patient_calls WHERE patient_id = %s AND said = 'eye pain' RETURNING 1", pid)
-    assert not plain["urgent"] and by_hand["urgent"] and by_hand["words"] == [] and words["words"] == ["floaters"]
+    waits = call(c, desk, pid, "Needs more drops", can_wait=True)
+    eye = call(c, desk, pid, "Something about the left one")
+    words = call(c, desk, pid, "new floaters", can_wait=True)
+    assert (waits["urgent"], waits["words"], eye["urgent"], eye["words"], words["urgent"], words["words"]) == (False, [], True, [], True, ["floaters"])
     order = [x["call_id"] for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid]
-    assert order == [by_hand["call_id"], words["call_id"], vague["call_id"], plain["call_id"], waits["call_id"]]
+    assert order == [eye["call_id"], words["call_id"], waits["call_id"]]
+    assert c.post(f"/patients/{pid}/calls", headers=desk, json={"call_id": waits["call_id"], "said": "Needs more drops"}).status_code == 409      # the same call, now as urgent: say so, do not swallow it
+    # a call that was answered "come today" an hour ago and not told yet stands behind one that nobody has answered
+    answer(c, doc, eye["call_id"], "today")
+    owner_rows(env, "UPDATE tasks SET created_at = now() - interval '61 minutes' WHERE call_id = %s RETURNING 1", eye["call_id"])
+    order = [(x["call_id"], x["state"]) for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid]
+    assert order == [(words["call_id"], "waiting"), (eye["call_id"], "told"), (waits["call_id"], "waiting")]
 
 
-def test_after_a_treatment_only_office_words_are_ordinary(env, who):
+def test_a_treatment_lately_stands_beside_the_call(env, who):
     c, desk = env["client"], who["frontdesk"]
     pid = new_patient(c, desk)
-    check = lambda said: c.post(f"/patients/{pid}/calls/check", headers=desk, json={"said": said}).json()["first"]      # noqa: E731
-    assert check("My eye is watering a lot") == ["not clear"] and check("question about cataract surgery") == []
+    check = lambda said: c.post(f"/patients/{pid}/calls/check", headers=desk, json={"said": said}).json()      # noqa: E731
+    assert check("My eye is watering a lot") == {"first": [], "treated": None} == check("   ")
     c.post(f"/patients/{pid}/treatments", headers=who["technician"], json={"name": "Cataract surgery", "eye": "OD", "done_on": str(dt.date.today() - dt.timedelta(days=10))})
-    assert check("My eye is watering a lot") == ["treated 10 days ago"]
-    assert check("Refill of the drops, please call back about the appointment on Friday") == [] and check("   ") == []
-    assert check("question about cataract surgery") == ["treated 10 days ago"] == check("something about the left one")
+    assert check("My eye is watering a lot") == {"first": [], "treated": "treated 10 days ago"}
+    assert call(c, desk, pid, "My eye is watering a lot")["words"] == ["treated 10 days ago"]
+    assert call(c, desk, pid, "wants the bill", can_wait=True)["words"] == []
     # so do the words of a booking
     provider = c.get("/providers", headers=desk).json()[0]["user_id"]
     c.post("/appointments", headers=desk, json={"patient_id": pid, "provider_id": provider, "starts_at": (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=10)).isoformat(), "reason": "cloudy vision"})
-    row, = [x for x in c.get("/calls", headers=who["provider"]).json() if x["patient_id"] == pid]
+    row = next(x for x in c.get("/calls", headers=who["provider"]).json() if x["patient_id"] == pid and x["appointment_id"])
     assert row["first"] and row["words"] == ["vision", "treated 10 days ago"]
 
 
@@ -272,6 +269,15 @@ def test_booked_later_than_asked(env, who, what, days, told):
     assert bool(row) is told and (not told or row["first"] == row["urgent"] and "Is that soon enough?" in row["answer_words"])
     if told:
         assert answer(c, doc, cid, "booked", was=row["answer_id"]).status_code == 201 and listed(c, doc, cid) is None and not desk_tasks(c, desk, pid)
+
+
+def want(med):
+    return {"med_id": med["med_id"], "line": med_list.label(med)}
+
+
+def with_drops(c, desk):
+    pid = new_patient(c, desk)
+    return pid, c.post(f"/patients/{pid}/medications", headers=desk, json={"name": "timolol 0.5%", "eye": "OU", "sig": "twice a day"}).json()
 
 
 def _book(c, heads, pid, at, reason=None):
@@ -350,31 +356,141 @@ def test_told_an_hour_ago_but_the_patient_is_here(env, who):
 
 
 def test_answered_again(env, who):
+    """A new answer replaces what the desk was to say. The refill stands until the doctor takes it back."""
+    c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
+    pid, med = with_drops(c, desk)
+    cid = call(c, desk, pid, "eye red, out of drops")["call_id"]
+    one = answer(c, doc, cid, "refill", refills=[want(med)]).json()
+    assert one["ordered"] == [{"med_id": med["med_id"], "line": med_list.label(med), "sent": False}]
+    two = answer(c, doc, cid, "today", was=one["answer_id"]).json()
+    assert len(desk_tasks(c, tech, pid, "rx")) == 1 and two["ordered"] == one["ordered"]
+    t, = desk_tasks(c, desk, pid)
+    assert t["title"] == "Call the patient: come today" and "Refill ordered: timolol" in t["detail"] and "earlier answer" not in t["detail"]      # nobody had told them
+    # the page of the desk was from before: it says so
+    old = owner_rows(env, "SELECT task_id FROM tasks WHERE call_id = %s AND title = 'Tell the patient: the refill is ordered'", cid)[0]
+    r = c.post(f"/tasks/{old['task_id']}/done", headers=desk, json={"resolution": "Patient told"})
+    assert r.status_code == 409 and "not the answer any more" in r.json()["detail"]
+    assert answer(c, doc, cid, "spoke", was=two["answer_id"]).status_code == 201
+    assert not desk_tasks(c, desk, pid) and len(desk_tasks(c, tech, pid, "rx")) == 1      # the doctor has told them
+
+
+def test_booking_is_fine_after_the_patient_was_told_to_come(env, who):
     c, desk, doc = env["client"], who["frontdesk"], who["provider"]
     pid = new_patient(c, desk)
-    med = c.post(f"/patients/{pid}/medications", headers=desk, json={"name": "timolol 0.5%", "eye": "OU", "sig": "twice a day"}).json()
-    cid = call(c, desk, pid, "eye red, out of drops")["call_id"]
-    one = answer(c, doc, cid, "refill", refills=[{"med_id": med["med_id"], "line": med_list.label(med)}]).json()
-    assert len(desk_tasks(c, who["technician"], pid, "rx")) == 1
-    assert answer(c, doc, cid, "today", was=one["answer_id"]).status_code == 201
-    assert not desk_tasks(c, who["technician"], pid, "rx")                          # not ordered any more
+    cid = call(c, desk, pid, "eye itches")["call_id"]
+    one = answer(c, doc, cid, "today").json()
+    _book(c, desk, pid, soon(0.2))
+    assert _close(c, desk, desk_tasks(c, desk, pid)[0]) == 200
+    assert answer(c, doc, cid, "booked", was=one["answer_id"]).status_code == 201
     t, = desk_tasks(c, desk, pid)
-    assert t["title"] == "Call the patient: come today" and "replaces an earlier answer" in t["detail"]
-    # "I will call" in between does not make the desk's task a second one: spoken = the desk hears that it is not wanted any more
-    two = answer(c, doc, cid, "callback", was=listed_any(c, doc, pid)["answer_id"]).json()
-    assert answer(c, doc, cid, "spoke", was=two["answer_id"]).status_code == 201
-    t, = desk_tasks(c, desk, pid)
-    assert t["title"].startswith("The doctor changed the answer")
+    assert t["title"] == "Tell the patient: keep the booking as it is" and not t["urgent"] and "earlier answer" in t["detail"]
 
 
-def test_i_will_call_takes_the_orders_before_it_back(env, who):
+def test_a_refill_stands_until_it_is_taken_back(env, who):
+    """Not reached, asked again, answered again: the drops still come. Only the doctor's own press takes them back."""
     c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
+    pid, med = with_drops(c, desk)
+    cid = call(c, desk, pid, "eye itches, out of drops")["call_id"]
+    answer(c, doc, cid, "week", refills=[want(med)])
+    assert _close(c, desk, desk_tasks(c, desk, pid)[0], outcome="not-done", resolution="no answer") == 200
+    row = listed(c, doc, cid)
+    assert row["answer"] == "again" and row["ordered"][0]["med_id"] == med["med_id"]
+    last = answer(c, doc, cid, "callback", was=row["answer_id"]).json()["answer_id"]
+    assert len(desk_tasks(c, tech, pid, "rx")) == 1 and not desk_tasks(c, desk, pid)
+    back = lambda: c.post(f"/calls/{cid}/refills/{med['med_id']}/take-back", headers=doc)      # noqa: E731
+    assert c.post(f"/calls/{cid}/refills/{med['med_id']}/take-back", headers=desk).status_code == 403
+    assert back().json()["ordered"] == [] and not desk_tasks(c, tech, pid, "rx") and not desk_tasks(c, desk, pid)      # nobody had told the patient
+    assert back().status_code == 200 and listed(c, doc, cid)["answer_id"] == last
+
+
+def test_a_patient_who_was_told_hears_that_the_refill_does_not_come(env, who):
+    c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
+    pid, med = with_drops(c, desk)
+    cid = call(c, desk, pid, "out of drops", can_wait=True)["call_id"]
+    one = answer(c, doc, cid, "refill", refills=[want(med)]).json()
+    assert _close(c, desk, desk_tasks(c, desk, pid)[0]) == 200
+    c.post(f"/calls/{cid}/refills/{med['med_id']}/take-back", headers=doc)
+    t, = desk_tasks(c, desk, pid)
+    assert t["title"] == "Tell the patient: the refill does not come" and "taken it back" in t["detail"]
+    two = answer(c, doc, cid, "line", was=one["answer_id"], words="Use the other drops.").json()
+    assert [t["title"] for t in desk_tasks(c, desk, pid)].count("Tell the patient: the refill does not come") == 1      # another answer does not swallow it
+    answer(c, doc, cid, "refill", was=two["answer_id"], refills=[want(med)])
+    t, = desk_tasks(c, desk, pid)
+    assert t["title"] == "Tell the patient: the refill is ordered" and len(desk_tasks(c, tech, pid, "rx")) == 1
+
+
+@pytest.mark.parametrize("told", [False, True])
+@pytest.mark.parametrize("how", ["stopped", "not-done"])
+def test_every_end_of_a_refill_reaches_the_front_desk(env, who, how, told):
+    c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
+    pid, med = with_drops(c, desk)
+    two = c.post(f"/patients/{pid}/medications", headers=desk, json={"name": "latanoprost 0.005%", "eye": "OU", "sig": "at bedtime"}).json()
+    answer(c, doc, call(c, desk, pid, "out of drops")["call_id"], "refill", refills=[want(med), want(two)])
+    if told:
+        _close(c, desk, desk_tasks(c, desk, pid)[0])
+    if how == "stopped":
+        assert c.post(f"/medications/{med['med_id']}/stop", headers=doc, json={"reason": "asthma"}).status_code == 200
+    else:
+        rx = next(t for t in desk_tasks(c, tech, pid, "rx") if "timolol" in t["title"])
+        assert _close(c, tech, rx, outcome="not-done", resolution="pharmacy says too early") == 200
+        assert any("Not done: Refill" in t["title"] for t in desk_tasks(c, doc, pid, "clinical"))
+    t, = desk_tasks(c, desk, pid)
+    assert t["title"] == ("Tell the patient: the refill does not come" if told else "Tell the patient: one refill does not come")
+    assert "DO NOT SAY IT IS COMING: the refill of timolol" in t["detail"] and "Refill ordered: timolol" not in t["detail"]
+    assert told or "Refill ordered: latanoprost" in t["detail"]
+
+
+def test_one_order_for_two_calls(env, who):
+    c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
+    pid, med = with_drops(c, desk)
+    a, b = (call(c, desk, pid, x, can_wait=True)["call_id"] for x in ("out of drops", "called again about the drops"))
+    answer(c, doc, a, "refill", refills=[want(med)])
+    assert listed(c, doc, b)["ordered"][0]["line"] == med_list.label(med)
+    answer(c, doc, b, "refill", refills=[want(med)])
+    rx, = desk_tasks(c, tech, pid, "rx")
+    _close(c, tech, rx, resolution="called in")
+    third = call(c, desk, pid, "lost the bottle", can_wait=True)["call_id"]
+    assert listed(c, doc, third)["ordered"] == []
+    answer(c, doc, third, "refill", refills=[want(med)])
+    assert len(desk_tasks(c, tech, pid, "rx")) == 1      # a new bottle
+
+
+@pytest.mark.parametrize("change", ["directions", "one eye"])
+def test_a_visit_changes_the_drops_that_were_being_refilled(env, who, change):
+    """The desk must not say that nothing comes, and the eye that goes on needs its drops."""
+    from app import med_list as ml
+    c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
+    pid, med = with_drops(c, desk)
+    answer(c, doc, call(c, desk, pid, "out of drops", can_wait=True)["call_id"], "refill", refills=[want(med)])
+    row = owner_rows(env, "SELECT m.*, (SELECT user_id FROM users WHERE role = 'provider' AND clinic_id = m.clinic_id LIMIT 1) AS doctor FROM medications m WHERE med_id = %s", med["med_id"])[0]
+    from app import db
+    from app.main import _task
+    user = {"sub": str(row["doctor"]), "clinic": str(row["clinic_id"]), "role": "provider"}
+    with db.scoped(user["clinic"], user["sub"]) as conn:
+        plan = [{"old": row, "line": {"name": row["name"], "eye": "OU", "sig": "once a day"}}] if change == "directions" else []
+        ml.apply(conn, user, pid, None, plan, [] if plan else [(row, "OD")], lambda line: "not-sent", lambda kind, title, eye, role, detail: _task(conn, pid, None, kind, title, eye, role, detail=detail))
+    t, = desk_tasks(c, desk, pid)
+    comes = "timolol 0.5% OU once a day" if plan else "timolol 0.5% OS twice a day"
+    assert t["title"] == "Tell the patient: the prescription has changed" and f"Instead comes: {comes}" in t["detail"]
+    assert [x["title"] for x in desk_tasks(c, tech, pid, "rx")] == [f"Prescription not sent electronically: {comes}"]
+
+
+@pytest.mark.parametrize("mine", [True, False])
+def test_a_correction_after_a_lost_reply(env, who, mine):
+    """The page got no reply, the doctor changes the answer: the first one had arrived. Anybody else's answer in between still counts."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
     pid = new_patient(c, desk)
-    med = c.post(f"/patients/{pid}/medications", headers=desk, json={"name": "timolol 0.5%", "eye": "OU", "sig": "twice a day"}).json()
-    cid = call(c, desk, pid, "out of drops")["call_id"]
-    one = answer(c, doc, cid, "refill", refills=[{"med_id": med["med_id"], "line": med_list.label(med)}]).json()
-    assert answer(c, doc, cid, "callback", was=one["answer_id"]).status_code == 201
-    assert not desk_tasks(c, desk, pid) and not desk_tasks(c, tech, pid, "rx")
+    cid, lost = call(c, desk, pid, "eye itches")["call_id"], str(uuid.uuid4())
+    answer(c, doc, cid, "week", answer_id=lost if mine else str(uuid.uuid4()))
+    r = answer(c, doc, cid, "today", lost=[str(uuid.uuid4()), lost])
+    assert r.status_code == (201 if mine else 409) and (mine or "You have answered this call meanwhile in another window" in r.json()["detail"])
+
+
+def test_one_answer_id_for_two_calls(env, who):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid, aid = new_patient(c, desk), str(uuid.uuid4())
+    a, b = (call(c, desk, pid, "eye itches")["call_id"] for _ in range(2))
+    assert [answer(c, doc, x, "today", answer_id=aid).status_code for x in (a, b)] == [201, 409]
 
 
 def test_the_same_press_twice_is_one_answer(env, who):
@@ -388,23 +504,22 @@ def test_the_same_press_twice_is_one_answer(env, who):
 @pytest.mark.parametrize("state", ["open", "held", "done"])
 def test_a_refill_ordered_again_or_not_wanted_any_more(env, who, state):
     c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
-    pid = new_patient(c, desk)
-    med = c.post(f"/patients/{pid}/medications", headers=desk, json={"name": "timolol 0.5%", "eye": "OU", "sig": "twice a day"}).json()
-    want = [{"med_id": med["med_id"], "line": med_list.label(med)}]
+    pid, med = with_drops(c, desk)
     cid = call(c, desk, pid, "out of drops")["call_id"]
-    last = answer(c, doc, cid, "refill", refills=want).json()["answer_id"]
+    last = answer(c, doc, cid, "refill", refills=[want(med)]).json()["answer_id"]
     rx = lambda: desk_tasks(c, tech, pid, "rx")      # noqa: E731
     if state == "held":
         assert _close(c, tech, rx()[0], outcome="waiting", check_on=str(dt.date.today() + dt.timedelta(days=2))) == 200
     if state == "done":
         assert _close(c, tech, rx()[0], resolution="called in, CVS") == 200
-    last = answer(c, doc, cid, "week", was=last, refills=want).json()["answer_id"]
+    last = answer(c, doc, cid, "week", was=last, refills=[want(med)]).json()["answer_id"]
     assert len(rx()) == (state != "done") and (state != "held" or "NO LONGER WANTED" not in rx()[0]["detail"])      # one order, not two
-    last = answer(c, doc, cid, "line", was=last, words="Do not use timolol any more.").json()["answer_id"]
+    assert c.post(f"/calls/{cid}/refills/{med['med_id']}/take-back", headers=doc).json()["ordered"] == []
     now = rx()
     assert {"open": not now, "held": now and "NO LONGER WANTED" in now[0]["detail"], "done": now and now[0]["title"].startswith("Tell the pharmacy it is not wanted: timolol")}[state]
-    answer(c, doc, cid, "refill", was=last, refills=want)
+    r = answer(c, doc, cid, "refill", was=last, refills=[want(med)]).json()
     assert len(rx()) == (state != "done") and (state != "held" or med_list.not_wanted(rx()[0]) is False)
+    assert [x["sent"] for x in r["ordered"]] == [state == "done"]
 
 
 def test_a_stopped_line_whose_refill_was_ordered(env, who):
@@ -420,7 +535,7 @@ def test_a_stopped_line_whose_refill_was_ordered(env, who):
         assert [t["title"][:36] for t in desk_tasks(c, tech, pid, "rx")] == (["Tell the pharmacy it is stopped: tim"] if sent else [])
         if not sent:
             t, = desk_tasks(c, desk, pid)
-            assert t["title"] == "Tell the patient: the refill does not come" and "NOT ANY MORE" in t["detail"]
+            assert t["title"] == "Tell the patient: the refill does not come" and "DO NOT SAY IT IS COMING" in t["detail"]
 
 
 def test_what_the_patient_says_counts_in_the_drug_check(env, who):
@@ -437,7 +552,7 @@ def test_a_refill_is_the_line_on_the_list(env, who):
     c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
     pid = new_patient(c, desk)
     med = c.post(f"/patients/{pid}/medications", headers=desk, json={"name": "latanoprost 0.005%", "eye": "OU", "sig": "at bedtime"}).json()
-    cid = call(c, desk, pid, "I need more of my drops")["call_id"]
+    cid = call(c, desk, pid, "I need more of my drops", can_wait=True)["call_id"]
     line = listed(c, doc, cid)["beside"]["medicines"][0]["line"]
     assert answer(c, doc, cid, "refill").status_code == 422
     assert answer(c, doc, cid, "refill", refills=[{"med_id": med["med_id"], "line": "latanoprost 0.005% OD at bedtime"}]).status_code == 409
@@ -471,6 +586,8 @@ def test_a_refill_is_checked_like_every_prescription(env, who):
     rx, = desk_tasks(c, tech, pid, "rx")
     assert "Ordered in spite of: " + shown[0] in rx["detail"]
     assert "Asthma" not in str(c.get(f"/patients/{pid}", headers=desk).json()["calls"])      # the front desk does not see diseases
+    _close(c, desk, desk_tasks(c, desk, pid)[0], outcome="not-done")
+    assert "Asthma" not in str(listed(c, desk, cid)) and listed(c, desk, cid)["ordered"]
 
 
 def test_come_this_week_and_the_refill_until_then(env, who):
@@ -540,6 +657,114 @@ def test_the_same_complaint_again(env, who, before):
     assert len(mine()) - n == {"seen": 1, "answered": 1, "waiting": 0}[before]
 
 
+def test_only_the_same_complaint_is_known(env, who):
+    """A refill call that waits, or a call about the other eye, must not swallow "can't see" typed into a booking."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    mine = lambda pid: len([x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid])      # noqa: E731
+    at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=14)).isoformat()
+    for said, more, reason, new in (("needs drops", {"can_wait": True}, "ER f/u, getting worse", True), ("eye problem of some sort", {}, "urgent, scared", True), ("left eye pain", {}, "right eye pain", True),
+                                    ("eye pain", {}, "right eye pain", False), ("left eye pain", {}, "left eye pain, worse", False)):
+        pid = new_patient(c, desk)
+        call(c, desk, pid, said, **more)
+        _book(c, desk, pid, at, reason)
+        assert mine(pid) == 1 + new, (said, reason)
+
+
+def test_the_visit_of_the_morning_is_not_the_answer(env, who):
+    """Not signed yet, but the patient had left when they called: come today needs a booking of its own."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    morning = _book(c, desk, pid, soon(0))
+    c.post(f"/appointments/{morning['appointment_id']}/check-in", headers=desk)
+    cid = call(c, desk, pid, "home again, sudden vision loss")["call_id"]
+    answer(c, doc, cid, "today")
+    assert _close(c, desk, desk_tasks(c, desk, pid)[0]) == 409
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "sudden vision loss")["call_id"]                          # called from the car, walked in, answered then
+    here = _book(c, desk, pid, soon(0))
+    c.post(f"/appointments/{here['appointment_id']}/check-in", headers=desk)
+    answer(c, doc, cid, "today")
+    assert _close(c, desk, desk_tasks(c, desk, pid)[0]) == 200
+
+
+def test_a_cancelled_walk_in_visit_brings_the_call_back(env, who):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "sudden vision loss")["call_id"]
+    answer(c, doc, cid, "today")
+    eid = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
+    assert _close(c, desk, desk_tasks(c, desk, pid)[0]) == 200 and listed(c, doc, cid) is None
+    r = c.post(f"/encounters/{eid}/cancel", headers=doc, json={"reason": "opened for the wrong patient"})
+    assert r.status_code == 200, r.text
+    row = listed(c, doc, cid)
+    assert row["answer"] == "again" and "was cancelled: opened for the wrong patient" in row["answer_words"]
+
+
+def test_a_visit_before_the_answer_does_not_hide_a_missed_booking(env, who):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "eye itches")["call_id"]
+    a = _book(c, desk, pid, soon(0))
+    eid = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"]
+    owner_rows(env, "UPDATE encounters SET status = 'signed', signed_at = now() WHERE encounter_id = %s RETURNING 1", eid)
+    answer(c, doc, cid, "week")
+    b = _book(c, desk, pid, soon(0.5))
+    assert _close(c, desk, desk_tasks(c, desk, pid)[0]) == 200
+    c.post(f"/appointments/{b['appointment_id']}/status", headers=desk, json={"status": "cancelled"})
+    assert listed(c, doc, cid)["answer"] == "again"
+
+
+def test_a_quiet_task_of_the_desk_does_not_hide_a_cancelled_booking(env, who):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "eye itches")["call_id"]
+    one = answer(c, doc, cid, "today").json()
+    a = _book(c, desk, pid, soon(0.2))
+    _close(c, desk, desk_tasks(c, desk, pid)[0])
+    answer(c, doc, cid, "booked", was=one["answer_id"])
+    assert len(desk_tasks(c, desk, pid)) == 1
+    c.post(f"/appointments/{a['appointment_id']}/status", headers=desk, json={"status": "cancelled"})
+    assert listed(c, doc, cid)["answer"] == "again" and not desk_tasks(c, desk, pid)
+
+
+def test_a_booking_far_away_is_not_come_today(env, who):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "sudden vision loss")["call_id"]
+    answer(c, doc, cid, "today")
+    owner_rows(env, "UPDATE tasks SET created_at = now() - interval '61 minutes' WHERE call_id = %s RETURNING 1", cid)
+    _book(c, desk, pid, (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30)).isoformat())
+    assert listed(c, doc, cid)["state"] == "told"
+
+
+def test_come_this_week_cannot_be_put_off_for_ever(env, who):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "eye itches")["call_id"]
+    answer(c, doc, cid, "week")
+    later = lambda days: _close(c, desk, desk_tasks(c, desk, pid)[0], outcome="waiting", resolution="no answer", check_on=str(dt.date.today() + dt.timedelta(days=days)))      # noqa: E731
+    assert [later(4), later(3)] == [422, 200]
+    owner_rows(env, "UPDATE tasks SET created_at = now() - interval '5 days' WHERE call_id = %s RETURNING 1", cid)
+    assert [later(3), later(2)] == [422, 200]
+    owner_rows(env, "UPDATE tasks SET created_at = now() - interval '9 days' WHERE call_id = %s RETURNING 1", cid)
+    assert [later(1), later(0)] == [422, 200]
+
+
+def test_the_booking_is_fine_while_it_is_being_cancelled(env, who):
+    """Both at the same moment: whichever comes second knows of the first."""
+    from concurrent.futures import ThreadPoolExecutor
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    for _ in range(6):
+        pid = new_patient(c, desk)
+        a = _book(c, desk, pid, soon(0.2), "sudden loss of vision")
+        cid = next(x["call_id"] for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid)
+        with ThreadPoolExecutor(2) as pool:
+            x = pool.submit(lambda: answer(c, doc, cid, "booked").status_code)
+            y = pool.submit(lambda: c.post(f"/appointments/{a['appointment_id']}/status", headers=desk, json={"status": "cancelled"}).status_code)
+            assert y.result() == 200 and x.result() in (201, 409)
+        assert listed(c, doc, cid)["state"] == "waiting"
+
+
 # ---------- mistakes, joined charts, other clinics, races ----------
 
 def test_on_the_wrong_chart(env, who):
@@ -597,8 +822,9 @@ def test_joined_and_separated(env, who):
     assert any("Phone call of" in x and "needs drops" in x for x in r.json()["stayed"])
 
 
+@pytest.mark.parametrize("newest", ["week", "callback", "again"])
 @pytest.mark.parametrize("sent", [False, True])
-def test_answered_while_two_people_shared_a_chart(env, who, sent):
+def test_answered_while_two_people_shared_a_chart(env, who, sent, newest):
     """The other person may have been told, or given the refill: it is taken back and the doctor answers again, on the right chart."""
     c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
     a, b = new_patient(c, desk, "Joining"), new_patient(c, desk, "Joining")
@@ -609,6 +835,10 @@ def test_answered_while_two_people_shared_a_chart(env, who, sent):
     assert answer(c, doc, cid, "week", refills=[{"med_id": med["med_id"], "line": med_list.label(med)}]).status_code == 201
     if sent:
         _close(c, tech, desk_tasks(c, tech, a, "rx")[0], resolution="called in, CVS")
+    if newest == "callback":
+        answer(c, doc, cid, "callback", was=listed_any(c, doc, a)["answer_id"])
+    if newest == "again":
+        _close(c, desk, desk_tasks(c, desk, a)[0], outcome="not-done")
     _book(c, desk, a, soon(), "new floaters")                                        # a booking of the kept chart: its call stays there
     r = c.post(f"/chart-joins/{j['join_id']}/separate", headers=desk, json={"reason": "two people"})
     assert r.status_code == 200, r.text

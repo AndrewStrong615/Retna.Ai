@@ -43,6 +43,7 @@ function Editable({ name, children }: { name: string; children: (edit: boolean) 
 }
 
 export function DoctorChart({ p, id, load, top, children }: { p: any; id: string; load: () => void; top: React.ReactNode; children: React.ReactNode }) {
+  const [again, setAgain] = useState<any>(null);   // an answered call the doctor wants to answer anew
   const dayOf = (s: string | Date) => new Date(s).toLocaleDateString("en-CA"), today: string = p.today ?? dayOf(new Date());   // the clinic's day, not this computer's: a treatment of "tomorrow" is not shown (the demo has no clinic)
   const given: Given[] = p.treatments.filter((t: Given) => !t.removed_at);
   const amendments = (eid: string) => p.notes.filter((n: any) => n.kind === "amendment" && n.encounter_id === eid).sort((a: any, b: any) => a.version - b.version).map((n: any) => ({ at: n.created_at, text: `${n.content.text}${n.content.billing_codes ? ` (confirmed for billing: ${n.content.billing_codes.join(", ")})` : ""}` }));
@@ -78,7 +79,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
         <div className="whom"><div className="nmline"><h1>{p.first_name} {p.last_name}</h1><span className="meta">{[p.dob && `${ageOf(p.dob)} y`, p.sex && p.sex !== "U" && `sex ${p.sex}`, `DOB ${born(p.dob)}`, p.phone, `ID ${String(p.patient_id).slice(0, 8)}`].filter(Boolean).join(" · ")}</span></div></div></div>
         <LanguageChip p={p} ask /></header>
       {top}
-      {p.calls?.length > 0 && <DoctorCalls patient={id} answered={load} />}
+      {p.calls?.length > 0 && <DoctorCalls patient={id} answered={load} again={again} />}
       <section className="known3" aria-label="Allergies, medications, problems"><Editable name="allergies, medications and problems">{(edit) => <ChartLists pid={id} lists={p} edit={edit} onChange={load} />}</Editable></section>
       {now ? <section aria-label="Measurements" data-testid="measurements">
         <Measurements chart edit={{ pid: id, done: load }} enc={{ findings: now, encounter_id: now.encounter_id, date_of_service: now.date_of_service, notes: now.amended ? [{ kind: "amendment" }] : [], context: { trend: measured.slice(1), treatments: given, pressure: p.pressure } }} />
@@ -93,7 +94,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
         <section data-testid="ctx-treatments"><Editable name="treatments">{(edit) => edit ? <TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider />
           : <><h3>Treatments</h3><TreatmentHistory rows={given} visit={{ encounter_id: "", date_of_service: today }} /></>}</Editable></section>
         {due.length > 0 && <FollowUps recalls={due} alerts={due.filter((r: any) => r.status === "due" && r.due_on < today).map((r: any) => ({ id: "cds:recall:" + r.recall_id }))} />}
-        <CallHistory calls={p.calls} />
+        <CallHistory calls={p.calls} change={(c) => { setAgain({ ...c, first_name: p.first_name, last_name: p.last_name, language: p.language, needs_interpreter: p.needs_interpreter, mine: true }); scrollTo({ top: 0 }); }} />
         {tasks.length > 0 && <section className="line"><h3>Still open</h3>{tasks.map((t: any) => <div key={t.task_id} className="item">{t.urgent && <span className="pill bad">urgent</span>} {t.title}{t.due_on && ` · due ${dateWords(t.due_on)}`} <span className="src">{t.kind} · {t.role}</span>
           {t.detail && <div className="src" style={{ whiteSpace: "pre-line" }}>{t.detail}</div>}</div>)}</section>}
       </section>

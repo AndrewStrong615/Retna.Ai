@@ -430,10 +430,10 @@ html:has(.urgnow) { scroll-padding-bottom: 260px; }
 .ready { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 0; }
 
 /* patients' phone calls (components/Calls.tsx): red only for what goes first */
-.takecall { margin-bottom: 16px; } .takecall label { display: block; } .takecall input:not([type=checkbox]) { width: 100%; } .takecall .row { align-items: flex-end; margin-top: 10px; } .takecall .num { flex: 0 1 220px; } .takecall .tick { display: flex; align-items: center; gap: 8px; margin: 0; min-height: 36px; } .takecall button.primary { margin-left: auto; }
+.takecall { margin-bottom: 16px; } .takecall label { display: block; } .takecall input:not([type=checkbox]) { width: 100%; } .takecall .row { align-items: flex-end; margin-top: 10px; } .takecall .num { flex: 0 1 220px; } .takecall .sendas { margin: 0 0 0 auto; } .takecall .m { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
 .tellnow { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; background: #fdeceb; color: #9d1c12; }
-.vague { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; background: #fdf6e3; color: #6d4c00; } .vague .tick { margin: 4px 0 0; }
-.news { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; margin: 0 0 12px; border-radius: 12px; border: 1px solid #e3e6ec; background: #f6f7f9; font-size: 14px; } .news.hot { background: #fdf3f1; border-color: #f3d2ca; color: var(--bad); }
+.pane:has(.news) { padding-bottom: 96px; }   /* the bar never covers the last button */
+.news { position: fixed; z-index: 40; bottom: calc(18px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 14px 10px 16px; border-radius: 12px; border: 1px solid #d5d9e1; background: #fff; box-shadow: 0 8px 28px rgba(20, 28, 45, .18); font-size: 14px; } .news.up { bottom: 78px; } .news.hot { background: #fdf3f1; border-color: #f3d2ca; color: var(--bad); }
 .waitcall { padding: 10px 0; border-top: 1px solid var(--line2); font-size: 14px; } .waitcall .m, .call .m, .pastcall .m { color: var(--muted); font-size: 13px; } .takecall .waitcall:first-of-type { margin-top: 12px; }
 .calls > .waitcall { border: 1px solid #eceef1; border-radius: 12px; padding: 12px 16px; margin-bottom: 8px; } .calls > .waitcall.first { background: #fdf3f1; border-color: #f3d2ca; }
 .calls { margin: 0 0 26px; } .dchart .calls { margin-top: 18px; } .calls details { margin-top: 10px; }
@@ -444,6 +444,7 @@ html:has(.urgnow) { scroll-padding-bottom: 260px; }
 .call .line { display: block; font-size: 13px; color: var(--muted); } .call .line input { width: 100%; margin-top: 4px; }
 .call .refill { margin: 10px 0 0; border: 1px solid #e3e6ec; border-radius: 10px; padding: 8px 12px; } .call .refill .row { display: flex; flex-flow: row nowrap; gap: 8px; align-items: center; min-height: 36px; color: var(--ink); font-size: 14px; } .call .refill input { flex: none; height: 18px !important; } .call .refill p { margin: 0 0 6px 26px; font-size: 13px; }
 .call .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; } .call .acts button { max-width: 100%; white-space: normal; text-align: left; }
+.call .ordered { list-style: none; margin: 0 0 12px; padding: 0; font-size: 14px; } .call .ordered li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .answered { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; margin: 0 0 12px; border-radius: 12px; background: var(--ok-bg); color: #24533a; font-size: 14px; }
 .pastcall { padding: 6px 0; font-size: 14px; overflow-wrap: anywhere; } .pastcall + .pastcall { border-top: 1px solid var(--line2); }
-@media (pointer: coarse) { .call .acts button, .takecall button, .takecall .tick, .call .refill .row { min-height: 44px; } .call header a, .calls .waitcall .nmlink { display: inline-flex; align-items: center; min-height: 40px; } }
+@media (pointer: coarse) { .call .acts button, .takecall button, .news button, .call .ordered button, .call .refill .row { min-height: 44px; } .call header a, .calls .waitcall .nmlink { display: inline-flex; align-items: center; min-height: 40px; } }

@@ -1615,11 +1615,13 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
         has.append("dictated words")
     if set(has) - set(body.seen):
         raise HTTPException(409, {"code": "has_content", "has": has, "message": f"This visit already has {', '.join(has)}."})
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (e["patient_id"],))      # a doctor may be answering this patient's call at this moment
     conn.execute("UPDATE encounters SET status = 'cancelled', cancelled_at = now(), cancelled_by = %s, cancel_reason = %s "
                  "WHERE encounter_id = %s", (user["sub"], body.reason, encounter_id))
     # The booking it came from is open again: the front desk checks the patient in anew, or says what became of it.
     back = conn.execute("UPDATE appointments SET status = 'scheduled', encounter_id = NULL WHERE encounter_id = %s "
                         "AND status = 'checked-in' RETURNING appointment_id", (encounter_id,)).fetchall()
+    calls.booking_over(conn, user, {"patient_id": e["patient_id"], "appointment_id": None, "starts_at": e["date_of_service"]}, f"The visit of {e['date_of_service']:%b} {e['date_of_service'].day} was cancelled: {body.reason}")
     background.add_task(summary.look, user["clinic"], user["sub"], e["patient_id"])
     return {"status": "cancelled", "appointment_reopened": bool(back)}
 
@@ -1776,7 +1778,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
         t = conn.execute("UPDATE tasks SET status = %s, done_at = now(), done_by = %s, resolution = %s " + mine,
                          ("done" if body.outcome == "done" else "cancelled", user["sub"], said, *key)).fetchone()
     if not t:
-        raise HTTPException(409, "task not found, not yours, or already done")
+        raise HTTPException(409, calls.changed(conn, task_id) or "task not found, not yours, or already done")
     if body.outcome == "done" and treatments_mod.drug_unknown(conn, t):
         raise HTTPException(409, "add the drug on the patient's chart, under Treatments: that closes this task")
     if body.outcome == "done" and t["kind"] == "letter":
@@ -2031,6 +2033,7 @@ class MoveIn(BaseModel):
 def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Another time for the same booking: its reason and the follow-up it was booked from stay with it. (Cancelling and
     booking again typed both a second time and left the follow-up on the to-book list.)"""
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM appointments WHERE appointment_id = %s) FOR NO KEY UPDATE", (appointment_id,))   # a doctor may be answering "the booking is fine"
     a = conn.execute("SELECT status, patient_id, appointment_id, starts_at, provider_id, starts_at::date < current_date AS past, %s::timestamptz::date < current_date AS to_past, "
                      "%s::timestamptz::date <> starts_at::date AS other_day FROM appointments WHERE appointment_id = %s FOR UPDATE",
                      (body.starts_at, body.starts_at, appointment_id)).fetchone()
@@ -2160,6 +2163,7 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
         if conn.execute("SELECT 1 FROM notes n JOIN appointments a USING (encounter_id) WHERE a.appointment_id = %s LIMIT 1",
                         (appointment_id,)).fetchone():
             raise HTTPException(409, "the doctor has started this visit's note: it has to be finished and signed")
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM appointments WHERE appointment_id = %s) FOR NO KEY UPDATE", (appointment_id,))   # a doctor may be answering "the booking is fine"
     a = conn.execute("UPDATE appointments SET status = %s WHERE appointment_id = %s AND status = %s RETURNING *",
                      (body.status, appointment_id, "checked-in" if body.status == "left" else "scheduled")).fetchone()
     if not a:

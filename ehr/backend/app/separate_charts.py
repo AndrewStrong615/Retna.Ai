@@ -253,7 +253,7 @@ def _signed_again(conn, j: dict, user) -> list[str]:
                 out += [f"The visit of {on} {word} {was}. On {here} stands {med_list.label(m)}: ask whether that is meant." for m in own if med_list.drugs(m["name"]) & med_list.drugs(was)]
         for x in said.get("changed", []):
             for m in (m for m in own if same(med_list.label(m), x["from"])):
-                med_list.stop(conn, user, m["med_id"], "directions changed at a signed visit", eid, next((n["med_id"] for n in mine if med_list.label(n) == x["to"]), None))
+                med_list.stop(conn, user, m["med_id"], "directions changed at a signed visit", eid, next((n["med_id"] for n in mine if med_list.label(n) == x["to"]), None), instead=x["to"])
                 out.append(f"Medicine {x['from']} was changed to {x['to']} at the visit of {on}: changed on {here} too.")
         stopped = [(m, x["eye"]) for x in said.get("stopped", []) for m in own if same(med_list.label(m), x["was"])]
         out += [f"Medicine {med_list.label(m)} was stopped at the visit of {on}: stopped on {here} too." for m, _ in stopped]

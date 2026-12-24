@@ -52,6 +52,7 @@ POLICY = {
     ("POST", "/patients/{patient_id}/calls"): FRONT - {"provider"},
     ("POST", "/patients/{patient_id}/calls/check"): FRONT - {"provider"},
     ("POST", "/calls/{call_id}/answer"): {"provider"},
+    ("POST", "/calls/{call_id}/refills/{med_id}/take-back"): {"provider"},
     ("POST", "/calls/{call_id}/mistake"): FRONT,
     ("GET", "/clinic/details"): FRONT | {"biller"},
     ("PATCH", "/clinic/details"): {"admin"},
