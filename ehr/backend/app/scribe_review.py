@@ -139,6 +139,23 @@ CORRECTION = re.compile(
 TO_WAIT = re.compile(r"\b(?:to|can|will|would rather|'ll) wait\b", re.I)      # "she wants to wait": a decision about surgery, no correction
 
 
+SENT_FOR = re.compile(r"\W*(?:(?:she|he|they|patient|pt|new patient) )?(?:is |was )?(?:here|referred|sent|seen)\b[^,;]*\bfor\b", re.I)
+
+
+def _about_the_disease(scope: str, clause: tuple[int, int], finding: str, at: int) -> bool:
+    """"Macula flat both eyes, assessment: possible glaucoma": the doubt is about a disease that the finding (at that place) does not name, and stands behind
+    the spoken heading; or it is why the patient was sent ("Referred for suspicious nerves, cornea clear"). Any other doubt counts for the whole sentence."""
+    from . import diagnoses, spoken_headings      # they import this module
+    a, b = clause
+    if at >= b and SENT_FOR.match(scope[a:b]):
+        return True
+    if not any(at < m.end() <= b and "plan" not in m[0].lower() for m in spoken_headings.INSIDE.finditer(scope)):
+        return False
+    stems = lambda t: {w[:5] for w in content(t) if len(w) > 4}      # noqa: E731       "macula edema": the same thing as "possible macular edema"
+    named = [rx for _, rx, _ in diagnoses.CONCEPTS if rx.search(scope[a:b])]
+    return bool(named) and not any(rx.search(finding) for rx in named) and not stems(finding) & stems(scope[a:b])
+
+
 def hedged(text: str, quote: str, eye: str | None) -> str | None:
     """A hedge word that applies to this finding: in the quote or in its dictated sentence, not one aimed at the other eye."""
     spot = locate(text, quote)
@@ -149,6 +166,8 @@ def hedged(text: str, quote: str, eye: str | None) -> str | None:
         cs = sides(scope[c[0]:c[1]])
         if eye and cs and eye not in cs:
             continue                          # "... possibly OS 1+": the hedge is about the other eye
+        if spot and spot[1] <= e and not HEDGE.search(quote) and _about_the_disease(scope, c, quote, spot[0] - s):
+            continue
         return m.group(0)
     return None
 
@@ -1033,6 +1052,19 @@ A_LUMP = re.compile(r"chalazi|hordeol|\bstye|\bcyst|lesion|\bmass\b|nodule|papil
 FLOATERS = re.compile(r"\bfloaters?\b", re.I)
 
 
+def _quoted(message: str) -> str:
+    return m[1] if (m := re.search(r'"(.*)"', message, re.S)) else ""
+
+
+def filed_as_said(field: str | None, message: str, ai: dict, final: dict, transcript: str) -> bool:
+    """Does the field now hold nothing but the words that question of check_omissions quotes, their doubt included?"""
+    if not field or ai.get(field) or not final.get(field) or not message.startswith(f"{field}: hedged, dictated (") or " | " in message:
+        return False
+    said, have = _quoted(message), words(str(final[field]))
+    doubt = hedged(transcript, said, eye_of(field))
+    return bool(doubt) and set(have) <= set(words(said)) and set(words(doubt)) <= set(have)
+
+
 def check_omissions(findings: dict, evidence: list, transcript: str) -> list[Item]:
     """A structure dictated for an eye, today, that appears nowhere in the draft. Hedged words make it an open
     question (uncertain) rather than a plain omission (missing)."""
@@ -1129,9 +1161,13 @@ def check_truncated(result, transcript: str) -> list[Item]:
     return out
 
 
+# Boxes that hold the physician's own words, or numbers with a check of their own: not compared with a quote word by word
+OWN_WORDS = {"assessment_text", "plan_text", "refraction_od", "refraction_os", "test_results"}
+
+
 def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
     """All checks on a provider's draft (a scribe.ScribeResult). Used by scribe.review()."""
-    from . import refraction      # it imports this module
+    from . import refraction, test_results      # they import this module
     f = result.findings.model_dump()
     quotes: dict[str, list[str]] = {}
     for e in result.evidence:
@@ -1140,7 +1176,7 @@ def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
     ev = [(e.field, e.quote) for e in result.evidence]
     for field, value in f.items():
         qs = [q for q in quotes.get(field, []) if locate(transcript, q)]
-        if value is None or field in ("assessment_text", "plan_text", *refraction.FIELDS.values()) or not qs:
+        if value is None or field in OWN_WORDS or not qs:
             continue
         items += check_finding(field, value, qs, transcript)
         items += check_superseded(field, value, qs, transcript)
@@ -1155,7 +1191,7 @@ def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
     items += check_billed_today(result.billing, transcript)
     items += check_follow_up(result.follow_up, transcript)
     items += check_text("assessment_text", f.get("assessment_text"), transcript, ev) + check_text("plan_text", f.get("plan_text"), transcript, ev)
-    items += check_omissions(f, ev, transcript)
+    items += [i for i in check_omissions(f, ev, transcript) if not test_results.covers(transcript, f, _quoted(i[2]))]      # "corneal thickness 510" is no finding of the cornea
     items += check_truncated(result, transcript)
     return merge(items)
 
@@ -1172,11 +1208,10 @@ def final_note_checks(ai_findings: dict, final: dict, transcript: str, on_file: 
     """What the PHYSICIAN's own edits introduced. An edit is allowed to differ from the dictation: these fire only when
     the edit looks like a slip (finding moved to the other eye, a number nobody said, assessment and plan about different
     eyes), never for new wording."""
-    from . import refraction      # it imports this module
     out: list[Item] = []
     known = numbers(transcript) | {float(v) for v in on_file.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     for field, fv in final.items():
-        if fv in (None, "") or field in ("assessment_text", "plan_text", *refraction.FIELDS.values()) or fv == ai_findings.get(field):
+        if fv in (None, "") or field in OWN_WORDS or fv == ai_findings.get(field):
             continue
         eye, av = eye_of(field), ai_findings.get(field)
         if eye:

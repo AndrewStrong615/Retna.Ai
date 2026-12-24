@@ -631,6 +631,7 @@ export default function Visit() {
               <button className="link" onClick={() => setShowAll(!showAll)}>{showAll ? "Show dictated fields only" : "Show all exam fields"}</button>
               {note.findings.eom && <p><b>Motility:</b> {note.findings.eom}</p>}
               <div className="grid" style={{ marginTop: 8 }}>
+                {(showAll || note.findings.test_results || note.review.some((i: any) => i.code === "test_results")) && <label>Tests<textarea value={note.findings.test_results ?? ""} onChange={(e) => setField("test_results", e.target.value)} /></label>}
                 <label>Assessment<textarea value={note.findings.assessment_text ?? ""} onChange={(e) => setField("assessment_text", e.target.value)} /></label>
                 <label>Plan<textarea value={note.findings.plan_text ?? ""} onChange={(e) => setField("plan_text", e.target.value)} /></label>
               </div>
@@ -684,6 +685,7 @@ export default function Visit() {
                 {[...MEASURED, ...EXAM].map(([k, label]) => ((f[`${k}_od`] ?? "") !== "" || (f[`${k}_os`] ?? "") !== "") && (
                   <tr key={k}><td>{label}</td><td>{f[`${k}_od`] ?? ""}</td><td>{f[`${k}_os`] ?? ""}</td></tr>))}
               </tbody></table>
+              {f.test_results && <p><b>Tests:</b> {f.test_results}</p>}
               {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}
               {f.plan_text && <p><b>Plan:</b> {f.plan_text}</p>}
               <SignedTreatments list={signedNote?.content?.treatments} rows={ctx.treatments} encounterId={id} />

@@ -5,7 +5,7 @@ out of ordinary notes ("Target 18 OU. Continue latanoprost. Scratch that."). So 
 physician types the number once (pressure_routes.py). Showing too much costs a line; so does a sentence that is missed: nothing is compared with either."""
 import re
 
-from . import audit
+from . import audit, test_results
 
 LOWEST, HIGHEST = 5, 30      # mmHg: a target outside these is a slip (the same limits as in the table)
 GLAUCOMA = re.compile(r"(?<!no )glaucoma|\bocular hypertension\b|\b(?:poag|ntg|pacg|ohtn|oht|xfg|pdg)\b", re.I)
@@ -100,7 +100,7 @@ def _in_force(words, now):
 
 
 def goals(conn, patient_id, visit=None, shown=()):
-    """{"OD": {"target": {"mmhg", "on", "by"} | None, "highest": {"mmhg", "on", "amended"} | None}, "OS": ..., "words": [{"said", "on", "amended"}]} as it stood when
+    """{"OD": {"target": {"mmhg", "on", "by"} | None, "highest": {"mmhg", "on", "amended"} | None}, "OS": ..., "words": [{"said", "on", "amended"}], "tests": the same for corneal thickness and the angle} as it stood when
     `visit` was signed (or now), or None for a patient who has neither glaucoma nor a target. `words`: signed on a later day than the target of an eye was set, or while
     it has none. `shown`: visits whose reading is in the audit log already."""
     e = visit or {"encounter_id": None, "date_of_service": None, "signed_at": None, "status": None}
@@ -112,11 +112,11 @@ def goals(conn, patient_id, visit=None, shown=()):
         if not any(re.match(r"H4[02]|Q15\.0", p["code"], re.I) if p["code"] else GLAUCOMA.search(p["description"]) and not re.search(r"\b(?:family|fh|fhx)\b", p["description"], re.I) for p in problems):
             return None
     rows = conn.execute(
-        "SELECT e.encounter_id, e.patient_id, e.date_of_service, e.signed_at, f.iop_od, f.iop_os, f.assessment_text, f.plan_text FROM encounters e JOIN clinical_findings f USING (encounter_id) "
+        "SELECT e.encounter_id, e.patient_id, e.date_of_service, e.signed_at, f.iop_od, f.iop_os, f.assessment_text, f.plan_text, f.test_results FROM encounters e JOIN clinical_findings f USING (encounter_id) "
         "WHERE e.patient_id = %(p)s AND e.encounter_id IS DISTINCT FROM %(e)s::uuid AND e.status IN ('signed', 'billed') AND (%(day)s::date IS NULL OR e.date_of_service <= %(day)s) "
         "AND e.signed_at < coalesce(%(at)s, 'infinity'::timestamptz) ORDER BY e.date_of_service, e.signed_at",
         {"p": patient_id, "e": e["encounter_id"], "day": e["date_of_service"], "at": e["signed_at"]}).fetchall()
-    notes = conn.execute("SELECT note_id, encounter_id, content->>'text' AS text, created_at, created_at::date AS day FROM notes WHERE kind = 'amendment' AND NOT content ? 'glasses' AND encounter_id = ANY(%s) "
+    notes = conn.execute("SELECT note_id, encounter_id, content->>'text' AS text, content ? 'billing_codes' AS billing, created_at, created_at::date AS day FROM notes WHERE kind = 'amendment' AND NOT content ? 'glasses' AND encounter_id = ANY(%s) "
                          "AND created_at < coalesce(%s, 'infinity'::timestamptz)", ([r["encounter_id"] for r in rows], e["signed_at"])).fetchall()
     amended = {n["encounter_id"]: max(m["created_at"] for m in notes if m["encounter_id"] == n["encounter_id"]) for n in notes}
     target_in = {r["encounter_id"]: said(f"{r['assessment_text'] or ''}\n{r['plan_text'] or ''}") for r in rows}
@@ -149,5 +149,10 @@ def goals(conn, patient_id, visit=None, shown=()):
                 top[eye] = r
     for eye, r in top.items():
         out[eye]["highest"] = {"mmhg": r["iop_" + eye.lower()], "on": r["date_of_service"], "amended": r["encounter_id"] in amended}
-    audit.read(conn, "encounters", [r for r in top.values() if r["encounter_id"] not in shown], "encounter_id")
+    # corneal thickness and the angle, in the newest signed words of a visit, with the corrections of its note beside them
+    out["tests"] = test_results.of_the_eye((r["test_results"], {"on": r["date_of_service"], "amended": r["encounter_id"] in amended, "row": r},
+                                            [(n["text"], {"on": n["day"], "amended": False, "row": n}) for n in sorted(notes, key=lambda n: n["created_at"]) if n["encounter_id"] == r["encounter_id"] and not n["billing"]]) for r in reversed(rows))
+    used = [t.pop("row") for t in out["tests"]]
+    audit.read(conn, "notes", list({r["note_id"]: {**r, "patient_id": patient_id} for r in used if "note_id" in r}.values()), "note_id")
+    audit.read(conn, "encounters", list({r["encounter_id"]: r for r in [*top.values(), *(u for u in used if "note_id" not in u)] if r["encounter_id"] not in shown}.values()), "encounter_id")
     return out

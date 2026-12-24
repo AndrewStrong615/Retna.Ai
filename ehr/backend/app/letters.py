@@ -474,7 +474,8 @@ def compose(conn, letter) -> dict:
                 ("Stopped at this visit", [m["was"] + of_eye(m["eye"]) for m in listed.get("stopped") or []]),
                 ("Next visit", [x for x in [say(c.get("follow_up"))] if x not in say(f.get("plan_text"))]),
                 ("Vision and eye pressure", [f"{label}: {v}" for label, v in (("Vision without correction", pair("va_sc")), ("Vision with correction", pair("va_cc")), ("Eye pressure", pair("iop", " mmHg"))) if v]),
-                ("Examination", [f"{eye}: {'; '.join(exam[eye])}" for eye in ("Both eyes", "Right eye", "Left eye") if eye in exam] + ([f"Eye movements: {say(f['eom'])}"] if f.get("eom") else []))]
+                ("Examination", [f"{eye}: {'; '.join(exam[eye])}" for eye in ("Both eyes", "Right eye", "Left eye") if eye in exam] + ([f"Eye movements: {say(f['eom'])}"] if f.get("eom") else [])),
+                ("Tests", [say(f.get("test_results"))])]
     place = " ".join(x for x in (e["city"] and e["city"] + ",", e["state"], e["zip"]) if x)
     out = {"clinic": e["clinic"], "clinic_address": ", ".join(x for x in (e["address_line"], place, e["phone"]) if x), "date": str(db.today(conn)),
             "patient": f"{e['first_name']} {e['last_name']}", "dob": str(e["dob"]), "visit": str(e["date_of_service"]), "physician": e["physician"],

@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from app import coverage, said_findings, scribe, scribe_review, signing
+from app import coverage, said_findings, scribe, scribe_review, signing, test_results
 from tests.test_integrity import h, new_visit  # noqa: F401
 from tests.test_needless_questions import VISITS, draft
 from tests.test_normal_exam import empty
@@ -313,7 +313,7 @@ def test_no_finding_of_38_correct_visits_can_vanish_unnoticed():
     for name, v in VISITS.items():
         before = {(i.field, i.message) for i in scribe.review(draft(v), v["say"], {})}
         for field, value in draft(v).findings.model_dump().items():
-            if not value or healthy.search(str(value)) or field.startswith(("iop", "va", "assessment", "plan")):
+            if not value or healthy.search(str(value)) or field.startswith(("iop", "va", "assessment", "plan")) or field == "test_results" and all(p.ours for p in test_results.pieces(v["say"])):      # today's OCT stands beside the scan
                 continue
             d = draft(v)
             setattr(d.findings, field, None)

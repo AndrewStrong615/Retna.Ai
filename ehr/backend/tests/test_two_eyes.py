@@ -10,13 +10,13 @@ from tests.test_phase1 import env, pytestmark  # noqa: F401
 
 
 def made(text):
-    """What the note maker files, what one press files (structure, eye, words) and what is only quoted."""
+    """What the note maker files in the exam, what one press files (structure, eye, words), and what is only quoted or stands under the test results word for word."""
     d = scribe.structure(text, {})
     r = review_protocol.evaluate(encounter_id="x", source_version=1, working_revision=1, ai=d, masked=text, on_file={}, findings=d.findings, billing=d.billing, orders=d.orders,
                                  medications=d.medications, follow_up=d.follow_up, stops=[], acks=[])
     exam = [i for i in r["items"] if i["field"] == said_findings.FIELD]
-    filed = {k: v for k, v in d.findings.model_dump().items() if v and k not in ("assessment_text", "plan_text")}
-    return filed, [(x["structure"], x["eye"], x["words"]) for i in exam for x in i["lines"]], " ".join(q for i in exam for q in i["rest"])
+    filed = {k: v for k, v in d.findings.model_dump().items() if v and k not in ("assessment_text", "plan_text", "test_results")}
+    return filed, [(x["structure"], x["eye"], x["words"]) for i in exam for x in i["lines"]], " ".join([*(q for i in exam for q in i["rest"]), d.findings.test_results or ""])
 
 
 @pytest.mark.parametrize("text, want", [

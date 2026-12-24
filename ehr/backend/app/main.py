@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, logsafe, med_list, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, logsafe, med_list, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -794,6 +794,7 @@ class FindingsIn(BaseModel):
     optic_nerve_os: str | None = None
     periphery_od: str | None = None
     periphery_os: str | None = None
+    test_results: str | None = Field(None, max_length=test_results.MOST)
     assessment_text: str | None = None
     plan_text: str | None = None
 

@@ -14,9 +14,9 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, refraction, said_findings, scribe_review, spoken_headings, treatments
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
 
-PROMPT_VERSION = "scribe-prompt 2026-12-24.1"   # stored with every draft; bump when PROMPT changes
+PROMPT_VERSION = "scribe-prompt 2026-12-24.2"   # stored with every draft; bump when PROMPT changes
 
 PROMPT = """You are an expert Ophthalmic Scribe and Certified Medical Coder (COA/CPC). 
 Your task is to convert raw, unstructured physician dictation into a strictly validated JSON object containing the clinical findings and billing codes.
@@ -26,12 +26,13 @@ RULES:
 2. If a specific anatomical structure is not mentioned, return null. Do not hallucinate normal findings. One sentence for many structures ("slit lamp exam normal both eyes except ...") names none of them: leave them null, the software fills them in. File every exception it names under its own structure and eye.
 3. Billing - Visit Code: suggest the E/M (992xx) or Eye Code (920xx) that the documented elements support. Never choose a code because it pays more; the clinic's coding rules re-check it in code.
 4. Billing - Procedures: Extract any minor procedures (e.g., Intravitreal injections 67028, lasers). You MUST append the correct -RT or -LT modifier based on the dictation. "Injection" or "injected" said of the conjunctiva or sclera, or with a grade ("3 plus injection"), is redness of the eye: an exam finding, never 67028.
-5. Billing - Diagnostics: Extract any imaging mentioned (e.g., OCT Retina 92134, Fundus Photo 92250) and flag mutually exclusive NCCI edits.
+5. Billing - Diagnostics: Extract the imaging and tests done at this visit (e.g., OCT Retina 92134, Fundus Photo 92250) and flag mutually exclusive NCCI edits. Never bill a test that was made elsewhere, brought by the patient or done on another day.
 
 6. Evidence: for every finding you fill in, add an evidence item with the field name and the EXACT words from the dictation that support it. No quote, no finding.
 7. Review: list anything unclear (mumbled, hedged like "possibly"/"I think"/"rule out", or ambiguous eye) as kind "uncertain", anything contradicting the technician baseline as "contradiction", and anything a routine eye exam note normally needs but the dictation lacks (e.g. assessment, plan) as "missing". Never resolve these yourself.
 8. Orders: future tests, procedures and referrals the physician asks for (not ones done today). Medications: drugs the physician starts or continues, with eye and directions as dictated. Follow-up: the return interval as dictated.
 9. Glasses measurements (refraction): always leave refraction_od and refraction_os null and never put lens powers into another field. The software reads those numbers itself.
+10. Results of tests (gonioscopy, pachymetry, topography, ultrasound, OCT, Schirmer and others): always leave test_results null and never put them into an exam field. The software files those words itself.
 
 Return ONLY the JSON matching the Pydantic schema provided."""
 
@@ -71,6 +72,7 @@ class Exam(BaseModel):
     visual_fields_os: str | None = None
     refraction_od: Annotated[str | None, AfterValidator(refraction.as_written)] = None      # glasses measurements: read by refraction.py, never by the model
     refraction_os: Annotated[str | None, AfterValidator(refraction.as_written)] = None
+    test_results: str | None = None      # what tests measured, in the physician's own words: written by test_results.py, never by the model
     assessment_text: str | None = None
     plan_text: str | None = None
 
@@ -208,7 +210,7 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     for e in result.evidence:
         quotes.setdefault(e.field, []).append(e.quote)
     for field, value in result.findings.model_dump().items():
-        if value is None or field in ("assessment_text", "plan_text", *refraction.FIELDS.values()):      # those two are read out of the words themselves
+        if value is None or field in scribe_review.OWN_WORDS:
             continue
         qs = [q for q in quotes.get(field, []) if _norm(q) and _norm(q) in text]
         if not qs:
@@ -237,6 +239,10 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     items += lost
     # Glasses measurements that no box holds (refraction.py).
     items += [ReviewItem(kind=k, field=fld, message=m, code=refraction.CODE) for k, fld, m in refraction.questions(transcript if spoken is None else spoken, result.findings, baseline)]
+    # Results of tests that the note does not hold, and tests done today that are not on the claim (test_results.py).
+    heard = transcript if spoken is None else spoken
+    items += [ReviewItem(kind=k, field=fld, message=m, code=test_results.CODE) for k, fld, m in test_results.questions(heard, result.findings)]
+    items += [ReviewItem(kind=k, field=fld, message=m, code=test_results.OFFER) for k, fld, m in test_results.offers(heard, result.billing)]
     # A finding against the words it cites: what it lost or swapped (exam_details.py).
     add_joined(items, exam_details.differences(result.findings.model_dump(), result.evidence, transcript), exam_details.CODE)
     # The note against itself: a normal finding beside an assessment that names a disease there (agreement.py).
@@ -379,6 +385,7 @@ def structure(text: str, baseline: dict) -> ScribeResult:
     normal_exam.fill(result, text, Evidence)      # "exam normal except ...": the same for every provider
     refraction.clear(result)                      # glasses measurements: never the model's; refraction.questions asks about the dictated ones
     spoken_headings.fill(result, text)            # "..., assessment, dry eye": an empty assessment or plan, from behind its own heading
+    test_results.fill(result, text)               # "pachymetry 510 right, 515 left": word for word
     return result
 
 
@@ -500,6 +507,8 @@ def _mock(text):
             shot = Code(code="67028", description="Intravitreal injection", modifiers=[{"OD": "RT", "OS": "LT", "OU": "50"}[side]])
             if shot not in procs:
                 procs.append(shot)
+            continue
+        if test_results.not_ours(s) and re.search(r"\boct\b|fundus photo", low):      # an OCT from another clinic is not on our claim
             continue
         if re.search(r"\boct\b", low):
             nerve = re.search(r"nerve|rnfl|glaucoma", low)

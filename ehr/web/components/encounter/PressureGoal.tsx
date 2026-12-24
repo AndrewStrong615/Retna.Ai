@@ -8,7 +8,8 @@ import { dateWords } from "@/lib/time";
 
 type Eye = "OD" | "OS";
 type Goal = { target: { mmhg: number; on: string; by: string } | null; highest: { mmhg: number; on: string; amended: boolean } | null };
-export type Pressure = Record<Eye, Goal> & { words: { said: string; on: string; amended: boolean }[] };
+type Said = { said: string; on: string; amended: boolean };
+export type Pressure = Record<Eye, Goal> & { words: Said[]; tests?: Said[] };
 export type Edit = { pid: string; done: () => unknown } | undefined;
 const NAME = { OD: "right eye", OS: "left eye" };
 
@@ -48,5 +49,6 @@ export function PressureGoal({ goals, v, eye, before, edit }: { goals: Pressure;
 }
 
 export function TargetWords({ goals }: { goals: Pressure }) {
-  return <div className="goalwords" data-testid="target-words">{goals.words.map((w) => <p key={w.on + w.said}>Note of {dateWords(w.on)}{w.amended && " (amended later)"}: “{w.said}”</p>)}</div>;
+  const list = (id: string, said: Said[] = []) => said.length > 0 && <div className="goalwords" data-testid={id}>{said.map((w) => <p key={w.on + w.said}>Note of {dateWords(w.on)}{w.amended && " (amended later)"}: “{w.said}”</p>)}</div>;
+  return <>{list("target-words", goals.words)}{list("kept-tests", goals.tests)}</>;       // tests: corneal thickness and the angle, which hold for years
 }

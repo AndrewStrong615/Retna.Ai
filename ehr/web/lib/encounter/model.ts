@@ -28,7 +28,7 @@ export function carry(transcript: string, made: string, now: string): string {
   if (!now.trim() && changedSince(transcript, made)) return "";
   return now.trim() ? now.trimEnd() + "\n" + more : more;
 }
-export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[] };
+export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; test?: { code: string; description: string } };
 /** Per quoted sentence of a "not in the draft" item (backend/app/own_words.py): its own part of the sentence, the eye that stands in that part, and advice of the
  *  same sentence nobody else asks about ("warm compresses twice a day"), which goes into the plan with it. */
 export type Own = { words: string; eye: string; also?: string };
@@ -123,6 +123,12 @@ export const BLOCKING = ["uncertain", "contradiction", "unsupported", "lateralit
 // says they belong, unchanged and visible for editing; the server then reviews the result like any other edit. A lost finding is
 // not copied (the words may hold a spoken correction): the physician writes it.
 export const NOT_IN_DRAFT = "not_in_draft";
+export const TESTS = "test_results";      // what tests measured, in the physician's own words, one text for both eyes (backend/app/test_results.py)
+export const TEST_DONE = "test_done";     // a test done today that is not on the claim
+/** One press puts that test on the claim. */
+export const billTest = (n: Note, t: { code: string; description: string }): Note => n.billing.diagnostics.some((d) => d.code === t.code) ? n
+  : { ...n, billing: { ...n.billing, diagnostics: [...n.billing.diagnostics, { ...t, modifiers: [] }] } };
+const EYE_WORDS: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes" };
 /** The eyes that can be picked for a line now. */
 export const canPick = (l: ExamLine) => l.structure === "eom" ? [] : l.eyes?.length === 2 ? ["OD", "OS", "OU"] : l.eyes ?? [];
 /** One press on that question files the lines it shows, each into its own EMPTY field (glasses numbers also in the place of what the line names). eyes[i] = the eye picked for a line that came without one; no eye, not filed. */
@@ -130,6 +136,11 @@ export function fileLines(n: Note, lines: ExamLine[], eyes: (string | undefined)
   const put: Findings = {};
   lines.forEach((l, i) => {
     const eye = l.eye ?? eyes[i];
+    if (l.structure === TESTS) {                          // one sentence behind the other; an eye that was picked is written behind the words
+      const was = (put[TESTS] ?? n.findings[TESTS] ?? "").trim(), words = l.words.charAt(0).toUpperCase() + l.words.slice(1).replace(/[\s.,;]+$/, "");
+      if (eye) put[TESTS] = `${was}${!was ? "" : /[.;!?]$/.test(was) ? " " : ". "}${words}${l.eye ? "" : `, ${EYE_WORDS[eye]}`}.`;
+      return;
+    }
     for (const e of eye === "OU" ? ["od", "os"] : eye ? [eye.toLowerCase()] : []) {
       const k = l.structure === "eom" ? "eom" : `${l.structure}_${e}`;
       if (l.structure === GLASSES) put[k] = l.words;      // the line shows what it stands instead of

@@ -22,7 +22,7 @@ lists come from signing.py, alerts from cds.alerts. This file only identifies, b
 import hashlib
 import json
 
-from . import coverage, own_words, refraction, said_findings, scribe, signing
+from . import coverage, own_words, refraction, said_findings, scribe, signing, test_results
 
 EXAM_FIELDS = set(scribe.Exam.model_fields)
 
@@ -105,6 +105,10 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
             items[-1]["lines"], items[-1]["rest"] = said_findings.lines(said, findings, said_findings.quoted(message))
         if field == refraction.FIELD and category != "ambient":
             items[-1]["lines"], items[-1]["rest"] = refraction.lines(said, findings, on_file)
+        if codes.get(item_id) == test_results.CODE and kind == "uncertain" and category != "ambient":
+            items[-1]["lines"], items[-1]["rest"] = test_results.lines(said, findings)
+        if codes.get(item_id) == test_results.OFFER and category != "ambient":
+            items[-1]["test"] = test_results.offered(field, message)
     for field, message in r0["required"].items():
         items.append({"item_id": f"required:{field}", "kind": "required", "field": field,
                       "message": message, "blocking": True, "fingerprint": _h("required", str(encounter_id)),

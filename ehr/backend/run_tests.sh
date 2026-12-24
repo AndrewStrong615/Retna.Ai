@@ -22,6 +22,7 @@ TIMED=(tests/test_scribe_review.py::test_review_is_fast_enough_to_be_invisible
   tests/test_left_out.py::test_long_and_odd_input_is_quick
   tests/test_drug_safety.py::test_long_and_odd_input_is_quick
   tests/test_diagnosis_search.py::test_a_very_long_assessment_answers_in_time
+  tests/test_test_results.py::test_long_and_odd_input_is_quick
   tests/test_refraction.py::test_long_dictations_take_no_time
   tests/ambient/test_review_round12.py::test_ingest_cost_does_not_grow_with_the_length_of_the_visit
   tests/ambient/test_review_round12.py::test_a_draft_with_nothing_new_is_served_from_the_last_one
