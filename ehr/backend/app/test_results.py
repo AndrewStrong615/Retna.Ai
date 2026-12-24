@@ -29,7 +29,7 @@ log = logging.getLogger("aetheris.test_results")
 # test: its names | ("eye": the eye must be named, "": it may be left out) | the billing code that is certain when it was done here today, what the code is called
 TESTS = {
     "gonioscopy": (r"gonio(?!tom|photo)\w*(?: (?:was |done |performed )*with (?:an? |the )?(?:[\w-]+ ){1,2}(?:lens|mirror))?|(?:trabecular meshwork|tm)(?= (?:is |was )?(?:visible|seen))|(?<!canthal )angles?(?! (?:closure|kappa|suspects?|glaucoma|of\b|recession glaucoma|blockers?))|nva|neovasculari[sz]ation of the angle", "eye", "92020", "Gonioscopy"),
-    "pachymetry": (r"pachy\w*|pachs?|(?:central )?corneal thickness|cent(?:er|ral) thickness|ccts?|c\.c\.t|corneas? (?:measures?|is|are)(?= [3-7]\d\d)", "eye", "76514", "Pachymetry (corneal thickness)"),
+    "pachymetry": (r"pachy(?!vessel|choroid)\w*|pachs?|(?:central )?corneal thickness|cent(?:er|ral) thickness|ccts?|c\.c\.t|corneas? (?:measures?|is|are)(?= [3-7]\d\d)", "eye", "76514", "Pachymetry (corneal thickness)"),
     "topography": (r"(?:corneal )?topograph\w*|pentacam|orbscan|galilei|(?:corneal )?(?:tomography|mapping)|(?:auto)?keratometry|k readings?|ks|k\W?max", "eye", "92025", "Corneal topography"),
     "ultrasound": (r"(?:b|a)[- ]?scans?(?: ultrasound)?|" + "".join(f"(?<!{w} )" for w in ("carotid", "thyroid", "renal", "kidney", "abdominal", "pelvic", "breast", "liver", "cardiac", "leg", "neck")) + r"(?:ocular )?(?:ultraso(?:und|nography)|sonogram|echography)(?: biomicroscopy)?|ubm", "eye", "76512", "B-scan ultrasound"),
     "angiography": (r"(?:fluorescein |fundus |icg |indocyanine green ){1,4}angio\w*|(?<!ct )(?<!mr )angiogra(?:m|phy)|iv?fa|fa|icga?", "eye", "92235", "Fluorescein angiography"),
@@ -43,11 +43,11 @@ TESTS = {
     "color vision": (r"colou?r (?:vision|plates?|test\w*)|ishihara(?: plates?)?|hrr|farnsworth\w*|hue tests?|d\W?15", "", "", ""),
     "seidel": (r"seidel(?:'s)?(?: test)?", "eye", "", ""),
     "eye length": (r"axial lengths?|al(?= \d\d\W)|(?:optical )?biometry|iol ?master|lenstar", "eye", "92136", "Biometry"),
-    "lid measurements": (r"mrd\W?[12]?(?!\d)|margin(?:al)?(?: to)? reflex distance|levator (?:function|excursion)|palpebral fissures?", "eye", "", ""),
+    "lid measurements": (r"mrd\W?[12]?(?!\d)|margin(?:al)?(?: to)? reflex distance|levator (?:function|excursion)|levator(?= \d)|palpebral fissures?", "eye", "", ""),
     "stereo": (r"stereo(?:psis|acuity)?(?: test\w*)?(?! photo)|titmus|randot|worth (?:4|four)\W?dots?", "", "", ""),
-    "contrast and glare": (r"contrast sensitivity|glare test\w*|brightness acuity(?: test\w*)?|bat(?= 20)|glare(?= (?:right |left |both eyes )?20/\d)|potential acuity(?: meter)?|pam(?= 20)", "eye", "", ""),
+    "contrast and glare": (r"contrast sensitivity|glare test\w*|brightness acuity(?: test\w*)?|bat(?=,? (?:high|medium|low|20))|glare(?= (?:right |left |both eyes )?20/\d)|potential acuity(?: meter)?|pam(?= 20)", "eye", "", ""),
     "electrophysiology": (r"electroretinogra\w+|(?:mf|pattern |full field )?erg|p?vep|visual(?:ly)? evoked \w+|eog", "eye", "", ""),
-    "other tests": (r"cover(?:\W?uncover)? tests?|near point of convergence|npc|cultures?|gram stain|ice (?:pack )?test|ice pack(?: test)?|forced ductions?|meibography|red desaturation|hrt|gdx|tensilon(?: test)?|dye disappearance(?: test)?|jones(?: \w+)? test|atlas maps?|echo(?= shows)|fluorescein (?:study|test)|irrigation of the \w+ (?:lacrimal|tear|punct)\w*(?: system)?|dark adaptation|microperimetry|van herick|corneal hysteresis|tear meniscus|lipi\W?view|cochet\W?bonnet|corneal sensation|naugle|iol (?:calculations?|powers?)|lens power|white to white|anterior chamber depth|(?:phenylephrine|apraclonidine|cocaine) test|diurnal curve|retinoscopy", "", "", ""),
+    "other tests": (r"cover(?:\W?uncover)? tests?|near point of convergence|npc|cultures?|gram stain|ice (?:pack )?test|ice pack(?: test)?|forced ductions?|meibography|red desaturation|hrt|gdx|tensilon(?: test)?|dye disappearance(?: test)?|jones(?: \w+)? test|atlas maps?|echo(?= shows)|fluorescein (?:study|test)|irrigation of the \w+ (?:lacrimal|tear|punct)\w*(?: system)?|dark adaptation|microperimetry|van herick|corneal hysteresis|tear meniscus|lipi\W?view|cochet\W?bonnet|corneal sensation|naugle|iol (?:calculations?|powers?)|lens power|white to white|anterior chamber depth|(?:phenylephrine|apraclonidine|cocaine) test|diurnal curve|retinoscopy|rose bengal|lissamine(?: green)?|(?:double )?maddox rod|hess (?:chart|screen)|head tilt(?: test)?|snap\W?back test|(?:tear )?lactoferrin|pupillometry|aberrometry|wavefront|impression cytology|(?:corneal|temporal artery|conjunctival|lid) biopsy|(?:vitreous|ac|aqueous) tap|pcr|forced generation|fluorescein dye test", "", "", ""),
     "OCT": (r"oct(?:\W?a)?(?: scan)?|optical coherence \w+", "eye", "", ""),
     "photos": (r"(?:fundus |retinal |optos |color |widefield ){1,4}(?:photos?|photograph\w*|imag(?:es?|ing))|optos|(?:fundus )?autofluorescence|faf", "eye", "92250", "Fundus photography"),
     "visual field": (r"(?<!confrontation )(?:humphrey |automated |threshold |static ){0,4}visual fields?(?! (?:to|by|on|with) (?:confrontation|finger|counting))|humphreys?|hvf|perimetry", "eye", "92083", "Visual field, extended"),
@@ -203,6 +203,10 @@ def _continues(t: str, of: str) -> bool:
         return True
     if at and (PLACE.search(of) or _is_result(of) or not {"OCT", "photos", "angiography", "ultrasound"} & set(_tests(of)) or set(_words(t[:at.start()])) - EYES - GLUE):
         return False
+    if "contrast and glare" in _tests(of) and re.search(r"\b20/\d", t) and not re.search(r"vision|acuity|\bva\b", t, I):      # "glare testing 20/100 left, 20/30 right"
+        return True
+    if "other tests" in _tests(of) and re.search("meibography", of, I) and re.search(r"\blids?\b", t, I):
+        return True
     if CELL.search(t) and "corneal cells" not in _tests(of) or VALUES.search(t) or not INSIDE & set(_tests(of)) and ELSEWHERE_IN_EYE.search(t):      # "3 plus cell" is the exam of the chamber
         return False
     ws = _words(t)
@@ -240,11 +244,18 @@ def _subject(t: str) -> bool:
 REFERS = re.compile(rf"\b(?:refer\w*|letter|sen[dt]|copy|copies|return\w*|back|follow\w*(?:[- ]up)?|see|seen|continue|appointment|surgery|with|to|for) (?:\w+ ){{0,3}}?(?:an? |the |her |his )?(?:outside |other |referring )?{_WHO}(?:\.? \w+)?", I)
 
 
+DOUBTS = re.compile(r"\b(?:doubt\w*|meaningless|useless|worthless|should have (?:been|read|said)|not this one|disagree\w*|printout|different (?:name|patient|person)|only (?:the )?(?:right|left)|(?:right|left)(?: eye)? (?:is )?(?:pending|next time)|(?:this|that) was|that is what|questionable (?:quality|result|reading)|jumped around)\b", I)
+AGAIN = re.compile(r"\b(?:repeat\w*|recheck\w*|redo\w*|redone|remeasur\w*)\b", I)
+THOSE = re.compile(r"\b(?:these|those) (?:are|were|is|was)\b|\b(?:did|had|has|made|took|got|gave|doubt) (?:these|those)\b|\b(?:these|those)\W*$", I)
+
+
 @lru_cache(4096)
 def _may_speak(t: str, tests: tuple, narrow: bool) -> bool:
     """May this sentence of the visit speak about a result of these tests? When in doubt, yes: it is only shown beside it."""
     if SPEAKS.search(t) or DID.search(t) or OUTSIDE.search(REFERS.sub(" ", t)) or re.search(rf"\b(?:{LOST_EYE})\b", t, I) or any(re.search(rf"\b(?:{TOPIC[x]})\b", t, I) for x in tests if x in TOPIC) \
             or "gonioscopy" in tests and narrow and re.search(r"\bopen\W+angle|\bp?oag\b", t, I):
+        return True
+    if DOUBTS.search(t) or AGAIN.search(t) and sr.sides(t) and not (ANY.search(t) and not any(RX[x].search(t) for x in tests)) and not TIMES.search(t) or THOSE.search(t) and not (DRUGS.search(t) or re.search(r"\bdrops|medic", t, I)) and not TALKED.search(t):
         return True
     if _elsewhen(t) and (SOURCE.search(t) or VALUES.search(t) or not _subject(t)):
         return True
@@ -273,6 +284,14 @@ NOT_DONE = re.compile(r"\bnot (?:repeated|done|performed|needed|obtained|taken|a
 SECTION_INSIDE = re.compile(r"\s+(?:assessment|impression|plan)\b.*", I | re.S)
 
 
+def _alone(parts) -> int | None:
+    """Where the other eye begins in "pachymetry 610, right eye 540": the value in front of it has no eye of its own, and it is surely not that one's."""
+    i = next((i for i, p in enumerate(parts) if sr.sides(p)), 0)
+    if not i or len(sr.sides(" ".join(parts))) != 1 or not EYE_FIRST.match(parts[i]) or not any(_is_result(p) for p in parts[:i]):
+        return None
+    return i if set(_words(" ".join(parts[i:]))) - EYES - GLUE else None
+
+
 def _cut(sentence: str) -> list[tuple[str, bool]]:
     """(the words about a test in this sentence, is it certain which eye they belong to)."""
     parts, out, k = _parts(sentence[:LONG]), [], 0
@@ -287,6 +306,8 @@ def _cut(sentence: str) -> list[tuple[str, bool]]:
             k += 1                # and so is "anterior chamber deep, angles open both eyes"
             continue
         a, b, clear, value_first = k, k + 1, True, None
+        if b < len(parts) and not set(_rest(parts[k])) - EYES - GLUE and not only_eye[b] and not _tests(parts[b]) and not TALK.search(parts[b]) and ("seidel" in names or not VALUES.search(parts[b])) and ({"other tests", "seidel"} & set(names) or not _exam(parts[b], names)):
+            b += 1                # "gonioscopy, stent well seated both eyes": the test alone, then what it showed, whatever that is
         while b < len(parts) and not (NOT_DONE.search(parts[k]) and PLACE.search(" ".join(parts[b:b + 2]))):      # "FA not repeated today, retina flat both eyes"
             here = " ".join(parts[a:b])
             if only_eye[b]:
@@ -312,7 +333,16 @@ def _cut(sentence: str) -> list[tuple[str, bool]]:
                 b += 1
             else:
                 clear = False
-        out.append((SECTION_INSIDE.sub("", " ".join(parts[a:b])).strip(" ,;"), clear))      # "gonioscopy open both eyes plan return in a year"
+        front = ""
+        if other := _alone(parts[a:b]):
+            named = [m for p in parts[:a] for m in re.finditer(r"\b(?:right|left|od|os)\b[^,;]*", p, I)]
+            if b < len(parts) and set(_tests(parts[b])) & set(names):      # "pachymetry 530, left eye clear, pachymetry 520": those words belong to the next one
+                b, clear = a + other, False
+            elif named and not sr.sides(named[-1][0]) & sr.sides(" ".join(parts[a:b])):      # "Pain left eye, gonioscopy closed 360, right eye open 360": from the first eye on
+                front = named[-1][0].strip(" ,;") + ", "
+            else:
+                clear = False
+        out.append((front + SECTION_INSIDE.sub("", " ".join(parts[a:b])).strip(" ,;"), clear))      # "gonioscopy open both eyes plan return in a year"
         k = b
     return out
 
@@ -334,12 +364,17 @@ def _exam(n: str, tests) -> bool:
 def _goes_on(n: str, words: str, tests) -> bool:
     """Does the next sentence go on with the result: the other eye ("Gonioscopy right eye open. Left eye closed."), or what was found ("Gonioscopy performed. Open both eyes.")?"""
     n, other = n[:LONG], ANY.search(n) or VALUES.search(n) or TALK.search(n) or TAKEN_BACK.search(n)
-    if other or not _is_result(n) and not DISEASE.search(n) or _exam(n, tests):
+    if other or re.search(r"\b(?:corneas?|iris)\b", n, I) and not re.search(r"\d", n) or not _is_result(n) and not DISEASE.search(n) or _exam(n, tests):
         return False
     here, before = sr.sides(n), sr.sides(words)
     if EYE_FIRST.match(n) and here and before and not here & before:      # another eye with a finding of the retina may be the exam: it is shown beside, and the exam asks about it
         return not (INSIDE & set(tests) and (PLACE.search(n) or ELSEWHERE_IN_EYE.search(n) or OF_THE_EXAM.search(n)))
     return not _is_result(words) and not SHOWS.search(words) and (not before or not here or here <= before)
+
+
+def _short(n: str, tests) -> bool:
+    """"Left closed.", "Left no leakage.", "Closed.": three words at most, a result, and no place of the exam."""
+    return len(set(_words(n)) - EYES) <= 3 and _is_result(n) and not (ANY.search(n) or VALUES.search(n) or TALK.search(n) or TAKEN_BACK.search(n) or said_findings.STRUCTURE.search(n) or PLACE.search(n))
 
 
 EYE_FIRST = re.compile(r"\W*(?:and |the |in |on |her |his )*(?:right|left|od|os)\b", I)
@@ -353,7 +388,7 @@ def _mixed(words: str, tests) -> bool:
         return True
     if not INSIDE & set(tests):
         left = CORNEAL.sub(" ", left)
-        return bool(ELSEWHERE_IN_EYE.search(left) or said_findings.STRUCTURE.search(left)) or "color vision" in tests and bool(re.search(r"\b0?\.\d", left))
+        return bool(ELSEWHERE_IN_EYE.search(left) or said_findings.STRUCTURE.search(left) or OF_THE_EXAM.search(left) and "corneal cells" not in tests or re.search(r"\b(?:dendrite|hypopyon|epithelial defect|mass|abrasion)\b", left, I)) or "color vision" in tests and bool(re.search(r"\b0?\.\d", left))
     return bool({"ultrasound", "electrophysiology"} & set(tests)) and any(BACK.search(p) and sr.sides(p) for p in _parts(left)[1:])      # "B scan right eye normal, left eye horseshoe tear"
 
 
@@ -390,12 +425,15 @@ def pieces(text: str) -> tuple[Piece, ...]:
                 elif NUMBER.search(n) and re.search(r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|hundred)\b", n, I) and all(w in EYES | GLUE | {"and"} or NUMBER.fullmatch(w) for w in _words(n)) \
                         and (not sr.sides(words) & sr.sides(n) or not _is_result(words)) and (joined_on or s.endswith(words[-12:].strip())):
                     words = f"{words.rstrip('.:')}, {n}" if words.endswith((".", ":")) and not n[0].isupper() else f"{words.rstrip('.')}. {n}" if not words.endswith(":") else f"{words} {n}"
+                elif i + 1 < len(follow) and _words(n) and set(_words(n)) <= EYES and _short(follow[i + 1], tests) and not sr.sides(follow[i + 1]) or i and set(_words(follow[i - 1])) <= EYES and _short(n, tests) and not sr.sides(n) \
+                        or joined_on and EYE_FIRST.match(n) and _short(n, tests) and not sr.sides(n) & sr.sides(" ".join(follow[:i])):      # "Gonioscopy. Right open. Left closed.", "Gonioscopy right. Open. Left. Closed."
+                    words = f"{words.rstrip('.')}. {n}"
                 elif not joined_on and s.rstrip(".").endswith(words.rstrip(".")) and not sections[k + 1] and _goes_on(n, words, tests):      # one press files both
                     words, clear = f"{words.rstrip('.')}. {n}", False
                 else:
                     break
                 joined_on += 1
-            if not _is_result(words) and not SHOWS.search(words) and not (sr.sides(words) and STARTS_WITH.match(words) and not begun[k] and not re.search(r"\b(?:inject\w*|given|done|performed|today)\b", s, I) and not CANCELLED.search(s) and set(_rest(words)) - KNOWN):      # "Gonioscopy right eye looks odd" is one too
+            if not _is_result(words) and not SHOWS.search(words) and not (STARTS_WITH.match(words) and not begun[k] and not re.search(r"\b(?:inject\w*|given|done|performed|today)\b", s, I) and not CANCELLED.search(s) and set(_rest(words)) - KNOWN):      # "Gonioscopy right eye looks odd" is one too
                 continue
             left = TIMES.sub(" ", ANY.sub(" ", words))
             if (m := CAME_FOR.search(words)) and not re.search(r"\d", words) and not _is_result(words[m.end():]):      # "Narrow angle evaluation."
@@ -412,7 +450,9 @@ def pieces(text: str) -> tuple[Piece, ...]:
             also = [whole] if loose or _may_speak(other, tests, narrow) or _elsewhen(other) or re.search(r":|\bsince\b|\bhistory\b|\bwith\b", before) and not HEADING.fullmatch(before) else []
             if also and _elsewhen(other) and len(s) < 300:      # the day or the place stays with the numbers: "On [DATE], gonioscopy was performed, open both eyes."
                 words, tests, clear = s, tuple(_tests(s)), False
-            eyes, next_ = frozenset(sr.sides(words)), k + 1 + joined_on
+            eyes, next_, alone = frozenset(sr.sides(words)), k + 1 + joined_on, bool(_alone(_parts(words)))
+            if alone or TAKEN_BACK.search(s) and own != s:
+                also += [whole, *([spoken[k - 1]] if k and alone and sr.sides(spoken[k - 1]) else [])]
             also += [whole] if not clear and own != s else []
             also += [spoken[opened[k]]] if k in opened else []
             others = [j for j in range(len(spoken)) if not k <= j <= k + joined_on]
@@ -426,6 +466,8 @@ def pieces(text: str) -> tuple[Piece, ...]:
                 also.append(whole)
             if INSIDE & set(tests) and rest and eyes and (e := sr.sides(rest[0])) and not e <= eyes:      # "B scan right eye retina attached, macular hole left eye"
                 also.append(whole)
+            if own in s and any((sr.sides(x) or NUMBER.search(x)) and not _subject(x) and _words(x) for x in _parts(s.replace(own, " ; ", 1))):
+                also.append(whole)
             if not re.search(r"\btoday", words, I):
                 also += [spoken[j] for j in restarts if j > k][:1]
             no_eye = clear and not by_eye and not re.search(r"\b(?:right|left|od|os)\b", s, I) and (all(TESTS[t][1] == "" for t in tests) or set(_rest(words)) <= NEEDS_NO_EYE)
@@ -433,7 +475,7 @@ def pieces(text: str) -> tuple[Piece, ...]:
             plain = clear and not mixed and not begun[k] and not SECTION.search(whole[:max(whole.find(own), 0)]) and not _elsewhen(words) and _known(words) and not TAKEN_BACK.search(s) and talk is None
             few = len(re.findall(r"\d+(?:\.\d+)?", left)) < 2
             foreign = not_ours(whole) or bool(OTHER_DAY.search(COMPARED.sub(" ", words)) and "today" not in _words(words))
-            found.append(Piece(words, tests, eyes, not eyes and not no_eye and few, set(tests) <= OURS and not foreign, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)))[:3 * MOST_SHOWN], bool(plain), mixed))
+            found.append(Piece(words, tests, eyes, alone or not eyes and not no_eye and few, set(tests) <= OURS and not foreign, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)))[:3 * MOST_SHOWN], bool(plain), mixed))
     return tuple(found)
 
 
@@ -612,8 +654,13 @@ NONE = re.compile(r"\b(?:no|without|not|never|none|neither|nor)\b", I)
 PERFORMED = re.compile(r"\b(?:done|performed|obtained|taken|completed|captured)\b", I)
 
 
-UNDONE = re.compile(r"\b(?:results? (?:are |were |is )?from|skip\w*|scratch|oh wait|forgot\w*|only (?:did|have|had)|stopped|fell asleep|did not save|not save|estimates?|jammed|not completed|take\b.*\boff)\b", I)
-NO_BILL = re.compile(r"\boff the (?:claim|bill)\b|\bleave (?:that|it|this|those|them) off\b|\b(?:(?:do not|don'?t|not|no|never|without|already|off the) (?:be |to |a |the )?(?:charg\w*|bill\w*)|global period|research study|study protocol|for teaching|wrong (?:name|patient|person)|other (?:patient|lady|man))\b", I)
+UNDONE = re.compile(r"\b(?:results? (?:are |were |is )?from|skip\w*|scratch|oh wait|forgot\w*|only (?:did|have|had)|stopped|fell asleep|did not save|not save|estimates?|jammed|not completed|take\b.*\boff|not today|nothing (?:usable|readable)|no cost|freebie|own phone|would(?: not|n'?t)|neither|none of|only the|through|(?:center|hospital|clinic|office|lab|they) did|failed|fail)\b", I)
+NO_BILL = re.compile(r"\boff the (?:claim|bill)\b|\bleave (?:that|it|this|those|them) off\b|\b(?:(?:do not|don'?t|not|no|never|without|already|off the) (?:be |to |a |the )?(?:charg\w*|bill\w*)|no second charge|global period|research study|study protocol|for teaching|wrong (?:name|patient|person)|other (?:patient|lady|man))\b", I)
+
+
+def not_here(s: str) -> bool:
+    """An OCT or photos that the offline note maker must not put on the claim: somebody else's, another day's, not done, or a question."""
+    return bool(not_ours(s) or NO_BILL.search(s) or NOT_DONE.search(s) or UNDONE.search(s) or re.search(r"\?|\bwill not\b|\bscreening van\b|\bdownstairs\b|\b(?:weeks?|months?|days?|years?) (?:back|ago)\b|\byesterday\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\bby (?:primary care|the pcp|her pcp|his pcp)\b|\bat (?!our\b|this\b|today|the slit|both|each)[A-Z]\w+", s))
 
 
 def done_today(text: str) -> list[tuple[str, str, str]]:
@@ -623,8 +670,8 @@ def done_today(text: str) -> list[tuple[str, str, str]]:
         return []
     for k, whole in enumerate(spoken):
         s, before = HEADING.sub("", whole)[:LONG], open_
-        open_ = _elsewhen(whole[:LONG]) or bool(re.search(r"\b(?:records?|notes?|chart|report)\b.*\breview\w*|\breview\w*.*\b(?:records?|notes?|chart|report)\b", whole, I)) or before and not re.search(r"\btoday|\bexam\b", whole, I)      # "Seen in March. Visual field done.": then this one is not surely of today
-        if not ANY.search(s) or IF.search(s) or not_ours(whole) or CANCELLED.search(s) or before and not re.search(r"\btoday\b", s, I):
+        open_ = _elsewhen(whole[:LONG]) or bool(re.search(r"\b(?:records?|notes?|chart|report)\b.*\breview\w*|\breview\w*.*\b(?:records?|notes?|chart|report)\b|\brecords? (?:received|came|arrived|here)\b", whole, I)) or before and not re.search(r"\btoday|\bexam\b", whole, I)      # "Seen in March. Visual field done.": then this one is not surely of today
+        if not ANY.search(s) or IF.search(s) or not_ours(whole) or TAKEN_BACK.search(s) or UNDONE.search(s) or CANCELLED.search(s) or before and not re.search(r"\btoday\b", s, I):
             continue
         near = " ".join([*spoken[k + 1:k + 2]])
         if TAKEN_BACK.search(near) or CANCELLED.search(near) or UNDONE.search(near) or refraction.THESE.match(near) and re.search(r"\b(?:was|were|not|outside)\b", near, I) or _elsewhen(near):
@@ -686,8 +733,8 @@ ABOUT_RESULTS = re.compile(r"\b(?:results?|microns?|thickness|angles?|thinner|th
 SENT = re.compile(r"\b(?:sent|mailed|faxed|emailed|called|billing|billed|insurance|copy)\b", I)
 
 
-OLD = re.compile(rf"{DAY_WORDS.pattern}|\b(?:history|previously|formerly|initial\w*|baseline|once)\b", I)
-UNSURE = re.compile(r"\b(?:edema\w*|swell\w*|swollen|scar\w*|unreliable|estimate\w*)\b", I)
+OLD = re.compile(rf"{DAY_WORDS.pattern}|\b(?:history|previously|formerly|initial\w*|original\w*|baseline|once|first (?:visit|exam|time)|at (?:the )?(?:diagnosis|presentation|referral)|on (?:file|record)|per (?:the )?patient|by (?:patient )?(?:report|penlight)|patient reports?|had been|used to|before|prior to|pre\W?(?:op|lasik|prk|laser|surg|treat|smile|cross)\w*)\b", I)
+UNSURE = re.compile(rf"\b(?:edema\w*|swell\w*|swollen|scar\w*|unreliable|estimate\w*|probabl[ey]|possibl[ey]|likely|perhaps|maybe|doubt\w*|questionabl[ey]|uncertain|not (?:sure|certain)|suspect\w*|appears?|seems?|(?:poor|difficult|limited|partial|bad|hazy|brief) (?:view|quality|look|exam|cooperation|fixation)|slit lamp|van herick|attempted)\b|{NOT_DONE.pattern}", I)
 SAYS_NOTHING = EYES | GLUE | DONE_WORDS | set("unchanged stable same as before since last year month visit no change".split())
 
 
@@ -702,9 +749,13 @@ def _values(sentence: str, going_on=()) -> tuple[set, dict[str, set]]:
             bare = re.sub(r"\bno (?!longer)[^,;.]*", " ", ANY.sub(" ", words), flags=I)
             if KEPT[t].search(ANY.sub(" ", words)) or KEPT[t].search(words) and re.search(r"\bnva\b|neovascul", words, I) or set(_rest(words)) - SAYS_NOTHING:
                 says.add(t)
-            for part in _parts(bare) if not other else ():
-                if HIDES[t].search(part):
-                    eyes = sr.sides(part) or (sr.sides(words) if len(_parts(bare)) == 1 or not any(sr.sides(x) for x in _parts(bare) if HIDES[t].search(x)) else set())
+            parts = _parts(bare)
+            for n, part in enumerate(parts) if not other else ():
+                if HIDES[t].search(part) and not OLD.search(part):      # "545 right, 1 year ago 500 left"
+                    named = any(sr.sides(x) for x in parts if HIDES[t].search(x))
+                    eyes = sr.sides(part) or (set() if named or _alone(parts) else sr.sides(words))      # "530, left eye clear": whose thickness?
+                    if not eyes and not named and n and sr.sides(parts[n - 1]) and not HIDES[t].search(parts[n - 1]):
+                        eyes = sr.sides(parts[n - 1])
                     new.setdefault(t, set()).update({"OD", "OS"} if t == "pachymetry" and re.search(r"\d ?/ ?\d", part) else eyes)
     return says, new
 

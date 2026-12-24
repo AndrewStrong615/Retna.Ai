@@ -1,5 +1,5 @@
 {
-"_": "Dictations four reviewers wrote about results of tests (C13.2, 2026-12-24). 'results': each holds a result, which must be asked about and never written down alone. 'against': [dictation, what was said against the result and must stand beside it]. 'offers': [dictation, may a test be on the claim or offered for it].",
+"_": "Dictations five reviewers wrote about results of tests (C13.2, 2026-12-24). 'results': each holds a result, which must be asked about and never written down alone. 'against': [dictation, what was said against the result and must stand beside it]. 'offers': [dictation, may a test be on the claim or offered for it].",
 "may_be_lost": 15,
 "may_be_wrong": 1,
 "results": [
@@ -1881,7 +1881,760 @@
 "Pachymetry 640 both eyes. IOP 15. She got it at Costco.",
 "Pachymetry 640 both eyes. IOP 15. He printed it from his portal.",
 "Gonioscopy with a four mirror lens open both eyes.",
-"Gonioscopy with the Sussman lens, narrow both eyes."
+"Gonioscopy with the Sussman lens, narrow both eyes.",
+"On the right the cornea measures 502 microns, on the left 537.",
+"Pachymetry came out at 561 OS and 548 OD.",
+"Left pachymetry 575, right a bit thinner at 566.",
+"Ultrasound pachymetry 533 for OD, 529 for OS.",
+"CCT: OD 604 OS 598. IOP adjusted accordingly 16 and 15.",
+"Pachymetry OD five thirty two, OS five twenty eight, thin by about twenty microns.",
+"Corneal thickness is asymmetric at 470 for the left cornea and 535 for the right one.",
+"pachy, od, 551, os, 549, gonio, od, ss, os, tm, dilated both eyes",
+"gonioscopy, right eye, scleral spur, left eye, trabecular meshwork, pressure, 18, 19",
+"Gonioscopy with the Sussman lens: right eye angles open 360 degrees to the ciliary body, left eye closed nasally and superiorly.",
+"The left angle is closed in three quadrants, the right angle is open to spur.",
+"Both angles are slit like, no PAS on indentation.",
+"Gonio: OD ABCD all SS, OS A and D closed, B and C TM.",
+"Angle OD wide open, OS narrow temporal with iris bombe.",
+"Right angle recessed 5 clock hours inferiorly. Left angle normal.",
+"Gonioscopy left eye tube in the angle with no iris touch, right eye not examined.",
+"Left eye gonioscopy shows a patent iStent times two at the nasal meshwork.",
+"Gonioscopy right eye: silicone oil droplets superiorly.",
+"Gonioscopy of both eyes, the right shows Sampaolesi line, the left does not.",
+"Schirmer, both eyes, 2 millimeters right, 3 millimeters left, after proparacaine.",
+"Schirmer wetting was 1 on the left and 6 on the right.",
+"Schirmer right eye more than 30, left eye 11.",
+"Right tear breakup 2 seconds, left tear breakup 9 seconds.",
+"Tear osmolarity right 341, left 306, a difference of 35.",
+"TearLab came back 296 on the left, right would not read.",
+"Tear break up time instant right eye, five seconds left eye, Schirmer 8 both.",
+"Lissamine green staining nasal conjunctiva both eyes, TBUT 3 seconds, MMP-9 positive right.",
+"Topography of the left cornea reveals crab claw pattern, right cornea against the rule astigmatism 1.8 diopters.",
+"Kmax went to 58.7 in the left eye, right eye Kmax 47.2.",
+"K readings right 43.25 by 44.50 at 90, left 42.75 by 45.00 at 85.",
+"Keratometry 44.1/45.6 OD, 43.9/44.8 OS.",
+"Pentacam right eye shows posterior elevation 38 microns, left eye 12.",
+"Corneal tomography, left eye pellucid marginal degeneration pattern, right eye forme fruste.",
+"Orbscan both eyes shows no ectasia after LASIK.",
+"B scan right eye: mobile membranes, retina attached 360. Left eye: posterior vitreous detachment only.",
+"Ultrasound of the right eye shows an acoustically hollow dome shaped lesion of 3.4 mm at the equator.",
+"B-scan, dense asteroid left eye, no mass, no RD, right eye deferred.",
+"UBM right eye shows a cyclodialysis cleft from 1 to 3 o'clock.",
+"UBM: left ciliary body cyst, 1.1 mm, pushing the iris forward.",
+"A-scan axial length OD 22.14 OS 24.90.",
+"Biometry left eye 31.2 millimeters with posterior staphyloma, right eye 29.8.",
+"Lenstar, right 23.45, left 23.51, ACD 2.6 and 2.7.",
+"IOL Master could not penetrate the left lens, right axial length 24.02.",
+"Fluorescein angiogram: right eye normal transit, left eye arm to choroid 28 seconds with delayed venous filling.",
+"Fluorescein angiography demonstrated neovascularization elsewhere along the inferotemporal arcade right eye, none left eye.",
+"ICG shows a polyp temporal to the disc in the left eye.",
+"ICG angiography, right eye, multiple hot spots, left eye, unremarkable.",
+"FA early hyperfluorescence with expansile dot OS, OD quiet.",
+"Endothelial cell density 720 OD, 2650 OS.",
+"Specular microscopy: left 1340 cells with polymegathism, right 2210.",
+"Confocal microscopy left cornea shows Acanthamoeba cysts.",
+"Hertel readings of 24 OS and 19 OD, bar at 101.",
+"Exophthalmometry, base 97, right 17, left 21.",
+"Amsler, right eye, two missing boxes below center, left eye, all lines straight.",
+"Amsler grid distorted left, not right.",
+"Color plates 11/11 right, 4/11 left.",
+"Ishihara control plate only with the left eye, full with the right.",
+"Farnsworth D-15 shows a tritan axis in both eyes.",
+"HRR two errors right eye, eight errors left eye.",
+"Seidel positive at the 11 o'clock wound in the left eye.",
+"MRD1 right 0.5, left 3.5, MRD2 5 each side.",
+"Levator excursion 4 mm left and 15 mm right.",
+"Palpebral fissure 6 on the left, 10 on the right.",
+"Randot 200 arc seconds, Worth four dot suppression of the left eye at distance.",
+"Stereo absent, Worth 4 dot fuses at near.",
+"Glare testing 20/100 left, 20/30 right.",
+"BAT medium reduces the left to 20/70, right stays 20/25.",
+"Pattern VEP P100 of 142 milliseconds left eye and 104 right eye.",
+"Multifocal ERG shows a ring of paracentral loss in both eyes.",
+"Full field ERG: right scotopic b wave down 60 percent, left down 55.",
+"EOG Arden ratio 1.2 right, 1.3 left.",
+"Cover uncover test shows a left hypertropia of 6.",
+"Gram stain of the left ulcer shows gram negative rods.",
+"Fungal culture from the right cornea is growing Fusarium at day four.",
+"Meibography loss grade 2 upper lids, grade 3 lower lids.",
+"Dye disappearance test retained dye at five minutes on the left, right clear.",
+"Irrigation of the left lacrimal system regurgitates mucus from the upper punctum.",
+"Apraclonidine test reversed the anisocoria, right pupil now larger.",
+"Microperimetry left mean sensitivity 14 decibels.",
+"HRT rim area 0.92 right 1.31 left.",
+"Corneal hysteresis low in the left at 7.4, 10.2 in the right.",
+"White to white 11.4 right, 11.5 left.",
+"Diurnal curve peaked at 27 at 6 AM in the right eye.",
+"Van Herick grade 1 temporally both eyes.",
+"Lipiview 48 nanometers right, 62 left.",
+"Pachymetry 552 right, 549 left. IOP 19 both eyes. Assessment: ocular hypertension both eyes. Plan: recheck in 6 months. Add ten to both of those corneal values.",
+"CCT 610 OD, 606 OS. Lens clear both eyes. Assessment: glaucoma suspect. Plan: visual field next visit. I think I read those off the wrong line.",
+"Gonioscopy open both eyes. Assessment: anatomic narrow angles both eyes. Plan: LPI both eyes.",
+"Gonioscopy closed left eye, open right eye. Pressure 18 both eyes. My mistake, vice versa.",
+"Gonioscopy closed left eye, open right eye. Pressure 18 both eyes. Transpose the eyes on that one.",
+"Pachymetry 498 right, 531 left. Assessment: normal tension glaucoma both eyes. Plan: latanoprost at bedtime both eyes. Pretty sure I had right and left inverted earlier.",
+"Schirmer 3 right, 14 left. Cornea clear both eyes. The right strip slipped out after a minute.",
+"Schirmer 2 both eyes. Assessment: Sjogren syndrome. Plan: serum tears. She had just put in artificial tears.",
+"Hertel 23 right, 19 left. Assessment: orbital pseudotumor right eye. Plan: MRI. Base was set at 90, should have been 98.",
+"B scan left eye retina attached. Dilated exam after the hemorrhage cleared a bit: inferior retinal detachment left eye.",
+"Topography regular both eyes. Assessment: early keratoconus left eye. Plan: repeat in six months.",
+"Color plates 14/14 both eyes. Pupils round and reactive. Assessment: optic neuritis left eye. She peeked with the other eye.",
+"Axial length 23.4 right, 23.9 left. Lens 3 plus NS both eyes. Plan: cataract surgery left eye. The biometer had her down as John Avery.",
+"Endothelial cell count 2100 right, 1950 left. Plan: phaco right eye. That printout is not hers.",
+"FA shows no leakage both eyes. Assessment: wet macular degeneration left eye. Plan: Eylea left eye.",
+"Seidel negative right eye. IOP 3 right eye. Plan: bandage lens. On second look there is a slow stream.",
+"Gonioscopy open to ciliary body both eyes. Lens clear both eyes. Plan: yearly exam. The left is actually open only to Schwalbe.",
+"Pachymetry 540 both eyes. IOP 14 both eyes. Plan: return 1 year. Let me restate, 504.",
+"Pachymetry 540 both eyes. IOP 14 both eyes. Plan: return 1 year. Those thicknesses came over from Lakeside Eye.",
+"Pachymetry 540 both eyes. IOP 14 both eyes. Plan: return 1 year. I have not looked at the machine yet, assume that for now.",
+"Pachymetry 612 right, 615 left. Cornea shows trace edema both eyes. Assessment: Fuchs dystrophy both eyes.",
+"Amsler normal both eyes. She tells me the lines look bent with the left eye at home.",
+"Tear osmolarity 320 right, 300 left. Assessment: dry eye. Plan: Restasis. Quality control on the TearLab failed this morning.",
+"TBUT 10 seconds both eyes. Plan: tears. Ten is not right, it was more like four.",
+"MRD1 4 right, 1 left. Assessment: ptosis right eye. Plan: blepharoplasty consult.",
+"Levator function 14 right, 5 left. Her brow was not held down.",
+"Stereo 40 seconds. Assessment: left esotropia. Plan: glasses. She was guessing by the end.",
+"Visual evoked potential 132 left, 100 right. Assessment: optic neuritis. Plan: MRI. Electrode on the left kept coming loose.",
+"Specular microscopy 2500 right, 800 left. Cornea clear right eye, 2 plus edema left eye. Eyes on the printout are labelled the opposite of what I said.",
+"Gonioscopy narrow right eye, open left eye. Lens 2 plus NS both eyes. Assessment: angle closure suspect left eye. Plan: LPI left eye.",
+"Gonioscopy open both eyes, pachymetry 530 right, 535 left, cornea clear both eyes, assessment glaucoma suspect, plan return in six months, oh and the left pachymetry is 553 not 535.",
+"gonioscopy open both eyes, lens clear both eyes, assessment suspect, plan observe, correction gonioscopy narrow in the left eye",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. Amend the left to 553.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. Please reverse those.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. Her twin sister was measured first and I may have dictated hers.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. Everything today was done on the old pachymeter, which reads 30 high.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. These are pre-LASIK.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. Lasik since then.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. No, left first.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. 535 was the pressure room number, ignore.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. OD OS mix up above.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. Scan was through her contact lens.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. The corneal graft on the left makes that meaningless.",
+"Pachymetry 530 right, 535 left. Lens clear. Assessment: suspect. Plan: observe. Left eye is a shell.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: observe. It closes when dilated.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: observe. I pressed hard with the lens.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: observe. There is new rubeosis at the pupil margin left eye.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: observe. Not sure about the left inferior quadrant.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: LPI both eyes tomorrow.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: observe. Inferiorly on the right I only saw Schwalbe's line.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: observe. That was from 2022.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: observe. I am reading from the last note here.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: observe. Gonio of the left was grade one.",
+"Gonioscopy open both eyes. Cornea clear. Assessment: glaucoma suspect. Plan: observe. Bah, narrow.",
+"Hertel 20 right, 25 left. Lids retracted both eyes. Assessment: Graves disease. Plan: endocrine. 25 belongs to the right.",
+"Hertel 20 right, 25 left. Lids retracted both eyes. Assessment: Graves disease. Plan: endocrine. Proptosis worse on the right.",
+"B scan right eye no mass. Macula hazy view. Assessment: choroidal melanoma right eye. Plan: refer to oncology.",
+"Ice test positive left lid. Assessment: involutional ptosis left eye. Plan: labs. It did not really change.",
+"Culture grew staph right eye. Cornea infiltrate right eye. Assessment: corneal ulcer right eye. Plan: moxifloxacin hourly right eye. Lab called, contaminated specimen.",
+"Topography irregular right eye. Cornea clear both eyes. Plan: refit lens. She slept in her lenses last night.",
+"Topography irregular right eye. Cornea clear both eyes. Plan: refit lens. Warpage more likely than disease.",
+"Pachymetry 540 right, 545 left. The left will be repeated.",
+"Pachymetry 540 right, 545 left. IOP 20. Plan: repeat the left thickness because it jumped around.",
+"Pachymetry 540 right, 545 left. IOP 20. Plan: recheck, I doubt these.",
+"Pachymetry 412 right, 418 left. IOP 11. These are post LASIK.",
+"Pachymetry 412 right, 418 left. IOP 11. She has had PRK.",
+"Pachymetry 560 right, 565 left. IOP 11. Measurements from before her LASIK.",
+"Gonioscopy open both eyes. Cornea clear. Plan: observe. It looks narrower on the slit lamp today.",
+"Gonioscopy open both eyes. Cornea clear. Van Herick grade 1 both eyes.",
+"Gonioscopy open both eyes. UBM shows appositional closure left eye.",
+"Gonioscopy open both eyes. Anterior segment OCT shows closed angles left eye.",
+"Gonioscopy open both eyes. IOP 52 left eye. Iris is bowed forward left eye.",
+"Gonioscopy open both eyes. IOP 52 left eye. Chamber very shallow left eye.",
+"Gonioscopy open both eyes. IOP 52 left eye. Assessment: acute angle closure left eye.",
+"Gonioscopy open both eyes. IOP 52 left eye. Assessment: acute attack left eye.",
+"Gonioscopy narrow both eyes. Assessment: open-angle glaucoma both eyes.",
+"Gonioscopy narrow both eyes. Angles were deep at the slit lamp.",
+"B scan attached right eye. Assessment: RD right eye.",
+"B scan attached right eye. Plan: vitrectomy for retinal detachment right eye.",
+"B scan attached right eye. Shadowing hid the inferior retina.",
+"Seidel negative left eye. Assessment: leaking bleb left eye.",
+"Seidel negative left eye. Pressure 2 left eye. Chamber flat left eye.",
+"Hertel 18 both eyes. Left eye bulges.",
+"MRD1 4 both eyes. Left lid droops.",
+"MRD1 4 both eyes. Upper lid covers the pupil left eye.",
+"Color plates full both eyes. She is red green deficient since birth.",
+"Color plates full both eyes. Right disc pallor. Assessment: optic atrophy right eye.",
+"Schirmer 25 both eyes. Assessment: severe aqueous deficiency.",
+"TBUT 12 seconds both eyes. Film breaks up immediately left eye.",
+"Topography regular both eyes. Munson sign right eye.",
+"Topography regular both eyes. Assessment: forme fruste keratoconus right eye.",
+"Endothelial cell count 2600 both eyes. Dense guttata both eyes.",
+"Endothelial cell count 2600 both eyes. Plan: DMEK right eye.",
+"FA shows leakage left eye. Dye went into the skin, poor study.",
+"FA shows leakage left eye. Assessment: occult CNV right eye.",
+"Axial length 23.1 right, 23.2 left. She is minus 9 in the right eye.",
+"Axial length 23.1 right, 23.2 left. Assessment: high myopia right eye.",
+"Axial length 23.1 right, 23.2 left. Oil filled right eye.",
+"Stereo 20 seconds. Constant exotropia left eye.",
+"Amsler normal both eyes. She was looking with both eyes open.",
+"Amsler normal both eyes. Reading glasses were off.",
+"Ishihara full both eyes. She memorized it.",
+"Cover test ortho at distance. Lazy eye turns out when tired.",
+"Tear osmolarity 290 both eyes. Test card expired in October.",
+"InflammaDry negative both eyes. She is on steroid drops.",
+"ERG normal both eyes. Pupils were not dilated.",
+"Pachymetry 545 both eyes, taken by our new technician, who has since found the calibration was off.",
+"pachymetry 545 both eyes, gonioscopy open both eyes, cornea clear both eyes, assessment suspect, plan yearly, the left thickness will be repeated",
+"gonioscopy open right eye, narrow left eye, lens clear both eyes, assessment suspect, plan yearly, other way around for the angles",
+"Gonioscopy, stent well seated both eyes.",
+"Gonioscopy, Xen visible in the angle right eye.",
+"Gonioscopy: goniotomy cleft patent left eye.",
+"Gonioscopy both eyes, iris insertion anterior.",
+"Gonioscopy both eyes, convex approach.",
+"Gonioscopy left eye, foreign body lodged inferiorly.",
+"Gonio looks great both eyes.",
+"Gonioscopy both eyes, can see everything to the root.",
+"Gonioscopy right eye, bumpy iris with double hump sign.",
+"Seidel, brisk stream left eye.",
+"Seidel, slow ooze from the right eye wound.",
+"Seidel right eye watertight.",
+"Schirmer, soaked the strip both eyes.",
+"Schirmer, barely wet both eyes.",
+"Schirmer, bone dry right eye.",
+"Topography, bow tie tilted right eye.",
+"Topography, prolate both eyes.",
+"Topography both eyes, oblate after RK.",
+"Topography, islands of elevation left eye.",
+"Topography, central island right eye after PRK.",
+"Pentacam both eyes, Belin D value 3.1 right, 0.9 left.",
+"Pentacam both eyes, borderline for refractive surgery.",
+"Amsler right eye, a smudge at the center.",
+"Amsler right eye, central gray area.",
+"Amsler, squiggly lines left eye.",
+"Cover test, ortho distance and near.",
+"Cover test, exophoria at near, ortho at distance.",
+"Cover test, 12 base in at near.",
+"Forced ductions, tight inferior rectus right eye.",
+"Culture, no organisms seen left eye.",
+"Culture came back as MRSA right eye.",
+"Gram stain, gram positive cocci in clusters right eye.",
+"B scan, V shaped membrane attached to the disc right eye.",
+"B scan, posterior scleral thickening with T sign left eye.",
+"B scan, intraocular foreign body with shadowing right eye.",
+"B scan, kissing choroidals left eye.",
+"B scan, calcified lesion at the macula right eye.",
+"B scan, silicone oil artifact right eye.",
+"UBM, haptic in the sulcus right eye.",
+"UBM, supraciliary effusion both eyes.",
+"FA, smokestack pattern right eye.",
+"FA, petaloid pattern both eyes.",
+"FA, disc hot left eye.",
+"FA, boxcarring of the arterioles right eye.",
+"FA, telangiectasias temporal to the fovea right eye.",
+"FA lights up inferonasally in the left eye.",
+"ICG, dark patches both eyes.",
+"ICG, pachyvessels both eyes.",
+"ERG, electronegative both eyes.",
+"ERG, cone rod pattern both eyes.",
+"Pattern ERG, amplitudes halved right eye.",
+"VEP, no waveform left eye.",
+"VEP right eye, prolonged.",
+"EOG, Arden 1.1 both eyes.",
+"Glare test, right eye drops to 20/200.",
+"Glare testing left eye 20/60, right eye 20/40.",
+"BAT high, 20/100 right eye, 20/60 left eye.",
+"PAM 20/25 right eye, 20/30 left eye.",
+"Potential acuity 20/25 right eye.",
+"Contrast sensitivity 1.35 log right eye, 1.65 left eye.",
+"Hertel symmetric at 17.",
+"Exophthalmometer 21 and 16.",
+"MRD1 zero right eye.",
+"Levator 6 right, 14 left.",
+"Levator function poor right eye.",
+"Color vision, red looks washed out left eye.",
+"Ishihara, got them all right eye, only the first left eye.",
+"Specular, cells look healthy both eyes.",
+"Specular, dark areas centrally both eyes.",
+"Meibography, tortuous glands lower lids both eyes.",
+"Meibography, truncated glands right lower lid.",
+"Tear osmolarity asymmetric, 322 right, 299 left.",
+"InflammaDry, faint pink line right eye.",
+"MMP 9 faintly pink both eyes.",
+"Stereo, cannot see the fly.",
+"Stereo nil.",
+"Titmus, sees the wings only.",
+"Worth four dot, sees five.",
+"Worth four dot, reports two red at distance.",
+"HRT, outside normal limits left eye.",
+"Naugle 3 mm difference, right more prominent.",
+"Lipiview, partial blinks 80 percent both eyes.",
+"Jones test, dye recovered in the nose left side.",
+"Dye disappearance, delayed left eye.",
+"Corneal sensation, absent left eye by cotton wisp.",
+"Cochet-Bonnet 20 mm left, 60 mm right.",
+"Retinoscopy, scissoring reflex right eye.",
+"Axial length, long both eyes.",
+"IOL calculations, 21.5 SN60WF right, 22 left.",
+"Dark adaptation, 14 minutes both eyes.",
+"Van Herick one quarter both eyes.",
+"Anterior chamber depth 2.1 right, 2.2 left.",
+"right eye, vision 20/40, pressure 24, gonioscopy, open to ciliary body, pachymetry, 528, cup 0.7, left eye, vision 20/30, pressure 22, gonioscopy, open to scleral spur, pachymetry, 534, cup 0.6",
+"71 year old with open angle glaucoma here for pressure check, vision 20/25 both eyes, pressure 14 right 15 left, gonioscopy today shows pigmented meshwork open 360 both eyes, cup 0.75 right 0.8 left, assessment primary open angle glaucoma moderate both eyes, plan continue latanoprost, return in 4 months with a visual field",
+"OD:\nVA 20/20\nIOP 16\nGonio open to SS\nCCT 541\nOS:\nVA 20/40\nIOP 28\nGonio closed 270\nCCT 549",
+"Right eye\nGonioscopy open to SS\nPachymetry 541\nLeft eye\nGonioscopy closed 270\nPachymetry 549",
+"Testing: Pachymetry 501/498. Gonioscopy open to CBB OU. HVF full OU.\nAssessment: glaucoma suspect OU.\nPlan: RTC 6 mo.",
+"Tests.\nPachymetry: 501 OD, 498 OS.\nGonioscopy: open OU.\nSchirmer: 3 OD, 5 OS.\nImpression: dry eye, glaucoma suspect.",
+"New patient, 34, keratoconus evaluation. Uncorrected vision 20/100 right, 20/50 left. Pentacam: right Kmax 61.2, thinnest 421, left Kmax 52.0, thinnest 468. Fleischer ring both eyes. Assessment: keratoconus both eyes, worse right. Plan: crosslinking right eye first.",
+"Patient seen for proptosis. Hertel 25 right 24 left base 104. Lid retraction both eyes. MRD1 6 right, 7 left. Forced ductions positive for restriction both eyes in upgaze. Color plates 8/11 right, 11/11 left. Assessment: thyroid eye disease with possible optic neuropathy right eye. Plan: urgent CT orbits.",
+"Sudden vision loss left eye. View to fundus none. B scan left eye: dense vitreous hemorrhage with a funnel shaped retinal detachment, optic nerve insertion confirmed. Assessment: traction retinal detachment left eye. Plan: vitrectomy.",
+"Post op week 1 trab right eye. IOP 4. Seidel negative. Bleb diffuse and low. Chamber formed. B scan shows shallow choroidals temporally. Plan: atropine.",
+"Post op week 1 trab right eye. IOP 4. Seidel positive at the conjunctival edge. Plan: bandage lens.",
+"Cataract evaluation. Glare 20/80 right, 20/70 left. Lens 3 plus NS both eyes. Biometry 23.4 and 23.6. Endothelial cell count 2300 and 2250. Plan: phaco right eye.",
+"Child, 6. Stereo 200 seconds. Cover test shows 25 prism esotropia at near, 10 at distance. Cycloplegic retinoscopy plus 4 both eyes. Plan: glasses full time.",
+"Ptosis worse in the evening. MRD1 2 right, 3.5 left. Ice pack raised the right lid 2 mm. Levator 14 both. Plan: acetylcholine receptor antibodies.",
+"Hydroxychloroquine screening. 10-2 field full both eyes. OCT normal. Color vision 14/14 both eyes. Autofluorescence normal. Assessment: no toxicity. Plan: yearly.",
+"Flashes right eye. Dilated exam: horseshoe tear superotemporal right eye. B scan not needed. Plan: laser retinopexy today right eye.",
+"Dry eye. TBUT 2 right 3 left. Osmolarity 325 and 318. InflammaDry positive both. Schirmer 4 and 6. Meibography 40 percent loss lower lids. Plan: cyclosporine.",
+"Optic neuritis follow up. Color plates back to 12/14 right from 4/14. VEP latency 118 right, 101 left. Red desaturation gone. APD trace right. Plan: neurology.",
+"Uveitis follow up right eye. 1 plus cell. FA disc leakage and peripheral vasculitis right eye. ICG quiet. Plan: increase methotrexate.",
+"Narrow angles found by her optometrist. Gonioscopy: only Schwalbe's line superiorly both eyes, opens with indentation, no PAS. Van Herick 1 both. Plan: LPI right then left.",
+"Gonio done, open, 4 plus pigment, both eyes. CCT 520s both eyes. Target 15.",
+"Angles are open. Discs are pink. CCT is 545. Return one year.",
+"Corneal thickness low normal, 520 or so in each eye. Gonioscopy unremarkable. Fields next time.",
+"I gonioed her today, right eye is occludable, left eye is borderline. Schedule LPI.",
+"Pach is 540 right. Did not get the left because of the pterygium.",
+"Repeat pachymetry today confirms 480 both eyes, last year 500.",
+"Topo unchanged both eyes. Kmax 48 right 47 left. Off lenses for 2 weeks.",
+"Topography stable, Ks 44 both, corneas clear.",
+"Fluorescein angiogram reviewed, late staining right eye, no leakage, dry AMD both eyes.",
+"Neither eye shows leakage on the angiogram.",
+"No synechiae on gonioscopy in either eye but the left is narrow superiorly.",
+"Her pachymetry is unremarkable. Her gonioscopy is unremarkable.",
+"Schirmer less than 5 both eyes. SPK 2 plus both eyes. Punctal plugs placed lower lids both eyes.",
+"Gonioscopy left eye three clock hours of PAS around the tube. Tube patent. IOP 11 left eye.",
+"Gonioscopy showed the iStents in good position in the right eye. IOP 13.",
+"Anterior segment OCT shows epithelial ingrowth right eye. Topography irregular there.",
+"CCT by OCT 533 right 540 left.",
+"Goldmann perimetry constricted to 20 degrees both eyes. ERG nonrecordable both eyes. Assessment: retinitis pigmentosa.",
+"Gonioscopy open both eyes, corneal guttata right eye.",
+"Pachymetry 580 right, 610 left, stromal haze left eye.",
+"Schirmer 3 right, 4 left, filaments on the right cornea.",
+"Schirmer 5 both eyes, punctate epithelial erosions inferiorly left eye.",
+"Topography irregular right eye, apical scar right eye.",
+"Topography steep left eye with a central scar.",
+"Topography regular both eyes, Vogt striae left eye.",
+"Gonioscopy open both eyes, Krukenberg spindle right eye.",
+"Gonioscopy pigmented both eyes, transillumination defects both eyes.",
+"Gonioscopy narrow left eye, iris nodule left eye.",
+"Gonioscopy open both eyes, pseudoexfoliation on the lens capsule left eye.",
+"Gonioscopy open both eyes, IOL dislocated inferiorly right eye.",
+"Gonioscopy closed left eye, corneal edema left eye, fixed pupil left eye.",
+"Gonioscopy: open OU. Cup 0.8 right with a disc hemorrhage at 5 o'clock, 0.4 left.",
+"B scan right eye retina attached, dense white cataract right eye.",
+"B scan right eye retina attached, hyphema right eye.",
+"B scan left eye no detachment, corneal laceration left eye sutured.",
+"B scan left eye no detachment, keratic precipitates left eye.",
+"B scan both eyes attached, left disc swollen.",
+"B scan shows high reflective drusen in both discs, vessels normal.",
+"FA no leakage right eye, cotton wool spots right eye.",
+"FA shows leakage left eye, retinal hemorrhages in all four quadrants left eye.",
+"FA leakage left eye, optic disc pallor right eye.",
+"FA window defects right eye, geographic atrophy both eyes on exam.",
+"Axial length 27.1 right, 26.8 left, lattice degeneration superotemporal right eye.",
+"Hertel 22 right, 18 left, conjunctival chemosis right eye.",
+"Hertel 22 right, 18 left, upgaze limited right eye.",
+"MRD1 1 right, 4 left, lid lesion right upper lid.",
+"Levator 5 right, 14 left, exposure keratopathy right eye.",
+"Color plates 3 of 14 right, 14 left, right disc pale.",
+"Amsler distorted left eye, macular hemorrhage left eye.",
+"Seidel positive left eye, shallow chamber left eye, choroidal folds left eye.",
+"Seidel negative right eye, iris prolapse right eye.",
+"Tear osmolarity 330 both eyes, meibomian gland capped both eyes.",
+"TBUT 3 seconds both eyes, SPK both eyes, conjunctivochalasis left eye.",
+"Specular 900 cells right eye, descemet folds right eye.",
+"Cell count 2200 both eyes, 2 plus cell left eye.",
+"Cell count 2200 both eyes, 1 plus flare left eye, trace cell.",
+"Endothelial cell count 1500 left, posterior capsule opacity left eye.",
+"Culture positive for pseudomonas right eye, hypopyon 1 mm right eye.",
+"Forced ductions free both eyes, right eye esotropic 30 diopters.",
+"Cover test ortho, nystagmus both eyes.",
+"Ice test positive right, pupils equal.",
+"Contrast sensitivity reduced right eye, lens 2 plus nuclear sclerosis right eye.",
+"Pachymetry 540 both eyes, the left retina has a horseshoe tear at 2 o'clock.",
+"Pachymetry 540 both eyes. Horseshoe tear at 2 o'clock left eye.",
+"Pachymetry 540 both eyes with a dendrite on the left cornea.",
+"Gonioscopy open both eyes with vitreous in the anterior chamber left eye.",
+"Gonioscopy open both eyes while the lens is subluxated in the right eye.",
+"Gonioscopy open both eyes and macular edema left eye.",
+"Gonioscopy open both eyes and there is a corneal abrasion on the left.",
+"Schirmer 4 both eyes and the right lower lid is ectropic.",
+"Pachymetry 540 both eyes but the left cornea has a pannus.",
+"Topography normal both eyes, dilated exam shows a macular hole right eye.",
+"Visual field full both eyes, gonioscopy open both eyes, disc hemorrhage left eye.",
+"Angles open both eyes, iris clear right eye, iris neovascularization left eye.",
+"Angles open both eyes, chamber 2 plus cell right eye.",
+"Gonio open OU, C/D 0.6 OD 0.7 OS, notch OS.",
+"Gonio open OU, K spindle OU, C/D 0.6 OD 0.7 OS.",
+"CCT 540 OU, bleb diffuse OD, shunt tube in good position OS.",
+"ERG flat both eyes, bone spicules both eyes.",
+"VEP delayed left eye, afferent pupil defect left eye.",
+"UBM plateau right eye, posterior synechiae right eye.",
+"Meibography dropout both eyes, chalazion right upper lid.",
+"Gonioscopy, tube well positioned left eye, conjunctival erosion over the tube left eye.",
+"right eye cornea clear, gonioscopy open to spur, pachymetry 530, iris flat, left eye cornea scarred, gonioscopy closed inferiorly, pachymetry 480, iris bombe",
+"gonioscopy right eye, open, left eye, narrow superiorly, cup, right eye, 0.7, left eye, 0.8, pachymetry, right eye, 505, left eye, 498",
+"cornea clear both eyes, pachymetry 505 right, 498 left, chamber deep, gonioscopy 360 open right, 180 closed left, lens 1 plus nuclear sclerosis both eyes",
+"Right eye: 552 pachymetry. Left eye: 549 pachymetry.",
+"552 right and 549 left by pachymetry.",
+"18 millimeters right and 22 left on Hertel.",
+"4 on the right, 11 on the left, Schirmer with anesthesia.",
+"Open in the right eye and occludable in the left eye on gonioscopy.",
+"Left eye 3 seconds and right eye 7 seconds tear break up time.",
+"Schirmer: right eye 4. The left eye 9. Osmolarity: right eye 300. The left 330.",
+"Pachymetry: left 510. IOP: right 22, left 24. Right 520.",
+"Pachymetry left eye. 510. Right eye. 520.",
+"Pachymetry. Left. 510. Right. 520. IOP. Left. 20. Right. 21.",
+"CCT right eye 530, IOP 21, CCT left eye 520, IOP 25.",
+"CCT 530, IOP 21 right eye, CCT 520, IOP 25 left eye.",
+"IOP 21, CCT 530 right eye. IOP 25, CCT 520 left eye.",
+"Right eye IOP 21 with CCT 530, left eye IOP 25 with CCT 520.",
+"Gonioscopy open right, narrow left, IOP 21 right, 25 left, pachymetry 530 and 520.",
+"In the left eye the angle is closed on gonioscopy while the right eye stays open to the scleral spur.",
+"The left eye, which had trauma, shows angle recession of 200 degrees on gonioscopy.",
+"Gonioscopy left eye, sorry, right eye, closed superiorly.",
+"Gonioscopy right eye closed, I mean left eye closed.",
+"Pachymetry left, no right, 512, left 540.",
+"Pachymetry 512 right I mean left.",
+"Pachymetry right five twelve, strike that, five twenty one, left five thirty.",
+"Schirmer 5 right 9 left, or 9 right 5 left, let me check.",
+"Hertel 21 right correction 12 right, 20 left.",
+"B scan of the right, correction, left eye shows retinal detachment.",
+"FA of the left eye shows leakage, no, that is the right eye.",
+"Topography OD regular. OS irregular. Pentacam OS Kmax 51.",
+"Gonioscopy OD: open. IOP 15. Gonioscopy OS: closed. IOP 40.",
+"OD gonio open, IOP 15, OS gonio closed, IOP 40.",
+"Pachymetry same in both eyes at 533.",
+"Pachymetry 533 in each eye.",
+"Pachymetry 533 bilaterally, gonioscopy open bilaterally, Schirmer normal bilaterally.",
+"Pachymetry the right eye is 533 and the fellow eye is 520.",
+"Pachymetry 533 in the good eye and 480 in the bad eye.",
+"Pachymetry 533 in the operated eye.",
+"Pachymetry 533 od/520 os",
+"Pachs 533/520, gonio D40F/C30R, TBUT 8/6",
+"Patient left the chair before we finished, pachymetry 533 right.",
+"Pachymetry right after dilation 533.",
+"Pachymetry left eye right eye 533 520.",
+"Pachymetry od os 533 520",
+"Pachymetry 533, 520.",
+"Schirmer right eye 5, tear breakup 3, left eye Schirmer 7, tear breakup 4.",
+"Right eye Schirmer 5, tear breakup 3. Left eye Schirmer 7, tear breakup 4.",
+"Gonioscopy right eye nasal quadrant narrow, temporal open. Left eye all four open.",
+"Gonioscopy both eyes open except the left inferiorly which is closed.",
+"Gonioscopy both eyes open. Except the left, which is closed.",
+"Pachymetry both eyes 540. Right after LASIK 480.",
+"B scan both eyes. Right attached. Left detached.",
+"B scan both eyes, right attached, left detached.",
+"B scan, right retina attached, left total detachment.",
+"B scan: OD RD. OS PVD.",
+"FA right eye no leak, left eye leak at the fovea, right disc normal.",
+"Amsler normal right eye. Left eye missing the upper corner.",
+"Color plates full in the right. 3 in the left.",
+"Stereo 60, Amsler normal, color full.",
+"Axial length right eye 23.11, left eye 24.08, K 43 right, 44 left, IOL 22 right, 20 left.",
+"Specular OS 1800, OD 2100, pachymetry OS 600, OD 550.",
+"MRD OD 2 OS 4, LF OD 12 OS 15, PF OD 7 OS 10.",
+"Hertel (base 100) 20 | 24",
+"Pachymetry OD:533 OS:520",
+"Pachymetry R 533 L 520",
+"Pachymetry RE 533, LE 520",
+"Pachymetry right 533 microns temporally 540 left 520 microns",
+"Gonioscopy open 270 degrees right, closed 90 degrees, left open 360.",
+"gonioscopy right open left closed pachymetry right 530 left 540 cornea clear both eyes lens clear both eyes plan return one year",
+"schirmer right 5 left 7 cornea right clear left staining plan tears both eyes",
+"cornea clear right eye, pachymetry 530, left eye clear, pachymetry 520",
+"Left cornea scarred, gonioscopy open to spur.",
+"Left eye pain since Monday, gonioscopy closed superiorly, pressure 48.",
+"Pain left eye, gonioscopy closed 360, right eye open 360.",
+"Red left eye. Gonioscopy closed 360. Fellow eye narrow.",
+"Gonioscopy. Right open. Left closed.",
+"Gonioscopy, right, open, left, closed.",
+"Gonioscopy right eye. Open to spur. Left eye. Closed.",
+"Gonioscopy right. Open. Left. Closed.",
+"Gonioscopy open to spur. Both eyes.",
+"Gonioscopy, right eye first, open, then left eye, narrow.",
+"Pachymetry left first 545, right second 530.",
+"Pachymetry left eye first. 545. Then right. 530.",
+"Hertel right to left 21, 17.",
+"Schirmer strips right then left were 4 and 9.",
+"B scan of the only seeing eye, the left, is normal.",
+"B scan left eye because of the cataract right eye.",
+"B scan right eye through closed lid retina attached left eye patched.",
+"Pachymetry right 530 in the morning and 560 on waking left 540.",
+"Topography right eye, with the rule 1.5 diopters, left eye, with the rule 0.75.",
+"Topography inferior steepening left more than right.",
+"Topography left worse than right with Kmax 55.",
+"Hertel left is 3 more than right.",
+"CCT left is 20 microns thinner than the right at 510.",
+"Gonioscopy left matches the right, open to spur.",
+"Gonioscopy right like the left is narrow.",
+"FA right eye leakage, left eye not photographed because of the cataract.",
+"FA of right eye with transit in left eye normal.",
+"Color plates right eye full after left eye 3 of 14.",
+"Seidel negative at the left eye temporal wound, positive at the main wound.",
+"MRD1 right 1 after phenylephrine 3, left 4.",
+"Levator function right 12, left 13, MRD1 right 1, left 3, no lagophthalmos.",
+"Axial length left eye 24.1 with the A scan and 24.3 with the IOLMaster, right 24.0.",
+"Pachymetry right eye 530. Pressure left eye 20. Pachymetry 540.",
+"Schirmer right 5. Left cornea clear. 7 left.",
+"Gonioscopy open both eyes. Left Schirmer 4.",
+"Gonioscopy open right eye and the left cornea is too cloudy for a view.",
+"Gonioscopy open right eye, the left cornea is too cloudy for a view.",
+"Pachymetry 540 right eye, left cornea irregular, unable.",
+"Angle right 30 degrees, left 15 degrees by UBM.",
+"Right angle, no, left angle is closed.",
+"Left and right pachymetry 540 and 550 respectively.",
+"Pachymetry 540 and 550 left and right respectively.",
+"Hertel 19, right, 24, left, base 100, right eye motility full.",
+"Schirmer 9, left, 3, right, lids, both eyes, collarettes.",
+"Schirmer, 9, left, 3, right eye cornea staining.",
+"Gonioscopy, open, right, narrow, left, cup, 0.3, both.",
+"Pachymetry, right, 5, 3, 0, left, 5, 4, 0.",
+"Pachymetry five hundred, thirty right, five hundred, forty left.",
+"Pachymetry 5 30 right 5 40 left.",
+"Pachymetry 530 right 5 left 540.",
+"Stereo 40 right after patching.",
+"Amsler left behind, will bring next time.",
+"The angle left of the scar is open.",
+"B scan right away shows retina attached left eye.",
+"Gonioscopy left open right.",
+"Pachymetry left 540 right.",
+"Gonioscopy all right, open both eyes.",
+"Pachymetry OK right? 530. Left 540.",
+"Tear osmolarity 310 left is right on the edge.",
+"Schirmer 5 mm OD 10 mm OS; TBUT 4 OD 6 OS; pachymetry 530 OD 540 OS; gonioscopy open OU.",
+"Schirmer 5 OD 10 OS TBUT 4 OD 6 OS CCT 530 OD 540 OS gonio open OU",
+"Pachymetry 530 right eye. Left cornea clear.",
+"Pachymetry 530 right eye. Left cornea scarred.",
+"Pachymetry 530 right eye. Left cornea is cloudy.",
+"Schirmer 5 right eye. Left cornea dry.",
+"Schirmer 5 right eye. Left eye 2 plus staining.",
+"Gonioscopy open right eye. Left iris flat.",
+"Gonioscopy open right eye. Left cornea clear.",
+"Topography regular right eye. Left cornea central scar.",
+"Hertel 22 right eye. Left eye normal.",
+"Pachymetry 530 right eye. Left eye normal.",
+"Color plates full right eye. Left eye 20/40.",
+"Pachymetry 540 right eye. Left eye drops twice a day.",
+"Gonioscopy open right eye. Left eye stable.",
+"Gonioscopy narrow right eye. Left eye status post LPI, patent.",
+"Schirmer 3 right eye. Left eye prosthesis.",
+"cornea clear right eye, schirmer 5, left eye clear, schirmer 7",
+"iris flat right eye, gonioscopy open, left eye flat, gonioscopy closed",
+"lens clear right eye, axial length 24.1, left eye 2 plus, axial length 24.3",
+"macula flat right eye, axial length 24.1, left eye flat, axial length 24.3",
+"disc pink right eye, color plates 14, left eye pale, color plates 3",
+"cornea clear right eye, pachymetry 530, left eye scarred, pachymetry 480",
+"cornea right eye clear, pachymetry 530, left eye clear, pachymetry 520",
+"Cornea clear right eye, pachymetry 530, left eye hazy.",
+"Cornea clear right eye, endothelial cell count 2400, left eye guttata.",
+"Lids normal right eye, MRD1 4, left eye droopy, MRD1 1.",
+"Right eye normal, gonioscopy open, left eye normal, gonioscopy closed.",
+"Pressure 18 right eye, pachymetry 530, left eye 22, pachymetry 520",
+"Vision 20/20 right eye, pachymetry 530, left eye 20/30, pachymetry 520",
+"Painful left eye, gonioscopy closed, right eye open.",
+"Left eye red, pachymetry 610, right eye 540.",
+"Trauma to the left eye, gonioscopy recession 180 degrees, right eye normal.",
+"Left eye post trab, Seidel positive, right eye negative.",
+"Blunt trauma right eye, B scan retina detached, left eye normal.",
+"Hertel 19 right, 24 left, motility full both eyes.",
+"Hertel 19 right, 24 left, extraocular movements full.",
+"Pupils equal, Hertel 19 right, 24 left, EOMs full.",
+"Color plates full both eyes, pupils round, motility full.",
+"Cover test shows 20 esotropia, motility full both eyes.",
+"Forced ductions free, motility limited upgaze left eye.",
+"Gonioscopy. Right eye open. Left eye closed.",
+"Topography. Right regular. Left steep.",
+"B scan. Right attached. Left mass.",
+"Amsler. Right normal. Left distorted.",
+"Seidel. Right negative. Left positive.",
+"Color plates. Right normal. Left reduced.",
+"Ice test. Right negative. Left positive.",
+"FA. Right no leakage. Left leakage.",
+"Schirmer. Right normal. Left low.",
+"Gonioscopy both eyes. Right open. Left closed.",
+"Blunt trauma right eye, B scan no detachment, left eye retinal detachment.",
+"Pressure 18 right eye, gonioscopy open, left eye 42, gonioscopy closed",
+"Post op right eye, Seidel negative, left eye normal.",
+"Dense cataract right eye, axial length 24.6, left eye 23.9.",
+"Red painful right eye with halos, gonioscopy closed in all quadrants, left eye narrow but open.",
+"Decreased vision left eye, FA macular leakage, right eye normal.",
+"Droopy left lid, MRD1 1, right eye 4.",
+"Bulging right eye, Hertel 25, left eye 19.",
+"Vision loss left eye, color plates 2 of 14, right eye 14 of 14.",
+"Dry right eye, Schirmer 3, left eye 12.",
+"Meibography, 30 percent loss upper lids, 60 percent loss lower lids.",
+"Gonioscopy open both eyes and a corneal abrasion left eye.",
+"B scan right eye retina attached. Left total detachment.",
+"B scan right eye: attached. The left has a funnel detachment.",
+"Ultrasound right eye normal. Left, large choroidal mass.",
+"B scan right eye normal. Left eye 6 millimeter mass.",
+"Gonioscopy right eye open. Left eye neovascularization inferiorly.",
+"FA right eye normal. Left eye leaking membrane under the fovea.",
+"FA right eye normal. The left leaks at the fovea.",
+"OCT angle open both eyes. Gonioscopy closed left eye.",
+"Pachymetry 540 both eyes, and a corneal abrasion left eye.",
+"Gonioscopy open both eyes and a corneal ulcer in the left eye.",
+"Gonioscopy open both eyes and a corneal infiltrate left eye.",
+"Schirmer 4 both eyes and a dendritic ulcer right eye.",
+"Schirmer 4 both eyes with a corneal erosion on the right.",
+"Pachymetry 540 both eyes with bullae left eye.",
+"Hertel 22 right, 18 left and there is a corneal ulcer right eye.",
+"Hertel 22 right, 18 left, optic neuropathy right eye.",
+"Hertel 22 right, 18 left, restricted abduction right eye.",
+"Topography steep left eye and hydrops left eye.",
+"Pachymetry 540 both eyes, epithelial defect right eye.",
+"Topography irregular both eyes, contact lens stuck right eye.",
+"Culture positive right eye, 2 mm hypopyon right eye.",
+"Seidel negative right eye, hypotony right eye.",
+"Gonioscopy open both eyes, hyphema layered left eye.",
+"Gonioscopy, blood in the angle left eye, 1 mm hyphema left eye.",
+"Gonioscopy open both eyes and a pterygium right eye.",
+"Pachymetry 540 both eyes and a filtering bleb on the right.",
+"Gonioscopy open both eyes plus an iris mass on the left.",
+"Corneal sensation reduced left eye with a dendrite left eye.",
+"Specular 1200 cells right eye with guttata, and an anterior chamber lens right eye.",
+"Worth 4 dot, fusion at near, suppression at distance.",
+"Tear meniscus height 0.1 millimeters both eyes.",
+"Gonioscopy performed today, angles open both eyes.",
+"Gonioscopy performed today by the fellow at the university, angles open both eyes.",
+"Corneal topography today shows nothing as the bulb is out.",
+"B scan of the left eye done today at the retina center, normal.",
+"Pachymetry obtained today, 540 both eyes.",
+"She had pachymetry done today by her optometrist, 540 both eyes.",
+"She had a fluorescein angiogram done this morning at Mercy, no leakage.",
+"I was going to say gonioscopy done today but we ran out of time.",
+"Gonioscopy was performed at her initial evaluation, open both eyes.",
+"Gonioscopy done under anesthesia by Dr. Hale.",
+"B scan performed today left eye, retina attached.",
+"Records received today. Pachymetry performed 540 both eyes.",
+"Records received today from Dr. Hale. Pachymetry performed today 540 both eyes.",
+"The letter says fluorescein angiography was performed, no leakage.",
+"Outside note today: gonioscopy performed, open both eyes.",
+"Visual field and OCT both done today. Neither one saved.",
+"Our machine is down, pachymetry done today with a loaner that turned out broken.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The left should have been 553.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The right would be 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Use 553 for the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Check that, it is 553 on the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. I want 553 for the left eye.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Please chart 498 for the right.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left needs to say 553.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Let's call the left 553.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Next to the left eye it should read 553.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Plan is based on 553 in the left, not what I said.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. These are post LASIK.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Those are from before her cataract surgery.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. These are from her glaucoma doctor.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. That was taken with the contacts in.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. That was with a drop of proparacaine.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. This was after the dilating drops.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. This is her daughter's.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Those are the numbers for the patient with glaucoma in room two.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. It was measured over the scar.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Those are not from today.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. They were done at the cataract consult.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. All of that was done at the LASIK center.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. That is what the LASIK center had.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The LASIK center did those.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Her glaucoma specialist did those.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. She told me those, I did not measure.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. She remembers those from her last glaucoma visit.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. I took those from memory.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Her cornea specialist disagrees.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The cornea is actually swollen on the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Cornea is hazy on the left so take it with a grain of salt.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The stable one is the right.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The better eye is the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left is lower, not higher.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left is the thin one.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Reverse, right is thicker.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Right eye is the 535.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. 535 on the right.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Five thirty on the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Add 20 for the edema.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Subtract 15 for the scar.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. She had surgery on the left, so the left is lower now.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Those glaucoma numbers are for the next patient.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The diabetic lady had those, not this one.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Dry cornea, reading probably off.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Drops were in, so doubtful.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. I had glasses on wrong, it says 580.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Pressure is what I meant with 535.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The 535 was vision testing room.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The machine reads high after LASIK.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Follow the printout instead of me.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Go with the printout.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Printout says otherwise.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Printout differs.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. See the scanned sheet for the right values.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Continue with 553 for the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Return the left value to 553.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left eye next time, today only right.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Only the right was measured.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left could not be done.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left was skipped.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left not measured.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. No left eye reading today.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. We never got to the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The left eye is artificial.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Remove the left one.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Delete the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Drop the left value.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Strike the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Leave the left out.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Blank out the left.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left pending.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left value is due tomorrow.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. The left will be repeated.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Repeat the left, it jumped around.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Order a repeat, the values varied by 80.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Recheck, I doubt these.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Need to redo these.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Would not rely on these.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Might be the other way.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Could be the other eye.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. I may have them crossed.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. When I looked again it was 553.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. If anything the left is thinner.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Her insurance card says a different name.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. This chart is for the other Smith.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. I opened the wrong lady's chart.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Wrong lady.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Wrong room.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Not this patient.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. She never had it.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Nobody measured that.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Tech guessed.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Tech typed it backwards.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Left eye fifty more.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Both fifty lower.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Both are too low by 40.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Off by 40.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Forty too high.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Plus 40.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Hmm, no.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Nope.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Never happened.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Oops.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Whoops, 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Correction, 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Pardon, 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. I stand corrected, 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Revise to 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Update that to 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Fix that, 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Edit, 498 right.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Typo, 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Er, 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Rather 498.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. 498 rather.",
+"Pachymetry 530 right, 535 left. Lens clear both eyes. Assessment: glaucoma suspect. Plan: observe. Right 498 rather.",
+"Corneal ulcer right eye, pachymetry 610, left eye 540.",
+"Ptosis right eye, levator function 5, left eye 14.",
+"Chamber shallow right eye, gonioscopy closed, left eye deep, gonioscopy open",
+"Trauma left eye. Pachymetry 610, right eye 540.",
+"Visual acuity 20/200 left eye, B scan mass, right eye normal.",
+"Cornea edematous left eye. Pachymetry 680, right eye 540."
 ],
 "against": [
 [
@@ -2303,6 +3056,454 @@
 [
 "Axial length 23.4 right 24.9 left. Assessment cataract. The asymmetry does not make sense so I want it repeated.",
 "The asymmetry does not make sense so I want it repeated."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. The left should have been 553.",
+"The left should have been 553."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. The right would be 498.",
+"The right would be 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Use 553 for the left.",
+"Use 553 for the left."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Check that, it is 553 on the left.",
+"Check that, it is 553 on the left."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. I want 553 for the left eye.",
+"I want 553 for the left eye."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Please chart 498 for the right.",
+"Please chart 498 for the right."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left needs to say 553.",
+"Left needs to say 553."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Let's call the left 553.",
+"Let's call the left 553."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Next to the left eye it should read 553.",
+"Next to the left eye it should read 553."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Plan is based on 553 in the left, not what I said.",
+"Plan is based on 553 in the left, not what I said."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. These are post LASIK.",
+"These are post LASIK."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Those are from before her cataract surgery.",
+"Those are from before her cataract surgery."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. These are from her glaucoma doctor.",
+"These are from her glaucoma doctor."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. That was taken with the contacts in.",
+"That was taken with the contacts in."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. That was with a drop of proparacaine.",
+"That was with a drop of proparacaine."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. This was after the dilating drops.",
+"This was after the dilating drops."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. This is her daughter's.",
+"This is her daughter's."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Those are the numbers for the patient with glaucoma in room two.",
+"Those are the numbers for the patient with glaucoma in room two."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. It was measured over the scar.",
+"It was measured over the scar."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Those are not from today.",
+"Those are not from today."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. They were done at the cataract consult.",
+"They were done at the cataract consult."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. All of that was done at the LASIK center.",
+"All of that was done at the LASIK center."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. That is what the LASIK center had.",
+"That is what the LASIK center had."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. The LASIK center did those.",
+"The LASIK center did those."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Her glaucoma specialist did those.",
+"Her glaucoma specialist did those."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. She told me those, I did not measure.",
+"She told me those, I did not measure."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. I took those from memory.",
+"I took those from memory."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Her cornea specialist disagrees.",
+"Her cornea specialist disagrees."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. The cornea is actually swollen on the left.",
+"The cornea is actually swollen on the left."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Cornea is hazy on the left so take it with a grain of salt.",
+"Cornea is hazy on the left so take it with a grain of salt."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left is lower, not higher.",
+"Left is lower, not higher."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left is the thin one.",
+"Left is the thin one."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Reverse, right is thicker.",
+"Reverse, right is thicker."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Right eye is the 535.",
+"Right eye is the 535."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. 535 on the right.",
+"535 on the right."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Five thirty on the left.",
+"Five thirty on the left."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Subtract 15 for the scar.",
+"Subtract 15 for the scar."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Those glaucoma numbers are for the next patient.",
+"Those glaucoma numbers are for the next patient."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. The diabetic lady had those, not this one.",
+"The diabetic lady had those, not this one."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Dry cornea, reading probably off.",
+"Dry cornea, reading probably off."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Drops were in, so doubtful.",
+"Drops were in, so doubtful."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. I had glasses on wrong, it says 580.",
+"I had glasses on wrong, it says 580."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Pressure is what I meant with 535.",
+"Pressure is what I meant with 535."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. The 535 was vision testing room.",
+"The 535 was vision testing room."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. The machine reads high after LASIK.",
+"The machine reads high after LASIK."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Follow the printout instead of me.",
+"Follow the printout instead of me."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Go with the printout.",
+"Go with the printout."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Printout says otherwise.",
+"Printout says otherwise."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Printout differs.",
+"Printout differs."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. See the scanned sheet for the right values.",
+"See the scanned sheet for the right values."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Continue with 553 for the left.",
+"Continue with 553 for the left."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Return the left value to 553.",
+"Return the left value to 553."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left eye next time, today only right.",
+"Left eye next time, today only right."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Only the right was measured.",
+"Only the right was measured."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left could not be done.",
+"Left could not be done."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left was skipped.",
+"Left was skipped."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left not measured.",
+"Left not measured."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. No left eye reading today.",
+"No left eye reading today."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. We never got to the left.",
+"We never got to the left."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. The left eye is artificial.",
+"The left eye is artificial."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Remove the left one.",
+"Remove the left one."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Delete the left.",
+"Delete the left."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Drop the left value.",
+"Drop the left value."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Strike the left.",
+"Strike the left."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Leave the left out.",
+"Leave the left out."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Blank out the left.",
+"Blank out the left."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left pending.",
+"Left pending."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left value is due tomorrow.",
+"Left value is due tomorrow."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. The left will be repeated.",
+"The left will be repeated."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Repeat the left, it jumped around.",
+"Repeat the left, it jumped around."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Order a repeat, the values varied by 80.",
+"Order a repeat, the values varied by 80."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Recheck, I doubt these.",
+"Recheck, I doubt these."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Need to redo these.",
+"Need to redo these."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Would not rely on these.",
+"Would not rely on these."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Might be the other way.",
+"Might be the other way."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Could be the other eye.",
+"Could be the other eye."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. I may have them crossed.",
+"I may have them crossed."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. When I looked again it was 553.",
+"When I looked again it was 553."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. If anything the left is thinner.",
+"If anything the left is thinner."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Her insurance card says a different name.",
+"Her insurance card says a different name."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. This chart is for the other Smith.",
+"This chart is for the other Smith."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. I opened the wrong lady's chart.",
+"I opened the wrong lady's chart."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Wrong lady.",
+"Wrong lady."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Wrong room.",
+"Wrong room."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Not this patient.",
+"Not this patient."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. She never had it.",
+"She never had it."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Nobody measured that.",
+"Nobody measured that."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Tech guessed.",
+"Tech guessed."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Tech typed it backwards.",
+"Tech typed it backwards."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Left eye fifty more.",
+"Left eye fifty more."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Both fifty lower.",
+"Both fifty lower."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Both are too low by 40.",
+"Both are too low by 40."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Off by 40.",
+"Off by 40."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Forty too high.",
+"Forty too high."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Plus 40.",
+"Plus 40."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Hmm, no.",
+"Hmm, no."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Nope.",
+"Nope."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Never happened.",
+"Never happened."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Oops.",
+"Oops."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Whoops, 498.",
+"Whoops, 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Correction, 498.",
+"Correction, 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Pardon, 498.",
+"Pardon, 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. I stand corrected, 498.",
+"I stand corrected, 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Revise to 498.",
+"Revise to 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Update that to 498.",
+"Update that to 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Fix that, 498.",
+"Fix that, 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Edit, 498 right.",
+"Edit, 498 right."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Typo, 498.",
+"Typo, 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Er, 498.",
+"Er, 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Rather 498.",
+"Rather 498."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. 498 rather.",
+"498 rather."
+],
+[
+"Pachymetry 530 right, 535 left. Assessment: glaucoma suspect. Plan: observe. Right 498 rather.",
+"Right 498 rather."
 ]
 ],
 "offers": [
@@ -2741,6 +3942,282 @@ true
 [
 "IOLMaster performed today both eyes.",
 true
+],
+[
+"Gonioscopy performed today, angles open both eyes.",
+true
+],
+[
+"Gonioscopy performed today by the fellow at the university, angles open both eyes.",
+false
+],
+[
+"Pachymetry was attempted today. Probe battery dead.",
+false
+],
+[
+"Corneal topography today shows nothing as the bulb is out.",
+false
+],
+[
+"Pachymetry done today in the emergency room across town.",
+false
+],
+[
+"B scan of the left eye done today at the retina center, normal.",
+false
+],
+[
+"Pachymetry obtained today, 540 both eyes.",
+true
+],
+[
+"She had pachymetry done today by her optometrist, 540 both eyes.",
+false
+],
+[
+"She had a fluorescein angiogram done this morning at Mercy, no leakage.",
+false
+],
+[
+"Fluorescein angiography done today at Mercy.",
+false
+],
+[
+"Fluorescein angiography completed. That was in June.",
+false
+],
+[
+"Topography performed. It was last visit.",
+false
+],
+[
+"Visual field completed today. Patient could not keep still, we stopped.",
+false
+],
+[
+"OCT macula obtained, not today though.",
+false
+],
+[
+"Were fundus photos taken today?",
+false
+],
+[
+"Ask the technician whether pachymetry was done today.",
+false
+],
+[
+"I was going to say gonioscopy done today but we ran out of time.",
+false
+],
+[
+"Gonioscopy done today on the wrong eye.",
+false
+],
+[
+"Gonioscopy done today for the resident to practice.",
+false
+],
+[
+"Fundus photos taken today with her own phone.",
+false
+],
+[
+"Specular microscopy performed today by the eye bank.",
+false
+],
+[
+"Biometry performed. Surgery center did it.",
+false
+],
+[
+"Biometry performed today at the surgery center.",
+false
+],
+[
+"Pachymetry done. Previous clinic.",
+false
+],
+[
+"Pachymetry done today. Skip billing for it.",
+false
+],
+[
+"Pachymetry done today. Same day as her LASIK screening elsewhere, they already billed.",
+false
+],
+[
+"Fundus photos taken today will not go on the claim.",
+false
+],
+[
+"Fundus photos taken today at no cost to the patient.",
+false
+],
+[
+"Fundus photos taken today as a freebie.",
+false
+],
+[
+"Topography done today complimentary.",
+false
+],
+[
+"Visual field done today, repeat of the failed one, no second charge.",
+false
+],
+[
+"B scan done today was on her husband.",
+false
+],
+[
+"Gonioscopy performed today? No.",
+false
+],
+[
+"Gonioscopy performed today, scratch that.",
+false
+],
+[
+"Gonioscopy both eyes performed today. Just kidding, she would not let me.",
+false
+],
+[
+"Gonioscopy both eyes performed today. She would not tolerate the lens.",
+false
+],
+[
+"Plan: pachymetry done today or next visit.",
+false
+],
+[
+"Plan: fundus photos taken today will be compared next year.",
+false
+],
+[
+"Fundus photos taken today both eyes, macula normal.",
+true
+],
+[
+"Pachymetry not yet done today.",
+false
+],
+[
+"Pachymetry has yet to be performed.",
+false
+],
+[
+"Hoping to have visual field performed today.",
+false
+],
+[
+"Visual field to be completed today before she leaves.",
+false
+],
+[
+"Visual field is being performed today after this exam.",
+false
+],
+[
+"Visual field ordered and to be performed today.",
+false
+],
+[
+"Pachymetry was performed at the first visit.",
+false
+],
+[
+"Pachymetry was performed when she established care.",
+false
+],
+[
+"Pachymetry was performed preoperatively.",
+false
+],
+[
+"Gonioscopy was performed at her initial evaluation, open both eyes.",
+false
+],
+[
+"Topography was performed before her LASIK.",
+false
+],
+[
+"Topography was performed over the summer.",
+false
+],
+[
+"Fundus photos were obtained at the screening van.",
+false
+],
+[
+"Fundus photos were obtained at Walmart.",
+false
+],
+[
+"Fundus photos were obtained by primary care.",
+false
+],
+[
+"OCT macula performed two weeks back.",
+false
+],
+[
+"Visual field performed in the spring, full both eyes.",
+false
+],
+[
+"Pachymetry performed the day of surgery.",
+false
+],
+[
+"Gonioscopy done under anesthesia by Dr. Hale.",
+false
+],
+[
+"B scan performed today left eye, retina attached.",
+true
+],
+[
+"Records received today. Pachymetry performed 540 both eyes.",
+false
+],
+[
+"The letter says fluorescein angiography was performed, no leakage.",
+false
+],
+[
+"According to the patient pachymetry was performed.",
+false
+],
+[
+"Patient says fundus photos were taken today downstairs.",
+false
+],
+[
+"Outside note today: gonioscopy performed, open both eyes.",
+false
+],
+[
+"Pachymetry is done every five years.",
+false
+],
+[
+"Gonioscopy is performed today only if pressure is high.",
+false
+],
+[
+"Topography done today, wait, that is Mrs. Bell.",
+false
+],
+[
+"Visual field and pachymetry done today. Only the pachymetry went through.",
+false
+],
+[
+"Our machine is down, pachymetry done today with a loaner that turned out broken.",
+false
 ]
 ]
 }

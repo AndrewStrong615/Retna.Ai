@@ -358,6 +358,42 @@ def test_speech_with_commas_only_keeps_both_eyes(said, line):
     assert (x["eye"], x["words"]) == ("OU", line)
 
 
+@pytest.mark.parametrize("said, line", [
+    ("Pain left eye, gonioscopy closed 360, right eye open 360.", "left eye, gonioscopy closed 360, right eye open 360."), ("Blunt trauma right eye, B scan retina detached, left eye normal.", "right eye, B scan retina detached, left eye normal."),
+    ("Left eye red, pachymetry 610, right eye 540.", "Left eye red, pachymetry 610, right eye 540."), ("Vision loss left eye, color plates 2 of 14, right eye 14 of 14.", "left eye, color plates 2 of 14, right eye 14 of 14."),
+    ("Dry right eye, Schirmer 3, left eye 12.", "right eye, Schirmer 3, left eye 12."), ("Decreased vision left eye, FA macular leakage, right eye normal.", "left eye, FA macular leakage, right eye normal.")])
+def test_an_eye_named_in_front_of_the_test_stays_with_the_first_value(said, line):
+    """The line said "right eye" beside the left eye's closed angle."""
+    (x,), _ = T.lines(said, scribe.structure(said, {}).findings)
+    assert (x["eye"], x["words"]) == ("OU", line)
+
+
+@pytest.mark.parametrize("said", ["Trauma left eye. Pachymetry 610, right eye 540.", "cornea clear right eye, pachymetry 530, left eye clear, pachymetry 520", "Pressure 18 right eye, gonioscopy open, left eye 42, gonioscopy closed", "Pachymetry 610, right eye 540."])
+def test_a_value_whose_eye_is_not_sure_is_left_to_the_physician(said):
+    found, also = T.lines(said, scribe.structure(said, {}).findings)
+    assert found and all(x["eye"] is None for x in found) and (also or said == found[0]["words"])
+
+
+@pytest.mark.parametrize("said", ["Gonioscopy. Right open. Left closed.", "Gonioscopy right. Open. Left. Closed.", "Seidel. Right negative. Left positive.", "B scan both eyes. Right attached. Left detached.", "FA. Right no leakage. Left leakage.", "Gonioscopy both eyes. Right open. Left closed."])
+def test_two_eyes_in_telegram_style_are_one_line(said):
+    (x,), _ = T.lines(said, scribe.structure(said, {}).findings)
+    assert (x["eye"], x["words"]) == ("OU", said)
+
+
+@pytest.mark.parametrize("said, eom", [("Hertel 19 right, 24 left, motility full both eyes.", "full both eyes"), ("Cover test shows 20 esotropia, motility full both eyes.", "full both eyes"), ("Forced ductions free, motility limited upgaze left eye.", "limited upgaze left eye")])
+def test_a_test_is_not_written_into_the_eye_movements(said, eom):
+    f = scribe.structure(said, {}).findings
+    assert f.eom == eom and T.lines(said, f)[0]
+
+
+@pytest.mark.parametrize("new, old", [("Pre-LASIK pachymetry 545 both eyes.", "Pachymetry 440 both eyes."), ("Original pachymetry 540 both eyes.", "Pachymetry 450 both eyes."), ("Pachymetry on file 540 both eyes.", "Pachymetry 450 both eyes."), ("Pachymetry 540 both eyes, doubtful.", "Pachymetry 450 both eyes."),
+                                      ("Gonioscopy was open both eyes before the attack.", "Gonioscopy closed left eye."), ("Gonioscopy open both eyes on her first visit.", "Gonioscopy closed left eye."), ("Gonioscopy not done, was open both eyes.", "Gonioscopy closed left eye."),
+                                      ("Gonioscopy probably open both eyes, poor view.", "Gonioscopy narrow both eyes."), ("Pachymetry 530, left eye clear.", "Pachymetry 480 left."), ("Pachymetry 545 right, 1 year ago 500 left.", "Pachymetry 505 left."),
+                                      ("Gonioscopy closed 360, right eye open 360.", "Gonioscopy open left eye.")])
+def test_an_old_or_doubtful_value_does_not_hide_the_current_one(new, old):
+    assert _kept((new, 2), (old, 1)) == [(new, 2), (old, 1)]
+
+
 def test_an_eye_that_may_belong_to_the_next_words_is_left_to_the_physician():
     (x,), rest = T.lines("pachymetry 540, right eye, cornea clear", scribe.structure("x", {}).findings)
     assert x["eye"] is None and x["eyes"] == ["OD", "OS"] and rest
@@ -379,7 +415,7 @@ def test_a_plan_said_behind_a_result_is_no_part_of_it():
 
 
 def test_no_dictated_result_of_the_reviewers_is_lost_or_written_down_alone():
-    """1,880 dictations of four reviewers. Nothing stands in the note without a press, and no result is dropped in silence."""
+    """2,600 dictations of five reviewers. Nothing stands in the note without a press, and no result is dropped in silence."""
     lost = []
     for text in SENTENCES["results"]:
         r = scribe.structure(text, {})

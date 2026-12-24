@@ -508,7 +508,7 @@ def _mock(text):
             if shot not in procs:
                 procs.append(shot)
             continue
-        if (test_results.not_ours(s) or test_results.NO_BILL.search(s) or test_results.NOT_DONE.search(s)) and re.search(r"\boct\b|fundus photo", low):      # an OCT from another clinic is not on our claim
+        if test_results.not_here(s) and re.search(r"\boct\b|fundus photo", low):      # an OCT from another clinic is not on our claim
             continue
         if re.search(r"\boct\b", low):
             nerve = re.search(r"nerve|rnfl|glaucoma", low)
@@ -519,6 +519,8 @@ def _mock(text):
             diags.append(Code(code="92250", description="Fundus photography", modifiers=[]))
             continue
         moves = s if normal_exam.says_so(s) or not said_findings.others(s) else said_findings.of_movements(s)      # "pupils equal, motility full": its own part
+        if test_results.ANY.search(moves):      # "Hertel 19 right, 24 left, motility full both eyes": a test is no eye movement
+            moves = " ".join(p for p in re.split(r"(?<=[,;])\s+", moves) if EOM.search(p) and not test_results.ANY.search(p))
         if EOM.search(moves) and not said_findings.hearsay(s):      # one box for both eyes
             exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", moves, flags=re.I).strip(" ,:-") or moves
             ev.append(Evidence(field="eom", quote=s))
