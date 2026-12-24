@@ -132,6 +132,14 @@ def insurer_unasked(conn, claim) -> str | None:
     return now if claim["frequency_code"] != "8" and now != claim["chart_payer_id"] else None
 
 
+def anothers_authorization(conn, claim) -> str | None:
+    """The claim carries the prior authorization number of another patient (two charts were joined by mistake, join_charts.py), and none like it is on this patient's chart."""
+    r = conn.execute("SELECT b.prior_auth_number AS n FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE b.claim_id = %s "
+                     "AND EXISTS (SELECT 1 FROM prior_auths a WHERE a.auth_number = b.prior_auth_number AND a.patient_id <> e.patient_id) "
+                     "AND NOT EXISTS (SELECT 1 FROM prior_auths a WHERE a.auth_number = b.prior_auth_number AND a.patient_id = e.patient_id)", (claim["claim_id"],)).fetchone()
+    return r and f"prior authorization {r['n']} on this claim is another patient's: correct the claim"
+
+
 def no_insurer(conn, claim) -> bool:
     """Neither this claim nor the patient's chart names an insurer: there is nobody to send it to."""
     return not claim["payer_id"] and chart_empty(conn, claim)

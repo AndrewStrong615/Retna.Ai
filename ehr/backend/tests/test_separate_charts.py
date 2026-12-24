@@ -601,7 +601,7 @@ def test_a_visit_that_came_from_ones_own_booking_goes_back(env, h):
     assert separate(env, h, j).status_code == 200
     assert {str(e["encounter_id"]) for e in rows(env, "encounters", b)} == {first, again} and not rows(env, "encounters", a)
     assert [s for s, _ in alerts(env, h, visit(env, h, b), "timolol 0.5%")] and active(env, b) == ["twice a day"] and not active(env, a)
-    assert "Asthma" in active(env, b, "problems", "description") and "Asthma" not in active(env, a, "problems", "description")
+    assert all("Asthma" in active(env, p, "problems", "description") for p in (a, b))      # the booking says whose it was, not who came
 
 
 def test_of_a_visit_nobody_knows_whose_it_was_everything_is_named_and_diseases_stand_on_both(env, h):
@@ -672,17 +672,21 @@ def test_a_stop_reaches_the_own_line_in_other_letters_and_asks_about_a_similar_o
     assert ("On this chart stands timolol 0.25% OU once a day: ask whether that is meant." in told(env, b)) == bool(then)
 
 
-def test_what_is_left_of_a_drop_stopped_for_one_eye_is_not_given_to_the_other_person(env, h):
+def stop_right(env, h, v):
     c = env["client"]
-    a, b = two(env, h)
-    add(env, h, b, "medications", **TIMOLOL)
-    v = visit(env, h, a)
-    j = joined(env, h, a, b)
     n = c.post(f"/encounters/{v}/process", headers=h["provider"], json={"transcript": "Assessment: dry eye OU. Plan: stop timolol right eye. Return 1 year."}).json()
     body = {k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
     ml = c.post(f"/encounters/{v}/medication-list", headers=h["provider"], json={"medications": body["medications"], "plan_text": body["findings"]["plan_text"], "orders": body["orders"], "follow_up": body["follow_up"]}).json()
     body["medication_list"] = {"shown": ml["shown"], "answers": [{"med_id": q["med_id"], "stop": True, "eye": "OD"} for q in ml["questions"]]}
     assert sign_confirming(c, h["provider"], v, body).status_code == 200
+
+
+def test_what_is_left_of_a_drop_stopped_for_one_eye_is_not_given_to_the_other_person(env, h):
+    a, b = two(env, h)
+    add(env, h, b, "medications", **TIMOLOL)
+    v = visit(env, h, a)
+    j = joined(env, h, a, b)
+    stop_right(env, h, v)
     assert active(env, a, key="eye") == ["OS"]
     assert separate(env, h, j).status_code == 200
     assert active(env, b, key="eye") == ["OU"] and not active(env, a) and "timolol 0.5% OS" in told(env, a)
@@ -697,7 +701,7 @@ def test_a_claim_with_the_other_persons_authorization_waits_for_the_biller(env, 
     claim = lambda: owner_rows(env, "SELECT * FROM billing_claims WHERE encounter_id = %s", v)[0]      # noqa: E731
     assert claim()["prior_auth_number"] == number
     assert separate(env, h, j).status_code == 200
-    assert claim()["clearinghouse_status"] == "review" and f"{number} on this claim is another person's" in claim()["status_detail"]
+    assert claim()["clearinghouse_status"] == "review" and f"{number} on this claim is another patient's" in claim()["status_detail"]
     assert [t["role"] for t in rows(env, "tasks", a) if t["title"] == "This claim has another person's prior authorization"] == ["biller"]
 
 
@@ -731,3 +735,119 @@ def test_what_a_visit_confirmed_or_closed_is_not_written_or_opened_again(env, h)
     assert separate(env, h, j).status_code == 200
     assert sorted(active(env, a, "problems", "description")) == before
     assert [t["status"] for t in rows(env, "tasks", a) if t["kind"] == "order"] == ["cancelled"]
+
+
+# ---------- fourth review ----------
+
+def dry(env, h, encounter_id, *drugs):
+    sign(env, h, encounter_id, "Assessment: dry eye OU. Plan: timolol 0.5% both eyes twice a day. Return 1 year.", list(drugs or [TIMOLOL]))
+
+
+def test_who_came_to_the_other_persons_booking_is_asked_and_their_disease_counts_on_both(env, h, queue, tmp_path):
+    """The technician opened a visit for the one, the desk checked in the booking of the other: the visit goes to whose booking it was, and nobody knows who came."""
+    c = env["client"]
+    a, b = two(env, h, {}, {"insurance_payer_id": "DEMO2", "insurance_member_id": "BBB2"})
+    at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=2)).isoformat()
+    booked = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": b, "starts_at": at, "reason": "dry eye", "provider_id": doctor(env)}).json()["appointment_id"]
+    j = joined(env, h, a, b)
+    v = visit(env, h, a)
+    assert c.post(f"/appointments/{booked}/check-in", headers=h["frontdesk"]).json()["encounter"]["encounter_id"] == v
+    sign(env, h, v, CATARACT, codes=[ASTHMA])
+    assert separate(env, h, j).status_code == 200
+    assert [str(e["encounter_id"]) for e in rows(env, "encounters", b)] == [v]
+    for p in (a, b):
+        assert "Asthma" in active(env, p, "problems", "description") and {t["role"] for t in rows(env, "tasks", p) if "Was it that patient who came?" in (t["detail"] or "")} == {"frontdesk", "technician"}
+    worker.run_once(CountingHouse(tmp_path))
+    assert [x["clearinghouse_status"] for x in owner_rows(env, "SELECT * FROM billing_claims WHERE encounter_id = %s", v)] == ["review"] and not list(tmp_path.glob("*.837"))
+    assert [t["role"] for t in rows(env, "tasks", b) if t["title"] == "Whose visit is this claim for?"] == ["biller"]
+
+
+def test_a_visit_from_a_missed_booking_that_was_booked_again_goes_back(env, h):
+    c = env["client"]
+    a, b = two(env, h)
+    soon = lambda n: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=n)).isoformat()      # noqa: E731
+    booked = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": b, "starts_at": soon(2), "reason": "dry eye", "provider_id": doctor(env)}).json()["appointment_id"]
+    j = joined(env, h, a, b)
+    assert c.post(f"/appointments/{booked}/status", headers=h["frontdesk"], json={"status": "cancelled"}).status_code == 200
+    v = c.post(f"/appointments/{book(env, h, rows(env, 'recalls', a)[0], at=soon(1))}/check-in", headers=h["frontdesk"]).json()["encounter"]["encounter_id"]
+    dry(env, h, v)
+    assert separate(env, h, j).status_code == 200
+    assert [str(e["encounter_id"]) for e in rows(env, "encounters", b)] == [v] and not rows(env, "encounters", a)
+
+
+@pytest.mark.parametrize("then", ["submitted", "rejected", "error"])
+def test_a_claim_that_went_out_with_the_other_persons_authorization_is_named_and_not_sent_again(env, h, queue, tmp_path, then):
+    c = env["client"]
+    a, b = two(env, h, {"insurance_payer_id": "DEMO1", "insurance_member_id": "AAA1"}, {"insurance_payer_id": "DEMO1", "insurance_member_id": "BBB2"})
+    assert c.post(f"/patients/{b}/prior-auths", headers=h["biller"], json={"cpt_code": "92012"}).status_code == 201
+    with psycopg.connect(env["owner"]) as own:
+        own.execute("UPDATE prior_auths SET auth_number = 'PA-7' WHERE patient_id = %s", (b,))
+    v = visit(env, h, a)
+    j = joined(env, h, a, b, insurer="kept")
+    sign(env, h, v, CATARACT)
+    worker.run_once(CountingHouse(tmp_path))
+    with psycopg.connect(env["owner"]) as own:
+        assert own.execute("UPDATE billing_claims SET clearinghouse_status = %s WHERE encounter_id = %s AND prior_auth_number = 'PA-7' RETURNING 1", (then, v)).fetchall()
+    assert separate(env, h, j).status_code == 200
+    assert [t["role"] for t in rows(env, "tasks", a) if t["title"] == "This claim has another person's prior authorization"] == ["biller"]
+    [claim] = owner_rows(env, "SELECT * FROM billing_claims WHERE encounter_id = %s", v)
+    r = c.post(f"/claims/{claim['claim_id']}/resubmit", headers=h["biller"])
+    assert r.status_code == 409 and (then == "submitted" or "is another patient's" in r.text)
+
+
+@pytest.mark.parametrize("own, on_the_list, sentence", [
+    ("prescribed", ["twice a day"], "has prescribed timolol 0.5% OU twice a day, so it is not put back"),
+    ("stopped", ["twice a day"], "but their own later note speaks of it"),
+    ("", ["twice a day"], "it is on the other chart again")])
+def test_what_their_own_later_note_says_about_the_stopped_medicine_counts(env, h, own, on_the_list, sentence):
+    a, b = two(env, h)
+    dry(env, h, visit(env, h, b))
+    [rx] = [t for t in rows(env, "tasks", b) if t["kind"] == "rx"]
+    va, vb = visit(env, h, a), visit(env, h, b)
+    j = joined(env, h, a, b)
+    sign(env, h, va, STOPPED)
+    if own == "prescribed":
+        dry(env, h, vb)
+    elif own:
+        sign(env, h, vb, STOPPED)
+    assert separate(env, h, j).status_code == 200
+    assert active(env, b) == on_the_list and sentence in told(env, a)
+    now = {str(t["task_id"]): t["status"] for t in rows(env, "tasks", b) if t["kind"] == "rx"}
+    assert now.pop(str(rx["task_id"])) == ("cancelled" if own else "open") and [*now.values()] == (["open"] if own == "prescribed" else [])
+
+
+def test_a_prescription_that_somebody_had_called_off_stays_called_off(env, h):
+    a, b = two(env, h)
+    dry(env, h, visit(env, h, b))
+    v = visit(env, h, a)
+    j = joined(env, h, a, b)
+    [rx] = [t for t in rows(env, "tasks", a) if t["kind"] == "rx"]
+    close(env, h, rx, "not-done", "patient will not take it: slow pulse")
+    sign(env, h, v, STOPPED)
+    assert separate(env, h, j).status_code == 200
+    [rx] = [t for t in rows(env, "tasks", b) if t["kind"] == "rx"]
+    assert rx["status"] == "cancelled" and "slow pulse" in rx["resolution"]
+
+
+def test_what_is_left_after_one_eye_is_never_the_other_persons_also_when_it_was_stopped_later(env, h):
+    a, b = two(env, h)
+    add(env, h, b, "medications", **TIMOLOL)
+    v = visit(env, h, a)
+    j = joined(env, h, a, b)
+    stop_right(env, h, v)
+    [left] = [m for m in rows(env, "medications", a) if m["status"] == "active"]
+    assert left["eye"] == "OS"
+    sign(env, h, visit(env, h, a), "Assessment: dry eye OU. Plan: stop timolol left eye. Return 1 year.")
+    assert separate(env, h, j).status_code == 200
+    assert not active(env, a) and active(env, b, key="eye") == ["OU"]
+
+
+def test_a_medicine_typed_in_again_after_the_note_that_stopped_it_stays(env, h):
+    a, b = two(env, h)
+    add(env, h, a, "medications", **TIMOLOL)
+    v = visit(env, h, a)
+    j = joined(env, h, a, b)
+    sign(env, h, v, STOPPED)
+    add(env, h, a, "medications", **TIMOLOL)
+    assert separate(env, h, j).status_code == 200
+    assert active(env, a) == ["twice a day"]

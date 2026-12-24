@@ -1839,6 +1839,8 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, body: ApproveIn =
         raise HTTPException(409, f"this claim is addressed to {c['payer_id']}, but the patient's insurer is now {now}: correct it again and choose which one it goes to")
     if c and claims_mod.no_insurer(conn, c):
         raise HTTPException(409, claims_mod.NO_INSURER_VOID if c["frequency_code"] == "8" else claims_mod.NO_INSURER)
+    if c and (wrong := claims_mod.anothers_authorization(conn, c)):
+        raise HTTPException(409, wrong)
     waiting = claims_mod.unsigned_codes(conn, c) if c else []
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or "
@@ -2457,6 +2459,8 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     now = c and claims_mod.insurer_unasked(conn, c)
     if now:
         raise HTTPException(409, f"this claim went to {c['payer_id']}, but the patient's insurer is now {now}: correct the claim and choose which one it goes to")
+    if c and (wrong := claims_mod.anothers_authorization(conn, c)):
+        raise HTTPException(409, wrong)
     # taken off the chart since. A correction or void made while the chart was empty names an insurer on purpose.
     if c and claims_mod.chart_empty(conn, c) and not (c["payer_id"] and c["replaces_claim_id"] and not c["chart_payer_id"]):
         raise HTTPException(409, claims_mod.NO_INSURER_VOID if c["frequency_code"] == "8" else claims_mod.NO_INSURER +

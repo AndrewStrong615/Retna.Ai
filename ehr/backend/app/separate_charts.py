@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, db, letters, med_list, problem_list, said_risks, scan_orders, summary
+from . import auth, claims, db, letters, med_list, problem_list, said_risks, scan_orders, summary
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -36,18 +36,22 @@ def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=De
     both = (j["kept"], j["other"])
     try:
         _locked(conn, *both)
-        claims = _unsent(conn, j["kept"])
+        unsent = _unsent(conn, j["kept"])
         before = conn.execute("SELECT * FROM patients WHERE patient_id = %s", (j["kept"],)).fetchone()
         if not before:
             leads_on(conn, j["kept"])
         conn.execute("SELECT chart_separate(%s, %s)", (join_id, body.reason))
-        _hold(conn, claims, "Two charts that had been joined were separated again.", *both)
-        _authorization(conn, claims, both)
+        _hold(conn, unsent, "Two charts that had been joined were separated again.", *both)
+        # opened while they were joined: whoever pressed it had one chart before them, and a booking that was checked in says whose booking it was, not who came
+        doubtful = conn.execute("SELECT * FROM encounters e WHERE patient_id = ANY(%s) AND status <> 'cancelled' AND NOT %s::jsonb ? encounter_id::text ORDER BY date_of_service",
+                                (list(both), json.dumps([*j["moved"].get("encounters", []), *j["had"].get("encounters", [])]))).fetchall()
+        doubtful = [v for v in doubtful if v["created_at"] > j["joined_at"]]
+        _claims(conn, j, doubtful)
     except psycopg.errors.LockNotAvailable:
         raise HTTPException(409, BUSY)
     # an allergy that was said was "recorded on the chart" by the other person's entry: open again, and closed below if it is on this patient's own list
     conn.execute("UPDATE tasks SET status = 'open', done_at = NULL, done_by = NULL, resolution = NULL WHERE patient_id = ANY(%s) AND status = 'done' AND resolution = 'recorded on the chart' AND done_at > %s", (list(both), j["joined_at"]))
-    clinical, desk = _sort_out(conn, j, before, user)
+    clinical, desk = _sort_out(conn, j, before, user, doubtful)
     clinical += _signed_again(conn, j, user)
     clinical += _touched(conn, j, clinical)
     desk += _sent_out(conn, j)
@@ -67,16 +71,21 @@ def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=De
     return {"kept": j["kept"], "other": j["other"], "stayed": [_named(t, {"{kept}": "this chart", "{other}": "the other chart"}) for t in dict.fromkeys(told)]}
 
 
-def _authorization(conn, claims: dict, both: tuple):
-    """A claim that has not been sent, with the number of an authorization that the other person has."""
-    for c in conn.execute("SELECT b.claim_id, b.encounter_id, b.prior_auth_number, b.clearinghouse_status, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE b.claim_id = ANY(%s) "
-                          "AND b.prior_auth_number IN (SELECT auth_number FROM prior_auths WHERE patient_id = ANY(%s) AND patient_id <> e.patient_id) "
-                          "AND b.prior_auth_number NOT IN (SELECT auth_number FROM prior_auths WHERE patient_id = e.patient_id AND auth_number IS NOT NULL)", (list(claims), list(both))).fetchall():
+def _claims(conn, j: dict, doubtful: list[dict]):
+    """Claims with the number of an authorization that the other person has, sent or not (it can never be sent again as it is: claims.anothers_authorization); and claims of a visit of which
+    nobody knows whose it was. What has not been sent waits for the biller."""
+    both = [j["kept"], j["other"]]
+    for c in conn.execute("SELECT b.claim_id, b.encounter_id, b.prior_auth_number, b.clearinghouse_status, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
+                          "WHERE e.patient_id = ANY(%s) AND b.superseded_at IS NULL AND b.closed_at IS NULL AND (b.prior_auth_number IS NOT NULL OR b.encounter_id = ANY(%s)) FOR UPDATE OF b",
+                          (both, [v["encounter_id"] for v in doubtful])).fetchall():
+        number, waits = claims.anothers_authorization(conn, c), c["clearinghouse_status"] in ("review", "pending", "queued", "submitting")
         if c["clearinghouse_status"] == "submitting":
             raise HTTPException(409, BUSY)
-        text = f"Prior authorization {c['prior_auth_number']} on this claim is another person's: two charts had been joined by mistake. Correct the claim before it is sent."
-        conn.execute("UPDATE billing_claims SET clearinghouse_status = CASE WHEN clearinghouse_status = 'review' OR last_attempt_at IS NULL THEN 'review' ELSE 'error' END, status_detail = concat_ws(' ', status_detail, %s::text) WHERE claim_id = %s", (text, c["claim_id"]))
-        _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "This claim has another person's prior authorization", None, "biller", detail=text)
+        title, text = (("This claim has another person's prior authorization", f"Two charts had been joined by mistake: {number}{' before it is sent' if waits else ''}.") if number else
+                       ("Whose visit is this claim for?", "The visit was opened while two charts were joined by mistake. Ask the technician whose visit it was" + (" before the claim is sent." if waits else ": the claim has gone out already.")))
+        if waits:
+            conn.execute("UPDATE billing_claims SET clearinghouse_status = CASE WHEN clearinghouse_status = 'review' OR last_attempt_at IS NULL THEN 'review' ELSE 'error' END, status_detail = concat_ws(' ', status_detail, %s::text) WHERE claim_id = %s", (text, c["claim_id"]))
+        _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", title, None, "biller", detail=text)
 
 
 def _touched(conn, j: dict, named: list[str]) -> list[str]:
@@ -95,7 +104,7 @@ def _named(line: str, names: dict) -> str:
     return line
 
 
-def _sort_out(conn, j: dict, before: dict, user) -> tuple[list[str], list[str]]:
+def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[list[str], list[str]]:
     """What was written while the charts were joined and is not tied to a visit can be either person's. An allergy or a disease then stands on both, and what was taken off is back, unless a
     signed note of that patient did it; all the rest is named. Returns the lines for the technician and for the front desk ({kept}, {other} = the two charts)."""
     kept, other, at = j["kept"], j["other"], j["joined_at"]
@@ -117,13 +126,12 @@ def _sort_out(conn, j: dict, before: dict, user) -> tuple[list[str], list[str]]:
                 new = True
         return new
 
-    open_ = {v["encounter_id"] for v in since("encounters", "encounter_id")}
     for a in since("allergies", "allergy_id", "removed_at IS NULL"):
         once("allergies", a, other)
         clinical.append(f"Allergy {a['substance']}{f' ({a['reaction']})' if a['reaction'] else ''}, written down on {_on(conn, a['recorded_at'])}: now on both charts.")
-    # also one that was signed at a visit of which nobody knows whose it was
-    for p in [p for p in since("problems", "problem_id", "status = 'active'") if not p["encounter_id"] or p["encounter_id"] in open_]:
-        once("problems", p, other)
+    for p in since("problems", "problem_id", "status = 'active' AND encounter_id IS NULL") + conn.execute("SELECT * FROM problems WHERE status = 'active' AND encounter_id = ANY(%s) AND patient_id IN (%s, %s)",
+                                                                                                          ([v["encounter_id"] for v in doubtful], kept, other)).fetchall():
+        once("problems", p, kept, other)
         clinical.append(f"Problem {p['description']}{_eye(p)}, written down on {_on(conn, p['recorded_at'])}: now on both charts.")
     for m in since("medications", "med_id", "status = 'active' AND encounter_id IS NULL"):
         clinical.append(f"Medicine {m['name']}{_eye(m)}, written down on {_on(conn, m['recorded_at'])}: stands on {{kept}}.")
@@ -137,12 +145,15 @@ def _sort_out(conn, j: dict, before: dict, user) -> tuple[list[str], list[str]]:
         if once("problems", p, *charts):
             clinical.append(f"Problem {p['description']}{_eye(p)} was ended on {_on(conn, p['ended_at'])} (\u201c{p['ended_reason']}\u201d): it is on {on} again.")
     for m in found("medications", "med_id", "stopped_at > %(at)s", "stopped_at"):
+        if m["encounter_id"] and conn.execute("SELECT 1 FROM medications r WHERE r.stopped_encounter = %(encounter_id)s AND r.patient_id <> %(patient_id)s AND r.patient_id IN (%(kept)s, %(other)s) AND r.eye = 'OU' "
+                                              "AND r.stopped_reason LIKE 'stopped for the %%' AND %(eye)s IN ('OD', 'OS') AND (r.name, r.sig) IS NOT DISTINCT FROM (%(name)s, %(sig)s)", {**m, "kept": kept, "other": other}).fetchone():
+            continue      # what was left of the other person's drop after one eye was stopped: never this patient's
         whose = m["stopped_encounter"] and conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (m["stopped_encounter"],)).fetchone()["patient_id"]
         if whose == m["patient_id"] and not (m["n"] and not m["encounter_id"]):
             continue      # by the note about this patient
         why = f"Medicine {med_list.label(m)} was stopped on {_on(conn, m['stopped_at'])} (\u201c{m['stopped_reason'] or 'no reason given'}\u201d)"
         if whose and whose != m["patient_id"]:
-            clinical.append(f"{why} at a visit of the other person: it is on {where[m['patient_id']]} again.{_goes_on(conn, m, whose, at, user)}")
+            clinical.append(f"{why} at a visit of the other person: {_goes_on(conn, m, whose, user, where[m['patient_id']])}")
         else:
             clinical.append(f"{why} on {where[m['patient_id']]}: ask both patients whether they still take it.")
     for t in since("treatments", "treatment_id", "encounter_id IS NULL AND removed_at IS NULL"):
@@ -151,8 +162,9 @@ def _sort_out(conn, j: dict, before: dict, user) -> tuple[list[str], list[str]]:
         clinical.append(f"Target pressure {t['eye']} {t['mmhg'] or 'taken away'}, set on {_on(conn, t['set_at'])}: stands on {{kept}}. Ask the physician.")
     for s in since("imaging_studies", "study_id", "encounter_id IS NULL"):
         clinical.append(f"Images ({s['kind']}{_eye(s)}) filed on {_on(conn, s['created_at'])}: stand on {{kept}}.")
-    for v in since("encounters", "encounter_id", "status <> 'cancelled'"):
-        line = f"The visit of {_day(v['date_of_service'])}, with all that was written at it: stands on {{kept}}."
+    for v in doubtful:
+        line = (f"The visit of {_day(v['date_of_service'])}, with all that was written at it: stands on {where[v['patient_id']]}"
+                + (", because the booking was that patient's. Was it that patient who came?" if v["patient_id"] == other else "."))
         clinical.append(line)
         desk.append(line)
     # the day of an appointment is the clinic's, as is every date here
@@ -176,33 +188,45 @@ def _sort_out(conn, j: dict, before: dict, user) -> tuple[list[str], list[str]]:
     return clinical, desk
 
 
-def _goes_on(conn, m: dict, whose, at, user) -> str:
-    """A medicine that the other person's visit stopped is taken on: back on the list as it was, its prescription still to be called in where nobody had done that. Returns what is left to say about it."""
+def _goes_on(conn, m: dict, whose, user, here: str) -> str:
+    """A medicine that the other person's visit stopped is taken on: back on the list as it was, its prescription still to be called in where nobody had done that; unless a later note about
+    this patient speaks of the drug. Returns what is to be said about it."""
     # stopped for one eye: what was written for the other eye stands on the other person's list. It was not prescribed there (that is told again in _signed_again)
     for r in conn.execute("SELECT med_id FROM medications WHERE patient_id = %s AND encounter_id = %s AND status = 'active' AND (name, sig) IS NOT DISTINCT FROM (%s, %s) AND %s = 'OU' AND eye IN ('OD', 'OS') "
                           "AND %s LIKE 'stopped for the %%'", (whose, m["stopped_encounter"], m["name"], m["sig"], m["eye"], m["stopped_reason"])).fetchall():
         med_list.stop(conn, user, r["med_id"], "it was another person's: two charts had been joined by mistake")
+    own = conn.execute("SELECT e.date_of_service, n.content FROM notes n JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s AND n.kind = 'signed' AND n.created_at > %s ORDER BY n.created_at DESC",
+                       (m["patient_id"], m["stopped_at"])).fetchall()
+    drug = med_list.drugs(m["name"])
+    for n in own:
+        now = [f"{x['name']} {x['eye']} {x['sig'] or ''}".strip() for x in n["content"]["medications"] if med_list.drugs(x["name"]) & drug]
+        if now:
+            return f"since then their own visit of {_day(n['date_of_service'])} has prescribed {', '.join(now)}, so it is not put back on {here}."
+    said = [f"{_day(n['date_of_service'])}: \u201c{' '.join(s)}\u201d" for n in own if (s := [x for x in letters._sentences(n["content"]["findings"].get("plan_text") or "") if med_list.drugs(x) & drug])]
     if not conn.execute("SELECT 1 FROM medications WHERE patient_id = %s AND status = 'active' AND (lower(name), eye, lower(sig)) IS NOT DISTINCT FROM (lower(%s), %s, lower(%s))", (m["patient_id"], m["name"], m["eye"], m["sig"])).fetchone():
         conn.execute("INSERT INTO medications (clinic_id, patient_id, encounter_id, name, eye, sig, erx_status, source) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s)",
                      (m["patient_id"], m["encounter_id"], m["name"], m["eye"], m["sig"], m["erx_status"], m["source"]))
+    if said:
+        return f"it is on {here} again, but their own later note speaks of it ({'; '.join(said)}): ask the physician whether it goes on."
     if m["source"] != "signed visit":
-        return ""
+        return f"it is on {here} again."
     wanted = conn.execute("UPDATE tasks SET status = 'open', done_at = NULL, done_by = NULL, resolution = NULL, detail = concat_ws(E'\n', detail, concat(current_date, ' WANTED AFTER ALL: it was stopped for another person, whose chart had been joined with this one by mistake.')) "
-                          "WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND title = ANY(%s) AND (status = 'open' OR status = 'cancelled' AND done_at > %s) RETURNING 1",
-                          (m["patient_id"], m["encounter_id"], [med_list.rx_title(m), med_list.rx_title(m, failed=True)], at)).fetchone()
-    return "" if wanted else " If the pharmacy was told to stop it, tell them that it goes on."
+                          "WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND title = ANY(%s) AND (status = 'open' OR status = 'cancelled' AND done_at = %s AND resolution LIKE 'not needed any more: %%') RETURNING 1",
+                          (m["patient_id"], m["encounter_id"], [med_list.rx_title(m), med_list.rx_title(m, failed=True)], m["stopped_at"])).fetchone()
+    return f"it is on {here} again." if wanted else f"it is on {here} again. If the pharmacy was told to stop it, tell them that it goes on."
 
 
 def _signed_again(conn, j: dict, user) -> list[str]:
     """Each note signed while the charts were joined, oldest first, told once more to the lists of ITS patient, as /sign does: what is there already (written then, or since) stays as it is."""
     notes = conn.execute("SELECT e.*, n.content, n.created_at AS noted FROM notes n JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id IN (%s, %s) AND n.kind = 'signed' AND n.created_at > %s "
                          "ORDER BY n.created_at", (j["kept"], j["other"], j["joined_at"])).fetchall()
-    out = []
+    out, now = [], conn.execute("SELECT now() AS t").fetchone()["t"]
     for i, e in enumerate(notes):
         pid, eid, c, on = e["patient_id"], e["encounter_id"], e["content"], _day(e["date_of_service"])
         here = "{kept}" if pid == j["kept"] else "{other}"
         later = {x["encounter_id"] for x in notes[i + 1:]}
         of = lambda tab: conn.execute(f"SELECT * FROM {tab} WHERE patient_id = %s ORDER BY recorded_at", (pid,)).fetchall()      # noqa: E731, B023
+        since = lambda r: e["noted"] < r["recorded_at"] < now       # noqa: E731, B023 (written after this note, and not just now by the separation: the note says nothing about it)
         for d in c["billing"]["icd10_codes"]:
             rows = of("problems")
             add, old = problem_list.step([p for p in rows if p["status"] == "active" and (p["encounter_id"] != eid or p["recorded_at"] < j["joined_at"])], d["code"], d["eye"])
@@ -214,10 +238,10 @@ def _signed_again(conn, j: dict, user) -> list[str]:
                                    (pid, eid, d["code"], d["description"], d["eye"])).fetchone()
                 out.append(f"Problem {d['description']}{_eye(d)}, signed at the visit of {on}: now on {here} too.")
             conn.execute("UPDATE problems SET status = 'replaced', ended_at = now(), ended_by = %s, ended_reason = %s, replaced_by = %s WHERE problem_id = ANY(%s) AND status = 'active'",
-                         (user["sub"], f"signed as {d['code']} on {e['date_of_service']}", new["problem_id"], [p["problem_id"] for p in old if p["encounter_id"] not in later]))
+                         (user["sub"], f"signed as {d['code']} on {e['date_of_service']}", new["problem_id"], [p["problem_id"] for p in old if p["encounter_id"] not in later and not since(p)]))
         # medicines: what the note changed or stopped on the list, by the words of the line, then what it prescribed
         rows, said = of("medications"), c.get("medication_list") or {}
-        mine, own = [m for m in rows if m["encounter_id"] == eid], [m for m in rows if m["status"] == "active" and m["encounter_id"] != eid and m["encounter_id"] not in later]
+        mine, own = [m for m in rows if m["encounter_id"] == eid], [m for m in rows if m["status"] == "active" and m["encounter_id"] != eid and m["encounter_id"] not in later and not since(m)]
         same = lambda a, b: a.lower().split() == b.lower().split()      # noqa: E731
         for word, was in [("changed", x["from"]) for x in said.get("changed", [])] + [("stopped", x["was"]) for x in said.get("stopped", [])]:
             if not any(same(med_list.label(m), was) for m in rows if m in own or m["stopped_encounter"] == eid):       # it was the other person's line, in other words than this patient's

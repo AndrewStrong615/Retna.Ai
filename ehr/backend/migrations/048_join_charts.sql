@@ -204,11 +204,13 @@ BEGIN
     RAISE EXCEPTION 'another chart was joined after this one: separate that one first' USING ERRCODE = 'check_violation';
   END IF;
   visits := ARRAY(SELECT jsonb_array_elements_text(j.moved -> 'encounters')::uuid);
-  -- ... and the visits since that came from its own bookings: one it had already, or one made for its follow-ups (which such a visit can have made).
+  -- ... and the visits since that came from its own bookings: one it had already, or one made for its follow-ups (which such a visit can have made, or a booking that was missed).
+  -- Who really came is another question: separate_charts.py asks about every visit that was opened while the charts were joined.
   LOOP
     more := ARRAY(SELECT DISTINCT e.encounter_id FROM encounters e JOIN appointments a ON a.encounter_id = e.encounter_id LEFT JOIN recalls r ON r.recall_id = a.recall_id
                   WHERE e.patient_id = j.kept AND e.encounter_id <> ALL (visits) AND NOT coalesce(j.had -> 'encounters', '[]') ? e.encounter_id::text AND NOT coalesce(j.had -> 'appointments', '[]') ? a.appointment_id::text
-                    AND (coalesce(j.moved -> 'appointments', '[]') ? a.appointment_id::text OR coalesce(j.moved -> 'recalls', '[]') ? a.recall_id::text OR r.encounter_id = ANY (visits)));
+                    AND (coalesce(j.moved -> 'appointments', '[]') ? a.appointment_id::text OR coalesce(j.moved -> 'recalls', '[]') ? a.recall_id::text OR r.encounter_id = ANY (visits)
+                         OR a.recall_id IN (SELECT o.recall_id FROM appointments o WHERE o.patient_id = j.kept AND coalesce(j.moved -> 'appointments', '[]') ? o.appointment_id::text)));
     EXIT WHEN more = '{}';
     visits := visits || more;
   END LOOP;
