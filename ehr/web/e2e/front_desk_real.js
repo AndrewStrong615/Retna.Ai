@@ -138,7 +138,8 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await save.click(); await page.waitForSelector(`h1:has-text("${married}x")`); check(true, 'and can then be saved');
 
   // ---------- booking ----------
-  const day = (() => { const d = new Date(Date.now() + 40 * 864e5); while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); })();
+  const holidays = (await api('/clinic/hours', { token: desk })).holidays.map((x) => x.day);   // a working day: a holiday would be named beside the time
+  const day = (() => { const d = new Date(Date.now() + 40 * 864e5); while ([0, 6].includes(d.getUTCDay()) || holidays.includes(d.toISOString().slice(0, 10))) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); })();
   const other = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Ottokar', last_name: 'Quast' + letters(5), dob: '1941-06-07' } });
   await api('/appointments', { token: desk, body: { patient_id: other.patient_id, provider_id: A, starts_at: day + 'T09:00:00Z', reason: 'pressure check' } });
   await page.goto(WEB + '/schedule'); await page.fill('input[aria-label=Day]', day); await page.locator('tr', { hasText: other.last_name }).waitFor();

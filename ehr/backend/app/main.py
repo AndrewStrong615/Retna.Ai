@@ -2006,11 +2006,13 @@ def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=D
             audit.read(conn, "appointments", same, "appointment_id")
             raise HTTPException(409, {"message": "This patient already has an appointment that day.", "already_booked": [
                 {**r, "appointment_id": str(r["appointment_id"]), "starts_at": r["starts_at"].isoformat()} for r in same]})
+    provider = _provider(conn, user, body.provider_id)
+    said = hours.told(conn, body.starts_at, provider)
     a = conn.execute(
-        "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) "
-        "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
-        (body.patient_id, _provider(conn, user, body.provider_id), body.starts_at, body.reason)).fetchone()
-    return {**a, "also_then": patients_mod.also_then(conn, a)}
+        "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, closed_ok) "
+        "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
+        (body.patient_id, provider, body.starts_at, body.reason, said["closed_ok"])).fetchone()
+    return {**a, **said, "also_then": patients_mod.also_then(conn, a)}
 
 
 class MoveIn(BaseModel):
@@ -2034,11 +2036,13 @@ def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.requi
         raise HTTPException(409, "that day is over: first say what became of the appointment (no-show or cancelled), then book the follow-up")
     if a["to_past"]:
         raise HTTPException(422, "choose today or a later day")
-    m = conn.execute("UPDATE appointments SET starts_at = %s, provider_id = %s WHERE appointment_id = %s RETURNING *",
-                     (body.starts_at, _provider(conn, user, body.provider_id or a["provider_id"]), appointment_id)).fetchone()
+    provider = _provider(conn, user, body.provider_id or a["provider_id"])
+    said = hours.told(conn, body.starts_at, provider)
+    m = conn.execute("UPDATE appointments SET starts_at = %s, provider_id = %s, closed_ok = %s WHERE appointment_id = %s RETURNING *",
+                     (body.starts_at, provider, said["closed_ok"], appointment_id)).fetchone()
     if a["other_day"] and m["recall_id"]:   # what the doctors were asked about the old day is over; is the new one too late?
         _late_booking_over(conn, user, m["recall_id"])
-    return {**m, "late": bool(a["other_day"]) and _booked_late(conn, user, m), "also_then": patients_mod.also_then(conn, m)}
+    return {**m, **said, "late": bool(a["other_day"]) and _booked_late(conn, user, m), "also_then": patients_mod.also_then(conn, m)}
 
 
 @app.get("/appointments", dependencies=[Depends(auth.require_role(*FRONT))])
@@ -2330,10 +2334,12 @@ def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.req
                         "DESC NULLS LAST, user_id = (SELECT provider_id FROM encounters WHERE encounter_id = %s) DESC NULLS LAST, "
                         "full_name LIMIT 1", (recall_id, r["encounter_id"])).fetchone()
     pid = body.provider_id or (user["sub"] if user["role"] == "provider" else last and last["user_id"])
-    a = conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, recall_id) "
-                     "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
-                     (r["patient_id"], _provider(conn, user, pid), body.starts_at, r["reason"], recall_id)).fetchone()
-    return {**a, "late": _booked_late(conn, user, a), "also_then": patients_mod.also_then(conn, a)}
+    pid = _provider(conn, user, pid)
+    said = hours.told(conn, body.starts_at, pid)
+    a = conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, recall_id, closed_ok) "
+                     "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s) RETURNING *",
+                     (r["patient_id"], pid, body.starts_at, r["reason"], recall_id, said["closed_ok"])).fetchone()
+    return {**a, **said, "late": _booked_late(conn, user, a), "also_then": patients_mod.also_then(conn, a)}
 
 
 LATE = "Return visit booked late (wanted "   # + the due date: tells two returns of one plan apart
@@ -2495,6 +2501,7 @@ from . import treatment_routes  # noqa: E402,F401   # Injections and lasers give
 from . import glasses_routes  # noqa: E402,F401   # A corrected or withdrawn glasses prescription (migration 047): POST /encounters/{id}/glasses
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
+from . import hours  # noqa: E402   # Opening hours, closed days, doctors' days away (migration 052): /clinic/hours, /clinic/closures, /appointments/to-move
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
 from . import summary  # noqa: E402   # The page a patient takes home, the clinic's own address (migration 044): GET /encounters/{id}/summary, /clinic/details
 from . import spoken_words  # noqa: E402   # Dictated words that are in no note yet (migration 050): GET/PUT .../spoken-words

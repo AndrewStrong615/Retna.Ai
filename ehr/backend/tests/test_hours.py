@@ -1,0 +1,249 @@
+"""Opening hours, closed days and days away (app/hours.py, migration 052): what is said about a time, who is listed to be moved, who may enter it.
+The rules themselves stand in hours_cases.json, which web/e2e/hours_unit.mjs holds the booking form to as well."""
+import datetime as dt
+import json
+import pathlib
+import threading
+
+import psycopg
+import pytest
+
+from app import hours
+from tests.test_integrity import h, new_visit, owner_rows, sign  # noqa: F401
+from tests.test_phase1 import env, login, pytestmark  # noqa: F401
+
+CASES = json.loads((pathlib.Path(__file__).parent / "hours_cases.json").read_text())
+WEEK = [None, *[["09:00", "17:00"]] * 5, None]
+
+
+def known(name):
+    c = CASES["clinics"][name]
+    return {**c, "closures": [{**x, "from_day": dt.date.fromisoformat(x["from_day"]), "to_day": dt.date.fromisoformat(x["to_day"])} for x in c["closures"]]}
+
+
+@pytest.mark.parametrize("clinic,at,who,want", CASES["odd"])
+def test_what_is_said_about_a_time(clinic, at, who, want):
+    said = hours.odd(known(clinic), dt.datetime.fromisoformat(at), who)
+    assert (said[1] if said else "") == want
+
+
+def test_us_holidays():
+    want = {2026: "01-01 01-19 02-16 05-25 06-19 07-04 07-03 09-07 10-12 11-11 11-26 11-27 12-25", 2027: "01-01 01-18 02-15 05-31 06-19 06-18 07-04 07-05 09-06 10-11 11-11 11-25 11-26 12-25 12-24"}
+    for year, days in want.items():
+        assert [d.strftime("%m-%d") for d, _ in hours.holidays(year)] == days.split(), year
+
+
+# ---------- through the API ----------
+
+@pytest.fixture
+def clinic(env, h):
+    """A clinic with nothing entered and nobody booked, and the same again afterwards."""
+    def clean():
+        owner_rows(env, "UPDATE clinics SET hours = NULL RETURNING 1")
+        owner_rows(env, "DELETE FROM closures RETURNING 1")
+        owner_rows(env, "UPDATE appointments SET status = 'cancelled' WHERE status = 'scheduled' RETURNING 1")
+    clean()
+    yield env["client"]
+    clean()
+
+
+def monday(weeks=2):
+    d = dt.datetime.now(dt.timezone.utc).date()
+    return d - dt.timedelta(days=d.weekday()) + dt.timedelta(weeks=weeks)
+
+
+def patient(c, h, last):
+    return c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Hora", "last_name": last, "dob": "1950-02-03", "phone": "214-555-0100"}).json()["patient_id"]
+
+
+def doctor(env):
+    return str(owner_rows(env, "SELECT user_id FROM users WHERE email = 'provider@demo.example'")[0]["user_id"])
+
+
+def book(c, h, pid, doc, day, t="09:00", who="frontdesk"):
+    r = c.post("/appointments?confirm_second=true", headers=h[who], json={"patient_id": pid, "provider_id": doc, "starts_at": f"{day}T{t}:00Z"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def put(c, h, was=None, **new):
+    return c.put("/clinic/hours", headers=h["admin"], json={"hours": {"days": WEEK, **new}, "was": was})
+
+
+def close(c, h, *rows):
+    return c.post("/clinic/closures", headers=h["admin"], json=[{**r, **{k: str(r[k]) for k in ("from_day", "to_day") if k in r}} for r in rows])
+
+
+def listed(c, h):
+    r = c.get("/appointments/to-move", headers=h["frontdesk"])
+    assert r.status_code == 200, r.text
+    return {a["appointment_id"]: a for a in r.json()}
+
+
+def test_nothing_entered_changes_nothing(env, h, clinic):
+    c, doc, pid = clinic, doctor(env), patient(clinic, h, "Unset")
+    x = c.get("/clinic/hours", headers=h["frontdesk"]).json()
+    assert x["hours"] is None and x["closures"] == [] and "Thanksgiving Day" in {d["name"] for d in x["holidays"]}      # named beside the time until hours are entered
+    assert book(c, h, pid, doc, monday())["unusual"] is None
+    a = book(c, h, pid, doc, monday() + dt.timedelta(days=5), "03:00")      # Saturday, 3 AM: said, and booked
+    assert "outside Monday to Friday" in a["unusual"]
+    assert listed(c, h) == {}
+    owner_rows(env, "UPDATE appointments SET closed_ok = NULL RETURNING 1")
+    assert listed(c, h) == {}      # hours nobody has entered move nobody
+
+
+def test_a_doctors_day_away_lists_the_patients_booked_on_it(env, h, clinic):
+    c, doc, day = clinic, doctor(env), monday()
+    before = book(c, h, patient(c, h, "Before"), doc, day)
+    kept = book(c, h, patient(c, h, "Kept"), doc, day, "10:00")
+    other_day = book(c, h, patient(c, h, "Otherday"), doc, day + dt.timedelta(days=1))
+    r = close(c, h, {"from_day": day, "provider_id": doc, "label": "surgery"})
+    assert r.status_code == 201, r.text
+    assert r.json()["booked"] == 2
+    assert r.json()["closures"][0]["label"] is None      # why a doctor is away is never kept
+    rows = listed(c, h)
+    assert set(rows) == {before["appointment_id"], kept["appointment_id"]}
+    a = rows[before["appointment_id"]]
+    assert a["why"] == f"{a['provider']} is away that day." and a["phone"] == "214-555-0100" and a["last_name"] == "Before"
+    # booked on it knowingly: said once, never listed
+    late = book(c, h, patient(c, h, "Knowing"), doc, day, "11:00")
+    assert late["unusual"] == a["why"] and late["appointment_id"] not in listed(c, h)
+    # one keeps the time, one is moved
+    k = c.post(f"/appointments/{kept['appointment_id']}/keep", headers=h["frontdesk"], json={"key": rows[kept["appointment_id"]]["why_key"]})
+    assert k.status_code == 200, k.text
+    m = c.post(f"/appointments/{before['appointment_id']}/move", headers=h["frontdesk"], json={"starts_at": f"{day + dt.timedelta(days=1)}T10:00:00Z"})
+    assert m.status_code == 200 and m.json()["unusual"] is None
+    assert listed(c, h) == {}
+    # then the whole clinic closes that week: a new reason, so everybody is asked about again, also the one who was kept
+    assert close(c, h, {"from_day": day, "to_day": day + dt.timedelta(days=4), "label": "Moving house"}).json()["booked"] == 4
+    assert set(listed(c, h)) == {x["appointment_id"] for x in (before, kept, other_day, late)}
+    # taken off again: only the doctor's day is left, which those two were booked or kept with; both have the newer answer or none
+    cid = next(x["closure_id"] for x in c.get("/clinic/hours", headers=h["admin"]).json()["closures"] if x["label"])
+    assert c.post(f"/clinic/closures/{cid}/remove", headers=h["admin"], json={}).status_code == 200
+    assert listed(c, h) == {}
+    assert c.post(f"/clinic/closures/{cid}/remove", headers=h["admin"], json={}).status_code == 404
+    assert owner_rows(env, "SELECT removed_at FROM closures WHERE closure_id = %s", cid)[0]["removed_at"]      # stays on file
+
+
+def test_a_holiday_is_named_until_the_hours_are_entered(env, h, clinic):
+    c, doc = clinic, doctor(env)
+    thanks = next(x["day"] for x in c.get("/clinic/hours", headers=h["admin"]).json()["holidays"] if x["name"] == "Thanksgiving Day")
+    assert book(c, h, patient(c, h, "Turkey"), doc, thanks)["unusual"] == "This is Thanksgiving Day (no opening hours are entered yet)."
+    put(c, h)
+    assert "holidays" not in c.get("/clinic/hours", headers=h["frontdesk"]).json()
+    assert book(c, h, patient(c, h, "Goose"), doc, thanks)["unusual"] is None      # the administrator was offered it and left it open
+
+
+def test_new_opening_hours_list_who_no_longer_fits(env, h, clinic):
+    c, doc, day = clinic, doctor(env), monday()
+    early, noon, late = (book(c, h, patient(c, h, n), doc, day, t) for n, t in (("Early", "09:00"), ("Noon", "12:15"), ("Late", "16:40")))
+    r = put(c, h, days=[None, ["10:00", "17:00"], *[["09:00", "17:00"]] * 3, None, None], lunch=["12:00", "13:00"], minutes={doc: 30})
+    assert r.status_code == 200, r.text
+    assert r.json()["booked"] == 1
+    assert set(listed(c, h)) == {early["appointment_id"]}      # a lunch break moves nobody
+    assert "10:00 AM to 5:00 PM" in listed(c, h)[early["appointment_id"]]["why"]
+    a = book(c, h, patient(c, h, "Lunch"), doc, day, "12:30")
+    assert a["unusual"] == "Lunch is 12:00 PM to 1:00 PM."
+    assert {x["last_name"] for x in a["also_then"]} == {"Noon"}
+    assert {x["last_name"] for x in book(c, h, patient(c, h, "Overlap"), doc, day, "16:15")["also_then"]} == {"Late"}      # 25 minutes apart, visits of 30
+    # the same follow-up form
+    assert book(c, h, patient(c, h, "Friday"), doc, day + dt.timedelta(days=4))["unusual"] == "The clinic is closed on Fridays."
+
+
+def test_hours_are_checked_and_never_written_over(env, h, clinic):
+    c, doc = clinic, doctor(env)
+    bad = [{"days": [None] * 7}, {"days": WEEK[:6]}, {"days": [["17:00", "09:00"], *WEEK[1:]]}, {"days": [["9:00", "17:00"], *WEEK[1:]]}, {"days": [["09:00", "24:00"], *WEEK[1:]]},
+           {"lunch": ["13:00", "12:00"]}, {"lunch": ["12:00"]}, {"minutes": {doc: 0}}, {"minutes": {doc: 500}}, {"minutes": {"x": 20}}, {"open": True}]
+    for b in bad:
+        assert put(c, h, **b).status_code == 422, b
+    assert c.get("/clinic/hours", headers=h["admin"]).json()["hours"] is None
+    one = put(c, h, minutes={doc: 30})
+    assert one.status_code == 200, one.text
+    stands = one.json()["hours"]
+    assert put(c, h, minutes={doc: 40}).status_code == 409            # an older page
+    assert put(c, h, was=stands, minutes={doc: 40}).status_code == 200
+    # a doctor of another clinic is not taken over
+    stranger = str(owner_rows(env, "SELECT user_id FROM users WHERE email = 'provider@other.example'")[0]["user_id"])
+    now = c.get("/clinic/hours", headers=h["admin"]).json()["hours"]
+    assert put(c, h, was=now, minutes={stranger: 40}).json()["hours"]["minutes"] == {}
+    log = owner_rows(env, "SELECT detail FROM audit_logs WHERE action = 'ADMIN' AND table_name = 'clinics' AND detail ? 'hours' ORDER BY timestamp DESC LIMIT 1")
+    assert log[0]["detail"]["hours"][0]["minutes"] == {doc: 40}
+
+
+def test_closed_days_are_checked(env, h, clinic):
+    c, day = clinic, monday()
+    stranger = str(owner_rows(env, "SELECT user_id FROM users WHERE email = 'provider@other.example'")[0]["user_id"])
+    tech = str(owner_rows(env, "SELECT user_id FROM users WHERE email = 'technician@demo.example'")[0]["user_id"])
+    yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=2)
+    for r in ({"from_day": day, "to_day": day - dt.timedelta(days=1)}, {"from_day": yesterday}, {"from_day": day, "to_day": day + dt.timedelta(days=400)},
+              {"from_day": day, "provider_id": stranger}, {"from_day": day, "provider_id": tech}, {"from_day": day, "label": "x" * 61}, {"from_day": day, "label": " "}, {"from_day": "2026-02-30"}):
+        assert close(c, h, {"from_day": day}, r).status_code == 422, r
+    assert c.get("/clinic/hours", headers=h["admin"]).json()["closures"] == []      # all or none
+    assert close(c, h, {"from_day": day}).status_code == 201
+    assert close(c, h, {"from_day": day}).status_code == 409                         # pressed twice
+
+
+def test_holidays_are_offered_until_entered(env, h, clinic):
+    c = clinic
+    off = c.get("/clinic/hours", headers=h["admin"]).json()["holidays"]
+    names = {x["name"] for x in off}
+    assert {"Thanksgiving Day", "Memorial Day", "Labor Day"} <= names and all(dt.date.fromisoformat(x["day"]).weekday() < 5 for x in off)
+    pick = next(x for x in off if x["name"] == "Thanksgiving Day")
+    r = close(c, h, {"from_day": pick["day"], "label": pick["name"]})
+    assert "Thanksgiving Day" not in {x["name"] for x in r.json()["holidays"]}
+    assert r.json()["closures"][0]["label"] == "Thanksgiving Day"
+
+
+def test_another_clinic_sees_nothing_of_it(env, h, clinic):
+    c, doc, day = clinic, doctor(env), monday()
+    a = book(c, h, patient(c, h, "Ours"), doc, day)
+    close(c, h, {"from_day": day})
+    put(c, h)
+    them = {r: login(c, f"{r}@other.example") for r in ("admin", "frontdesk")}
+    x = c.get("/clinic/hours", headers=them["admin"]).json()
+    assert x["hours"] is None and x["closures"] == []
+    assert a["appointment_id"] not in {r["appointment_id"] for r in c.get("/appointments/to-move", headers=them["frontdesk"]).json()}
+    key = listed(c, h)[a["appointment_id"]]["why_key"]
+    assert c.post(f"/appointments/{a['appointment_id']}/keep", headers=them["frontdesk"], json={"key": key}).status_code == 404
+    assert c.post(f"/clinic/closures/{key}/remove", headers=them["admin"], json={}).status_code == 404
+
+
+def test_the_list_is_on_record_as_a_list(env, h, clinic):
+    c, doc, day = clinic, doctor(env), monday()
+    pid = patient(c, h, "Record")
+    book(c, h, pid, doc, day)
+    close(c, h, {"from_day": day})
+    listed(c, h)
+    assert owner_rows(env, "SELECT 1 FROM audit_logs WHERE action = 'READ' AND table_name = 'patients' AND record_id = %s AND detail->>'route' = '/appointments/to-move'", pid)
+
+
+def test_a_follow_up_booked_on_a_closed_day_says_so(env, h, clinic):
+    c, day = clinic, monday(5)
+    eid, _, _, body = new_visit(c, h)
+    assert sign(c, h, eid, body).status_code == 200
+    r = next(x for x in c.get("/recalls", headers=h["frontdesk"]).json() if x["encounter_id"] == eid)
+    close(c, h, {"from_day": day, "label": "Staff day"})
+    a = c.post(f"/recalls/{r['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": f"{day}T09:00:00Z"})
+    assert a.status_code == 201 and a.json()["unusual"] == "The clinic is closed that day (Staff day)."
+    assert listed(c, h) == {}
+
+
+@pytest.mark.parametrize("zone,utc", [("America/Chicago", "03:00"), ("Pacific/Kiritimati", "23:00")])
+def test_the_clinics_own_clock_counts(env, h, clinic, zone, utc):
+    """Tuesday 3:00 UTC is Monday evening in Chicago, and Monday 23:00 UTC is Tuesday in Kiritimati."""
+    c, doc, day = clinic, doctor(env), monday()
+    owner_rows(env, "UPDATE clinics SET time_zone = %s WHERE name = 'Demo Eye Clinic' RETURNING 1", zone)
+    try:
+        shut, booked = (day, day + dt.timedelta(days=1)) if utc == "03:00" else (day + dt.timedelta(days=1), day)
+        close(c, h, {"from_day": shut, "label": "Closed"})
+        assert book(c, h, patient(c, h, "Clock"), doc, booked, utc)["unusual"] == "The clinic is closed that day (Closed)."
+    finally:
+        owner_rows(env, "UPDATE clinics SET time_zone = 'UTC' WHERE name = 'Demo Eye Clinic' RETURNING 1")
+
+
+def test_two_administrators_at_once(env, h, clinic):
+    c, day, got = clinic, monday(), []
+    threads = [threading.Thread(target=lambda: got.append(close(c, h, {"from_day": day}).status_code)) for _ in range(6)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(got) == [201] + [409] * 5

@@ -1,0 +1,115 @@
+// Real-stack check of the opening hours: the administrator enters hours, lunch, visit lengths, closed days, holidays and a doctor's day away; the booking form
+// and the follow-ups offer only times inside them, another time can still be booked and says why it is unusual, and patients who were booked before a day was
+// closed are listed for the front desk to move or to keep. Synthetic patients only; the clinic's hours are taken off again at the end.
+// Run: E2E_REBUILD=1 E2E_SCRIPTS=hours_real.js bash e2e/real_stack.sh
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { freshCode } = require('./totp');
+const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', PASSWORD = 'demo-password-1234';
+const users = {}, secrets = {}, lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const psql = (q) => execFileSync('psql', [OWNER, '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', q], { encoding: 'utf8' }).trim();
+let count = 0;
+const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); count++; console.log('ok  ' + msg); };
+function own(role, name) {   // a fresh copy of a seeded account with a known TOTP secret
+  const email = `hours-${crypto.randomBytes(3).toString('hex')}-${role}@demo.example`, secret = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+  psql(`INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled)
+    SELECT clinic_id, ${lit(email)}, ${name ? lit(name) : 'full_name'}, role, password_hash, ${lit(secret)}, true FROM users WHERE email = ${lit(role + '@demo.example')}`);
+  secrets[email] = secret; return (users[role] ??= email) && email;
+}
+async function api(p, { method, body, token } = {}) {
+  const r = await fetch(WEB + '/api' + p, { method: method || (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text(); if (!r.ok) throw new Error(`${p} -> ${r.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+const signInApi = async (email) => { const r = await api('/auth/login', { body: { email, password: PASSWORD } }); return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token; };
+const plus = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `${process.env.E2E_SHOTS}/hours-${name}.png`, fullPage: true });
+const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures; UPDATE appointments SET closed_ok = NULL WHERE closed_ok IS NOT NULL");
+
+(async () => {
+  const tag = Array.from(crypto.randomBytes(4), (b) => 'abcdefghijklmnop'[b % 16]).join(''), adams = 'Dr. Hours ' + tag, baker = 'Dr. Holiday ' + tag;
+  own('provider', adams); const mailB = own('provider', baker), admin = own('admin'), deskMail = own('frontdesk');
+  const desk = await signInApi(deskMail), prov = await signInApi(mailB);
+  const doctors = await api('/providers', { token: desk }), A = doctors.find((d) => d.full_name === adams).user_id, B = doctors.find((d) => d.full_name === baker).user_id;
+  // a Monday about five weeks ahead, with nobody booked by this script yet
+  let mon = new Date(Date.now() + 33 * 864e5).toISOString().slice(0, 10); while (new Date(`${mon}T12:00Z`).getUTCDay() !== 1) mon = plus(mon, 1);
+  const person = async (first) => api('/patients?confirm_new=true', { token: desk, body: { first_name: first, last_name: `Zeit${tag}${first.toLowerCase()}`, dob: '1950-01-02', phone: '214-555-0199' } });
+  const anna = await person('Anna'), berta = await person('Berta'), carl = await person('Carl');
+  const put = (p, provider_id, day, t) => api('/appointments', { token: desk, body: { patient_id: p.patient_id, provider_id, starts_at: `${day}T${t}:00Z`, reason: 'pressure check' } });
+  await put(anna, A, mon, '10:00'); await put(berta, A, mon, '11:00');
+  // Carl's signed plan asks for a visit that falls on the Wednesday the clinic will close
+  const e = await api('/encounters', { token: prov, body: { patient_id: carl.patient_id } });
+  const n = await api(`/encounters/${e.encounter_id}/process`, { token: prov, body: { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 4 weeks.' } });
+  await api(`/encounters/${e.encounter_id}/sign`, { token: prov, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
+  psql(`UPDATE recalls SET due_on = '${plus(mon, 2)}' WHERE patient_id = '${carl.patient_id}'`);
+
+  const browser = await chromium.launch();
+  const open = async (email, at) => {
+    const page = await (await browser.newContext({ viewport: { width: 1366, height: 900 }, timezoneId: 'UTC', deviceScaleFactor: process.env.E2E_SHOTS ? 2 : 1 })).newPage(); page.setDefaultTimeout(15000);
+    page.on('pageerror', (x) => { throw x; }); await page.goto(WEB + '/');
+    await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
+    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => u.pathname !== '/');
+    await page.goto(WEB + at); return page;
+  };
+  try {
+    // ---------- the front desk before anything is entered ----------
+    const fd = await open(deskMail, '/schedule'), when = fd.locator('input[type=datetime-local]'), hint = fd.getByTestId('booked-then'), box = fd.locator('[aria-label="Search patients"]');
+    const pick = async (p, day, doctor) => { await fd.fill('input[aria-label=Day]', day); if (!(await box.count())) await fd.click('button:has-text("+ Book appointment")'); await box.fill(p.last_name); await fd.locator('.picker .li', { hasText: p.last_name }).click(); await fd.getByLabel('Provider').selectOption(doctor); };
+    const value = (v) => fd.waitForFunction((x) => document.querySelector('input[type=datetime-local]')?.value === x && !document.body.innerText.includes('Looking for the first'), v);
+    const settled = async (v, msg) => { await value(v).catch(async () => { throw new Error(`FAILED: ${msg}: ${await when.inputValue()}, ${await hint.innerText()}`); }); check(true, msg); };
+    await pick(anna, plus(mon, 5), B); await settled(`${plus(mon, 7)}T09:00`, 'nothing entered: a Saturday goes on to Monday, 9:00, as before');
+    await when.fill(`${plus(mon, 5)}T03:00`); await fd.waitForSelector('[data-testid=booked-then]:has-text("outside Monday to Friday")'); check(true, 'Saturday, 3 AM is called unusual');
+
+    // ---------- the administrator enters it ----------
+    const ad = await open(admin, '/balances'), form = ad.getByTestId('hours-form'), off = ad.getByTestId('closure-form'), section = ad.getByTestId('clinic-hours');
+    await form.waitFor(); check((await form.innerText()).includes('Nothing is entered yet'), 'the box says that nothing is entered yet');
+    await shot(ad, 'settings-empty');
+    await form.getByLabel('Monday from').fill('08:00'); await form.getByRole('checkbox', { name: 'Friday' }).uncheck(); await form.getByLabel('Lunch from').fill('12:00');
+    let asks = 0; ad.once('dialog', (d) => { asks++; return d.dismiss(); }); await ad.locator('nav a', { hasText: 'Schedule' }).first().click(); await ad.waitForTimeout(300);
+    check(asks === 1 && ad.url().includes('/balances'), 'leaving with unsaved hours asks once');
+    await form.getByLabel('Lunch to').fill('13:00'); await form.getByLabel(`Minutes with ${baker}`).fill('45'); await form.getByRole('button', { name: 'Save hours' }).click();
+    await form.locator('.msg.ok').waitFor(); check((await form.innerText()).includes('Saved'), 'hours, lunch and the length of a visit are saved in one press');
+    await off.getByLabel('Who').selectOption(A); await off.getByLabel('From').fill(mon); await off.getByLabel('To (empty: one day)').fill(plus(mon, 1)); check(!(await off.getByLabel('Called (optional)').count()), 'nobody is asked why a doctor is away');
+    await off.getByRole('button', { name: 'Add' }).click(); await section.locator('.msg.ok', { hasText: 'Added.' }).waitFor();
+    check((await section.innerText()).includes('2 patients are booked then'), "a doctor's days away: the two patients booked on them are counted");
+    await off.getByLabel('Who').selectOption(''); await off.getByLabel('From').fill(plus(mon, 2)); await off.getByLabel('Called (optional)').fill('Staff day'); await off.getByRole('button', { name: 'Add' }).click();
+    await section.getByTestId('closure').filter({ hasText: 'Staff day' }).waitFor();
+    await off.getByLabel('From').fill(plus(mon, 2)); await off.getByRole('button', { name: 'Add' }).click(); await section.locator('.msg.bad', { hasText: 'entered already' }).waitFor(); check(true, 'the same day twice is refused in words');
+    ad.once('dialog', (d) => d.accept());
+    await section.locator('summary').click(); check(await section.locator('details input:checked').count() === 0, 'US holidays are offered, none is ticked');
+    const thanks = section.locator('details label', { hasText: 'Thanksgiving Day' }).first(); await thanks.locator('input').check(); await shot(ad, 'settings'); await section.getByRole('button', { name: 'Close on the ticked days' }).click();
+    await section.getByTestId('closure').filter({ hasText: 'Thanksgiving Day' }).waitFor(); check(!(await section.locator('details label', { hasText: 'Thanksgiving Day' }).count()), 'one press closes on the ticked holiday, and it is offered no more');
+    await ad.reload(); await form.waitFor(); check(await form.getByLabel('Monday from').inputValue() === '08:00' && !(await form.getByRole('checkbox', { name: 'Friday' }).isChecked()) && await form.getByLabel(`Minutes with ${baker}`).inputValue() === '45', 'all of it is still there after a reload');
+
+    // ---------- the front desk moves or keeps who was booked ----------
+    await fd.goto(WEB + '/schedule'); await fd.fill('input[aria-label=Day]', mon); const list = fd.getByTestId('to-move'), row = (p) => list.locator('.li', { hasText: p.last_name }); await list.waitFor();
+    check((await row(anna).innerText()).includes('is away that day') && (await row(anna).innerText()).includes('214-555-0199') && await row(berta).count() === 1, 'both are listed with the reason and the phone number');
+    check((await fd.getByTestId('day-closed').innerText()).includes(`${adams} is away`), 'the day itself says who is away'); await shot(fd, 'to-move');
+    await row(berta).getByRole('button', { name: 'Keep this time' }).click(); await row(berta).waitFor({ state: 'detached' }); check(await row(anna).count() === 1, 'one keeps the time: off the list, the other stays');
+    await row(anna).getByRole('button', { name: 'Move' }).click(); await settled(`${plus(mon, 3)}T09:00`, 'Move looks for the first day the doctor is there: not Tuesday (away), not Wednesday (closed)');
+    await fd.getByLabel('Provider').selectOption(B); await settled(`${mon}T08:00`, 'the other doctor can see her on the same day, from 8:00'); await fd.click('.card button.primary:text-is("Move")'); await fd.locator('.msg.ok', { hasText: 'Moved' }).waitFor(); await list.waitFor({ state: 'detached' }); check(true, 'moved: the list is gone');
+
+    // ---------- booking inside the hours ----------
+    await pick(carl, mon, B); await settled(`${mon}T08:45`, 'visits of 45 minutes: the next place is 8:45');
+    await when.fill(`${mon}T11:30`); await fd.waitForSelector('[data-testid=booked-then]:has-text("Lunch is 12:00 PM to 1:00 PM.")'); check(await fd.locator('.card button.primary:text-is("Book")').isEnabled(), 'a visit that runs into lunch says so and can be booked');
+    await when.fill(`${plus(mon, 2)}T10:00`); await fd.waitForSelector('[data-testid=booked-then]:has-text("The clinic is closed that day (Staff day).")'); await shot(fd, 'closed-day');
+    await fd.click('.card button.primary:text-is("Book")'); await fd.locator('.msg.warn', { hasText: 'closed that day (Staff day)' }).waitFor(); check(!(await list.count()), 'an emergency is booked on a closed day all the same, said once more, and not listed to be moved');
+    psql(`UPDATE appointments SET status = 'cancelled' WHERE patient_id = '${carl.patient_id}'`);
+    await pick(anna, plus(mon, 4), B); await settled(`${plus(mon, 7)}T08:00`, 'a Friday, closed since today, goes on to Monday'); check((await hint.innerText()).includes('The clinic is closed on Fridays.'), 'and says why');
+
+    // ---------- the follow-up ----------
+    await fd.goto(WEB + '/tasks'); const due = fd.getByTestId('follow-ups').locator('.qlist').last().locator('.li', { hasText: carl.last_name }); await due.getByRole('button', { name: 'Book', exact: true }).click();
+    const w = due.getByLabel('When'); await fd.waitForFunction((x) => document.querySelector('input[type=datetime-local]')?.value.startsWith(x) && !document.body.innerText.includes('Looking for the first'), plus(mon, 1));
+    check((await due.innerText()).includes('The clinic is closed that day (Staff day).') && !(await due.innerText()).includes('The doctor wanted this visit by'), 'a return visit due on a closed day goes to the day before, and says why'); await shot(fd, 'follow-up');
+    await due.getByLabel('Provider').selectOption(A); await fd.waitForFunction((x) => !document.querySelector('input[type=datetime-local]')?.value.startsWith(x) && !document.body.innerText.includes('Looking for the first'), plus(mon, 1));
+    check((await w.inputValue()).startsWith(plus(mon, -4)), `with the doctor who is away on Monday and Tuesday: the Thursday before (${await w.inputValue()})`);
+    await due.getByLabel('Provider').selectOption(B); await fd.waitForFunction((x) => document.querySelector('input[type=datetime-local]')?.value.startsWith(x) && !document.body.innerText.includes('Looking for the first'), plus(mon, 1));
+    await due.getByRole('button', { name: 'Book it' }).click(); await due.waitFor({ state: 'detached' }); check(true, 'booked');
+    // the hours cannot be read: booking still works and says so
+    await fd.route('**/api/clinic/hours', (r) => r.abort()); await fd.goto(WEB + '/schedule'); await pick(anna, plus(mon, 7), A); await fd.waitForSelector('[data-testid=booked-then]:has-text("Could not check the opening hours")'); check(await fd.locator('.card button.primary:text-is("Book")').isEnabled(), 'without the opening hours the form says so and still books');
+    await fd.unroute('**/api/clinic/hours'); await fd.setViewportSize({ width: 390, height: 800 }); check(await fd.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'on a phone the schedule is not wider than the screen');
+    await ad.setViewportSize({ width: 390, height: 800 }); check(await ad.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'nor is the settings page'); await shot(ad, 'settings-phone');
+  } finally { reset(); await browser.close(); }
+  console.log(`PASS hours_real (${count} checks)`);
+})().catch((e) => { console.error(e); process.exit(1); });

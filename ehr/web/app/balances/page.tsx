@@ -5,6 +5,7 @@ import { api, DEMO, errText, link, role } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import { askBeforeLeaving } from "@/lib/keys";
 import { LanguageChip } from "@/components/Language";
+import { ClinicHours } from "@/components/ClinicHours";
 import { owes, usd } from "@/components/Account";
 
 export default function Balances() {
@@ -27,7 +28,7 @@ export default function Balances() {
       {rows && !shown.length && <p className="muted" style={{ padding: "12px 10px" }}>{ahead ? "Nobody has paid ahead." : "No patient owes anything."}</p>}
       {ahead && shown.length > 0 && <p className="muted sm">Usually a copay taken before the insurance answered. If the claim is finished, the money is due back: open the patient and record the refund.</p>}
       <BillingRules />
-      {role() === "admin" && !DEMO && <ClinicDetails />}
+      {role() === "admin" && !DEMO && <><ClinicDetails /><ClinicHours /></>}
     </Shell>
   );
 }

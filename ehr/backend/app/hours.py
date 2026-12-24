@@ -1,0 +1,229 @@
+"""When the clinic is open, and when a doctor is away (migration 052). The administrator enters it once, on the Balances page. The booking form
+(web/lib/hours.ts, the same rules: tests/hours_cases.json holds both to them) offers only free times inside it. Any other time can still be booked, for a
+patient in need: the answer says why it is unusual, never "no". Patients who are booked on a day that is closed afterwards are listed for the front desk."""
+import datetime as dt
+import re
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import Depends, HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from . import audit, auth, db
+from .main import FRONT, app, conn_for
+
+USUAL = {"days": [None, *[["09:00", "17:00"]] * 5, None], "lunch": None, "minutes": {}}     # nobody has entered the hours yet
+MINUTES = 20
+DAYS = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+
+Time = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+Span = Annotated[list[Time], Field(min_length=2, max_length=2)]
+
+
+class Hours(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    days: Annotated[list[Span | None], Field(min_length=7, max_length=7)]      # Sunday first
+    lunch: Span | None = None
+    minutes: dict[UUID, Annotated[int, Field(ge=5, le=120)]] = {}              # the length of a visit, where it is not 20 minutes
+
+    @model_validator(mode="after")
+    def _sane(self):
+        for i, day in enumerate(self.days):
+            if day and day[0] >= day[1]:
+                raise ValueError(f"{DAYS[i]}: the clinic must close after it opens")
+        if not any(self.days):
+            raise ValueError("the clinic must be open on at least one day")
+        if self.lunch and self.lunch[0] >= self.lunch[1]:
+            raise ValueError("lunch must end after it begins")
+        return self
+
+
+class HoursIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hours: Hours
+    was: dict | None      # what stood on the screen when it was opened: another administrator's change is never written over
+
+
+class ClosureIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    from_day: dt.date
+    to_day: dt.date | None = None          # one day only
+    provider_id: UUID | None = None        # None: the whole clinic
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] | None = None
+
+
+class KeepIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: Annotated[str, StringConstraints(pattern=r"^(weekday|hours|[0-9a-f-]{36})$")]     # the reason that stood on the screen
+
+
+# ---------- the rules ----------
+
+def load(conn) -> dict:
+    """The hours as entered (None: not yet) and every closure from today on."""
+    return {"hours": conn.execute("SELECT hours FROM clinics WHERE clinic_id = current_clinic()").fetchone()["hours"],
+            "closures": [{**c, "closure_id": str(c["closure_id"]), "provider_id": c["provider_id"] and str(c["provider_id"])} for c in conn.execute(
+                "SELECT closure_id, provider_id, u.full_name AS provider, from_day, to_day, label FROM closures c LEFT JOIN users u ON u.user_id = c.provider_id "
+                "WHERE removed_at IS NULL AND to_day >= current_date ORDER BY from_day, to_day, closure_id").fetchall()]}
+
+
+def minutes(known: dict, provider_id) -> int:
+    return ((known["hours"] or USUAL).get("minutes") or {}).get(str(provider_id), MINUTES)
+
+
+def clock(t: str) -> str:
+    h, m = map(int, t.split(":"))
+    return f"{h % 12 or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def odd(known: dict, at: dt.datetime, provider_id) -> tuple[str, str] | None:
+    """Why this time (the clinic's own clock) is unusual with this doctor: a key and one sentence. None: nothing is."""
+    day, h = at.date(), known["hours"] or USUAL
+    shut = [c for c in known["closures"] if c["from_day"] <= day <= c["to_day"] and c["provider_id"] in (None, str(provider_id))]
+    if shut:
+        c = min(shut, key=lambda c: c["provider_id"] is not None)      # the clinic's own closure says more than one doctor's
+        return c["closure_id"], f"{c['provider']} is away that day." if c["provider_id"] else f"The clinic is closed that day{' (' + c['label'] + ')' if c['label'] else ''}."
+    span, t = h["days"][day.isoweekday() % 7], at.strftime("%H:%M")
+    over = at + dt.timedelta(minutes=minutes(known, provider_id))
+    end = over.strftime("%H:%M") if over.date() == day else "24:00"
+    if not known["hours"]:
+        if span and (name := dict(holidays(day.year)).get(day)):
+            return "weekday", f"This is {name} (no opening hours are entered yet)."
+        return ("hours" if span else "weekday", "This is outside Monday to Friday, 9 to 5 (no opening hours are entered yet).") if not span or t < span[0] or t >= span[1] else None
+    if not span:
+        return "weekday", f"The clinic is closed on {DAYS[day.isoweekday() % 7]}s."
+    if t < span[0] or t >= span[1]:
+        return "hours", f"The clinic is open {clock(span[0])} to {clock(span[1])} that day."
+    if h.get("lunch") and t < h["lunch"][1] and end > h["lunch"][0]:
+        return "lunch", f"Lunch is {clock(h['lunch'][0])} to {clock(h['lunch'][1])}."
+    return None
+
+
+def local(conn, at: dt.datetime) -> dt.datetime:
+    """The clinic's own clock (the transaction's time zone, db.scoped)."""
+    return conn.execute("SELECT %s::timestamptz::timestamp AS t", (at,)).fetchone()["t"]
+
+
+def told(conn, at: dt.datetime, provider_id) -> dict:
+    """For a booking that is being made: `closed_ok` goes on its row, `unusual` into the answer, so whoever books has always been told."""
+    why = odd(load(conn), local(conn, at), provider_id)
+    return {"closed_ok": why and why[0], "unusual": why and why[1]}
+
+
+def to_move(conn) -> list[dict]:
+    """Bookings to come at a time when the clinic is closed or their doctor away, unless the person who booked them knew. A lunch break moves nobody, and
+    neither do hours that nobody has entered."""
+    known, hit = load(conn), {}
+    for a in conn.execute("SELECT appointment_id, provider_id, closed_ok, starts_at::timestamp AS at FROM appointments "
+                          "WHERE status = 'scheduled' AND starts_at::date >= current_date").fetchall():
+        why = odd(known, a["at"], a["provider_id"])
+        if why and why[0] not in ("lunch", a["closed_ok"]) and (known["hours"] or why[0] not in ("weekday", "hours")):
+            hit[a["appointment_id"]] = why
+    rows = conn.execute("SELECT a.*, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, u.full_name AS provider FROM appointments a "
+                        "JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id WHERE appointment_id = ANY(%s) "
+                        "ORDER BY starts_at", (list(hit),)).fetchall() if hit else []
+    return [{**r, "why_key": hit[r["appointment_id"]][0], "why": hit[r["appointment_id"]][1]} for r in rows]
+
+
+# ---------- US holidays: offered, never switched on ----------
+
+def _nth(year, month, weekday, n):
+    """The n-th Monday (0) ... of a month; n = -1: the last one."""
+    first = dt.date(year, month, 1)
+    d = first + dt.timedelta(days=(weekday - first.weekday()) % 7 + 7 * (max(n, 1) - 1))
+    while n == -1 and (d + dt.timedelta(days=7)).month == month:
+        d += dt.timedelta(days=7)
+    return d
+
+
+def holidays(year: int) -> list[tuple[dt.date, str]]:
+    """The federal holidays and the Friday after Thanksgiving. One on a weekend is also offered on the weekday on which most offices close for it."""
+    thanks, out = _nth(year, 11, 3, 4), []
+    for d, name in [(dt.date(year, 1, 1), "New Year's Day"), (_nth(year, 1, 0, 3), "Martin Luther King Jr. Day"), (_nth(year, 2, 0, 3), "Presidents' Day"),
+                    (_nth(year, 5, 0, -1), "Memorial Day"), (dt.date(year, 6, 19), "Juneteenth"), (dt.date(year, 7, 4), "Independence Day"),
+                    (_nth(year, 9, 0, 1), "Labor Day"), (_nth(year, 10, 0, 2), "Columbus Day"), (dt.date(year, 11, 11), "Veterans Day"),
+                    (thanks, "Thanksgiving Day"), (thanks + dt.timedelta(days=1), "Day after Thanksgiving"), (dt.date(year, 12, 25), "Christmas Day")]:
+        out.append((d, name))
+        if d.weekday() > 4:
+            out.append((d + dt.timedelta(days=-1 if d.weekday() == 5 else 1), f"{name} (observed)"))
+    return out
+
+
+def offered(known: dict, today: dt.date) -> list[dict]:
+    """The holidays of the next twelve months on which the clinic is not closed yet."""
+    h = known["hours"] or USUAL
+    return [{"day": d, "name": name} for d, name in sorted(x for y in range(3) for x in holidays(today.year + y)) if today <= d <= today + dt.timedelta(days=365)
+            and h["days"][d.isoweekday() % 7] and not any(c["provider_id"] is None and c["from_day"] <= d <= c["to_day"] for c in known["closures"])]
+
+
+# ---------- routes ----------
+
+def _answer(conn, user) -> dict:
+    known = load(conn)
+    # once somebody has entered the hours, only the administrator is still asked about the holidays
+    return {**known, **({"holidays": offered(known, db.today(conn))} if user["role"] == "admin" or not known["hours"] else {})}
+
+
+@app.get("/clinic/hours")
+def clinic_hours(user=Depends(auth.require_role(*FRONT)), conn=conn_for):
+    return _answer(conn, user)
+
+
+@app.put("/clinic/hours")
+def set_clinic_hours(body: HoursIn, user=Depends(auth.require_role("admin")), conn=conn_for):
+    old = conn.execute("SELECT clinic_id, hours FROM clinics WHERE clinic_id = current_clinic() FOR NO KEY UPDATE").fetchone()
+    if old["hours"] != body.was:
+        raise HTTPException(409, "the opening hours were changed meanwhile: open this page again and look at the new ones first")
+    new = body.hours.model_dump(mode="json")
+    ours = {str(u["user_id"]) for u in conn.execute("SELECT user_id FROM users WHERE role = 'provider'").fetchall()}
+    new["minutes"] = {k: v for k, v in new["minutes"].items() if k in ours}      # somebody who is no doctor here any more
+    conn.execute("UPDATE clinics SET hours = %s WHERE clinic_id = current_clinic()", (Jsonb(new),))
+    if new != old["hours"]:
+        audit.event(conn, "ADMIN", "clinics", old["clinic_id"], {"hours": [old["hours"], new]})
+    return {**_answer(conn, user), "booked": len(to_move(conn))}
+
+
+@app.post("/clinic/closures", status_code=201)
+def add_closures(body: Annotated[list[ClosureIn], Field(min_length=1, max_length=30)], user=Depends(auth.require_role("admin")), conn=conn_for):
+    """Days on which the clinic is closed or a doctor away. All or none. `booked`: patients who have an appointment then."""
+    today, made = db.today(conn), []
+    for c in body:
+        to = c.to_day or c.from_day
+        if to < c.from_day:
+            raise HTTPException(422, "the last day must not be before the first")
+        if to < today:
+            raise HTTPException(422, "that day is over")
+        if (to - c.from_day).days > 366:
+            raise HTTPException(422, "at most a year at a time")
+        if c.provider_id and not conn.execute("SELECT 1 FROM users WHERE user_id = %s AND role = 'provider'", (c.provider_id,)).fetchone():
+            raise HTTPException(422, "provider_id must be a provider of this clinic")
+        row = conn.execute("INSERT INTO closures (provider_id, from_day, to_day, label, created_by) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING closure_id",
+                           (c.provider_id, c.from_day, to, None if c.provider_id else c.label, user["sub"])).fetchone()
+        if not row:
+            raise HTTPException(409, "these days are entered already")
+        made.append(str(row["closure_id"]))
+    return {**_answer(conn, user), "booked": sum(a["why_key"] in made for a in to_move(conn))}
+
+
+@app.post("/clinic/closures/{closure_id}/remove")
+def remove_closure(closure_id: UUID, user=Depends(auth.require_role("admin")), conn=conn_for):
+    if not conn.execute("UPDATE closures SET removed_by = %s, removed_at = now() WHERE closure_id = %s AND removed_at IS NULL RETURNING 1", (user["sub"], closure_id)).fetchone():
+        raise HTTPException(404, "not on the list any more")
+    return _answer(conn, user)
+
+
+@app.get("/appointments/to-move", dependencies=[Depends(auth.require_role(*FRONT))])
+def appointments_to_move(conn=conn_for):
+    rows = to_move(conn)
+    audit.read(conn, "patients", rows, "patient_id")
+    return audit.read(conn, "appointments", rows, "appointment_id")
+
+
+@app.post("/appointments/{appointment_id}/keep", dependencies=[Depends(auth.require_role(*FRONT))])
+def keep_appointment(appointment_id: UUID, body: KeepIn, conn=conn_for):
+    """The patient comes all the same. Off the list for the reason that was shown; a new reason brings it back."""
+    a = conn.execute("UPDATE appointments SET closed_ok = %s WHERE appointment_id = %s AND status = 'scheduled' RETURNING *", (body.key, appointment_id)).fetchone()
+    if not a:
+        raise HTTPException(404, "not an open appointment")
+    return a

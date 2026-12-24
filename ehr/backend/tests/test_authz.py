@@ -50,6 +50,12 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/glasses"): {"provider"},    # a correction, only by who signed: test_glasses
     ("GET", "/clinic/details"): FRONT | {"biller"},
     ("PATCH", "/clinic/details"): {"admin"},
+    ("GET", "/clinic/hours"): FRONT,                                # opening hours, closed days: test_hours
+    ("PUT", "/clinic/hours"): {"admin"},
+    ("POST", "/clinic/closures"): {"admin"},
+    ("POST", "/clinic/closures/{closure_id}/remove"): {"admin"},
+    ("GET", "/appointments/to-move"): FRONT,
+    ("POST", "/appointments/{appointment_id}/keep"): FRONT,
     ("POST", "/treatments/{treatment_id}/remove"): CLIN,             # one of a signed note: provider only
     ("POST", "/encounters"): CLIN,
     ("POST", "/encounters/{encounter_id}/intake-done"): {"technician", "provider"},
@@ -160,7 +166,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "closure_id")})
 
 
 @pytest.fixture(scope="module")
@@ -204,6 +210,7 @@ def other(env, heads):
     allergy = c.post(f"/patients/{pid}/allergies", headers=h["frontdesk"], json={"substance": "latex"}).json()
     eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
     study = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "oct_macula", "eye": "OS"}).json()
+    closure = c.post("/clinic/closures", headers=h["admin"], json=[{"from_day": "2099-12-25"}]).json()["closures"][0]
     photo_study = c.post(f"/patients/{pid}/imaging", headers=h["technician"],
                          json={"kind": "fundus_photo", "eye": "OD"}).json()
     img = c.post(f"/imaging/{photo_study['study_id']}/instances?eye=OD", headers={**h["technician"],
@@ -233,7 +240,7 @@ def other(env, heads):
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
             "session_id": jwt_claims(h["provider"])["sid"], "instance_id": img["instance_id"],
-            "payment_id": payment["payment_id"], "other": twice[0], "join_id": join["join_id"], "treatment_id": treatment["treatment_id"],
+            "payment_id": payment["payment_id"], "closure_id": closure["closure_id"], "other": twice[0], "join_id": join["join_id"], "treatment_id": treatment["treatment_id"],
             "letter_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"][0]["letter_id"]}
 
 
@@ -294,6 +301,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/tasks/{task_id}/done"): {"resolution": "ok"},
         ("POST", "/appointments/{appointment_id}/status"): {"status": "cancelled"},
         ("POST", "/appointments/{appointment_id}/move"): {"starts_at": when},
+        ("POST", "/appointments/{appointment_id}/keep"): {"key": "weekday"},
         ("POST", "/patients/{patient_id}/prior-auths"): {"cpt_code": "67028"},
         ("POST", "/encounters/{encounter_id}/prescriptions"): {"kind": "contacts", "od": {"sph": 0, "bc": 8.6, "dia": 14.2}, "os": {"sph": 0, "bc": 8.6, "dia": 14.2}},
         ("POST", "/encounters/{encounter_id}/imaging"): {"kind": "oct_macula", "eye": "OD"},
