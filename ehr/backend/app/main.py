@@ -468,6 +468,19 @@ def get_patient(patient_id: UUID, user=Depends(auth.require_role(*FRONT, "biller
     return {**p, **{k: v() for k, v in _chart(conn, patient_id).items()}}
 
 
+def _prescriptions(conn, rows):
+    """Every contact lens prescription, and of the glasses the one per visit that counts (a corrected one replaces the one before), with whether it stands."""
+    seen, out, today = set(), [], db.today(conn)
+    for r in rows:
+        if r["kind"] == "glasses":
+            if r["encounter_id"] in seen:
+                continue
+            seen.add(r["encounter_id"])
+            r["standing"] = glasses_mod.standing(conn, r, r, today) if r["signed_at"] else {"state": "unsigned", "on": None, "visit": None}
+        out.append({k: v for k, v in r.items() if k not in ("patient_id", "date_of_service", "signed_at")})
+    return audit.read(conn, "prescriptions", out, "rx_id")
+
+
 def _chart(conn, patient_id, queue_role=None):
     """Each chart section as a lazy query, so a role only reads (and audits) what it may see."""
     q = lambda s: conn.execute(s, (patient_id,)).fetchall()
@@ -484,9 +497,9 @@ def _chart(conn, patient_id, queue_role=None):
                 "SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 5"), "check_id"),
             "prior_auths": lambda: audit.read(conn, "prior_auths", q(
                 "SELECT * FROM prior_auths WHERE patient_id = %s ORDER BY created_at DESC"), "auth_id"),
-            "prescriptions": lambda: glasses_mod.marked(conn, audit.read(conn, "prescriptions", q(
-                "SELECT * FROM (SELECT DISTINCT ON (r.encounter_id, r.kind) r.* FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
-                "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.encounter_id, r.kind, r.created_at DESC) x ORDER BY created_at DESC"), "rx_id")),   # those are void; a corrected one replaces the one before
+            "prescriptions": lambda: _prescriptions(conn, q(
+                "SELECT r.*, e.patient_id, e.date_of_service, e.signed_at FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
+                "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.created_at DESC, r.rx_id")),   # those are void
             "imaging": lambda: audit.read(conn, "imaging_studies", q(
                 "SELECT s.*, coalesce(s.reviewed_at > e.signed_at, false) AS read_after_signing, "
                 "(SELECT bool_or(i.status IN ('deleted', 'withdrawn')) AND bool_and(i.status IN ('deleted', 'withdrawn', 'replaced')) "
@@ -887,7 +900,8 @@ def get_encounter(encounter_id: UUID, user=Depends(auth.current_user), conn=conn
     return {**e, "findings": f, "prescriptions": audit.read(conn, "prescriptions", rx, "rx_id"),
             "imaging": audit.read(conn, "imaging_studies", im, "study_id"),
             "notes": audit.read(conn, "notes", notes, "note_id"), "letters": letters.of_visit(conn, encounter_id),
-            "glasses_held": bool(rx_now := glasses_mod.of_visit(conn, encounter_id)) and not rx_now["withdrawn"] and glasses_mod.held(conn, rx_now), "context": context(conn, e)}
+            "glasses": e["signed_at"] and {**(glasses_mod.standing(conn, e, rx_now, db.today(conn)) if (rx_now := glasses_mod.of_visit(conn, encounter_id)) else {"state": "none", "on": None, "visit": None}),
+                                           "mine": str(e["provider_id"]) == user["sub"]}, "context": context(conn, e)}
 
 
 MEASURED = ("iop_od", "iop_os", "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os")

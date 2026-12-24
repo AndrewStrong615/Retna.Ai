@@ -14,7 +14,7 @@ import "./signing.css";
 
 export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
   const { enc } = w, f = enc.findings ?? {};
-  const [amend, setAmend] = useState(""), [err, setErr] = useState("");
+  const [amend, setAmend] = useState(""), [err, setErr] = useState(""), [saving, setSaving] = useState(false);
   // an amendment still being typed is not lost by a wrong press: leaving asks first
   useEffect(() => askBeforeLeaving(() => amend.trim() ? "Your amendment is not saved yet. Leave and lose it?" : ""), [amend]);
   const note = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
@@ -39,7 +39,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
       {note?.transcript && <details><summary className="muted">Original dictation</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.transcript}</pre></details>}
       {w.provider && <div className="row" style={{ marginTop: 8 }}>
         <input style={{ flex: 1 }} value={amend} onChange={(e) => setAmend(e.target.value)} placeholder="Add an amendment (the signed version stays; the patient gets these words on paper)" aria-label="Amendment" />
-        <button onClick={() => w.addAmendment(amend).then(() => setAmend("")).catch((x) => setErr(String(x.message ?? x)))} disabled={!amend.trim()}>Add amendment</button></div>}
+        <button onClick={() => { setSaving(true); setErr(""); w.addAmendment(amend).then(() => setAmend("")).catch((x) => setErr(String(x.message ?? x))).finally(() => setSaving(false)); }} disabled={saving || !amend.trim()}>Add amendment</button></div>}
       {err && <p className="bad" role="alert">{err}</p>}
     </section>
   );

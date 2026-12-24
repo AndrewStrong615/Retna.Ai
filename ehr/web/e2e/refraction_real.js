@@ -119,7 +119,7 @@ async function apiLogin(seeded) {
       check(!page.errs.length, 'no page errors ' + page.errs.join(' | ')); await c.close();
       await api(`/encounters/${E}/process`, { token: prov, body: { transcript: PLAN.trim() } }); c = await ctx(PROV); await open(E);
       check(/Technician today: -2\.75 -0\.50 x 095/.test(await t('glasses-od').innerText()), 'the doctor sees the technician’s numbers'); await shot('technician');
-      await signIt(async () => { await t('glasses-question').waitFor(); check(/Both are the technician.s numbers/.test(await t('glasses-question').innerText()), 'it says that they are the technician\u2019s numbers'); });
+      await signIt(async () => { await t('glasses-question').waitFor(); check(/As the technician measured it/.test(await t('glasses-question').innerText()), 'it says that they are the technician\u2019s numbers'); });
       check(/No glasses prescription was written/.test(await t('signed-glasses').innerText()), 'the signed note says that there is none');
       await shown('-2.75 -0.50 x 095'); check(true, 'and they are in the signed note');
       // ---- 6. the doctor refines them: one press, and it says what it replaces

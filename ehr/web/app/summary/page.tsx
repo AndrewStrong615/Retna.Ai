@@ -49,7 +49,7 @@ export default function SummaryPage() {
         <h1>Take-home page for {c.patient}</h1>
         <Msg m={msg} />
         {s.printed?.out_of_date && <p className="warn" data-testid="out-of-date"><b>The page printed on {s.printed.on} is out of date.</b> Tell the patient what is different and give them this one.</p>}
-        {s.tell.length > 0 && <div className="callout" data-testid="tell"><b>Before the patient leaves</b><ul>{s.tell.map((t: string) => <li key={t}>{t}</li>)}</ul></div>}
+        {s.tell.length > 0 && <div className="callout" data-testid="tell"><b>Before the patient leaves</b><ul>{s.tell.map((t: string) => <li key={t}>{t}</li>)}</ul>{c.glasses?.state === "newer" && <a href={link(`/summary?id=${c.glasses.visit}`)} data-testid="newer-glasses">Open the page with the newer glasses prescription</a>}</div>}
         <div className="row summaryacts"><button className="primary" disabled={busy} onClick={() => void print()}>Print</button>
           <span className="muted" data-testid="printed">{s.printed ? `Last printed on ${s.printed.on} by ${s.printed.by}.` : "Written from the signed note. Not printed yet."}</span></div>
       </div>
@@ -60,6 +60,7 @@ export default function SummaryPage() {
         <p className="who">{c.patient}, born {c.dob}. Seen by {c.physician}.{c.interpreter && <> <b>Interpreter needed: {c.interpreter}.</b></>}</p>
         {c.corrections.length > 0 && <section className="fix" data-testid="fix"><h2>Corrected after your visit</h2>{c.corrections.map((x: any, i: number) => <p key={i}>{x.day}: {x.text}</p>)}
           <p>Where this is different from the rest of the page, this counts.</p></section>}
+        {c.glasses?.state === "withdrawn" && <section className="fix" data-testid="rx-withdrawn"><h2>Your glasses prescription was withdrawn</h2><p>If you have a copy of the one from this visit, do not use it. Ask us for a new one.</p></section>}
         {c.plan && <section data-testid="plan"><h2>What your doctor wrote</h2><p className="plan">{c.plan}</p></section>}
         <section><h2>Your medicines</h2>
           {c.newer_visit ? <p><b>Your medicines may have changed since.</b> Follow the page of your visit on {c.newer_visit}.</p> : <>
@@ -82,14 +83,14 @@ export default function SummaryPage() {
         {c.glasses && !c.glasses.state && <section className="rx" data-testid="rx-sheet">
           <header><div><b>{c.clinic}</b>{c.address && <div>{c.address}</div>}</div>{c.phone && <b className="phone">{c.phone}</b>}</header>
           <h1>Prescription for eyeglasses</h1>
-          <p className="who">{c.patient}, born {c.dob}. Eyes examined on {c.visit}. <b>Good until {c.glasses.until}.</b>{c.glasses.corrected && <> Confirmed or corrected on {c.glasses.corrected}; it replaces any older copy.</>}</p>
+          <p className="who">{c.patient}, born {c.dob}. Eyes examined on {c.visit}. <b>Good until {c.glasses.until}.</b>{c.glasses.written && <> Written on {c.glasses.written}{c.glasses.replaces && "; it replaces any older copy"}.</>}</p>
           <table><thead><tr>{["", "Sphere", "Cylinder", "Axis", "Prism", "Add"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
             <tbody>{c.glasses.eyes.map((r: string[]) => <tr key={r[0]}>{r.map((x, i) => <td key={i}>{i ? x || <span className="was">none</span> : <b>{x}</b>}</td>)}</tr>)}</tbody></table>
           {c.glasses.notes && <p>{c.glasses.notes}</p>}
           <p>Prescribed and signed electronically by {c.physician}.</p>
           <p>This prescription is yours. You can have your glasses made wherever you like. It is not for contact lenses.</p>
           <div className="slip" data-testid="rx-slip"><b>For the clinic&apos;s file. Keep it for three years.</b>
-            <p>I was given a copy of my eyeglass prescription at the end of my eye exam on {c.visit}.</p>
+            <p>I was given a copy of my eyeglass prescription after my eye exam on {c.visit}.</p>
             <p>{c.patient}, born {c.dob}</p>
             <div className="lines"><span>Patient&apos;s signature</span><span>Date</span></div></div>
         </section>}

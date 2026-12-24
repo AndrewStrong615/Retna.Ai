@@ -420,7 +420,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     def get(table, key, q, **p):
         rows = conn.execute(q, {"e": eid, "p": pid, **p}).fetchall()
         return audit.read(conn, table, rows, key) if shown else rows
-    notes = get("notes", "note_id", "SELECT note_id, kind, content, created_at::date AS day FROM notes WHERE encounter_id = %(e)s AND (kind = 'signed' OR kind = 'amendment' AND NOT content ? 'billing_codes') ORDER BY version")
+    notes = get("notes", "note_id", "SELECT note_id, kind, content, created_at::date AS day FROM notes WHERE encounter_id = %(e)s AND (kind = 'signed' OR kind = 'amendment' AND NOT content ?| ARRAY['billing_codes', 'glasses']) ORDER BY version")
     note = next(n for n in notes if n["kind"] == "signed")["content"]
     surname = letters._doctor_named_like(conn, e)
     say = lambda t: letters._words(t, surname)
@@ -432,7 +432,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     follow = newer and f"{_day(newer['date_of_service'])}, with {newer['physician']}{', your later visit that day' if newer['date_of_service'] == e['date_of_service'] else ''}"
     # the newest page also carries what was corrected since in the notes of earlier visits: it is the only one the patient follows
     late = [] if newer else get("notes", "note_id", "SELECT n.note_id, n.kind, n.content, n.created_at::date AS day, v.date_of_service AS visit FROM notes n JOIN encounters v USING (encounter_id, clinic_id) "
-                                "WHERE v.patient_id = %(p)s AND v.encounter_id <> %(e)s AND n.kind = 'amendment' AND NOT n.content ? 'billing_codes' AND n.created_at > %(s)s ORDER BY n.created_at", s=e["signed_at"])
+                                "WHERE v.patient_id = %(p)s AND v.encounter_id <> %(e)s AND n.kind = 'amendment' AND NOT n.content ?| ARRAY['billing_codes', 'glasses'] AND n.created_at > %(s)s ORDER BY n.created_at", s=e["signed_at"])
     # a correction that only sends or stops a letter is no news for the patient
     fixes = [{"day": _day(n["day"]) + (f", about your visit on {_day(n['visit'])}" if "visit" in n else ""), "text": say(n["content"].get("text"))} for n in [*notes, *late] if n["kind"] == "amendment"
              and not all(letters._correction(x) in ("ask", "refuse") for x in letters._sentences(n["content"].get("text")) or [""])]
@@ -443,7 +443,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
         visits = _before(conn, e)
         signed_at, ids = {v["encounter_id"]: v["signed_at"] for v in visits}, [eid, *(v["encounter_id"] for v in visits)]
         said_before = get("notes", "note_id", "SELECT n.note_id, n.kind, n.content, n.encounter_id, n.created_at, v.date_of_service FROM notes n JOIN encounters v USING (encounter_id, clinic_id) WHERE v.patient_id = %(p)s AND v.encounter_id <> %(e)s "
-                          "AND (n.kind = 'signed' AND n.encounter_id = ANY(%(v)s) OR n.kind = 'amendment' AND NOT n.content ? 'billing_codes' AND n.created_at <= %(s)s AND (n.encounter_id = ANY(%(v)s) OR n.created_at > %(since)s)) "
+                          "AND (n.kind = 'signed' AND n.encounter_id = ANY(%(v)s) OR n.kind = 'amendment' AND NOT n.content ?| ARRAY['billing_codes', 'glasses'] AND n.created_at <= %(s)s AND (n.encounter_id = ANY(%(v)s) OR n.created_at > %(since)s)) "
                           "ORDER BY v.date_of_service, n.created_at", v=ids[1:], s=e["signed_at"], since=min(signed_at.values(), default=e["signed_at"]))      # an older visit's note may have been corrected since the last one
         old = [(_day(n["date_of_service"]), signed_at[n["encounter_id"]] if n["kind"] == "signed" else n["created_at"], x) for n in said_before
                for x in (planned_in(n["content"]) if n["kind"] == "signed" else sentences(n["content"].get("text")))]
@@ -524,7 +524,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
 
 def _medical(page: dict, with_medicines: bool) -> tuple:
     """What a patient would do something wrong with if it were old. A visit that was booked since, the clinic's address, or the drug that was filled in are not worth a call."""
-    return (page["corrections"], page["diagnoses"], [d["name"] for d in page["done"]], (page.get("glasses") or {}).get("eyes"), *([page["medicines"], page["which_stops"]] if with_medicines else []))
+    return (page["corrections"], page["diagnoses"], [d["name"] for d in page["done"]], *([page["medicines"], page["which_stops"]] if with_medicines else []))
 
 
 _ALSO_DROPS = {"triamcinolone", "dexamethasone", "vancomycin", "ceftazidime", "ganciclovir", "methotrexate"}      # injected into eyes, and prescribed for home as well
@@ -568,7 +568,7 @@ def _look(conn, patient_id, encounters, corrected, signed) -> None:
         now, _ = compose(conn, _visit(conn, eid), shown=False)
         if was:
             both = not now["newer_visit"] and not was["content"]["newer_visit"]
-            news = _medical(now, both) != _medical(was["content"], both)
+            news = _medical(now, both) != _medical(was["content"], both) or glasses.changed(was["content"].get("glasses"), now["glasses"])
         else:                                                                # nobody printed the newest page: the patient still follows the one before
             news = eid == newest and bool(had) and (corrected and bool(now["corrections"]) or any((m["was"] or "").endswith("after this visit") for m in now["medicines"])
                                       or str(signed) == newest and had["date_of_service"] == _visit(conn, eid)["date_of_service"] and as_used(now) != as_used(had["content"]))
@@ -595,7 +595,7 @@ def get_summary(encounter_id: UUID, conn=conn_for):
     audit.read(conn, "visit_summaries", [last] if last else [], "summary_id")
     both = last and not page["newer_visit"] and not last["content"]["newer_visit"]
     return {"encounter_id": encounter_id, "patient_id": e["patient_id"], "content": page, "tell": tell,
-            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both)}}
+            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both) or glasses.changed(last["content"].get("glasses"), page["glasses"])}}
 
 
 class Printed(BaseModel):

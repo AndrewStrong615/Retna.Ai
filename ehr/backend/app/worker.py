@@ -169,6 +169,8 @@ def process(clinic_id, claim_id, house=None):
 
     # 3. record, only if this attempt still owns the claim
     with db.scoped(clinic_id, "", _db()) as conn:
+        # the visit before its claim, as everywhere: an accepted claim marks the visit as billed, and a correction of the note at this moment holds the visit and wants the claim
+        conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM billing_claims WHERE claim_id = %s) FOR NO KEY UPDATE", (claim_id,))
         c = conn.execute(CLAIM_SQL, (claim_id,)).fetchone()
         if not c or c["clearinghouse_status"] != "submitting" or c["attempts"] != attempt:
             return None   # the lease ran out and the claim was handed to a person meanwhile: leave it to them

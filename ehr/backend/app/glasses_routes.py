@@ -1,9 +1,10 @@
 """A glasses prescription corrected, confirmed or withdrawn after signing (app/glasses.py): always a new row with a reason, by the physician who signed."""
+import datetime as dt
 from uuid import UUID
 
 from fastapi import BackgroundTasks, Depends, HTTPException
 
-from . import auth, glasses, letters, summary
+from . import auth, db, glasses, summary
 from .main import _amendment, app, conn_for
 
 
@@ -20,12 +21,14 @@ def set_glasses(encounter_id: UUID, body: glasses.Corrected, background: Backgro
         raise HTTPException(409, "the prescription or the note was changed meanwhile: look at it as it is now, then try again")
     if body.withdrawn and (not now or now["withdrawn"]):
         raise HTTPException(409, "there is no glasses prescription to withdraw")
+    if not body.withdrawn and e["date_of_service"] + dt.timedelta(days=glasses.VALID_DAYS) < db.today(conn):
+        raise HTTPException(409, "the eyes were measured more than a year ago: a prescription from then has expired, measure again")
     signed = conn.execute("SELECT refraction_od AS od, refraction_os AS os FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
     before = (now["od"], now["os"]) if now and not now["withdrawn"] else None if now else tuple(glasses.eye(x) if x else None for x in (signed.get("od"), signed.get("os")))
     if body.withdrawn or (glasses.eye(body.od), glasses.eye(body.os)) != before:      # other numbers than the note's: the note says so too, on the chart, at the next visit and on the patient's page
         text = "Glasses prescription withdrawn: do not use it." if body.withdrawn else f"{'New glasses prescription' if now and now['withdrawn'] else 'Glasses prescription'}: right eye {body.od}, left eye {body.os}."
-        _amendment(conn, user, encounter_id, {"text": text})
-        letters.note_corrected(conn, encounter_id, text)
+        # `glasses`: letters and the patient's page leave these words out. The sheet alone says what counts, and no letter speaks of glasses
+        _amendment(conn, user, encounter_id, {"text": text, "glasses": "withdrawn" if body.withdrawn else "corrected"})
     row = glasses.withdraw(conn, user, now, body.reason) if body.withdrawn else glasses.write(conn, user, encounter_id, e["date_of_service"], body.od, body.os, body.reason)
     background.add_task(summary.look, user["clinic"], user["sub"], e["patient_id"], [encounter_id], corrected=True)
     return row
