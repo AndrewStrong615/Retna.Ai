@@ -153,7 +153,7 @@ def entered(conn, patient_id, *before):
     if not chart["second_payer_id"] or not any(payers(chart) - payers(b) for b in before):
         return
     owed = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (patient_id,)).fetchone()["balance"]
-    for v in conn.execute("SELECT s.*, b.payer_id, b.member_id FROM visit_shares s JOIN billing_claims b USING (claim_id) WHERE s.patient_id = %s AND s.share > s.written_off ORDER BY s.date_of_service DESC", (patient_id,)).fetchall():
+    for v in conn.execute("SELECT s.*, b.payer_id, b.member_id FROM visit_shares s JOIN billing_claims b USING (claim_id) WHERE s.patient_id = %s AND s.share > s.written_off ORDER BY s.date_of_service DESC, s.posted_at DESC", (patient_id,)).fetchall():
         plan, sure = insured.other(chart, v["payer_id"], v["member_id"])
         if owed > 0 and plan and sure and not v["self_pay"] and not v["second_status"]:
             _add(conn, v, plan, "review", ENTERED)
