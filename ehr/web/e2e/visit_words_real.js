@@ -70,6 +70,8 @@ async function apiLogin(seeded) {
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, permissions: ['microphone'] }); await ctx.addInitScript(EARS);
   const page = await ctx.newPage(), errs = [];
   page.setDefaultTimeout(15000); page.on('pageerror', (e) => errs.push(e.message));
+  // Everything below is about words that could NOT be kept on the server (words_saved_real.js: those that are). Not with route(): it holds every request while this script sleeps.
+  await ctx.addInitScript(() => { const real = window.fetch; window.fetch = (u, o) => (/\/spoken-words$/.test(String(u)) ? Promise.reject(new TypeError('no connection')) : real(u, o)); });
   let leave = true; const asked = []; page.on('dialog', (d) => { asked.push(d.type()); return leave ? d.accept() : d.dismiss(); });
   try {
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', PROV); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');

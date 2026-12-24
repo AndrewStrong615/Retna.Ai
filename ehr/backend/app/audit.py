@@ -130,7 +130,7 @@ _STUDIES = "study_id IN (SELECT study_id FROM imaging_studies WHERE patient_id =
 _JOINED = "SELECT other FROM chart_joins WHERE kept = %(p)s AND undone_at IS NULL"
 _OWN = f"(patient_id = %(p)s OR patient_id IN ({_JOINED}))"
 CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_id", _OWN), "encounters": ("encounter_id", _OWN), "clinical_findings": ("encounter_id", _VISITS),
-         "notes": ("note_id", _VISITS), "physician_drafts": ("draft_id", _OWN), "prescriptions": ("rx_id", _VISITS),
+         "notes": ("note_id", _VISITS), "spoken_words": ("encounter_id", _VISITS), "physician_drafts": ("draft_id", _OWN), "prescriptions": ("rx_id", _VISITS),
          "billing_claims": ("claim_id", _VISITS), "patient_payments": ("payment_id", _OWN), "allergies": ("allergy_id", _OWN),
          "medications": ("med_id", _OWN), "treatments": ("treatment_id", _OWN), "letters": ("letter_id", _OWN), "visit_summaries": ("summary_id", _OWN), "iop_targets": ("target_id", _OWN), "problems": ("problem_id", _OWN), "chart_reviews": ("review_id", _OWN),
          "eligibility_checks": ("check_id", _OWN), "prior_auths": ("auth_id", _OWN), "appointments": ("appointment_id", _OWN),
@@ -143,7 +143,7 @@ CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_i
 # Routes that show many patients at once: the name was on a screen, nobody opened this chart.
 LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments",
          "/recalls", "/imaging/unread", "/claims", "/balances", "/chart-doubles")
-REPEATED = (*LISTS, "/encounters/{encounter_id}")   # the worklist's "up next" card fetches its visit with every refresh
+REPEATED = (*LISTS, "/encounters/{encounter_id}", "/encounters/{encounter_id}/spoken-words")   # the worklist's "up next" card fetches its visit with every refresh
 
 
 def chart_access(conn, patient_id, days):

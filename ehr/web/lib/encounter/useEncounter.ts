@@ -12,13 +12,14 @@
 // blocked. A confirmation is bound to the value it was made about: change the value and it no longer counts.
 // Nothing clinical is written to browser storage.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errText, leaveTo, role, type Role } from "@/lib/api";
+import { claim, errText, leaveTo, role, type Role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
 import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type ExamLine, type Own, type Rx, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 import { givenToday, warnedAbout } from "./treatments";
+import { clock, useSpokenWords } from "./useSpokenWords";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
 export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "unknown" | "signed"; problems?: string[]; message?: string; claim?: string; code?: string };
@@ -248,10 +249,12 @@ export function useEncounter(id: string) {
     return [...next, ...cur.filter((p) => { const c = [...lateralCodes([p])][0]; return c && !have.has(c); })];
   }
   function draftProblems(c: any): ServerProblem[] { return (c?.problems ?? []).map((t: string) => ({ text: String(t), scope: "billing" as const, snapshot: c.billing ? snapshotOf(c as Note, "billing") : "", from: "draft" as const })); }
-  useEffect(() => { if (id) load(); else setLoadError("No encounter selected."); }, [id, load]);
+  const [shown, setShown] = useState(false);       // what the server had for this visit is on the screen
+  useEffect(() => { if (id) load().then(() => alive.current && setShown(true)); else setLoadError("No encounter selected."); }, [id, load]);
   const open = !!enc && !signedHere && ["queued", "in-progress"].includes(enc.status);
   openRef.current = open;
   const provider = me === "provider";
+  const words = useSpokenWords({ id, on: shown && open && provider && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(base), notes: enc?.notes, setText: setTranscript });
 
   // other windows: a light background poll tells this one early (the revision check at save/sign remains the guard)
   useEffect(() => {
@@ -318,6 +321,7 @@ export function useEncounter(id: string) {
         if (!noteRef.current) throw Object.assign(new Error("A note was already made in another window, but it could not be read. Reload the page."), { retryable: false });
         setGen({ status: "idle" }); return setNotice("A note was already made in another window; it is shown here.");
       }
+      if (!producer) await words.flush(3000);   // kept as they stand now: should this page end before the answer comes, no older wording comes back beside the note
       const n = await (producer ? producer() : srv.structure(id, text));
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
@@ -348,6 +352,7 @@ export function useEncounter(id: string) {
     const mine = ++genSeq.current, t0 = performance.now(), stop = (why: string) => { if (alive.current && mine === genSeq.current) { setGen({ status: "idle" }); setAdding(false); setFailed({ why, said }); } };
     setGen({ status: "processing" }); setFailed({ why: "", said: "" }); setNotice(""); setAdding(true);
     if (!await saveNow() || seqRef.current !== savedSeqRef.current) return stop(conflictRef.current ? "" : "Your latest edits could not be saved, so the words were not added yet. Try again.");
+    await words.flush(3000);
     try {
       const r = await dr.addWords(id, { transcript, draft_version: noteRef.current!.draft_version!, working_revision: revisionRef.current });
       if (!alive.current || mine !== genSeq.current) return;
@@ -423,11 +428,12 @@ export function useEncounter(id: string) {
   const changed = !!since && changedSince(transcript, made), instead = changed ? reworded(transcript, made) : "";
   const fromRecording = !!recordingOf(base);   // then new words are written into the note by hand (model.recordingOf)
   const more: Req[] = since ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: changed ? "The dictation was changed after this note was made" + (instead ? `: “${instead}”` : ".") : `Not in this note yet: “${since}”` + (fromRecording ? " This note was made from the conversation: write into it what belongs there." : "") }] : [];
+  if (note && words.other) more.push({ id: "clinical:words_elsewhere", group: "clinical", fix: "none", message: `Other words were dictated for this visit at ${clock(words.other.saved_at)}, in another window. They are in no note: bring them in at the dictation.` });
   const addError = failed.said === since ? failed.why : "";                      // about those words only
   const canAdd = open && provider && !!note && mode === "on" && !changed && !fromRecording && !conflict;   // otherwise the words are added by making the note again
   // what a new draft would replace, also when it was corrected before this page was opened (the count of this window's edits forgets that)
   const corrections = note && base ? dr.diffContent(dr.contentOf(note, []), dr.contentOf(base, [])).length : 0;
-  const dirty = open && (!!since || (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0)));
+  const dirty = open && ((!words.saved && (!!since || (!note && transcript.trim().length > 0))) || (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0))));
 
   // ---- signing readiness: the ONE answer the panel, the action bar and the Sign button all show (readiness.ts) ----------------------
   const saveBlocked = mode === "on" && (status === "failed" || status === "saving" || status === "modified") ? (status === "failed" ? "Your edits could not be saved. Retry the save." : "Saving your latest edit…") : null;
@@ -500,6 +506,8 @@ export function useEncounter(id: string) {
     try {
       if (unsure.current) { const s = await srv.afterLostAnswer(id, 1); if (!alive.current) return; if (s !== "open") { settle(s); return; } }
       let working: number | undefined;
+      await words.flush(4000);                             // words that were just left out must be gone there too
+      if (!alive.current) return;
       if (modeRef.current === "on") {
         // The signature must refer to exactly the content that was saved, reviewed and shown: flush first, then check the server's review of it.
         const ok = await saveNow();
@@ -524,6 +532,7 @@ export function useEncounter(id: string) {
       if (!alive.current) return;
       const e = dr.toError(x), d = x?.detail, problems: string[] | undefined = d?.problems;
       if (lost && (srv.lostAnswer(x) || lost === "signed")) settle(lost);
+      else if (d?.code === "words_elsewhere") words.refusedSign(d.message, (message) => setSign({ status: "failed", message }));
       else if (d?.code === "medication_list_changed") { setSign({ status: "failed", message: d.message }); void refreshChart(); }
       else if (e.code === "working_revision_stale") { setConflict({ kind: "stale_sign", working: e.working, current: e.current_revision }); setStatus("conflict"); setSign({ status: "stale", message: "This visit has a newer saved version than the one on this screen." }); }
       else if (e.code === "already_signed" || (x?.status === 409 && /already|not open|signed|cancelled/i.test(String(d))) ) { setSign({ status: "failed", message: "This visit is no longer open for signing (it may have been signed or cancelled elsewhere). Reload to see its current state." }); }
@@ -588,5 +597,5 @@ export function useEncounter(id: string) {
     rescued, setRescued, next, editable, setField, upd, structure, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
-    readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
+    readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, words, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
 }

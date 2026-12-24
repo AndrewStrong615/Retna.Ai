@@ -61,6 +61,8 @@ function Inner({ id }: { id: string }) {
   const [dictateInstead, setDictateInstead] = useState(false);
   // a running microphone keeps its panel (and its Stop button) on the page: the conversation panel only takes over when nothing is being dictated
   useEffect(() => { if (dict.pending) setDictateInstead(true); }, [dict.pending]);
+  useEffect(() => { if ((w.words.back !== undefined || w.words.other) && ["idle", "stopped", "discarded", "withdrawn"].includes(amb.phase)) setDictateInstead(true); }, [w.words.back, !!w.words.other]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // (words that came back stand in the dictation box: it must be the one that is shown)
   const ambientOn = amb.phase !== "off" && amb.phase !== "checking" && w.open && w.provider && !dictateInstead && !dict.pending;
   const [recSecs, setRecSecs] = useState(0);
   const mid = useMedia("(min-width: 1100px)");
@@ -139,7 +141,7 @@ function Inner({ id }: { id: string }) {
     </div>);
   return (
     <Shell wide right={draft ? <><SaveState w={w} /><SaveExit w={w} /></>
-      : w.open && w.dirty ? <span className="warn" role="status" data-testid="unsaved">Not saved on the server until you make the note.</span> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}>
+      : w.open && w.dirty && w.words.trouble ? <span className="warn" role="status" data-testid="unsaved">Not saved on the server until you make the note.</span> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}>
       <div className="ws" data-testid="workspace" data-encounter={enc.encounter_id} data-patient={enc.patient_id} data-stage={!w.open ? "closed" : draft ? "note" : "before"}>
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}

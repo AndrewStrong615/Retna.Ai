@@ -19,7 +19,7 @@ import { engine, notKept, warm } from "./demo_engine";
 import { uuid } from "./encounter/drafts";
 import { find, near } from "./demo_patients";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; drafts?: Row[]; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; drafts?: Row[]; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -292,7 +292,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       `Booked for ${day}. Decide whether the patient can wait until then; if not, ask the front desk for an earlier day.`, waits(db, r)[0] <= 3);
     return late;
   };
-  const enc = (id: string) => withName(db, db.encounters.find((x) => x.encounter_id === id) ?? fail("encounter not found", 404));
+  const enc = (id: string) => withName(db, db.encounters.find((x) => x.encounter_id === id) ?? fail("This visit is not in the demo any more: the demo has started afresh. Open Today and choose a visit there.", 404));
   const lists = (pid: string, activeOnly = false) => ({
     allergies: db.allergies.filter((a) => a.patient_id === pid).sort((a, b) => Date.parse(a.recorded_at) - Date.parse(b.recorded_at)),
     medications: db.medications.filter((m) => m.patient_id === pid && (!activeOnly || m.status === "active")).sort(newest),
@@ -333,6 +333,12 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (!["queued", "in-progress"].includes(e.status)) fail(e.status === "cancelled" ? "this visit was cancelled" : "encounter already signed", 409);
     return e;
   };
+
+  // Dictated words that are in no note yet (backend/app/spoken_words.py): the demo keeps them in this browser, like everything else.
+  const oneLine = (s: string) => s.replace(/\s+/g, " ").trim(), isIn = (words: string, note: string) => `${oneLine(note)} `.startsWith(`${oneLine(words)} `);
+  const kept = (eid: string) => { const k = db.words?.[eid]; return k?.words && Date.parse(k.saved_at!) > Date.now() - 864e5 ? k : { words: "", draft_version: 0, revision: k?.revision ?? 0, saved_at: null }; };
+  const keep = (eid: string, words: string, draft_version = 0) => { const k = db.words?.[eid]; if (words || k?.words) (db.words ??= {})[eid] = { words, draft_version, revision: (k?.revision ?? 0) + 1, saved_at: now() }; };
+  const noted = (eid: string, transcript: string) => { if (kept(eid).words && isIn(kept(eid).words, transcript)) { keep(eid, ""); save(db); } };
 
   if (path === "/providers") return USERS.filter((u) => u.role === "provider");
 
@@ -551,7 +557,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     db.encounters.push(e); return done(e);
   }
   const leftUnseen = (e: Row) => db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left") && !db.notes.some((n) => n.encounter_id === e.encounter_id);
-  const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id];   // as the API: measured, a physician still has to look
+  const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id] && !db.words?.[e.encounter_id]?.words;   // as the API: measured, a physician still has to look
   if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e) }));
   if (path === "/diagnosis-codes") return ask("diagnosis-codes", body);
   if (path === "/billing-codes") return ask("billing-codes", {});
@@ -588,8 +594,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     openEnc(p[1]);
     const e = db.encounters.find((x) => x.encounter_id === p[1])!, seen: string[] = body.seen ?? [], reason = String(body.reason ?? "").trim();
     if (reason.length < 3) fail("a reason is needed", 422);
-    const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : [])];
-    if (has.some((h) => !seen.includes(h))) fail(`This visit already has ${has.join(", ")}.`, 409, { code: "has_content", has });
+    const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : []), ...(kept(p[1]).words ? ["dictated words"] : [])];
+    if (has.some((h) => !seen.includes(h))) { const message = `This visit already has ${has.join(", ")}.`; fail(message, 409, { code: "has_content", message, has }); }
+    keep(p[1], "");
     Object.assign(e, { status: "cancelled", cancelled_at: now(), cancel_reason: reason, cancelled_by_name: "Dr. Demo Provider" });
     const a = db.appointments.find((x) => x.encounter_id === p[1] && x.status === "checked-in");
     if (a) Object.assign(a, { status: "scheduled", encounter_id: null });
@@ -627,8 +634,18 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const e = db.encounters.find((x) => x.encounter_id === p[1])!;
     e.intake_done_at = now(); return done(e);
   }
-  if (p[2] === "process") { openEnc(p[1]); return ask(q.get("provisional") === "true" ? "preview" : "process", body, p[1]); }
-  if (p[2] === "check-meds" || p[2] === "medication-list" || p[2] === "add-words") { openEnc(p[1]); return ask(p[2], body, p[1]); }
+  if (p[2] === "process") { openEnc(p[1]); const preview = q.get("provisional") === "true", a = await ask(preview ? "preview" : "process", body, p[1]); if (!preview) noted(p[1], body.transcript); return a; }
+  if (p[2] === "check-meds" || p[2] === "medication-list" || p[2] === "add-words") { openEnc(p[1]); const a = await ask(p[2], body, p[1]); if (p[2] === "add-words") noted(p[1], body.transcript); return a; }
+  if (p[2] === "spoken-words") {
+    openEnc(p[1]);
+    const k = kept(p[1]), d = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
+    if (method === "GET") return k;
+    let words = String(body.words ?? "").trim();
+    if (k.revision !== body.expected_revision && k.words !== words) fail("Other words were dictated for this visit in another window.", 409, { code: "newer_words", message: "Other words were dictated for this visit in another window.", kept: k });
+    if (words && d && (body.draft_version < d.version ? isIn(words, d.transcript) : oneLine(words) === oneLine(d.transcript))) words = "";
+    if (words !== k.words || body.draft_version !== k.draft_version) { keep(p[1], words, body.draft_version); save(db); }
+    return { revision: db.words?.[p[1]]?.revision ?? 0, saved_at: kept(p[1]).saved_at };
+  }
   if (p[2] === "physician-draft") {
     // A page load asks for the working copy first, and the note maker needs seconds to start: while nothing changed the last answer stands. Without the note
     // maker it is shown too, so that saved edits never look lost (signing asks it again anyway).
@@ -644,6 +661,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[2] === "sign") {
     openEnc(p[1]);
+    if (kept(p[1]).words && !isIn(kept(p[1]).words, db.notes.find((n) => n.encounter_id === p[1] && n.kind === "ai_draft" && n.version === body.draft_version)?.transcript ?? "")) { const message = "Nothing was signed: words dictated for this visit are in no note yet. Bring them in at the dictation, then add them or leave them out."; fail(message, 409, { code: "words_elsewhere", message }); }
     const x = await ask("sign", body, p[1]);   // every refusal, and what follows from the note; below it is only stored
     const e = openEnc(p[1]), pid = e.patient_id, dos = e.date_of_service, draft = db.notes.find((n) => n.encounter_id === p[1] && n.kind === "ai_draft" && n.version === body.draft_version)!;
     if (db.claims.some((c) => c.encounter_id === p[1])) fail("this visit already has a claim", 409);
@@ -705,6 +723,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       environment: "test", coding_version: x.coding_version };
     db.claims.unshift(claim);
     if (reasons.length) task(db, pid, p[1], "claim-review", "Review claim: " + reasons.join("; "), null, "biller", null, "Approve on the Claims page if the codes look right, or correct them there: the physician is asked about any code they did not sign.");
+    keep(p[1], "");
     Object.assign(db.encounters.find((x) => x.encounter_id === p[1])!, { status: "signed", signed_at: now(), physician_seconds: body.telemetry?.active_seconds ?? null,
       edits: body.telemetry?.edits ?? null, uncertain_count: x.acknowledged.length, telemetry: body.telemetry ?? null });
     return done({ status: "signed", note_version: version, claim, ncci_flags: b.ncci_flags, claim_review: reasons, recall_due: due, recalls_due: x.returns, recalls_fulfilled: fulfilled, corrections: x.corrections });

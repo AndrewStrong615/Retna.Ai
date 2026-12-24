@@ -320,9 +320,9 @@ main.signin { max-width: 420px; padding: 14vh 0 40px; } main.signin .card { padd
 .side .dayprog { height: 4px; border-radius: 4px; background: #e3e5ea; margin: 0 8px 10px; overflow: hidden; } .side .dayprog i { display: block; height: 100%; background: #5c9a6b; border-radius: 4px; }
 .side .keys { font-size: 11px; color: #9aa0ab; margin: 8px 8px 4px; line-height: 1.8; } .side .keys kbd { font-size: 10px; }
 @media (max-width: 900px) { .side a.upnext, .side .dayprog, .side .keys { display: none; } }
-/* wide screens: the demo notice sits as one quiet line in the middle of the top bar, clear of the sidebar */
+/* wide screens: the demo notice sits as one quiet line in the middle of the top bar, clear of the sidebar, and scrolls away with it (fixed, it covered the line under it) */
 @media (min-width: 1300px) {
-  .demo { top: 15px; bottom: auto; left: calc(var(--side, 240px) + (100vw - var(--side, 240px)) / 2); transform: translateX(-50%); width: auto; max-width: 560px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 999px; padding: 3px 12px; }
+  .demo { position: absolute; top: 15px; bottom: auto; left: calc(var(--side, 240px) + (100vw - var(--side, 240px)) / 2); transform: translateX(-50%); width: auto; max-width: 560px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 999px; padding: 3px 12px; }
 }
 .side .dayh { white-space: nowrap; } .side .dayh span { margin-left: auto; }
 /* one font (Inter) for headings too: a little lighter and tighter than the old serif headings */
