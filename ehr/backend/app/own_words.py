@@ -37,9 +37,10 @@ MORE = [("cyclopentolate", r"cyclopentolate|cyclogyl"), ("homatropine", r"homatr
         ("varenicline nasal spray", r"tyrvaya|varenicline"), ("cyclosporine", r"verkazia|vevye"), ("hypertonic saline", r"muro(?:[- ]?128)?|hypertonic saline|sodium chloride (?:5|five|hypertonicity)|nacl 5"), ("trimethoprim-sulfamethoxazole", r"bactrim|septra|sulfamethoxazole[-/ ]+trimethoprim|trimethoprim[-/ ]+sulfamethoxazole|smx[-/ ]+tmp|tmp[-/ ]+smx"),
         ("amoxicillin-clavulanate", r"augmentin|amoxicillin(?: and |[-/ ]+)clavulan\w+"), ("cephalexin", r"cephalexin|keflex"), ("famciclovir", r"famciclovir|famvir"), ("indomethacin", r"indomethacin"), ("tacrolimus", r"tacrolimus|protopic"),
         ("clindamycin", r"clindamycin"), ("PHMB", r"phmb|polyhexamethylene biguanide"), ("chlorhexidine", r"chlorhexidine"), ("voriconazole", r"voriconazole"), ("amphotericin", r"amphotericin(?: b)?"), ("scopolamine", r"scopolamine"),
-        ("artificial tears", r"preservative[- ]free tears|carboxymethylcellulose|refresh|systane"), ("serum tears", r"(?:autologous )?serum tears|autologous serum"), ("mycophenolate", r"mycophenolate|cellcept"), ("oxymetazoline", r"upneeq")]
+        ("artificial tears", r"(?:preservative[- ]free|pf) (?:artificial )?tears|pfats?|carboxymethylcellulose|refresh|systane"), ("serum tears", r"(?:autologous )?serum tears|autologous serum"), ("mycophenolate", r"mycophenolate|cellcept"), ("oxymetazoline", r"upneeq")]
 _NEO = r"neomycin(?:,? and |[-/, ]+)polymyxin(?: b)?(?:,? and |[-/, ]+)"
-COMBINED += [("neomycin-polymyxin-dexamethasone", _NEO + "dexamethasone"), ("loteprednol-tobramycin", r"loteprednol[-/]tobramycin|zylet"), ("sulfacetamide-prednisolone acetate", r"sulfacetamide[-/]prednisolone|blephamide"), ("gentamicin-prednisolone acetate", r"pred[- ]g"), ("prednisolone acetate-moxifloxacin", r"pred[-/ ]moxi(?:[-/ ]brom\w*)?"),
+COMBINED += [("artificial tears", r"refresh(?: (?:optive|celluvisc|relieva|liquigel|tears|plus|digital|advanced|mega[- ]?3)\b)+|systane(?: (?:ultra|complete|balance|hydration)\b)+"),
+             ("neomycin-polymyxin-dexamethasone", _NEO + "dexamethasone"), ("loteprednol-tobramycin", r"loteprednol[-/]tobramycin|zylet"), ("sulfacetamide-prednisolone acetate", r"sulfacetamide[-/]prednisolone|blephamide"), ("gentamicin-prednisolone acetate", r"pred[- ]g"), ("prednisolone acetate-moxifloxacin", r"pred[-/ ]moxi(?:[-/ ]brom\w*)?"),
              ("neomycin-polymyxin-hydrocortisone", r"cortisporin|" + _NEO + "hydrocortisone"), ("neomycin-polymyxin-bacitracin", r"neosporin|triple antibiotic|" + _NEO + "bacitracin"), ("polymyxin-bacitracin", r"polysporin|(?:polymyxin(?: b)?(?: and |[-/ ]+)bacitracin|bacitracin(?: and |[-/ ]+)polymyxin)(?: b)?"), ("latanoprost-timolol", r"xalacom")]
 # Used on the patient here, not prescribed: only a schedule of its own ("twice a day") makes one of them a drug to take.
 _HERE = frozenset("""tropicamide phenylephrine mydfrin mydriacyl altafrin hydroxyamphetamine paremyd fluorescein fluress indocyanine povidone iodine betadine benoxinate proparacaine alcaine tetracaine lidocaine akten bupivacaine marcaine chloroprocaine iheezo
@@ -71,9 +72,9 @@ _ORAL = re.compile(r"\b(?:(?:mg|milligrams?)(?!\s?(?:/|per\b))|grams?|tablets?|c
 
 _STRENGTH = r"(?:(?:one|two|half|a quarter|point five|point two five) percent\b|\d*\.?\d+\s?(?:%|percent\b|(?:mg|milligrams?)(?:\s?/\s?|\s+per\s+)(?:ml|cc|millilit\w+)\b|mg\b|milligrams?\b|mcg\b|grams?\b|units?\b))"
 _HEAD = re.compile(rf"(?:(?:{_STRENGTH}(?: of)?|preservative[- ]free|fortified|topical|oral|generic)\s+)+$", I)
-_FORM = re.compile(rf"(?:\s+(?:acetate|maleate|ophthalmic|ointment|gel|suspension|solution|tablets?|capsules?|vitamins?|preservative[- ]free|forte|gel[- ]?forming solution|p(?= 0?\.1)|xe\b|sm\b|{_STRENGTH}))+(?:,\s*{_STRENGTH})?|,\s*{_STRENGTH}", I)
+_FORM = re.compile(rf"(?:\s+(?:gel[- ]?forming solution|acetate|maleate|hydrochloride|hcl|sulfate|etabonate|besylate|emulsion|ophthalmic|ointment|gel|suspension|solution|tablets?|capsules?|vitamins?|preservative[- ]free|forte|gel[- ]?forming solution|p(?= 0?\.1)|xe\b|sm\b|{_STRENGTH}))+(?:,\s*{_STRENGTH})?|,\s*{_STRENGTH}", I)
 _DROPS = re.compile(r"\s+(?:eye ?)?drops?\b", I)
-_LINK = re.compile(r"\s*(?:,\s*(?:and|plus)|and|plus|&|,)\s*(?:(?:the|her|his|your|also|fortified|oral|topical)\s+)*", I)
+_LINK = re.compile(r"\s*(?:,\s*(?:and|plus)|and|plus|&|\+|/|,)\s*(?:(?:the|her|his|your|also|fortified|oral|topical)\s+)*", I)
 
 # Every word directions are made of. The first word that is none of these ends them, or makes the reading unsure.
 _DIR = set("""a an the one two three four five six seven eight nine ten eleven twelve fifteen twenty thirty forty half once twice time times per each every other day days daily week weeks weekly month months
@@ -122,9 +123,11 @@ def _drugs(sent: str) -> tuple[tuple[int, int, str], ...]:
 # No list of drugs is ever complete ("Flubbox twice a day right eye", a new brand, a misheard one). A word that means nothing else here and stands where a drug stands is one: with
 # directions of its own, with a drug form or strength, or behind "start", "try", "samples of" with an eye. It only ever brings a question, a line in the signing window or the form to
 # check, never a line one press files: prescription() reads _drugs(), which knows the listed names alone.
-OFTEN = re.compile(sr.FREQ.pattern.replace("(?P<", "(?P<x").replace("(?P=", "(?P=x") + r"|\b(?:at|every|each|in the) (?:night|morning|evening)s?\b|\b(?:five|six|eight|5|6|8) times\b|\bon weekends\b|\bevery (?:\w+ )?minutes?\b|\bmax(?:imum)? once\b", I)
-_AS = re.compile(rf"(?:\W*\b(?:samples?|bottles?|(?:eye )?(?:drops?|gtts?)|ointment|gel|cream|spray|solution|suspension|emulsion|tablets?|tabs?|capsules|caps|pills?)\b|\s*{_STRENGTH})", I)
-_BY_IT = _DIR | set("samples sample given dispensed provided sent called ordered pharmacy vial vials preservative free directed as today tonight over counter otc prescription generic solution suspension ointment gel cream spray emulsion only alone starting started ophthalmic one's instill apply use if".split()) - {"if"}
+OFTEN = re.compile(sr.FREQ.pattern.replace("(?P<", "(?P<x").replace("(?P=", "(?P=x") + r"|\b\d ?x ?(?:/ ?|a |per )?(?:day|daily|d)\b|\bq ?\d+(?: ?- ?\d+)? ?h(?:rs?|ours?)?\b|\bq[ap]m\b|\bqod\b|\bq\.h\.s\b|\bevery other (?:day|night)\b|\b(?:at|every|each|in the) (?:night|morning|evening)s?\b|\b(?:five|six|eight|5|6|8) times\b|\bon weekends\b|\bevery (?:\w+ )?minutes?\b|\bmax(?:imum)? once\b", I)
+_AS = re.compile(rf"(?:\W*\b(?:samples?|bottles?|(?:eye )?(?:drops?|gtts?)|ointment|gel|cream|spray|syrup|solution|suspension|emulsion|tablets?|tabs?|capsules|caps|pills?)\b|\s*{_STRENGTH})", I)
+_BY_IT = _DIR | set("samples sample given dispensed provided sent called ordered pharmacy vial vials preservative free directed as today tonight over counter otc prescription generic solution suspension ointment gel cream spray emulsion only alone starting started ophthalmic one's instill apply use syrup sig ung gtt gtts 1gtt 2gtt ophth soln if".split()) - {"if"}
+# typed or said without a stop: here the next instruction begins, not the rest of a name
+_NEXT_LINE = frozenset("discontinue stop start restart continue add use switch change return refer consider hold decrease increase taper then plan assessment see call and or with".split())
 _BEGIN = re.compile(r"\b(?:(?:re)?start(?:ed|ing)?|begin|resume|prescrib(?:e|ed|ing)|prescription for|script for|rx(?: for)?|treat(?:ed)? with|try|cover with|replace \w+ with|trial of|samples? of|(?:put|get|have|keep) (?:her|him|them|the patient|patient) (?:back )?on|give (?:her|him|them|the patient)|start(?:ed|ing)? (?:her|him|them|the patient) on|(?:switch|chang)(?:e|ed|ing)?(?: (?:\w+ ){0,3}?)?to|refill|renew|add|use|apply)\W+"
                     r"(?:(?:a|an|the|some|her|his|their|on|with|using|trial|samples?|bottle|course|of|new|topical|oral|generic|one|drops?)\W+)*$", I)
 NO_BOTTLE = re.compile(r"\b(?:iv|intravenous\w*|intramuscular\w*|infus\w+|paperwork|authori[sz]ation|injected)\b", I)      # given by somebody else or not yet: plan_lines.py asks who is told
@@ -136,6 +139,9 @@ _NO_NAME = set("""rinse rinses irrigate flush lather gargle walk walks walking m
     blocker blockers antiviral antifungal antibiotic antihistamine mydriatic toxin sulfa hyclate monohydrate maleate tartrate fumarate phosphate mesylate mofetil acetate sodium chloride hypertonic hypotonic latter former thereafter
     discontinue discontinued decline declines declined cease ceased refuse refuses refused quit discard fortified steroids antibiotics antivirals
     device soothe probiotic yogurt chia walnuts nuts tea gauze cane thermostat humphrey peroxide saline diary feeding yoga tai chi cctv magnifier refrigerator tegaderm telfa salmon pilates sauna
+    hydrochloride hcl sulfate etabonate besylate emulsion syrup caplet caplets dropperettes ocudose purite sandoz gel-forming forming sig
+    reintroduce lifelong suspend skip omit withdraw consider reserve cancel defer renew increase inc reduce generic
+    icare foreseehome nulids bruder tranquileyes lensx brock string sock rice baths sponge pickleball starbucks prunes iphone laptop sudoku zumba
     slit lamp dryer used tried denied said things trouble difficulty trips asthma maximal preoperative crusted shut cpap tonometry tonometer neti pot multivitamin multivitamins meibography lidscrub coupons sac nephritis hemangioma haemangioma neoplasia inhaler""".split())
 
 
@@ -172,12 +178,12 @@ def drugs_said(sent: str) -> tuple[tuple[int, int, str], ...]:
     for m in re.finditer(r"[A-Za-z][\w'’-]*", sent):
         w = m.group().lower().rstrip("'’-")
         next_ = bool(odd) and bool(re.fullmatch(r"\s+", sent[odd[-1][1]:m.start()]))
-        if next_ and not odd[-1][2] and m.group().istitle() and w not in _DIR:
+        if next_ and not odd[-1][2] and m.group().istitle() and m.group().isalpha() and w not in _DIR and w not in _NEXT_LINE and not any(a <= m.start() < b for a, b, _ in known):
             odd[-1] = (odd[-1][0], m.end(), False)     # "Bausch Soothing": the rest of a name
             continue
         if w in _VARIANT and any(re.fullmatch(r"[\s-]*", sent[b:m.start()]) for a, b, _ in known if b <= m.start()):
             continue
-        if len(w) < 3 or re.search(r"\d|['’]", w) or _is_word(w, _ordinary()) or all(_is_word(x, _ordinary()) or x in _common() for x in w.split("-")) and "-" in w or any(a < m.end() and m.start() < b for a, b, _ in known) or plan_lines._work(w) or re.search(r"\b(?:dr|mr|mrs|ms)\.? $", sent[:m.start()], I):
+        if len(w) < 3 and m.group() != "PF" or re.search(r"\d|['’]", w) or _is_word(w, _ordinary()) or all(_is_word(x, _ordinary()) or x in _common() for x in w.split("-")) and "-" in w or any(a < m.end() and m.start() < b for a, b, _ in known) or plan_lines._work(w) or re.search(r"\b(?:dr|mr|mrs|ms)\.? $", sent[:m.start()], I):
             continue
         plain = _is_word(w, _common())
         if next_:
@@ -190,12 +196,14 @@ def drugs_said(sent: str) -> tuple[tuple[int, int, str], ...]:
         if len(name.split()) > 3:
             continue
         follows = [x for x, _, _ in out if x >= b]
-        linked = bool(follows) and bool(_LINK.fullmatch(sent, b, min(follows)))
+        linked = bool(follows) and bool(_LINK.fullmatch(sent, b, min(follows)) or name.istitle() and not re.search(r"\S", sent[b:min(follows)]) and re.search(r"\w", re.split(r"[,;:.]\s", start)[-1]))      # "Start Dorslamide Timolol twice a day"
         far = re.split(r"[;!?]|\.(?!\d)", sent[b:b + 120])[0]
         often = next((m for m in OFTEN.finditer(far) if not m["xdur"] and not m["xdose"]), None)
         near = lambda t: all(w in _BY_IT or w.isdigit() for w in re.findall(r"[a-z0-9]+(?:['.][a-z]+)*", re.sub(_STRENGTH, " ", t.lower())))  # noqa: E731
         lead = re.split(r"[,;:.]\s", start)[-1]
-        timed = bool(often and near(far[:often.start()])) or bool((o := OFTEN.search(lead)) and not o["xdur"] and _only_when(lead))
+        # "Transfer to Johns Hopkins in the morning": a time of day alone, behind other words, makes no drug
+        day = often and re.match(r"(?:in|at|every|each) (?:the )?(?:night|morning|evening)", often[0], I) and re.search(r"\b(?:to|at|with|from|by|call|see|fax|page|e-?mail|admit|transfer|send|drive|fly|visit|contact)\W+(?:\w+\W+)?$", lead, I) and not _BEGIN.search(start) and not sr.sides(rest)
+        timed = bool(often and not day and near(far[:often.start()])) or bool((o := OFTEN.search(lead)) and not o["xdur"] and _only_when(lead))
         formed = bool(_AS.match(rest)) or bool(re.search(_AS.pattern + r"\s+of\s+$", start, I))
         verb = _BEGIN.search(start)
         begun = bool(verb) and near(rest) and (bool(sr.sides(rest)) or bool(OFTEN.search(rest)) or bool(re.search(r"\b(?:start\w*|begin|restart\w*|treat\w* with|script|rx|prescri\w*|samples?|trial|refill|renew|on)\b", start[verb.start():], I)))
@@ -648,6 +656,8 @@ def prescription(n: str, sent: str, text: str, *, ask: bool = False) -> dict | N
     if line["eye"] != "NA" and re.search(rf"\b(?:until|till|before|after) (?:(?:the )?\w+ (?:in|on|of|to) )?{_EYE}\b", line["words"], I):
         return None                              # "until the left eye surgery" says when, not where
     a, b = line.pop("at")
+    if line["eye"] != "NA" and _ORAL.search(line["name"]) and not re.search(r"\b(?:drops?|ointment|gel|gtts?)\b", line["words"], I) and len(_drugs(sent)) > 1:
+        return None                              # "valacyclovir and Zylet three times a day left eye": no eye belongs to a tablet, so whose is it?
     start = [s for s, e in sr.sentences(text) if " ".join(text[s:e].split()) == sent][-1]
     if _not_ours(" ".join(text[max(0, start - 250):start].split()) + " " + sent[:a]):
         return None
@@ -887,7 +897,7 @@ def _around(sent: str, text: str) -> str:
 
 
 # Why a drug that is named is nothing to prescribe: what stands in front of it (in its own part of the sentence) or right behind it
-_NOT_IT = re.compile(r"\b(?:ceas\w+|discard\w*|throw|before|no|not|never|avoid\w*|without|refus\w+|declin\w+|denied|defer\w*|offered|discuss\w*|reviewed|side effects?|options?|history of|used to|previously|prior|stop(?:ped|ping)?|discontinu\w+|d/c|hold(?:ing)?|held|quit|"
+_NOT_IT = re.compile(r"\b(?:suspend\w*|cancel\w*|skip\w*|omit\w*|withdr[ae]w\w*|reserv\w+|advised against|no longer \w+|ceas\w+|discard\w*|throw|before|no|not|never|avoid\w*|without|refus\w+|declin\w+|denied|defer\w*|offered|discuss\w*|reviewed|side effects?|options?|history of|used to|previously|prior|stop(?:ped|ping)?|discontinu\w+|d/c|hold(?:ing)?|held|quit|"
                      r"come off|off|allerg\w+|reaction|intoleran\w+|failed|consider\w*|might|may|could|cannot|dilated|whether|(?:instead|in place|in lieu|because|out) of|rather than|from|inject\w*|"
                      r"(?:mother|father|sister|brother|husband|wife|son|daughter)(?:'s|\W+(?:uses|takes|is on|was on)))\b|n't\b", I)
 _NOT_ABOUT_IT = re.compile(r"\bno (?:asthma|copd|allergies|known \w+ ?\w*|heart \w+)\b|\bfrom (?:today|now on|tonight|tomorrow)\b|\bafter (?:a |the )?(?:long )?discussion\b", I)
@@ -912,7 +922,7 @@ _GOES_ON = re.compile(rf"^\W*(?:then|and then|after that|taper|stop after|(?:dec
 # another doctor's drug: "Rheumatology continues Rinvoq daily"; the list behind "allergic to"
 _ELSEWHOSE = re.compile(r"\b(?:rheumatology|dermatology|endocrinology|neurology|cardiology|oncology|nephrology|psychiatry|pcp|primary care|her (?:rheumatologist|dermatologist|neurologist|cardiologist|allergist|pcp))\W+(?:will |to |is |can )?"
                         r"(?:manag|continu|handl)\w*\b[^,;]*$"
-                        r"|\b(?:allergic|allerg(?:y|ies)|intoleran(?:t|ce)) to\b(?:(?!\b(?:start|use|take|give|try|begin)\b)[^,;])*$", I)
+                        r"|\bno longer (?:us\w+|tak\w+|needs?|on)\b[^,;]*$|\b(?:allergic|allerg(?:y|ies)|intoleran(?:t|ce)) to\b(?:(?!\b(?:start|use|take|give|try|begin)\b)[^,;])*$", I)
 
 
 def _used(k: int, own: str, drugs) -> bool:
@@ -1025,6 +1035,8 @@ def as_said(n: str, own: str, said: str = "") -> dict:
         behind = f"{lead} {behind}"              # "every hour moxifloxacin"
     elif verb and _CHANGES.match(verb["verb"]):
         behind = f"{verb['verb'].lower()} {behind.lstrip(' ,:;')}"
+    if eye != "NA" and len(drugs) > 1 and _ORAL.search(name) and not re.search(r"\b(?:drops?|ointment|gel|gtts?)\b", own, I):
+        eye = "NA"                               # "valacyclovir and Zylet three times a day left eye"
     if eye != "NA":
         behind = _EYE_WORDS.sub(" ", behind, count=1)
     elif more:

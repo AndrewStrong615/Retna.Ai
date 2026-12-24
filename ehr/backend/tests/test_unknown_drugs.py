@@ -11,12 +11,12 @@ WAYS = ["Start {} twice a day right eye", "{} twice a day right eye", "Switch to
         "Warm compresses, {} twice a day right eye", "{} ointment at bedtime left eye", "Moxifloxacin every hour right eye, {} at bedtime right eye", "{} 0.5% q12h OD", "Continue {} once a day both eyes", "{} drops both eyes"]
 
 
-def judged(plan, before="Assessment: dry eye both eyes."):
+def judged(plan, before="Assessment: dry eye both eyes.", every=False):
     text = f"{before} Plan: {plan}. Return in 6 weeks."
     d = scribe.structure(text, {})
     rv = review_protocol.evaluate(encounter_id="e", source_version=1, working_revision=None, ai=d, masked=text, on_file={}, findings=d.findings, billing=d.billing, orders=d.orders,
                                   medications=d.medications, follow_up=d.follow_up, stops=[], acks=[])
-    return d, [i for i in rv["open"] if (i["field"] or "").startswith("medications")], own_words.not_prescribed(d.findings.plan_text or text, d.medications, [])
+    return d, [i for i in rv["open"] if every or (i["field"] or "").startswith("medications")], own_words.not_prescribed(d.findings.plan_text or text, d.medications, [])
 
 
 @pytest.mark.parametrize("way", WAYS)
@@ -128,3 +128,36 @@ def test_a_long_dictation_of_unknown_names_stays_quick():
     begun = time.perf_counter()
     judged(said)
     assert time.perf_counter() - begun < 3
+
+
+# What the second reviewer found, 2026-12-24.
+@pytest.mark.parametrize("plan", ["Transfer to Johns Hopkins in the morning", "Send to Cincinnati Eye in the morning", "Admit to Rasheed in the morning", "Call Labcorp in the morning"])
+def test_a_place_is_no_drug_and_the_task_is_still_asked_about(plan):
+    fields = [i["field"] for i in judged(plan, before="Assessment: retinal detachment.", every=True)[1]]
+    assert "plan[tasks]" in fields and not any(str(f).startswith("medications") for f in fields)
+
+
+def test_a_name_taken_for_a_drug_does_not_answer_for_a_referral():
+    from app import plan_lines
+    text = "Assessment: ulcer. Plan: Send to Zorbix tonight."
+    d = scribe.structure(text, {})
+    asked = [("uncertain", "medications[zorbix]", 'Zorbix: a medication was dictated ("Send to Zorbix tonight.") but is not in the draft')]
+    assert plan_lines.lines(text, d.findings.plan_text, d.findings.plan_text, [], d.billing, asked) == ["Send to Zorbix tonight"]
+
+
+@pytest.mark.parametrize("plan, names", [
+    ("Dorzolamide hydrochloride twice a day both eyes", ["dorzolamide"]), ("Timolol gel-forming solution every morning both eyes", ["timolol"]), ("Refresh Optive four times a day both eyes", ["artificial tears"]),
+    ("Zelotan 4x daily OD", ["zelotan"]), ("Zelotan Q12H OU", ["zelotan"]), ("Zelotan 1gtt OU BID", ["zelotan"]), ("Zelotan 1 drop OU qam", ["zelotan"]), ("Zelotan ung OS qhs", ["zelotan"]),
+    ("Zelotan both eyes every other day", ["zelotan"]), ("Zelotan QOD OU", ["zelotan"]), ("Tears QID OU", ["tears"]), ("PF tears QID OU", ["artificial tears"]), ("PF QID OD", ["pf"]),
+    ("Prolensa qd OD, PF QID OD", ["bromfenac", "pf"]), ("Zelotan/Kormadex BID OU", ["zelotan", "kormadex"]), ("Zelotan + Kormadex BID OU", ["zelotan", "kormadex"]),
+    ("Suspend Zelotan twice a day both eyes", []), ("Consider Zelotan twice a day both eyes", []), ("She no longer uses Zelotan twice a day", [])])
+def test_shorthand_salts_and_what_is_not_to_be_used(plan, names):
+    _, asked, listed = judged(plan)
+    assert sorted(i["field"][12:-1] for i in asked) == sorted(names)
+    assert names or not listed
+
+
+def test_no_eye_for_a_tablet_beside_a_drop():
+    _, asked, listed = judged("Valacyclovir and Zylet three times a day left eye")
+    [tablet] = [i for i in asked if i["field"] == "medications[valacyclovir]"]
+    assert not tablet.get("rx") and tablet["write"][0]["eye"] == "NA"

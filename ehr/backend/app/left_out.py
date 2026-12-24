@@ -355,7 +355,7 @@ _HEAD = re.compile(r"(?<!care )(?<!insurance )(?<!health )(?<!drug )\b(?:assessm
 
 # "Antibiotic drops four times a day right eye": a drug nobody named. "Her drops", "the drops" and "continue" speak of one that is known.
 _NAMELESS = re.compile(r"(?:^|[,;:]\s)\W*(?:(?:and|then|also|we will|we'll|i will|i'll|will|please|plan)\W+)*(?:(?:start|begin|use|add|give|try|put|prescribe|rx|treat|instill)\W+)?(?:(?:her|him|them|the patient|patient)\W+(?=on|with|an?\b|some|new|\w+ic ))?(?:(?:on|with|an?|some|new)\W+)*"
-                       r"(?P<name>(?:(?:topical|oral|combination|combo|second|third|lubricating|dilating|fortified|antibiotic|steroid|antiviral|antifungal|anti-?inflammatory|nsaid|allergy|antihistamine|pressure|glaucoma|cycloplegic)\s+)*(?:(?:eye )?drops?|ointment|gel|pills?|tablets?)|(?:oral |topical |fortified )*(?:steroids?|antibiotics?|antivirals?|beta[- ]blocker))\b(?P<rest>[^,;.]*(?:,[^;.]*)?)", I)
+                       r"(?P<name>(?:(?:topical|oral|combination|combo|second|third|lubricating|dilating|fortified|antibiotic|steroid|antiviral|antifungal|anti-?inflammatory|nsaid|allergy|antihistamine|pressure|glaucoma|cycloplegic)\s+)*(?:(?:eye )?drops?|ointment|gel|pills?|tablets?)|(?:oral |topical |fortified )*(?:steroids?|antibiotics?|antivirals?|beta[- ]blocker|tears))\b(?P<rest>[^,;.]*(?:,[^;.]*)?)", I)
 
 
 def nameless(spans: list[str], meds: str, asked: str, items) -> list[tuple[str, str]]:
@@ -395,6 +395,8 @@ def drugs(text: str, meds: str, asked: str, items, plan: str = "") -> list[sr.It
                 # "moxifloxacin and prednisolone four times a day": one schedule for both
                 if not (k + 1 < len(named) and re.fullmatch(rf"\W*(?:(?:and|plus|eye|drops?|acetate|ointment|the|also|with|{own_words._STRENGTH})\W*)*", own, I) and _OFTEN.search(sent[named[k + 1][1]:named[k + 1][1] + _FAR])):
                     continue
+            if not own_words._known(n) and not own_words.to_use(n, own_words.own_part(f"medications[{n}]", sent)):
+                continue                                       # "Suspend Zelotan twice a day"
             if own_words.NO_BOTTLE.search(own) or re.search(r"\b(?:iv|intravenous)\W+$", sent[start:a], I):
                 continue
             turns = [start + t.end() for t in _TURN.finditer(sent[start:a])]
