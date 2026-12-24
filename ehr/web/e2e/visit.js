@@ -10,12 +10,17 @@ async function visitScreen(page) {
   return is;
 }
 
-// Press Sign in the signing window the way a person does: a list that comes late (over 0.3 s, a busy test machine) makes the window ignore presses for 0.7 s,
-// so that a finger already on its way does not hit something new (Actions.tsx, openFrom). A script presses in the very moment the button is ready.
-async function pressSign(page) {
+// The signing window is open and takes presses. A list that comes late (over 0.3 s, a busy test machine) makes the window ignore presses for 0.7 s,
+// so that a finger already on its way does not hit something new (Actions.tsx, openFrom). A script presses in the very moment a button is there.
+async function windowReady(page) {
   await page.waitForSelector('[data-testid=confirm-sign][aria-disabled=false]');
   await page.waitForTimeout(800);
+}
+
+// Press Sign in it the way a person does.
+async function pressSign(page) {
+  await windowReady(page);
   await page.click('[data-testid=confirm-sign]');
 }
 
-module.exports = { visitScreen, pressSign };
+module.exports = { visitScreen, windowReady, pressSign };

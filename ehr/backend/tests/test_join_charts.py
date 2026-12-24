@@ -123,6 +123,8 @@ def full(env, h):
     assert send(c, h, mail["letter_id"], letter(c, h, mail["letter_id"])["content"]["version"]).status_code in (200, 201)
     page = c.get(f"/encounters/{eid}/summary", headers=h["frontdesk"]).json()
     assert c.post(f"/encounters/{eid}/summary/printed", headers=h["frontdesk"], json={"version": page["content"]["version"]}).status_code == 201
+    copy = c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"})
+    assert c.post(f"/record-copies/{copy.text[-39:-3]}/given", headers=h["frontdesk"], json={"to": "the patient"}).status_code == 200      # locked from now on
     done = owner_rows(env, "SELECT recall_id FROM recalls WHERE patient_id = %s", pid)[0]["recall_id"]
     assert c.post(f"/recalls/{done}/close", headers=h["frontdesk"], json={"reason": "moved away"}).status_code == 200
     with psycopg.connect(env["owner"]) as o:                      # what only the recording feature, which is switched off, would write

@@ -45,7 +45,7 @@ export function Context({ enc, wide, recalls }: { enc: any; wide?: boolean; reca
         {tasks.map((t: any) => <div key={t.task_id} className="item">{t.title} <span className="src">{t.role} · since {dateWords(t.created_at)}</span></div>)}
       </section>}
       {stopped.length > 0 && <section aria-labelledby="ctx-off" className="line"><h3 id="ctx-off">Stopped medications</h3>
-        {stopped.map((m: any) => <div key={m.med_id} className="item" data-testid="ctx-stopped"><s>{m.name}</s> {EYE(m.eye)} stopped {dateWords(m.stopped_at)} <span className="src">{[m.stopped_reason, m.stopped_by_name].filter(Boolean).join(" · ")}</span></div>)}
+        {stopped.map((m: any) => <div key={m.med_id} className="item" data-testid="ctx-stopped"><s>{m.name}</s> {EYE(m.eye)} {m.mistake ? "entered by mistake, taken off" : "stopped"} {dateWords(m.stopped_at)} <span className="src">{[m.stopped_reason, m.stopped_by_name].filter(Boolean).join(" · ")}</span></div>)}
       </section>}
       <div className="rest">
         {!last && <span className="muted">No signed visit before this one.</span>}

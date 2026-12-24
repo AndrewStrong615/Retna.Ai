@@ -27,9 +27,11 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
       : { description: v.a, code: v.b ? v.b.toUpperCase() : undefined, eye: v.eye || "NA" };
     void send(`/patients/${pid}/${add}`, body, () => { setAdd(""); setV({}); });
   }
-  function stop(m: any) {
-    const reason = prompt(`${m.name}${m.eye && m.eye !== "NA" ? ` ${m.eye}` : ""} comes off the list. Why? (for example: finished, burns and the patient quit, never took it)`);
-    if (reason) void send(`/medications/${m.med_id}/stop`, { reason });
+  function stop(m: any, mistake = false) {   // mistake: never this patient's, so a copy of the record leaves it out
+    const what = `${m.name}${m.eye && m.eye !== "NA" ? ` ${m.eye}` : ""}`;
+    const reason = prompt(mistake ? `${what} was put on this chart by mistake, and this patient never had it? How did it happen? (for example: another patient's)`
+      : `${what} comes off the list. Why? (for example: finished, burns and the patient quit, never took it) The patient can read this in a copy of the record.`);
+    if (reason) void send(`/medications/${m.med_id}/stop`, { reason, mistake });
   }
   function off(a: any) {
     const reason = prompt(`Take the allergy to ${a.substance} off the list? Prescriptions will no longer be checked against it. Why was it wrong?`);
@@ -53,9 +55,9 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
   // edit={false}: to read. Where an entry came from and what is over wait behind Edit or one line
   const over = (list: any[], word: (over: any[]) => string, row: (x: any) => React.ReactNode) => edit ? list.map(row) : <>{list.filter((x) => x.status === "active").map(row)}
     {list.some((x) => x.status !== "active") && <details><summary>{word(list.filter((x) => x.status !== "active"))}</summary>{list.filter((x) => x.status !== "active").map(row)}</details>}</>;
-  // a drug that was only changed is still being taken: it is not named among the stopped ones
-  const gone = (l: any[]) => { const off = l.filter((m) => !m.replaced_by), n = l.length - off.length;
-    return [off.length && `Stopped: ${off.map((m) => m.name + (["OD", "OS", "OU"].includes(m.eye) ? ` ${m.eye}` : "")).join(", ")}`, n && `${n} changed`].filter(Boolean).join(" · "); };
+  // a drug that was only changed is still being taken, one entered by mistake never was: neither is named among the stopped ones
+  const gone = (l: any[]) => { const off = l.filter((m) => !m.replaced_by && !m.mistake), slips = l.filter((m) => m.mistake).length, n = l.length - off.length - slips;
+    return [off.length && `Stopped: ${off.map((m) => m.name + (["OD", "OS", "OU"].includes(m.eye) ? ` ${m.eye}` : "")).join(", ")}`, n && `${n} changed`, slips && `${slips} entered by mistake`].filter(Boolean).join(" · "); };
   const src = (r: any) => edit && <span className="src">{r.source} · {day(r.recorded_at)}</span>;
   const head = (k: typeof add, label: string) => (
     <div className="row between"><h3>{label}</h3>{edit && <button className="link" onClick={() => (setAdd(add === k ? "" : k), setV({}))}>{add === k ? "Cancel" : "Add"}</button>}</div>
@@ -85,9 +87,9 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
         {over(lists.medications, gone, (m) => (
             <div key={m.med_id} className={"item" + (m.status === "stopped" ? " struck" : "")}>
               <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src(m)}
-              {m.status === "stopped" && <span className="src"> · {m.replaced_by ? "changed" : "stopped"} {day(m.stopped_at)}{!m.replaced_by && m.stopped_reason ? `: ${m.stopped_reason}` : ""}</span>}
+              {m.status === "stopped" && <span className="src"> · {m.replaced_by ? "changed" : m.mistake ? "entered by mistake, taken off" : "stopped"} {day(m.stopped_at)}{!m.replaced_by && m.stopped_reason ? `: ${m.stopped_reason}` : ""}</span>}
               {m.status === "active" && (m.erx_status === "not-sent" || m.erx_status === "failed") ? <span className="chip warn">not sent to pharmacy</span> : null}
-              {edit && canStop && m.status === "active" && <button className="link" onClick={() => stop(m)}>Stop</button>}
+              {edit && canStop && m.status === "active" && <><button className="link" onClick={() => stop(m)}>Stop</button>{!m.encounter_id && <> <button className="link" onClick={() => stop(m, true)}>Entered by mistake</button></>}</>}
             </div>))}
         {review("medications", lists.medications.filter((m) => m.status === "active").map((m) => m.med_id), "No medications")}
       </section>

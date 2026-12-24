@@ -209,7 +209,7 @@ def _goes_on(conn, m: dict, whose, user, here: str) -> str:
     # stopped for one eye: what was written for the other eye stands on the other person's list. It was not prescribed there (that is told again in _signed_again)
     for r in conn.execute("SELECT med_id FROM medications WHERE patient_id = %s AND encounter_id = %s AND status = 'active' AND (name, sig) IS NOT DISTINCT FROM (%s, %s) AND %s = 'OU' AND eye IN ('OD', 'OS') "
                           "AND %s LIKE 'stopped for the %%'", (whose, m["stopped_encounter"], m["name"], m["sig"], m["eye"], m["stopped_reason"])).fetchall():
-        med_list.stop(conn, user, r["med_id"], "it was another person's: two charts had been joined by mistake")
+        med_list.stop(conn, user, r["med_id"], "it was another person's: two charts had been joined by mistake", mistake=True)
     own = conn.execute("SELECT e.date_of_service, n.content FROM notes n JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s AND n.kind = 'signed' AND n.created_at > %s ORDER BY n.created_at DESC",
                        (m["patient_id"], m["stopped_at"])).fetchall()
     drug = med_list.drugs(m["name"])
@@ -328,4 +328,8 @@ def _sent_out(conn, j: dict) -> list[str]:
             conn.execute("UPDATE letters SET to_name = %s, to_contact = NULL WHERE letter_id = %s", (own, g["letter_id"]))
             conn.execute("UPDATE tasks SET title = %s, detail = concat_ws(E'\\n', detail, %s::text) WHERE task_id = %s",
                          (f"Letter to {g['label']}" + (f": {own}" if own else ""), "It named another person's doctor while two charts were joined by mistake." + ("" if own else " No name on file: ask the patient or the physician."), g["task_id"]))
+    for c in conn.execute("SELECT patient_id, coalesce(given_to, asked_name, 'the patient') AS who, coalesce(given_at, made_at)::date AS on FROM record_copies WHERE patient_id IN (%s, %s) AND made_at > %s ORDER BY made_at", (*both, j["joined_at"])).fetchall():
+        line = f"A copy of the whole record, made for {c['who']} on {_day(c['on'])}, holds both persons' records"
+        _task(conn, c["patient_id"], None, "system", "A copy of the record holds another person's record too", None, "admin", detail=f"{line}: two charts were joined by mistake. Get it back if you can, and decide who has to be told.")
+        out.append(f"{line}: the administrator is told.")
     return out

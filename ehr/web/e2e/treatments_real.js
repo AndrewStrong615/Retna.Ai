@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { pressSign } = require('./visit');
+const { pressSign, windowReady } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -96,7 +96,7 @@ async function confirmAll(p) {
   check(await doc.inputValue('[data-testid=drug-OD]') === 'faricimab (Vabysmo)', 'one click on the drug that was dictated'); await doc.locator('[aria-label^="Lot number"]').fill('LOT-7');
   await shot(doc, 'treatments_visit');
   await doc.locator('[data-testid=review-sign]:not([disabled])').click();
-  check(/faricimab \(Vabysmo\)/.test(await doc.locator('[data-testid=sum-done]').innerText()), 'the signing dialog names the drug once more'); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check(/faricimab \(Vabysmo\)/.test(await doc.locator('[data-testid=sum-done]').innerText()), 'the signing dialog names the drug once more'); await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
   check(/faricimab \(Vabysmo\)[\s\S]*LOT-7/.test(await doc.locator('[data-testid=signed-treatment]').innerText()), 'the signed note names the drug and the lot number');
   check(JSON.stringify(await chart()) === JSON.stringify(['OD faricimab (Vabysmo)', 'OD bevacizumab (Avastin)']), 'and so does the chart');
 
@@ -106,7 +106,7 @@ async function confirmAll(p) {
   check(await doc.inputValue('[data-testid=drug-OD]') === '' && /Same as [^:]+: faricimab \(Vabysmo\)/.test(await doc.locator('[data-testid=done-today]').innerText()), 'a drug nobody named is left empty, the last one is only offered');
   await doc.locator('[data-testid=review-sign]:not([disabled])').click();
   const ask = doc.locator('[data-testid=ask-drug-OD]'); await ask.waitFor();
-  check(await ask.locator('[aria-pressed=true]').count() === 0 && /No answer: staff will ask you later/.test(await doc.locator('[data-testid=sign-asks]').innerText()), 'the signing window asks for it, with nothing chosen in advance'); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check(await ask.locator('[aria-pressed=true]').count() === 0 && /No answer: staff will ask you later/.test(await doc.locator('[data-testid=sign-asks]').innerText()), 'the signing window asks for it, with nothing chosen in advance'); await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
   const asked = async () => (await api('/tasks', { token: tech })).filter((x) => x.patient_id === P && /Which drug was given/.test(x.title)).length;
   check(await asked() === 1 && /drug not recorded/.test(await doc.locator('[data-testid=signed-treatment]').innerText()), 'the note says so and a technician is asked');
   await t.goto(`${WEB}/patient?id=${P}`); const row = box.locator('.item', { hasText: 'signed visit' }).first();
@@ -127,7 +127,7 @@ async function confirmAll(p) {
   check(!/\n/.test(await fu.inputValue()) && await fu.evaluate((x) => x.scrollHeight <= x.clientHeight + 2 && x.clientHeight > 45), 'a long follow-up is shown in full on an upright iPad');
   check((await doc.locator('.note textarea').evaluateAll((all) => all.filter((x) => x.checkVisibility() && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 3)).map((x) => x.value))).length === 0, 'and so is every other field of the note');
   await doc.setViewportSize({ width: 1440, height: 900 });
-  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor();
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await windowReady(doc);
   check(await ask.locator('[aria-pressed=true]').count() === 0 && !/not said/.test(await doc.locator('[data-testid=sign-dialog]').innerText()), 'a dictated drug is offered, never chosen, and the window does not claim it was not said');
   check(/“Injected Eylea OD today\.?”/.test(await doc.getByTestId('drug-quotes').evaluate((x) => [...x.querySelectorAll('q')].map((q) => `“${q.textContent}”`).join())), 'the sentence that names the drug stands above the buttons');
   await doc.keyboard.press('Tab'); check(await doc.evaluate(() => document.activeElement.dataset.testid) === 'confirm-sign', 'Sign is still the first Tab stop');
@@ -148,12 +148,12 @@ async function confirmAll(p) {
   const asksBox = doc.locator('[data-testid=sign-asks]'), dialog = doc.locator('[data-testid=sign-dialog]');
   const E5 = await slowOne('Macula subretinal fluid OU. Assessment: wet AMD OU. Injected Eylea OU today. Plan: return in 6 weeks.', 1500);
   await doc.locator('[data-testid=confirm-sign]').click({ force: true });   /* aria-disabled: Playwright would wait for the list */ check(await asksBox.count() === 0, 'no question is shown before all of them are there');
-  await asksBox.waitFor(); await doc.waitForTimeout(500);
+  await asksBox.waitFor(); await windowReady(doc);
   check(await dialog.count() === 1 && (await api(`/encounters/${E5}`, { token: prov })).status !== 'signed', 'Sign pressed too early signs nothing while a question is open');
   await doc.unroute('**/medication-list');
   // half a name is never kept; "not sure" is no answer; a held key gives one answer
   await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').pressSequentially('ran'); await doc.keyboard.press('Escape');
-  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor();
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await windowReady(doc);
   check(await doc.inputValue('[data-testid=drug-OD]') === '' && /No answer/.test(await asksBox.innerText()), 'a name half typed and left with Escape is not kept, and asked again');
   await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').fill('ran');
   await doc.evaluate(() => { document.hasFocus = () => false; document.activeElement.blur(); delete document.hasFocus; });
@@ -177,7 +177,7 @@ async function confirmAll(p) {
   const E6 = await visit('Macula subretinal fluid OD. Lens OD possibly early cataract. Assessment: wet AMD OD. Injected Eylea OD today. Plan: return in 6 weeks.');
   await doc.goto(`${WEB}/visit?id=${E6}`); await doc.waitForSelector('[data-testid=done-today]');
   check(await doc.locator('[data-testid=review-item]').count() > 0, 'this visit has something to confirm first'); await confirmAll(doc);
-  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor();
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await windowReady(doc);
   await doc.route('**/physician-draft**', async (r) => { await new Promise((f) => setTimeout(f, 700)); await r.continue().catch(() => {}); });
   await ask.locator('button', { hasText: 'aflibercept' }).first().click();
   check(await doc.isEnabled('[data-testid=confirm-sign]') && await doc.locator('[data-testid=dialog-blocked]').count() === 0, 'Sign can be pressed right after the answer');
@@ -185,7 +185,7 @@ async function confirmAll(p) {
   // a tap on Sign that leaves the field focused (iPad): the typed name is signed
   const E7 = await visit('Macula subretinal fluid OD. Assessment: wet AMD OD. Injection given OD today. Plan: return in 6 weeks.');
   await doc.goto(`${WEB}/visit?id=${E7}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc);
-  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await doc.locator('[data-testid=confirm-sign][aria-disabled=false]').waitFor();
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await windowReady(doc);
   await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').fill('brolucizumab');
   await doc.evaluate(() => document.querySelector('[data-testid=confirm-sign]').click()); await doc.waitForSelector('[data-testid=action-signed]');
   check(JSON.stringify(await drugsOf(E7)) === JSON.stringify(['OD brolucizumab']), 'a name still in the field when Sign is tapped is signed, not dropped');
@@ -205,7 +205,7 @@ async function confirmAll(p) {
   await doc.goto(`${WEB}/visit?id=${E8}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc);
   const blocked = dialog.locator('[data-testid=dialog-blocked]'), warning = doc.locator('[data-testid=review-item][data-kind=alert]');
   check(await warning.count() === 0, 'a drug that was only named in the dictation warns about nothing: nobody said yet that it was given');
-  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await doc.waitForTimeout(800);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await windowReady(doc);
   const at = async () => JSON.stringify(await dialog.locator('.ask button').evaluateAll((l) => l.map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)]; }))), stood = await at();
   await ask.locator('button', { hasText: 'aflibercept' }).first().click();
   await blocked.locator('text=documented allergy to Eylea (swelling)').waitFor(); check(await at() === stood, 'the warning moves no button'); check(/Choose another drug above/.test(await blocked.innerText()), 'and says what can be done here'); await shot(doc, 'treatments_drug_warning');
@@ -224,7 +224,7 @@ async function confirmAll(p) {
   await doc.goto(`${WEB}/visit?id=${E9}`); await doc.waitForSelector('[data-testid=done-today]'); await warning.waitFor();
   check(/Povidone-iodine, the usual antiseptic before an injection\s+Documented allergy to Betadine \(hives\)/.test(await warning.innerText()), 'an iodine allergy is said as soon as the note holds an injection');
   await warning.locator('[data-testid=confirm-item]:not([disabled])').click(); await confirmAll(doc);
-  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await doc.waitForTimeout(800);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await windowReady(doc);
   await ask.locator('button', { hasText: 'aflibercept' }).first().click(); await doc.waitForTimeout(1500);
   check(await blocked.count() === 0, 'the yes to the iodine warning stays when the drug is chosen'); await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
 

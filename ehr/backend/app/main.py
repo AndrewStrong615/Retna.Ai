@@ -713,13 +713,17 @@ def ask(patient_id: UUID, body: AskedIn, user=Depends(auth.current_user), conn=c
 class StopMedication(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: required_text(3, 300)
+    mistake: bool = False      # typed into the wrong chart, never this patient's: a copy of the record leaves it out
 
 
 @app.post("/medications/{med_id}/stop", dependencies=[Depends(auth.require_role("provider", "technician", "admin"))])
 def stop_medication(med_id: UUID, background: BackgroundTasks, body: StopMedication | None = None, user=Depends(auth.current_user), conn=conn_for):
     """Off the list, with who, when and why. The physician sees it at the next visit (context "stopped_medications")."""
     conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM medications WHERE med_id = %s) FOR NO KEY UPDATE", (med_id,))   # not while a visit is being signed (/sign)
-    m = med_list.stop(conn, user, med_id, body.reason if body else None)
+    if body and body.mistake and conn.execute("SELECT 1 FROM medications m WHERE med_id = %s AND (encounter_id IS NOT NULL OR EXISTS (SELECT 1 FROM tasks t WHERE t.refill_of = m.med_id) OR EXISTS (SELECT 1 FROM notes n JOIN encounters v USING "
+                                              "(encounter_id, clinic_id), jsonb_path_query(n.content, '$.medications[*].name') x WHERE v.patient_id = m.patient_id AND n.kind = 'signed' AND lower(x #>> '{}') = lower(m.name)))", (med_id,)).fetchone():      # also a typed line that was prescribed again word for word
+        raise HTTPException(409, "This medicine was prescribed or refilled here, so it was this patient's: press Stop instead.")
+    m = med_list.stop(conn, user, med_id, body.reason if body else None, mistake=bool(body and body.mistake))
     if not m:
         raise HTTPException(409, "medication not found or already stopped")
     med_list.tell_pharmacy(m, lambda kind, title, eye, role, detail: _task(conn, m["patient_id"], m["encounter_id"], kind, title, eye, role, detail=detail))
@@ -2581,6 +2585,7 @@ from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (
 from . import hours  # noqa: E402   # Opening hours, closed days, doctors' days away (migration 052): /clinic/hours, /clinic/closures, /appointments/to-move
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
 from . import summary  # noqa: E402   # The page a patient takes home, the clinic's own address (migration 044): GET /encounters/{id}/summary, /clinic/details
+from . import record_copy  # noqa: E402,F401   # A copy of the record for the patient (migration 054): /patients/{id}/record-copies
 from . import spoken_words  # noqa: E402   # Dictated words that are in no note yet (migration 050): GET/PUT .../spoken-words
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes

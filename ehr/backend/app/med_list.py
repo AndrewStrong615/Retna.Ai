@@ -446,12 +446,12 @@ def refills_over(conn, user, tasks: list[dict], why: str, say: str):
         refill_news(conn, user, pid)
 
 
-def stop(conn, user, med_id, reason, encounter=None, replaced_by=None, instead=None, one_eye=False):
+def stop(conn, user, med_id, reason, encounter=None, replaced_by=None, instead=None, one_eye=False, mistake=False):
     """Take one line off the list; it stays as history. Its prescription still waiting to be called in must not go out.
-    instead: the line that comes in its place; one_eye: it is the same line for the other eye only. Returns the line with "unsent" (nobody had sent that prescription yet), "held" (it is on hold: perhaps sent), "refilled" (a refill by phone has been
+    instead: the line that comes in its place; one_eye: it is the same line for the other eye only; mistake: it was never this patient's. Returns the line with "unsent" (nobody had sent that prescription yet), "held" (it is on hold: perhaps sent), "refilled" (a refill by phone has been
     called in), "refill" (one was still to be called in), "owed" (_owed), "half" (it was left of a line for both eyes) and "twin" (the same line stands on the list a second time); None if it is not on the list any more."""
     m = conn.execute("UPDATE medications SET status = 'stopped', stopped_at = now(), stopped_by = %s, stopped_reason = %s, stopped_encounter = %s, "
-                     "replaced_by = %s WHERE med_id = %s AND status = 'active' RETURNING *", (user["sub"], reason, encounter, replaced_by, med_id)).fetchone()
+                     "replaced_by = %s, mistake = %s WHERE med_id = %s AND status = 'active' RETURNING *", (user["sub"], reason, encounter, replaced_by, mistake, med_id)).fetchone()
     if not m:
         return None
     others = conn.execute("SELECT * FROM medications WHERE patient_id = %s AND status = 'active' ORDER BY encounter_id IS NOT NULL", (m["patient_id"],)).fetchall()

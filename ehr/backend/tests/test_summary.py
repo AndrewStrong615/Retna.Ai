@@ -927,3 +927,29 @@ def test_two_administrators_do_not_undo_each_other(env, h):
     assert c.patch("/clinic/details", headers=h["admin"], json={}).status_code == 422
     assert c.patch("/clinic/details", headers=h["admin"], json={"phone": None}).status_code == 422
     assert c.patch("/clinic/details", headers=h["admin"], json=GOOD).status_code == 200
+
+
+def test_a_medicine_that_was_never_this_patients_is_not_stopped(env, h):
+    c = env["client"]
+    eid, pid = visit(c, h, meds=[("timolol", "OU", "bid"), ("dorzolamide", "OD", "tid")], plan="Return in 1 year.")
+    line = {m["name"]: m["med_id"] for m in on_list(env, pid)}
+    off = lambda name, who: c.post(f"/medications/{line[name]}/stop", headers=h[who], json={"reason": "another patient's", "mistake": True}).status_code      # noqa: E731
+    assert off("timolol", "provider") == 200
+    s = page(c, h, eid)
+    assert "timolol" not in json.dumps(s)                            # no paper names it: nobody needs to hear of it
+    assert printed(c, h, eid).status_code == 201 and off("dorzolamide", "technician") == 200
+    s = page(c, h, eid)
+    assert table(s)["dorzolamide", "right eye"] | {"was": ""} == {**table(s)["dorzolamide", "right eye"], "status": "Ask us", "was": "", "how": "This medicine was on your list by mistake. If you use it, ask us."}
+    assert any("by mistake" in x for x in s["tell"]) and not any("taken off the list by the staff" in x for x in s["tell"]) and len(told(c, h, eid)) == 1
+
+
+def test_a_medicine_the_patient_was_told_about_by_phone_was_a_mistake(env, h):
+    c = env["client"]
+    eid, pid = visit(c, h, meds=[("timolol", "OU", "bid")], plan="Return in 1 year.")
+    assert printed(c, h, eid).status_code == 201
+    m = c.post(f"/patients/{pid}/medications", headers=h["technician"], json={"name": "dorzolamide", "eye": "OU", "sig": "tid"}).json()
+    [t] = told(c, h, eid)
+    assert c.post(f"/tasks/{t['task_id']}/done", headers=h["frontdesk"], json={"resolution": "told the patient by phone"}).status_code == 200
+    assert c.post(f"/medications/{m['med_id']}/stop", headers=h["technician"], json={"reason": "another patient's", "mistake": True}).status_code == 200
+    s = page(c, h, eid)
+    assert "by mistake" in table(s)["dorzolamide", "both eyes"]["how"] and any("by mistake" in x for x in s["tell"]) and len(told(c, h, eid)) == 1

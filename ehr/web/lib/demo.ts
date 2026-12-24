@@ -516,7 +516,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       for (const [kind, title, eye, to, detail] of tasks) task(db, m.patient_id, m.encounter_id, kind, title, eye, to, null, detail);
       return done(Object.assign(db.medications.find((x) => x.med_id === p[1])!, { stopped_by_name: by }));
     }
-    return done(Object.assign(m, { status: "stopped", stopped_at: now(), stopped_reason: body?.reason ?? null, stopped_by_name: by }));
+    return done(Object.assign(m, { status: "stopped", stopped_at: now(), stopped_reason: body?.reason ?? null, mistake: !!body?.mistake, stopped_by_name: by }));
   }
 
   // scheduling
