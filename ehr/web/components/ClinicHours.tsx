@@ -7,6 +7,7 @@ import { USUAL, type Entered, type Hours } from "@/lib/hours";
 import { dateWords } from "@/lib/time";
 import { Msg } from "@/components/Shell";
 import { ymd, type Doctor } from "@/components/BookingTime";
+import { TryAgain } from "@/components/TryAgain";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], WEEK = [1, 2, 3, 4, 5, 6, 0];
 type M = { text: string; cls: string } | null;
@@ -21,11 +22,12 @@ export function ClinicHours() {
   const [ticked, setTicked] = useState<string[]>([]);
   const [m, setM] = useState<M>(null);         // about the hours
   const [mOff, setMOff] = useState<M>(null);   // about closed days
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [lost, setLost] = useState("");   // lost: why the hours could not be loaded
   const year = ymd(new Date(Date.now() + 365 * 864e5)), holidays = (h?.holidays ?? []).filter((d) => d.day <= year);   // those after it only keep a return visit off that day
   const chosen = holidays.filter((d) => ticked.includes(d.day));   // one that was entered meanwhile is no longer a holiday to tick
   const show = (x: Hours) => { setH(x); setF(x.hours ?? USUAL); };
-  useEffect(() => void Promise.all([api<Hours>("/clinic/hours"), api<Doctor[]>("/providers")]).then(([x, d]) => { show(x); setDocs(d); }).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
+  const load = () => Promise.all([api<Hours>("/clinic/hours"), api<Doctor[]>("/providers")]).then(([x, d]) => { show(x); setDocs(d); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
   const edited = !!h && JSON.stringify(f) !== JSON.stringify(h.hours ?? USUAL), half = !!(off.from || off.to || off.label || chosen.length);
   useEffect(() => askBeforeLeaving(() => edited ? "The opening hours are not saved yet. Leave without saving them?" : half ? "The closed days are not added yet. Leave without adding them?" : "") as () => void, [edited, half]);
   const typed = useRef<Record<number, [string, string]>>({});   // a day unticked by mistake gets its times back
@@ -82,7 +84,7 @@ export function ClinicHours() {
         <div style={{ display: "grid", gap: 6 }}>{holidays.map((d) => <label key={d.day} className="row" style={{ gap: 8 }}><input type="checkbox" checked={ticked.includes(d.day)} onChange={(e) => setTicked(e.target.checked ? [...ticked, d.day] : ticked.filter((x) => x !== d.day))} />{d.name}, {dateWords(d.day)}</label>)}</div>
         <button type="button" className="primary mini" style={{ marginTop: 10 }} disabled={busy || !chosen.length} onClick={close}>Close on the ticked days</button></details>}
       <Msg m={mOff} /></>}
-      {!h && <Msg m={m} />}
+      <TryAgain what="The opening hours could not be loaded." err={lost} again={load} />
     </section>
   );
 }

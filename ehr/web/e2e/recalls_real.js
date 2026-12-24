@@ -129,7 +129,7 @@ async function bookAndCheckIn(desk, recallId) {
         const ready = page.locator('[data-testid=review-sign]:not([disabled])'), item = page.locator('[data-testid=confirm-item]:not([disabled])').first();
         for (let i = 0; i < 40 && !(await ready.count()); i++) { await item.click({ timeout: 500 }).catch(() => {}); await page.waitForTimeout(200); }   // each open question by its own button
         await ready.click();
-        await pressSign(page);      // not at once: a press in the first moments is ignored when the medication list comes late
+        await pressSign(page);
         return void await page.waitForSelector('[data-testid=signed-banner]');
       }
       await dictate();

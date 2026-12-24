@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, detailText, errText, link, token } from "@/lib/api";
 import { day, Msg, Shell } from "@/components/Shell";
+import { TryAgain } from "@/components/TryAgain";
 import "./record.css";
 
 const WHO: Record<string, string> = { patient: "The patient", representative: "Somebody acting for the patient", doctor: "Another doctor", other: "Somebody else" };
@@ -23,14 +24,20 @@ export default function RecordPage() {
   const [who, setWho] = useState("patient"), [name, setName] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState("");   // why the page or its list could not be loaded
   const [giving, setGiving] = useState(""), [to, setTo] = useState(""), [how, setHow] = useState("in person");
-  const id = useRef(""), first = useRef(""), paper = useRef<HTMLDivElement>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const id = useRef(""), asked = useRef(0), first = useRef(""), paper = useRef<HTMLDivElement>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // the page stays for the printer for three minutes (an iPad says "printing is over" too early), then it is gone from this screen's memory
   const wipe = () => { clearTimeout(timer.current); paper.current?.replaceChildren(); paper.current?.classList.remove("ready"); };
-  const load = async () => { const x = await api(`/patients/${id.current}/record-copies`); id.current = x.patient_id; setS(x); return x; };      // a chart that was joined answers as the one it went to
+  const load = async () => {
+    const n = ++asked.current, x = await api(`/patients/${id.current}/record-copies`);
+    if (n === asked.current) { id.current = x.patient_id; setS(x); setLost(""); }      // not a late answer to an earlier question; a chart that was joined answers as the one it went to
+    return x;
+  };
+  const refresh = () => load().catch((x) => { setLost(errText(x)); return null; });
   useEffect(() => {
     id.current = new URLSearchParams(location.search).get("id") ?? "";
-    load().catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+    void refresh();
     window.addEventListener("pagehide", wipe);      // also when the browser keeps the page for its Back button
     return () => { window.removeEventListener("pagehide", wipe); wipe(); };
   }, []);
@@ -56,15 +63,14 @@ export default function RecordPage() {
         box.classList.add("ready"); timer.current = setTimeout(wipe, 180000);
         window.print();
       }
-      const x = await load().catch(() => null), c = x?.copies.find((k: any) => k.copy_id === made)?.contents ?? {};
+      const x = await refresh(), c = x?.copies.find((k: any) => k.copy_id === made)?.contents ?? {};
       // a name typed for the copy before this one stays, also one typed while this one was made: that copy may already be in somebody's hands
       const t = typed.current, open = t.giving && (t.to !== first.current || t.how !== "in person");
       if (!open) offer(made, who === "patient" ? person(x ?? s) : name);
       const bad = c.missing ? `${c.missing === 1 ? "One picture" : `${c.missing} pictures`} could not be read and ${c.missing === 1 ? "is" : "are"} missing in this copy. The copy says so. Tell the administrator. ` : "";
       const warn = (form === "paper" && c.reports ? `${c.reports === 1 ? "One document or picture" : `${c.reports} documents or pictures`} cannot be printed with this page. Give the patient the file too. ` : "")
         + (c.slips ? `${c.slips === 1 ? "One medicine that was taken off the list as a mistake is" : `${c.slips} medicines that were taken off the list as mistakes are`} not in it. ` : "");
-      setMsg({ cls: bad ? "bad" : warn ? "warn" : "ok", text: bad + warn + (form === "file" ? "The file is in this computer's downloads. Put it on what the patient takes along, then delete it here." : "The print window was opened. If nothing was printed, press Print again.")
-        + (x ? "" : " The list below could not be read again: reload the page before you write down who got it.") });
+      setMsg({ cls: bad ? "bad" : warn ? "warn" : "ok", text: bad + warn + (form === "file" ? "The file is in this computer's downloads. Put it on what the patient takes along, then delete it here." : "The print window was opened. If nothing was printed, press Print again.") });
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     setBusy("");
   };
@@ -78,10 +84,11 @@ export default function RecordPage() {
     setBusy("give"); setMsg(null);
     try { await api(`/record-copies/${copy}/given`, { body: { to, how } }); setGiving(""); setMsg({ text: "Written down.", cls: "ok" }); wipe(); }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
-    await load().catch(() => {});
+    await refresh();
     setBusy("");
   };
-  if (!s) return <Shell crumb={<b>Copy of the record</b>}>{msg ? <Msg m={msg} /> : <p className="muted">Loading...</p>}</Shell>;
+  const again = <TryAgain what={s ? "The list of copies could not be refreshed." : "The page could not be loaded."} err={lost} again={refresh} />;
+  if (!s) return <Shell crumb={<b>Copy of the record</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
   const unnamed = who !== "patient" && name.trim().length < 2;
   return (
     <Shell crumb={<><a href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a><span aria-hidden="true">›</span><b>Copy of the record</b></>}>
@@ -101,7 +108,7 @@ export default function RecordPage() {
             <button type="button" disabled={!!busy || unnamed || early} onClick={() => void make("paper")}>{busy === "paper" ? "Making the pages..." : "Print"}</button></div>
           <p className="muted sm">The file holds the page and every picture as it was taken. It has no password: do not e-mail it.</p>
         </form>
-        <Msg m={msg} />
+        <Msg m={msg} />{again}
         {s.copies.length > 0 && <div className="box" data-testid="copies"><h3>Copies made</h3>{s.copies.map((c: any) => <div key={c.copy_id} className="copy" data-testid="copy">
           <div><b>{full(day(c.made_at))}, {at(c.made_at)}</b> · {c.form === "file" ? "file" : "paper"}, {c.since ? `from ${full(c.since)} on` : "whole record"} · asked for by {c.asked_by === "patient" ? "the patient" : c.asked_name} · made by {c.made_by_name}</div>
           {c.given_at ? <div className="muted">Given to {c.given_to}, {c.given_how}, on {full(day(c.given_at))} by {c.given_by_name}</div>

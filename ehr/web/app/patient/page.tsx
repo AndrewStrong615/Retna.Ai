@@ -13,6 +13,7 @@ import { deskWork, DoctorChart, ScanName, ScanState } from "@/components/DoctorC
 import { ImagingPanel } from "@/components/Imaging";
 import { Joined, mayJoin, OtherChart } from "@/components/JoinCharts";
 import { TreatmentsBox } from "@/components/Treatments";
+import { TryAgain } from "@/components/TryAgain";
 import { LanguageChip } from "@/components/Language";
 import { born } from "@/lib/people";
 import { SHOWN, words } from "@/components/Insurance";
@@ -25,11 +26,13 @@ export default function Chart() {
   const [p, setP] = useState<any>(null);
   const [edit, setEdit] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState("");   // why it could not be loaded
   useEffect(() => setId(qs("id")), []);
-  const load = () => api(`/patients/${id}`).then(setP).catch((x) => { if (x.detail?.joined_into) return location.replace(link(`/patient?id=${x.detail.joined_into}`)); setMsg({ text: errText(x), cls: "bad" }); });   // an old number leads to the kept chart
+  const load = () => api(`/patients/${id}`).then((x) => { setP(x); setLost(""); }).catch((x) => { if (x.detail?.joined_into) return location.replace(link(`/patient?id=${x.detail.joined_into}`)); setLost(errText(x)); });   // an old number leads to the kept chart
   useEffect(() => void (id && load()), [id]);
 
-  if (!p) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
+  const again = <TryAgain what={p ? "The chart below may be out of date." : "The chart could not be loaded."} err={lost} again={load} />;
+  if (!p) return <Shell>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
 
   // The front desk and billers get only their sections (CHART_SECTIONS in main.py): a missing one is left out, never shown as empty.
   const hidden = Object.entries({ notes: "notes", problems: "problems", treatments: "treatments", imaging: "imaging", allergies: "allergies", medications: "medications", claims: "claims",
@@ -85,7 +88,7 @@ export default function Chart() {
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
       right={<>{!doctor && last && <button className="mini" onClick={() => go(`/summary?id=${last.encounter_id}`)}>Print last visit&apos;s summary</button>}{mayJoin() && <a className="btn mini" href={link(`/join?a=${id}`)}>Join with another chart</a>}{role() !== "biller" && !DEMO && <a className="btn mini" href={link(`/record?id=${id}`)}>Copy of the record</a>}{role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}</>}>
-      {doctor ? <DoctorChart p={p} id={id} load={load} top={<>{both}{form}<Msg m={msg} /></>}>
+      {doctor ? <DoctorChart p={p} id={id} load={load} top={<>{both}{form}<Msg m={msg} />{again}</>}>
         <details className="fold" data-testid="fold-rest"><summary>Closed orders and follow-ups, appointments, claims, insurance, contact</summary>{contact}<div className="boxes">{boxes}</div>{timeline}</details>
       </DoctorChart> : <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="who2p"><span className="pav" aria-hidden="true">{p.first_name?.[0]}{p.last_name?.[0]}</span>
@@ -101,7 +104,7 @@ export default function Chart() {
         {both}
         {p.calls && takesCalls() && !DEMO && <TakeCall pid={id} phone={p.phone} calls={p.calls} onSaved={load} />}
         {form || contact}
-        <Msg m={msg} />
+        <Msg m={msg} />{again}
         {hidden.length > 0 && <p className="muted" style={{ margin: "0 0 16px" }}>Your role does not see this patient&apos;s {hidden.join(", ")}.</p>}
         {p.notes && <div className="box" style={{ marginBottom: 16 }}><h3>Eye pressure over time <span className="r"><span className="od">OD</span> blue · <span className="os">OS</span> purple · line at 21</span></h3>
           {iop.length < 2 ? <p className="muted" style={{ margin: 0 }}>{iop.length ? `One signed pressure so far: OD ${iop[0].od ?? "not measured"} / OS ${iop[0].os ?? "not measured"} mmHg (${day(iop[0].at)}).` : "No signed pressures yet."} The trend appears after the second signed visit.</p> : <>

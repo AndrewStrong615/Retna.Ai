@@ -6,6 +6,7 @@ import { api, errText, go, link, role } from "@/lib/api";
 import { askBeforeLeaving } from "@/lib/keys";
 import { day, Msg, Shell } from "@/components/Shell";
 import "./letter.css";
+import { TryAgain } from "@/components/TryAgain";
 
 // with the year, always: paper is read later
 const full = (s: string) => new Date(s.slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
@@ -17,10 +18,11 @@ export default function LetterPage() {
   const [name, setName] = useState(""), [contact, setContact] = useState("");
   const [printed, setPrinted] = useState(false), [stale, setStale] = useState(false), [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState("");   // why it could not be loaded
   const typed = useRef(false);
   const load = async (i: string) => {
-    try { const x = await api(`/letters/${i}`); setL(x); if (!typed.current || x.sent_at) { typed.current = false; setName(x.to_name ?? ""); setContact(x.to_contact ?? ""); } }
-    catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    try { const x = await api(`/letters/${i}`); setL(x); setLost(""); if (!typed.current || x.sent_at) { typed.current = false; setName(x.to_name ?? ""); setContact(x.to_contact ?? ""); } }
+    catch (x) { setLost(errText(x)); }
   };
   useEffect(() => { const i = new URLSearchParams(location.search).get("id") ?? ""; setId(i); void load(i); }, []);
   const open = l && !l.sent_at && l.task_status === "open";
@@ -35,13 +37,14 @@ export default function LetterPage() {
     } catch (x: any) { setMsg({ text: errText(x), cls: "bad" }); if (x?.status === 409) { setPrinted(false); setStale(true); await load(id); } }
     setBusy(false);
   };
-  if (!l) return <Shell crumb={<b>Letter</b>}>{msg ? <Msg m={msg} /> : <p className="muted">Loading...</p>}</Shell>;
+  const again = <TryAgain what={l ? "This page could not be refreshed." : "The letter could not be loaded."} err={lost} again={() => load(id)} />;
+  if (!l) return <Shell crumb={<b>Letter</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
   const c = l.content, back = role() === "provider" ? `/visit?id=${l.encounter_id}` : "/tasks";
   return (
     <Shell crumb={<><a href={link(back)}>{role() === "provider" ? "Visit" : "Tasks"}</a><span aria-hidden="true">›</span><b>Letter to {l.label}</b></>}>
       <div className="noprint">
         <h1>{l.corrects ? "Corrected letter" : "Letter"} to {l.label}</h1>
-        <Msg m={msg} />
+        <Msg m={msg} />{again}
         {l.sent_at ? <p data-testid="letter-state"><b>{HOW[l.how as keyof typeof HOW]}</b> on {full(day(l.sent_at))}, noted by {l.sent_by_name}. This is the letter as it went. <button className="mini" onClick={() => window.print()}>Print a copy</button></p>
           : !open ? <p data-testid="letter-state">Not sent. {l.resolution}</p> : <>
           {c.corrected && <p className="warn" data-testid="corrected">The physician corrected this note on {full(c.corrected)}. A letter printed before that is out of date: print it again.</p>}

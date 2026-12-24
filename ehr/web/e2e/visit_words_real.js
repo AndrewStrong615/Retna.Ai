@@ -10,7 +10,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { visitScreen } = require('./visit');
+const { visitScreen, pressSign } = require('./visit');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
 // The microphone is Chromium's pretend one; only the speech model is replaced, by a worker that answers when the test says so (window.__hear).
@@ -203,7 +203,7 @@ async function apiLogin(seeded) {
       const S = await visit(); await api(`/encounters/${S}/process`, { token: prov, body: { transcript: FIRST } });
       await open(S); await signable(); let go; const held = new Promise((r) => { go = r; });
       await page.route('**/sign', async (r) => { await held; await r.continue(); });
-      await sign.click(); await page.click('[data-testid=confirm-sign]'); await page.waitForTimeout(500);
+      await sign.click(); await pressSign(page); await page.waitForTimeout(500);
       check(await box.isDisabled() && await mic.isDisabled(), 'while the signature is on its way nothing can be dictated or typed');
       asked.length = 0; go(); await page.waitForSelector('[data-testid=signed-note]'); await page.unroute('**/sign');
     }

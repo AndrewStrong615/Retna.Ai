@@ -404,9 +404,10 @@ export default function Visit() {
   const medKey = JSON.stringify(note && [note.medications, givenToday(note)]), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
   useEffect(() => {
     if (!note) return;
+    let newest = true;   // the answer about an earlier list may come late, after the newer one
     const t = setTimeout(() => checkMeds(id, note)
-      .then((stop) => setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
-    return () => clearTimeout(t);
+      .then((stop) => newest && setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
+    return () => { newest = false; clearTimeout(t); };
   }, [medKey, chartKey]);
   // Editing never resolves a warning (the physician ticks it); clearing a finding drops that finding's own
   // unsupported / wrong-eye / hedged items, because it is no longer documented. Same rule as the server.

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import "./summary.css";
+import { TryAgain } from "@/components/TryAgain";
 
 const STATUS: Record<string, string> = { "Ask us": "ASK US", "Read this": "READ THIS", Stop: "STOP" };
 
@@ -17,14 +18,15 @@ export default function SummaryPage() {
   const [s, setS] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState("");   // why it could not be loaded
   const id = useRef(""), version = useRef(""), paper = useRef<HTMLElement>(null);
   // only a page that was just written down as printed comes out of the printer (see summary.css): from the browser's own menu it would be the page as it was when it was opened
   // for three minutes: the browser says "printing is over" (afterprint) too early on an iPad, and sometimes never
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const ready = (on: boolean) => { clearTimeout(timer.current); paper.current?.classList.toggle("ready", on); if (on) timer.current = setTimeout(() => ready(false), 180000); };
   const load = async () => {
-    try { const x = await api(`/encounters/${id.current}/summary`); if (x.content.version !== version.current) ready(false); version.current = x.content.version; setS(x); }
-    catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    try { const x = await api(`/encounters/${id.current}/summary`); if (x.content.version !== version.current) ready(false); version.current = x.content.version; setS(x); setLost(""); }
+    catch (x) { setLost(errText(x)); }
   };
   // what the patient gets is written down before the paper comes out; a page that has changed meanwhile is not printed
   const keep = async () => {
@@ -41,13 +43,14 @@ export default function SummaryPage() {
     if (await keep()) { ready(true); window.print(); await load(); }
     setBusy(false);
   };
-  if (!s) return <Shell crumb={<b>Take-home page</b>}>{msg ? <Msg m={msg} /> : <p className="muted">Loading...</p>}</Shell>;
+  const again = <TryAgain what={s ? "This page could not be refreshed." : "The page could not be loaded."} err={lost} again={load} />;
+  if (!s) return <Shell crumb={<b>Take-home page</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
   const c = s.content, desk = role() === "frontdesk";
   return (
     <Shell crumb={<><a href={link(desk ? "/schedule" : `/patient?id=${s.patient_id}`)}>{desk ? "Schedule" : "Patient"}</a><span aria-hidden="true">›</span><b>Take-home page</b></>}>
       <div className="noprint">
         <h1>Take-home page for {c.patient}</h1>
-        <Msg m={msg} />
+        <Msg m={msg} />{again}
         {s.printed?.out_of_date && <p className="warn" data-testid="out-of-date"><b>The page printed on {s.printed.on} is out of date.</b> Tell the patient what is different and give them this one.</p>}
         {s.tell.length > 0 && <div className="callout" data-testid="tell"><b>Before the patient leaves</b><ul>{s.tell.map((t: string) => <li key={t}>{t}</li>)}</ul>{c.glasses?.state === "newer" && <a href={link(`/summary?id=${c.glasses.visit}`)} className="btn" data-testid="newer-glasses">Open the page with the newer glasses prescription</a>}</div>}
         <div className="row summaryacts"><button className="primary" disabled={busy} onClick={() => void print()}>Print</button>

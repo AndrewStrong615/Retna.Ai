@@ -95,7 +95,7 @@ async function apiLogin(email) {
     await box.locator('button:has-text("Record payment")').click();
     await form.getByLabel('Amount received').fill('15');
     await form.locator('button:has-text("Save")').click();
-    await box.locator('[role=alert]').waitFor();
+    await box.locator('.alert[role=alert]').waitFor();
     offline = false;
     await form.locator('button:has-text("Save")').click();
     await balance.locator('text=owes $25.00').waitFor();
@@ -110,7 +110,7 @@ async function apiLogin(email) {
     await box.locator('button:has-text("Record payment")').click();
     await form.getByLabel('Amount received').fill('5');
     await form.locator('button:has-text("Save")').click();
-    await box.locator('[role=alert]').waitFor();
+    await box.locator('.alert[role=alert]').waitFor();
     check(await box.locator('button:has-text("Entered by mistake")').first().isDisabled(), 'nothing else can be started while a save is unanswered');
     offline = false; lost = 1;
     await form.getByLabel('Amount received').fill('7');

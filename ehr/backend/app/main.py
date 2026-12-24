@@ -53,7 +53,8 @@ def _conn(request: Request, user=Depends(auth.current_user)):
     # A failed request's transaction is rolled back with its READ rows, although the data was read (and may have
     # gone into the error, or to the AI service): those reads and the failure are written again, in their own
     # transaction (audit.failed).
-    tracked = audit.Request(user["sid"], getattr(request.scope.get("route"), "path", ""), request.headers.get(auth.BACKGROUND_HEADER) == "1")
+    tracked = audit.Request(user["sid"], getattr(request.scope.get("route"), "path", ""), request.headers.get(auth.BACKGROUND_HEADER) == "1",
+                            request.headers.get(audit.READ_HEADER))
     try:
         with db.scoped(user["clinic"], user["sub"]) as conn:
             audit.track(conn, tracked)
