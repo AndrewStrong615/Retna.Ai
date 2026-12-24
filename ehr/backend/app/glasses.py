@@ -187,25 +187,37 @@ def sheet(conn, e, day, today, shown=True) -> tuple[dict | None, list[str]]:
     moved = any((plain(x["od"]), plain(x["os"])) != mine for x in before) or (signed_eye(f.get("refraction_od")), signed_eye(f.get("refraction_os"))) != mine
     # numbers that must not be used stand nowhere on this page, not even in its data
     eyes = None if now["state"] else [["Right eye (OD)", *_cells(row["od"])], ["Left eye (OS)", *_cells(row["os"])]]
-    return ({"state": now["state"], "key": hashlib.sha256(repr([sorted(x.items()) for x in mine]).encode()).hexdigest()[:12], "visit": now["visit"] and str(now["visit"]), "eyes": eyes, "until": day(row["expires_on"]), "written": day(row["created_at"].date()) if row["reason"] else None, "replaces": bool(before), "moved": moved, "notes": row["notes"]},
+    return ({"state": now["state"], "rx": str(row["rx_id"]), "key": hashlib.sha256(repr([sorted(x.items()) for x in mine]).encode()).hexdigest()[:12], "visit": now["visit"] and str(now["visit"]), "eyes": eyes, "until": day(row["expires_on"]), "written": day(row["created_at"].date()) if row["reason"] else None, "replaces": bool(before), "moved": moved, "notes": row["notes"]},
             [_WHY[now["state"]].format(on=now["on"] and day(now["on"]))] if now["state"] else [])
 
 
-def in_hand(conn, encounter_id, told=True) -> str | None:
-    """Which numbers (`key`) the patient has on paper from this visit and may still use. Only a printed sheet gives them any. "Withdrawn" and "there is a newer one" take them back, printed or (told) said on the
-    phone; a page that lacks the sheet because the note was corrected takes nothing back."""
-    key = None
-    for r in conn.execute("SELECT kind, content -> 'glasses' AS g FROM visit_summaries WHERE encounter_id = %s AND (kind = 'printed' OR %s) ORDER BY made_at", (encounter_id, told)):
-        g = r["g"] or {}
-        key = None if g.get("state") in ("withdrawn", "newer") else g["key"] if g.get("eyes") and r["kind"] == "printed" else key
-    return key
+def pages(conn, e, told=True) -> list[dict]:
+    """What this patient's pages said about glasses, in the order they were printed or (told) the front desk was asked to tell them: `own` of the visit `e`, `later` of a later one."""
+    return conn.execute("SELECT s.kind, s.encounter_id = %s AS own, (v.date_of_service, v.signed_at) > (%s, %s) AS later, s.content -> 'glasses' AS g FROM visit_summaries s JOIN encounters v USING (encounter_id, clinic_id) "
+                        "WHERE s.patient_id = %s AND (s.kind = 'printed' OR %s) ORDER BY s.made_at", (e["encounter_id"], e["date_of_service"], e["signed_at"], e["patient_id"], told)).fetchall()
 
 
-def news(have: str | None, now: dict | None) -> bool:
-    """Has the patient to hear something about the glasses of this visit? Not while it is held: nobody knows yet that their paper is wrong."""
-    if not now or now["state"] in ("held", "unsigned"):
+def news(before: list[dict], now: dict | None) -> bool:
+    """Has the patient to hear something about the glasses of this visit? `before`: pages(); `now`: its sheet. A sheet is given only on paper; "do not use it" can be said on the phone; a page that lacked the sheet
+    because the note was corrected says nothing."""
+    if not now or now["state"] in ("held", "unsigned"):                      # held: nobody knows yet that their paper is wrong
         return False
-    return now["key"] != have if now["state"] is None else bool(have) and (now["state"] == "withdrawn" or now["key"] != have)
+    paper = said = rx = None                                                 # numbers of the last sheet on paper; numbers last heard of (None: "withdrawn"); the prescription that was last printed, or told to stand
+    replaced = False                                                         # they got glasses of a later visit since
+    for r in before:
+        x = r["g"] or {"state": "none"}
+        if not r["own"]:
+            replaced = replaced or r["later"] and x["state"] in (None, "held")
+        elif x["state"] is None:
+            paper, said, rx, replaced = x["key"] if r["kind"] == "printed" else paper, x["key"], x["rx"], False
+        elif x["state"] in ("held", "unsigned"):                             # the task they were called for named no numbers any more: only the paper is sure
+            said, rx = said and paper, None
+        elif x["state"] != "none":
+            replaced = replaced or x["state"] == "newer"
+            said, rx = None if x["state"] == "withdrawn" or said is None else x["key"], None
+    if now["state"] is None:
+        return rx != now["rx"] and (replaced or any(r["own"] for r in before) and (paper != now["key"] or said != now["key"]))      # a page of this visit that was never printed will have the sheet
+    return said is not None and (now["state"] == "withdrawn" or said != now["key"])
 
 
 def visits(conn, patient_id) -> list:

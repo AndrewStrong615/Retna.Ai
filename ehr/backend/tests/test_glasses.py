@@ -325,9 +325,21 @@ def test_a_newer_prescription_makes_no_paper_wrong(env, h):
     printed(c, h, eid)
     signed(c, h, pid=pid)
     assert not page(c, h, eid)["printed"]["out_of_date"] or page(c, h, eid)["content"]["newer_visit"]
-    say = lambda have, state, key: glasses.news(have, {"state": state, "key": key})
-    assert not any(say("a", s, "a") for s in (None, "newer", "again", "expired", "held", "unsigned")) and not say(None, "withdrawn", "a") and not say(None, "newer", "a") and not glasses.news("a", None)
-    assert say("a", None, "b") and say(None, None, "b") and say("a", "withdrawn", "a") and say("a", "newer", "b") and not say("a", "held", "b")
+
+
+# What the patient has heard so far (P = printed, T = the front desk was asked to tell them; B = of a later visit), what the prescription is now, and whether they have to hear of it. Numbers a, b; the row behind them 1, 2, 3.
+@pytest.mark.parametrize("before, now, call", [
+    ("P:a1", "a1", False), ("P:a1", "a2", False), ("P:a1", "b2", True), ("P:none", "a1", True), ("", "a1", False),
+    ("P:a1", "held:b2", False), ("P:a1", "withdrawn:a2", True), ("P:none", "withdrawn:a2", False), ("P:a1", "newer:a1", False), ("P:a1", "newer:b2", True), ("P:a1", "expired:a1", False), ("P:a1", "again:a1", False),
+    ("P:a1 T:b2", "b2", False), ("P:a1 T:b2", "b3", True), ("P:a1 T:b2 T:held:b2", "b3", True), ("P:a1 T:b2 T:held:b2", "withdrawn:b3", True), ("P:a1 T:b2 T:held:b2", "newer:b2", True), ("P:a1 T:b2 P:held:b2", "b3", True), ("P:a1 T:b2 P:b2", "b3", False), ("P:a1 T:b2", "a3", True),
+    ("P:a1 T:held:a1", "a2", False), ("P:a1 T:withdrawn:a2", "withdrawn:a2", False), ("P:a1 T:withdrawn:a2", "a3", True), ("P:a1 T:withdrawn:a2 T:a3", "withdrawn:a3", True), ("P:a1 T:withdrawn:a2 T:a3", "a3", False),
+    ("P:a1 T:newer:b2", "withdrawn:b2", True), ("P:a1 T:newer:b2", "b2", True), ("P:a1 B:a1", "a2", True), ("P:a1 B:held:a1", "a2", True), ("P:a1 P:newer:a1", "a2", True), ("P:a1 B:a1 P:a1", "a1", False), ("B:a1", "a2", True), ("P:again:a1", "withdrawn:a1", False)])
+def test_who_has_to_hear_of_it(before, now, call):
+    def sheet(t):
+        state, _, n = t.rpartition(":")
+        return None if n == "none" else {"state": state or None, "key": n[0], "rx": n[1]}
+    said = [{"kind": "told" if k == "T" else "printed", "own": k != "B", "later": k == "B", "g": sheet(t)} for k, t in (x.split(":", 1) for x in before.split())]
+    assert glasses.news(said, sheet(now)) is call
 
 
 def test_numbers_that_were_corrected_or_withdrawn_stand_on_no_paper(env, h):

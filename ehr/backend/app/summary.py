@@ -566,17 +566,16 @@ def _look(conn, patient_id, encounters, corrected, signed, glasses_of=frozenset(
     newest = str(newest["encounter_id"])
     as_used = lambda page: {(m["name"], m["eye"], m["how"], m["status"] == "Stop") for m in page["medicines"]}
     pages = []                                                               # one call to the patient is enough, whatever else it changes; but glasses stand on the page of their own visit
-    calling = conn.execute("SELECT 1 FROM tasks WHERE patient_id = %s AND title = %s AND status = 'open' LIMIT 1", (patient_id, OUT_OF_DATE)).fetchone()
     for eid in [newest, *sorted(encounters - {newest}), *sorted(glasses_of - encounters - {newest})]:
         was = conn.execute("SELECT content FROM visit_summaries WHERE encounter_id = %s ORDER BY made_at DESC LIMIT 1", (eid,)).fetchone()      # what was printed, or what the desk was told since
-        now, _ = compose(conn, _visit(conn, eid), shown=False)
+        visit = _visit(conn, eid)
+        now, _ = compose(conn, visit, shown=False)
         if was:
             both = not now["newer_visit"] and not was["content"]["newer_visit"]
-            same = lambda: calling and now["glasses"] and all((was["content"].get("glasses") or {}).get(k) == now["glasses"][k] for k in ("key", "state"))      # the desk is on it already
-            news = not pages and (eid == newest or eid in encounters) and _medical(now, both) != _medical(was["content"], both) or glasses.news(glasses.in_hand(conn, eid), now["glasses"]) and not same()
+            news = not pages and (eid == newest or eid in encounters) and _medical(now, both) != _medical(was["content"], both) or glasses.news(glasses.pages(conn, visit), now["glasses"])
         else:                                                                # nobody printed the newest page: the patient still follows the one before
             news = not pages and eid == newest and bool(had) and (corrected and bool(now["corrections"]) or any((m["was"] or "").endswith("after this visit") for m in now["medicines"])
-                                      or str(signed) == newest and had["date_of_service"] == _visit(conn, eid)["date_of_service"] and as_used(now) != as_used(had["content"]))
+                                      or str(signed) == newest and had["date_of_service"] == _visit(conn, eid)["date_of_service"] and as_used(now) != as_used(had["content"])) or glasses.news(glasses.pages(conn, visit), now["glasses"])
         if news:
             conn.execute("INSERT INTO visit_summaries (clinic_id, patient_id, encounter_id, kind, content, made_by) VALUES (current_clinic(), %s, %s, 'told', %s, current_app_user())", (patient_id, eid, Jsonb(now)))
             pages.append((eid, now["visit"]))
@@ -603,7 +602,7 @@ def get_summary(encounter_id: UUID, conn=conn_for):
     audit.read(conn, "visit_summaries", [last] if last else [], "summary_id")
     both = last and not page["newer_visit"] and not last["content"]["newer_visit"]
     return {"encounter_id": encounter_id, "patient_id": e["patient_id"], "content": page, "tell": tell,
-            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both) or glasses.news(glasses.in_hand(conn, encounter_id, told=False), page["glasses"])}}
+            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both) or glasses.news(glasses.pages(conn, e, told=False), page["glasses"])}}
 
 
 class Printed(BaseModel):
