@@ -30,8 +30,8 @@ export default function Login() {
     setErr("");
     try {
       const r = await api("/auth/login", { body: { email, password }, auth: "" });
-      setPending(r.pending_token);
       if (!r.mfa_enrolled) setEnroll(await api("/auth/mfa/enroll", { method: "POST", auth: r.pending_token }));
+      setPending(r.pending_token);   // last: step 2 appears whole, or the authenticator's code would push "Sign in" away under a press
     } catch (x: any) {
       setErr(explain(x, "password"));
     }
