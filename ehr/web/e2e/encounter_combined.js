@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { freshCode } = require('./totp');
+const { pressSign } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -105,7 +106,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   const d1 = await draft(E1, prov);
   check(d1.working && d1.working.revision >= 1 && d1.review.open_items.length === 0, 'A. routine: the draft was saved by itself (revision ' + d1.working?.revision + '), the server review has nothing open');
   check(/Saved at/.test(await page.innerText('[data-testid=save-state]')) && await page.isEnabled('[data-testid=review-sign]'), 'A. routine: "Saved at <time>", Review & sign enabled');
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=signed-banner]');
   const sa = status(E1); check(sa.status === 'signed' && sa.signed_notes == 1 && sa.claims == 1, 'A. routine: signed once, one claim');
   const sn = sql(`SELECT content FROM notes WHERE encounter_id = ${lit(E1)} AND kind = 'signed'`)[0].content;
   check(JSON.stringify(sn).includes('working_revision') || sql(`SELECT count(*) AS n FROM physician_drafts WHERE encounter_id = ${lit(E1)}`)[0].n >= 1, 'A. routine: a working revision exists for the signed visit');
@@ -146,7 +147,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   const bare = await api(`/encounters/${E2}/sign`, { token: prov, ok: false, body: { ...body, findings: { ...body.findings, lens_os: '5+ NS' }, acknowledged: dd.review.decisions.map((x) => x.item_id), acknowledgements: dd.review.decisions.map((x) => ({ item_id: x.item_id, fingerprint: x.fingerprint })) } });
   check(bare.status === 409 || bare.status === 422, 'D. the server refuses a signature whose value differs from the confirmed one (HTTP ' + bare.status + ')');
   check(status(E2).status !== 'signed', 'D. nothing signed by that attempt');
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=signed-banner]');
   check(sql(`SELECT content->'findings'->>'lens_os' AS v FROM notes WHERE encounter_id = ${lit(E2)} AND kind = 'signed'`)[0].v === '4+ NS', 'D. the signed note holds the value the physician confirmed (4+ NS)');
   await SHOT(page, '9_signed');
 
@@ -232,10 +233,10 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   // O. signing failure then success, signed reload, server refuses further writes
   await open(page, E5); await page.waitForSelector('#f-plan_text'); await saved(page);
   await page.route(/\/api\/encounters\/[^/]+\/sign$/, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"boom"}' }), { times: 1 });
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=sign-failed]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=sign-failed]');
   check(/No signature on the server so far/.test(await page.innerText('[data-testid=sign-failed]')), 'O. it says the visit is still open on the server');
   check(status(E5).status !== 'signed' && await page.locator('[data-testid=signed-banner]').count() === 0, 'O. signing failure: not signed, no success shown, edits kept');
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=signed-banner]');
   check(status(E5).status === 'signed', 'O. retry signs');
   await page.reload(); await page.waitForSelector('[data-testid=signed-note]');
   const put = await api(`/encounters/${E5}/physician-draft`, { method: 'PUT', token: prov, ok: false, body: { source_draft_version: 1, expected_revision: 99, request_id: crypto.randomUUID(), content: { findings: {}, billing: { visit_code: { code: '92014', description: 'x', modifiers: [] }, procedures: [], diagnostics: [], icd10_codes: [], ncci_flags: [] }, orders: [], medications: [], follow_up: null, fulfilled_recalls: [] }, review_decisions: [] } });
@@ -274,7 +275,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   check(await page.isDisabled('[data-testid=review-sign]') && sk(E9).status !== 'signed' && sk(E9).claims == 0, 'Q1. new discrepancy open, nothing signed, no claim');
   await SHOT(page, '3_new_clinical_discrepancy_open');
   await confirmAll(page); await saved(page);
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=signed-banner]');
   check(lens(E9) === '4+ NS' && sk(E9).signed_notes == 1 && sk(E9).claims == 1, 'Q1. after the physician\'s explicit confirmation: signed 4+ NS, exactly one signed note, one claim');
   // Q2. INITIALLY UNSAVED draft: the edit is made before the first autosave could have finished
   await open(page, E10); await page.fill('#tx', DEFECT); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review]');
@@ -283,7 +284,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid=review-item][data-open=true]').length >= 1, null, { timeout: 20000 });
   check(await page.isDisabled('[data-testid=review-sign]') && sk(E10).status !== 'signed', 'Q2. the server\'s review of the edited value is open; nothing signed');
   await confirmAll(page); await saved(page);
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=signed-banner]');
   check(lens(E10) === '4+ NS' && sk(E10).signed_notes == 1 && sk(E10).claims == 1, 'Q2. signed 4+ NS once, one claim');
   // Q3. several items; correcting one keeps the unrelated confirmation
   await open(page, E11); await structure(page, 'Lens OS possible 2+ NS. Cornea OD possible haze. Assessment: cataract OS. Plan: return 6 months.');
@@ -454,11 +455,11 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
       check(await winB.isEnabled('[data-testid=review-sign]'), 'T1 (workspace). the discrepancy is confirmed: signing possible'); }
     await api(`/encounters/${E}/findings?confirm=true`, { method: 'PUT', token: tech, body: { pupils_od: 'fixed dilated 7 mm' } });   // changed after the physician confirmed
     const w = view === 'classic' ? page : winB, signBtn = view === 'classic' ? '.signbar button' : '[data-testid=review-sign]';
-    if (await w.isEnabled(signBtn)) { await w.click(signBtn); if (view !== 'classic') await w.click('[data-testid=confirm-sign]').catch(() => {}); await w.waitForTimeout(2500); }
+    if (await w.isEnabled(signBtn)) { await w.click(signBtn); if (view !== 'classic') await pressSign(w).catch(() => {}); await w.waitForTimeout(2500); }
     check(sk(E).status !== 'signed' && sk(E).signed_notes == 0 && sk(E).claims == 0, `T1 (${label}). the old confirmation did not authorize the changed technician value: no signed note, no claim`);
     const unconfirmed = view === 'classic' ? (await w.locator('.alert input[type=checkbox]:not(:checked)').count()) : (await w.locator('[data-testid=review-item][data-open=true]').count());
     check(unconfirmed >= 1 && await w.isDisabled(signBtn), `T1 (${label}). the changed discrepancy is shown open again and signing is blocked until the physician confirms it`);
-    if (view === 'classic') await signLoop(page, E); else { await confirmAll(winB); await saved(winB); await winB.click('[data-testid=review-sign]'); await winB.click('[data-testid=confirm-sign]'); await winB.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); }
+    if (view === 'classic') await signLoop(page, E); else { await confirmAll(winB); await saved(winB); await winB.click('[data-testid=review-sign]'); await pressSign(winB); await winB.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); }
     await until(() => sk(E).status === 'signed', `T1 (${label}) signed after explicit confirmation of the new value`);
     check(sk(E).signed_notes == 1 && sk(E).claims == 1, `T1 (${label}). after the explicit new confirmation: exactly one signed note and one claim`);
   }
@@ -553,7 +554,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
     else { await page.fill('input[aria-label="Lens OD"]', '2+ NS'); await page.waitForSelector('[data-testid=classic-conflict]', { timeout: 20000 }); await page.click('button:has-text("Load the saved version")'); await page.waitForTimeout(1500); }
     check(JSON.stringify(await boxStates(stale)) === '[false,false]', `U1 (${ui}). conflict resolution (load the saved version) keeps the saved recall choice, not the default`);
     // signing: the recalls closed are exactly the saved choice (here: none), and no recall changes status otherwise
-    if (ui === 'classic') await signLoop(page, R.E); else { await confirmAll(winB); await saved(winB); await winB.click('[data-testid=review-sign]'); await winB.click('[data-testid=confirm-sign]'); await winB.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); }
+    if (ui === 'classic') await signLoop(page, R.E); else { await confirmAll(winB); await saved(winB); await winB.click('[data-testid=review-sign]'); await pressSign(winB); await winB.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); }
     await until(() => sk(R.E).status === 'signed', `${ui}: signed`);
     check(rstat(R.A) === 'due' && rstat(R.B) === 'due' && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, `U1 (${ui}). signed with no recall chosen: neither recall was completed (A back on the front desk's list, B still due); one note, one claim`);
   }
@@ -589,7 +590,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
     const E = await mk('edit while signing (workspace)', ROUTINE); await open(winB, E); await saved(winB);
     let holdW = false, goW; const gW = new Promise((r) => { goW = r; });
     await winB.route(`**/api/encounters/${E}/sign`, async (route) => { if (holdW) await gW; await route.continue(); });
-    holdW = true; await winB.click('[data-testid=review-sign]'); await winB.click('[data-testid=confirm-sign]'); await winB.waitForTimeout(800);
+    holdW = true; await winB.click('[data-testid=review-sign]'); await pressSign(winB); await winB.waitForTimeout(800);
     const lb = await winB.inputValue('#f-lens_os');
     await winB.fill('#f-lens_os', '', { timeout: 2500 }).catch(() => {});
     const ed = (await winB.inputValue('#f-lens_os')) !== lb;
@@ -617,7 +618,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   const heldSign = async (p, E, mode) => {   // mode: 'ok' = held then released; 'fail' = held then answered 503
     let hold = true, go; const g = new Promise((r) => { go = r; }); const sent = { body: null };
     await p.route(`**/api/encounters/${E}/sign`, async (route) => { sent.body = JSON.parse(route.request().postData() || '{}'); if (hold) await g; if (mode === 'fail' && hold) { hold = false; return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'down' }) }); } hold = false; return route.continue(); });
-    await p.click('[data-testid=review-sign]'); await p.click('[data-testid=confirm-sign]');
+    await p.click('[data-testid=review-sign]'); await pressSign(p);
     await until(() => sent.body, 'the sign request reached the network layer');
     return { sent, release: () => go() };
   };
@@ -650,7 +651,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
     check(!(await boxes(p).first().isDisabled()) && sk(R.E).signed_notes == 0 && sk(R.E).claims == 0 && rstat(R.A) === 'scheduled', 'V (failed sign). after the failed signature the boxes can be changed again; nothing signed, recall untouched');
     await boxes(p).nth(1).check(); await until(async () => sameArr((await wsRecalls(R.E)) ?? [], [R.A, R.B]), 'V (failed sign): the new choice is saved'); await saved(p);
     await p.unroute(`**/api/encounters/${R.E}/sign`);
-    await p.click('[data-testid=review-sign]'); await p.click('[data-testid=confirm-sign]'); await p.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); await p.waitForTimeout(1000);
+    await p.click('[data-testid=review-sign]'); await pressSign(p); await p.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); await p.waitForTimeout(1000);
     check(rstat(R.A) === 'done' && rstat(R.B) === 'done' && sameArr(lastWork(R.E) ?? [], [R.A, R.B]) && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, 'V (failed sign). the later choice was signed: both recalls done, working copy agrees, one note, one claim');
   }
   await winB.close();

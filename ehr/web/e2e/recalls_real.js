@@ -35,7 +35,7 @@ const recallRow = (id) => sql(`SELECT * FROM recalls WHERE recall_id = ${lit(id)
 
 // ---- TOTP: e2e/totp.js (each code is accepted once, so every sign-in waits for an unused step) ----
 const { freshCode } = require('./totp');
-const { visitScreen } = require('./visit');
+const { visitScreen, pressSign } = require('./visit');
 const secrets = {};   // email -> TOTP secret, kept from the first (enrolling) sign-in
 
 // ---- the API, through the same Next.js server the browser uses (/api/* -> FastAPI) ----
@@ -129,7 +129,7 @@ async function bookAndCheckIn(desk, recallId) {
         const ready = page.locator('[data-testid=review-sign]:not([disabled])'), item = page.locator('[data-testid=confirm-item]:not([disabled])').first();
         for (let i = 0; i < 40 && !(await ready.count()); i++) { await item.click({ timeout: 500 }).catch(() => {}); await page.waitForTimeout(200); }   // each open question by its own button
         await ready.click();
-        await page.click('[data-testid=confirm-sign]');
+        await pressSign(page);
         return void await page.waitForSelector('[data-testid=signed-banner]');
       }
       await dictate();
