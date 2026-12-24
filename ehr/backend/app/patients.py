@@ -369,6 +369,7 @@ def born(conn, day: dt.date):
 # ---------- a wrong name, birthday or sex ----------
 
 from .main import FRONT, app, check_eligibility, conn_for  # noqa: E402
+from . import hours  # noqa: E402
 
 FIELDS = ("first_name", "last_name", "dob", "sex")
 
@@ -453,5 +454,5 @@ def also_then(conn, appointment: dict) -> list[dict]:
     return audit.read(conn, "patients", conn.execute(
         "SELECT p.patient_id, p.first_name, p.last_name, a.starts_at FROM appointments a JOIN patients p USING (patient_id, clinic_id) WHERE a.provider_id = %(provider_id)s "
         "AND a.appointment_id <> %(appointment_id)s AND a.status NOT IN ('cancelled', 'no-show', 'left') "
-        "AND a.starts_at > %(starts_at)s::timestamptz - interval '20 minutes' AND a.starts_at < %(starts_at)s::timestamptz + interval '20 minutes' ORDER BY a.starts_at",
-        appointment).fetchall(), "patient_id")
+        "AND a.starts_at > %(starts_at)s::timestamptz - make_interval(mins => %(minutes)s) AND a.starts_at < %(starts_at)s::timestamptz + make_interval(mins => %(minutes)s) ORDER BY a.starts_at",
+        {**appointment, "minutes": hours.minutes(hours.load(conn), appointment["provider_id"])}).fetchall(), "patient_id")
