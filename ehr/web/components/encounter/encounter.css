@@ -453,7 +453,7 @@
 /* centred on the paper, never over the margin where the questions are answered */
 @media (min-width: 1100px) { .ws .actions { left: calc(var(--side, 240px) + 28px + (100vw - var(--side, 240px) - 50px - 342px) / 2); max-width: calc(100vw - var(--side, 240px) - 50px - 342px - 16px); } }
 /* the paper is narrow here: the bar gives up its decoration, so that it stays one row and "Go to first" is not cut off */
-@media (min-width: 1100px) and (max-width: 1279px) { .ws .actions { max-width: calc(100vw - var(--side, 240px) - 50px - 342px); gap: 8px; } .ws .actions .dots, .ws .actions .kbd { display: none; } .ws .actions > button { flex: none; } }
+@media (min-width: 1100px) and (max-width: 1279px) { .ws .actions { max-width: calc(100vw - var(--side, 240px) - 50px - 342px); gap: 8px; } .ws .actions .dots, .ws .actions .kbd { display: none; } .ws .actions > button { flex: none; padding: 0 10px; } .ws .actions .why2 { gap: 6px; } .ws .actions .why2 button.link { padding: 2px 8px; } }
 @media (max-width: 1099px) { .ws[data-stage=before] .actions > button.primary { display: none; } .ws[data-stage=before] .actions { padding-right: 18px; } }
 @media (max-width: 1279px) { .ws .paper { padding: 24px 24px 110px; } .ws .paperlay { grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; } }
 @media (max-width: 1599px) { .ws .actions .codes, .ws .actions .g { display: none; } }
