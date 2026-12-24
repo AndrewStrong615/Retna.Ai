@@ -4,16 +4,18 @@ import { useEffect, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
 import { usd } from "@/components/Account";
 import { Msg, Shell } from "@/components/Shell";
+import { TryAgain } from "@/components/TryAgain";
 
 export default function Prices() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState("");
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState("");   // why it could not be loaded
   const [kept, setKept] = useState<any>(null);   // waiting claims of earlier visits, still at the price before
   const [busy, setBusy] = useState(false);
   const admin = role() === "admin";
-  const load = () => api("/clinic/prices").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  const load = () => api("/clinic/prices").then((x) => { setRows(x); setLost(""); }).catch((x) => setLost(errText(x)));
   useEffect(() => { const c = new URLSearchParams(location.search).get("code") ?? ""; setQ(c); setOpen(c); void load(); }, []);
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = (rows ?? []).filter((r) => words.every((w) => `${r.code} ${r.words}`.toLowerCase().includes(w)));
@@ -30,6 +32,7 @@ export default function Prices() {
     <Shell crumb={<b>Prices</b>}>
       <div className="ph"><div><h1>Prices</h1><div className="sub">What the clinic charges for each code. {admin ? "" : "Set by your administrator."}</div></div><a className="r btn" href={link("/claims")}>Back to claims</a></div>
       <Msg m={msg} />
+      <TryAgain what="The prices could not be loaded." err={lost} again={load} />
       {kept && <div className="callout" data-testid="kept" style={{ marginBottom: 12 }}>{kept.n} waiting claim{kept.n === 1 ? "" : "s"} for earlier visits {kept.n === 1 ? "keeps" : "keep"} the price before. <button className="mini" disabled={busy} onClick={async () => { const { n, ...b } = kept; setBusy(true); await save(b, true).catch((x) => setMsg({ text: errText(x), cls: "bad" })); setBusy(false); }}>Use {usd(kept.price)} from {kept.effective_from} on</button></div>}
       {missing.length > 0 && <div className="callout" style={{ marginBottom: 12 }}>Claims wait for a price: {missing.map((r, k) => <span key={r.code}>{k > 0 && ", "}<button className="mini" onClick={() => { setQ(r.code); setOpen(r.code); }}>{r.code}</button> ({r.waiting})</span>)}</div>}
       <label style={{ maxWidth: 360, display: "block", marginBottom: 12 }}>Find a code<input value={q} placeholder="e.g. 92083 or visual field" onChange={(e) => { setQ(e.target.value); setOpen(""); }} /></label>

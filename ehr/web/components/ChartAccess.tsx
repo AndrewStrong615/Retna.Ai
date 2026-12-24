@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api, DEMO, errText } from "@/lib/api";
 import { clock } from "@/lib/time";
+import { TryAgain } from "@/components/TryAgain";
 
 const WHAT: Record<string, string> = { patients: "details", encounters: "visit", clinical_findings: "exam", notes: "note", physician_drafts: "note draft",
   prescriptions: "prescription", billing_claims: "claim", second_claims: "claim to the second insurer", patient_payments: "payment", allergies: "allergies", medications: "medications", problems: "problems",
@@ -17,8 +18,8 @@ export function ChartAccess({ pid }: { pid: string }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const load = async (n: number) => {
-    setDays(n); setBusy(true); setErr(""); setRows(null);
-    try { setRows(await api(`/patients/${pid}/access?days=${n}`)); } catch (x) { setErr(errText(x)); }
+    setDays(n); setBusy(true); setRows(null);
+    try { setRows(await api(`/patients/${pid}/access?days=${n}`)); setErr(""); } catch (x) { setErr(errText(x)); }
     setBusy(false);
   };
   return (
@@ -27,8 +28,8 @@ export function ChartAccess({ pid }: { pid: string }) {
       {DEMO ? <p className="muted sm">The demo keeps no record of who looked at what. The real system logs every view and change.</p> : <>
         <label className="sm">Show <select value={days} disabled={busy} onChange={(e) => load(Number(e.target.value))}>
           <option value={7}>the last 7 days</option><option value={90}>the last 90 days</option><option value={2200}>the last 6 years</option></select></label>{" "}
-        {!rows && <button className="mini" disabled={busy} onClick={() => load(days)}>{busy ? "Looking..." : "Show"}</button>}
-        {err && <p className="alert bad" role="alert">{err}</p>}
+        {!rows && !err && <button className="mini" disabled={busy} onClick={() => load(days)}>{busy ? "Looking..." : "Show"}</button>}
+        <TryAgain what="The list could not be loaded." err={err} again={() => load(days)} />
         {rows?.length === 0 && <p className="muted sm">Nobody in this time.</p>}
         {rows?.map((r) => {
           const opened = Number(r.opened), shown = Number(r.shown), listed = Number(r.listed), unknown = Number(r.unknown);

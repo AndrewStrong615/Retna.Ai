@@ -12,6 +12,7 @@ import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
 import { measured, say, whenFree } from "@/lib/urgent";
 import { Told } from "@/components/UrgentLine";
+import { TryAgain } from "@/components/TryAgain";
 
 const FIELDS: [string, string, string][] = [
   ["va_sc", "VA uncorrected", "20/25-2, CF 3 ft, HM, LP"], ["va_cc", "VA corrected", "20/20-1 ..."],
@@ -36,6 +37,7 @@ export default function Intake() {
   const [v, setV] = useState<Record<string, string>>({});
   const [conflicts, setConflicts] = useState<Record<string, { on_file: string; new: string }> | null>(null);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState("");   // why it could not be loaded
   useEffect(() => setId(qs("id")), []);
   // What the boxes held when they last matched the server. A box that differs from it holds something typed and not saved yet:
   // a reload (after a save, or after an allergy was added below) never touches it.
@@ -46,6 +48,7 @@ export default function Intake() {
   const askNow = useRef(() => {});
   const load = (n = ++sent.current) => api(`/encounters/${id}`).then((e) => {
     if (n !== sent.current) return;
+    setLost("");
     const was = saved.current;
     const now = Object.fromEntries([...KEYS, ...EXTRA].map((k) => [k, (k === "chief_complaint" ? e : e.findings)?.[k]?.toString() ?? ""]));
     saved.current = Object.fromEntries(Object.entries(now).map(([k, x]) => [k, was[k] === UNKNOWN ? UNKNOWN : x]));   // only a save settles those
@@ -54,7 +57,7 @@ export default function Intake() {
     if (MEASURED.every((k) => (vNow.current[k] ?? "") === (was[k] ?? ""))) heard(nums);   // nothing typed and unsaved: what is on file
     else { askedFor.current = ""; setTimeout(() => askNow.current(), 0); }   // some boxes are typed, others may have changed on file: judged together
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
-  }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  }).catch((x) => { if (n === sent.current) setLost(errText(x)); });
   useEffect(() => void (id && load()), [id]);
   useEffect(() => { if (enc && location.hash === "#images") document.getElementById("images")?.scrollIntoView(); }, [!!enc]);   // "Add scans" on the visit
 
@@ -127,7 +130,8 @@ export default function Intake() {
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
 
-  if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
+  const again = <TryAgain what={enc ? "What others have entered may be missing here." : "The visit could not be loaded."} err={lost} again={() => load()} />;
+  if (!enc) return <Shell>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
   const locked = CLOSED.includes(enc.status);
   const orders = (enc.context.open_tasks ?? []).filter((t: any) => t.kind === "order");
   const counted = KEYS.filter((k) => !k.startsWith("refraction"));   // not every visit needs glasses measured

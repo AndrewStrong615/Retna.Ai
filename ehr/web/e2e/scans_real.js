@@ -68,7 +68,12 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   const page = await signIn(browser, 'provider@demo.example');
   const card = (p, id) => p.locator(`[data-testid=scan][data-study="${id}"]`);
   const box = (p, id) => card(p, id).getByTestId('scan-text');
-  const pictures = (p, id) => p.waitForFunction((x) => { const i = [...document.querySelectorAll(`[data-study="${x}"] img`)]; return i.length && i.every((k) => k.complete && k.naturalWidth > 0); }, id);
+  const requests = new Map();   // the last requests of each page, for when a picture is missing
+  const pictures = (p, id) => p.waitForFunction((x) => { const i = [...document.querySelectorAll(`[data-study="${x}"] img`)]; return i.length && i.every((k) => k.complete && k.naturalWidth > 0); }, id)
+    .catch(async (e) => { throw new Error(`the pictures of scan ${id} did not come: ${e.message}\nThe imaging card: ${await p.getByTestId('imaging').innerHTML({ timeout: 1000 }).catch(() => 'not there')}\nThe last requests:\n${(requests.get(p) ?? []).slice(-40).join('\n')}`); });
+  const listen = (p) => { const l = []; requests.set(p, l); const t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
+    p.on('request', (r) => r.url().includes('/api/') && l.push(`${at()} -> ${r.method()} ${r.url()}`)); p.on('response', (r) => r.url().includes('/api/') && l.push(`${at()} ${r.status()} ${r.url()}`)); p.on('requestfailed', (r) => l.push(`${at()} failed (${r.failure()?.errorText}) ${r.url()}`)); return p; };
+  listen(page);
   const save = (p) => p.getByTestId('save-reads');
   const dictate = async (p, text) => { await p.locator('[data-testid=dictation] textarea').fill(text); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=note]'); };
 
@@ -244,8 +249,8 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   // the read is saved, the connection drops before any answer, and then the physician types more: those words are never dropped
   await box(page, pL).fill('first words');
   const down = /\/api\/(imaging\/|patients\/[^/]+\/imaging|encounters\/[^/]+\/scan-words)/, drop = async (x) => { if (x.request().method() === 'PUT') await x.fetch(); await x.abort(); };
-  await page.route(down, drop); await save(page).click(); await card(page, pL).getByText('not known whether this read was saved').waitFor(); await page.unroute(down, drop);
-  await page.waitForFunction((x) => !document.querySelector(`[data-study="${x}"] textarea`).disabled, pL);
+  await page.route(down, drop); await save(page).click(); await card(page, pL).getByText('not known whether this read was saved').waitFor();
+  await page.waitForFunction((x) => !document.querySelector(`[data-study="${x}"] textarea`).disabled, pL); await page.unroute(down, drop);   // the page has asked again and given up: still no answer
   await box(page, pL).fill('first words, and a new small PED'); await back(page); await page.getByTestId('scan-lost').waitFor();
   check(reads([pL])[pL] === 'first words' && /new small PED/.test(await page.getByTestId('scan-lost').innerText()), 'typed after a lost answer: the read on file is the first one, and the later words are shown as not saved');
   await page.getByTestId('scan-lost').getByRole('button').click();

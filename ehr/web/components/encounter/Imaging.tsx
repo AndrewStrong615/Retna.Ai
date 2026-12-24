@@ -15,6 +15,7 @@ import { lastTime } from "@/lib/encounter/scans";
 import { useReturn } from "@/lib/useReturn";
 import { CLOSED } from "@/components/CancelVisit";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } from "@/components/Imaging";
+import { TryAgain } from "@/components/TryAgain";
 
 const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 
@@ -27,7 +28,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   const { urls, get } = useLinks();
   const seq = useRef(0);
   const load = () => {
-    const mine = ++seq.current; setErr("");
+    const mine = ++seq.current;
     return getImaging(patientId).then((x) => { if (mine !== seq.current) return; if (x.patient?.patient_id === patientId) { setD(x); setErr(""); } else setErr("Imaging answered for a different patient and was not shown."); })
       .catch((x) => { if (mine === seq.current) setErr(errText(x)); });
   };
@@ -82,8 +83,8 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
       <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}
         {/* taking pictures is the technician's page; the physician who has no technician opens the same one, in a tab of its own, so nothing here is lost */}
         {open && role() === "provider" && <> <a className="btn" href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
-      {err && <p className="bad" role="alert">{err}</p>}
-      {werr && <p className="bad" role="alert">Your dictated words could not be loaded for the scans: {werr} <button onClick={() => void loadWords()}>Try again</button></p>}
+      <TryAgain what={d ? "The scans below may be out of date." : "The scans could not be loaded."} err={err} again={load} />
+      <TryAgain what="Your dictated words could not be loaded for the scans." err={werr} again={loadWords} />
       {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload}
         stale={stale} late={["signed", "billed"].includes(w.status)} />}
       {!d && !err && <p className="muted">Loading…</p>}

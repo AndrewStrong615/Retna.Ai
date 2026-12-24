@@ -8,19 +8,18 @@ import { Msg, Shell } from "@/components/Shell";
 import { Modal } from "@/components/encounter/Modal";
 import { NewPassword, passwordHint } from "@/components/Authenticator";
 import "@/components/encounter/encounter.css";
+import { TryAgain } from "@/components/TryAgain";
 
 const when = (s: string) => new Date(s).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 export default function Sessions() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState("");   // why it could not be loaded
   const [pw, setPw] = useState(false);
   // The list is the server's, re-read after every change and whenever the tab comes back into view (another device
   // may have ended a session meanwhile). If it cannot be read, the old list is hidden rather than shown as current.
-  const load = () => api<any[]>("/auth/sessions").then(setRows).catch((x) => {
-    setRows(null);
-    setMsg({ text: `Could not load your sessions: ${errText(x)}`, cls: "bad" });
-  });
+  const load = () => api<any[]>("/auth/sessions").then((x) => { setRows(x); setLost(""); }).catch((x) => { setRows(null); setLost(errText(x)); });
   useEffect(() => {
     void load();
     const again = () => document.visibilityState === "visible" && void load();
@@ -40,8 +39,9 @@ export default function Sessions() {
           {!DEMO && <button onClick={() => setPw(true)}>Change password</button>}
           <button onClick={() => confirm("Sign out of every device, including this one?") && signOut(true)}>Sign out everywhere</button></div></div>
       <Msg m={msg} />
+      <TryAgain what="Could not load your sessions." err={lost} again={load} />
       <div className="qlist">
-        {rows === null && !msg && <p className="empty">Loading…</p>}
+        {rows === null && !lost && <p className="empty">Loading…</p>}
         {rows?.length === 0 && <p className="empty">No open sessions.</p>}
         {rows?.map((s) => (
           <div key={s.session_id} className="li">

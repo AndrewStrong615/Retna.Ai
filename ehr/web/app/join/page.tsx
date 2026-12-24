@@ -11,6 +11,7 @@ import { CONTACT } from "@/components/PatientDetails";
 import { PatientPicker } from "@/components/PatientPicker";
 import { EYE, Msg, Shell } from "@/components/Shell";
 import "./join.css";
+import { TryAgain } from "@/components/TryAgain";
 
 const INSURER = ["insurance_payer_id", "insurance_member_id", ...SHOWN.map(([k]) => k)];
 const when = (t: string) => `${dateWords(t)}, ${new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
@@ -21,6 +22,7 @@ export default function JoinPage() {
   const [yes, setYes] = useState<string[]>([]), [insurer, setInsurer] = useState<"" | "kept" | "other">("");
   const [reason, setReason] = useState(""), [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState<{ why: string; kept: string; other: string } | null>(null);   // the two charts could not be loaded
   const chosen = useRef(false);                                            // the person has said which one to keep (also in the address, for a reload)
   useEffect(() => { const a = qs("a"), b = qs("b"); setIds([a, b]); chosen.current = !!qs("chosen"); if (a && b) void load(a, b); }, []);
   useEffect(() => askBeforeLeaving(() => (reason.trim() ? "The charts are not joined yet. Leave anyway?" : "")), [reason]);
@@ -34,7 +36,7 @@ export default function JoinPage() {
       // proposed: the one with more on it stays, else the older one; a chart that took in another one can only stay
       const [k, o] = [r.kept, r.other], more = (c: any) => c.visits.length * 100 + c.allergies.length + c.medications.length + (c.problems?.length ?? 0);
       if (!chosen.current && (o.joined > 0 || (k.joined === 0 && (more(o) - more(k) || (o.created_at < k.created_at ? 1 : -1)) > 0))) { chosen.current = true; return load(other, kept); }
-      chosen.current = true; setX(r); setYes([]); setInsurer("");
+      setLost(null); chosen.current = true; setX(r); setYes([]); setInsurer("");
     } catch (e: any) {      // joined already (Back, a reload, a colleague): with each other = done, open it; with a third one = compare with that
       if (e.detail?.code === "joined") {
         const [a, b] = [kept, other].map((i) => (i === e.detail.was ? e.detail.joined_into : i));
@@ -43,7 +45,7 @@ export default function JoinPage() {
         history.replaceState(null, "", link(`/join?a=${a}&b=${b}`)); chosen.current = false; setIds([a, b]);
         return load(a, b);
       }
-      setMsg({ text: errText(e), cls: "bad" });
+      setLost({ why: errText(e), kept, other });
     }
     setBusy(false);
   }
@@ -72,7 +74,8 @@ export default function JoinPage() {
   if (ids && !mayJoin()) return <Shell crumb={crumb}><p>The front desk or an administrator joins charts.</p></Shell>;
   if (ids && !(ids[0] && ids[1])) return <Shell crumb={crumb}><h1>Which other chart is the same person&apos;s?</h1><p className="muted">Nothing is changed yet: you see both side by side first.</p>
     <PatientPicker find action="Compare" onPick={(p) => (p.patient_id === ids[0] ? setMsg({ text: "That is the chart you came from. Pick the other one.", cls: "warn" }) : go(ids[0] ? `/join?a=${ids[0]}&b=${p.patient_id}` : `/join?a=${p.patient_id}`))} /><Msg m={msg} /></Shell>;
-  if (!x) return <Shell crumb={crumb}>{msg ? <Msg m={msg} /> : <p className="muted">Loading...</p>}</Shell>;
+  const again = <TryAgain what="The two charts could not be loaded." err={lost?.why ?? ""} again={() => lost && load(lost.kept, lost.other)} />;
+  if (!x) return <Shell crumb={crumb}>{msg ? <Msg m={msg} /> : !lost && <p className="muted">Loading...</p>}{again}</Shell>;
 
   const sides = [x.kept, x.other], differ = (a: any, b: any) => String(words(a) ?? "").trim().toLowerCase() !== String(words(b) ?? "").trim().toLowerCase();
   const list = (rows: any[], one: (r: any) => React.ReactNode) => rows.length ? <ul>{rows.map((r, i) => <li key={i}>{one(r)}</li>)}</ul> : <span className="muted">none recorded</span>;
@@ -88,7 +91,7 @@ export default function JoinPage() {
     <Shell wide crumb={crumb}>
       <h1>Are these one person?</h1>
       <p className="muted">Everything from both charts then stands on the one that stays: visits, allergies, medicines, images, letters, claims, payments. Nothing is dropped. Signed notes, and letters and claims that have gone out, do not change. It can be taken back.</p>
-      <Msg m={msg} />
+      <Msg m={msg} />{again}
       <fieldset disabled={busy} aria-busy={busy} className="join">
         <table data-testid="side-by-side"><thead><tr><th aria-label="Detail" />{sides.map((c, i) => <th key={c.patient_id} scope="col" className={i ? "" : "stays"}>
           {i ? c.joined ? <span className="muted">joined into the other one</span> : <button className="mini" disabled={x.kept.joined > 0} title={x.kept.joined > 0 ? "The other chart has taken in a chart before: that one stays" : undefined} onClick={() => keep(c.patient_id, x.kept.patient_id)}>Keep this one instead</button> : <span className="pill ok">This one stays</span>}</th>)}</tr></thead>

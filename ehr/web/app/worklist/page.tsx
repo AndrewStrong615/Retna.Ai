@@ -19,6 +19,7 @@ import { shortcutBlocked } from "@/lib/keys";
 import { ageOf, clock, minsSince, span } from "@/lib/time";
 import { nextUrgent, say, waitsFirst, whenFree } from "@/lib/urgent";
 import { Reason } from "@/components/UrgentLine";
+import { TryAgain } from "@/components/TryAgain";
 
 const done = (e: any) => e.status === "signed" || e.status === "billed";
 const stage = (e: any) => done(e) ? e.status : e.left_unseen ? "left unseen" : e.intake_done_at ? "ready for doctor" : "waiting for intake";
@@ -35,8 +36,9 @@ export default function Worklist() {
   const [tab, setTab] = useState(0);
   const [err, setErr] = useState("");
   const [late, setLate] = useState<any[] | null>(null);   // earlier days' visits still to sign; null = not known yet
-  const [lateErr, setLateErr] = useState(false);
+  const [lateErr, setLateErr] = useState(false), [lost, setLost] = useState("");   // lost: why today could not be loaded
   const [, tick] = useState(0);
+  const now = useRef<() => unknown>(() => {});   // reads the day again
   const [loads, setLoads] = useState(0);   // bumped by every list refresh: the Next card re-fetches its details with it
   useEffect(() => {
     const known = role(); setMe(known);
@@ -44,18 +46,21 @@ export default function Worklist() {
     // Latest request wins (PR 83 review round 4): the timer, focus and the first load can overlap, and an OLDER answer that
     // arrives last (data or error) would put back a stale day, e.g. a signed patient as "next" for N to open. Each request
     // is numbered; an answer is used only if no newer request has been sent since.
-    let sent = 0;
+    // The timer waits while a request is under way: on a silent connection each poll would overtake the one before, and nobody would be told.
+    let sent = 0, running = 0;
     const load = (background = false) => {
       const n = ++sent; setLoads((k) => k + 1);
-      if (role() === "provider") api<any[]>("/encounters/unsigned", { background })
+      running++;
+      const old = role() === "provider" && api<any[]>("/encounters/unsigned", { background })
         .then((r) => { if (n === sent) { setLate(r); setLateErr(false); } })
         .catch(() => { if (n === sent) setLateErr(true); });
-      return api<any[]>("/encounters", { background })
-        .then((r) => whenFree(() => { if (n === sent) { setRows(r); setErr(""); } }))
-        .catch((x) => { if (n === sent) setErr(errText(x)); });
+      const day = api<any[]>("/encounters", { background })
+        .then((r) => whenFree(() => { if (n === sent) { setRows(r); setLost(""); } }))
+        .catch((x) => { if (n === sent) setLost(errText(x)); });
+      return Promise.all([day, old]).finally(() => running--);
     };
-    load();
-    const t = setInterval(() => load(true), 10000);   // picks up check-ins and finished intakes without a reload
+    now.current = load; load();
+    const t = setInterval(() => running || load(true), 10000);   // picks up check-ins and finished intakes without a reload
     const m = setInterval(() => tick((n) => n + 1), 30000);   // waits keep counting between loads
     // back on this tab or window (another tab may have changed the day): refresh at once instead of waiting for the timer
     const back = () => { if (document.visibilityState === "visible") load(true); };
@@ -99,7 +104,7 @@ export default function Worklist() {
     addEventListener("keydown", key); return () => removeEventListener("keydown", key);
   });
 
-  const loading = rows === null && !err;
+  const loading = rows === null && !lost;
   return (
     <Shell crumb={<b>Today</b>} right={<span className="chipl"><i />Live · updates every 10 s</span>}>
       <div className="ph"><div><h1>{title}</h1>
@@ -110,7 +115,8 @@ export default function Worklist() {
         </div></div>
       {walkIn && <div className="card"><PatientPicker action="Start visit" onPick={(p) => startWalkIn(p.patient_id)} /></div>}
       {err && <p className="bad" role="alert">{err}</p>}
-      {lateErr && <p className="bad" role="alert">Could not check for unsigned visits from earlier days. Trying again.</p>}
+      <TryAgain what={rows ? "Today's list may be out of date." : "Today's visits could not be loaded."} err={lost} again={() => now.current()} />
+      <TryAgain what="Could not check for unsigned visits from earlier days." err={lateErr ? "Trying again." : ""} again={() => now.current()} />
       {late && late.length > 0 && (
         <div className="qlist wl" aria-label="Unsigned visits from earlier days" data-testid="unsigned-earlier" style={{ marginBottom: 16 }}>
           <div className="grp"><i className="sdot intake" aria-hidden="true" />Not signed, from earlier days <em>{late.length}</em></div>
