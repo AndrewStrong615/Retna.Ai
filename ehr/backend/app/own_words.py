@@ -346,6 +346,24 @@ def _before(t: str, name_rx) -> bool:
     return not re.search(r"[^\W\d]", t) or _plain(t, name_rx, opens=False) and not _LEADS_IN.search(t) and not (_LIST.search(t) and len(t.split()) <= 6)
 
 
+def _product(n: str, sent: str, a: int, b: int) -> tuple[int, int, str]:
+    """The drug at sent[a:b] with its strength and form ("fortified vancomycin", "timolol 0.5%"): (start, end, name)."""
+    head, form = _HEAD.search(sent[:a]), _FORM.match(sent, b)
+    start, end = head.start() if head else a, form.end() if form else b
+    name = " ".join(sent[start:end].split())
+    if (w := name.split()[0].lower()) in re.findall(r"\w+", n.lower()):
+        name = w + name[len(w):]                 # a brand keeps its capital
+    return start, end, name
+
+
+def _written(name: str) -> str:
+    return re.sub(r"\s?percent\b", "%", re.sub(r"\bone (?=percent)", "1", name, flags=I), flags=I).replace(",", "")
+
+
+def _oral(words: str) -> bool:
+    return bool(_ORAL.search(words)) and not re.search(r"ointment|\bgel\b|drops?\b|ophthalmic|%|percent|solution|suspension", words, I)
+
+
 def _line(n: str, rx, sent: str) -> dict | None:
     """The drug as this sentence prescribes it: {"name", "eye", "sig", "words", "keeps"}; None when it does not, or not surely."""
     drugs = _drugs(sent)
@@ -357,13 +375,9 @@ def _line(n: str, rx, sent: str) -> dict | None:
     ends = [f.end() if (f := _FORM.match(sent, e)) else e for _, e, _ in drugs]
     if any(re.fullmatch(rf"\s*[-/ ]\s*(?:{_STRENGTH}\s+)?", sent[ends[j]:drugs[j + 1][0]], I) for j in (mine[0] - 1, mine[0]) if 0 <= j < len(drugs) - 1):
         return None                              # "timolol dorzolamide twice a day", "timolol/brimonidine": one combined drop, or two?
-    head, form = _HEAD.search(sent[:a]), _FORM.match(sent, b)
-    start, end = head.start() if head else a, form.end() if form else b
-    name = " ".join(sent[start:end].split())
+    start, end, name = _product(n, sent, a, b)
     if len(re.findall(_STRENGTH, name, I)) > 1:
         return None                              # "timolol 0.25%, 0.5%"
-    if (w := name.split()[0].lower()) in re.findall(r"\w+", n.lower()):
-        name = w + name[len(w):]                 # a brand keeps its capital
     if d := _DROPS.match(sent, end):
         end = d.end()
     # "prednisolone, moxifloxacin and ketorolac four times a day": the last one's directions are everybody's
@@ -451,7 +465,7 @@ def _line(n: str, rx, sent: str) -> dict | None:
             return None                          # "start dorzolamide, timolol twice a day"
         sig = word.lower()
     w0 = cut + verb.start("verb") if verb else (cut + (len(lead) - len(lead.lstrip(" ,"))) if _LEAD_EYE.search(lead + "x") else start)
-    return {"name": re.sub(r"\s?percent\b", "%", re.sub(r"\bone (?=percent)", "1", name, flags=I), flags=I).replace(",", ""), "eye": eye, "sig": sig, "oral": bool(_ORAL.search(f"{name} {own}")) and not re.search(r"ointment|\bgel\b|drops?\b|ophthalmic|%|percent|solution|suspension", f"{name} {own}", I),
+    return {"name": _written(name), "eye": eye, "sig": sig, "oral": _oral(f"{name} {own}"),
             "keeps": bool(_STAYS.match(word)), "words": " ".join(sent[w0:max(stop, end)].split()).strip(" ,"), "at": (w0, max(stop, end) + len(unsure))}
 
 
@@ -742,8 +756,77 @@ def quoted(message: str) -> list[str]:
     return m[1].split('" and "') if m else []
 
 
+def _around(sent: str, text: str) -> str:
+    """The sentence with the one before it and the two behind it: what may speak against it, or go on with it, stands there."""
+    spans = [" ".join(text[s:e].split()) for s, e in sr.sentences(text)]
+    k = len(spans) - 1 - spans[::-1].index(sent) if sent in spans else None
+    return sent if k is None else " ".join(spans[max(0, k - 1):k + 3])
+
+
+def _to_use(n: str, own: str) -> bool:
+    """Do these words tell the patient to use this drug (not to stop or avoid it, not "if ...")? Without a verb its directions must be there."""
+    from . import coverage as cov
+    at = next((a for a, b, m in _drugs(own) if m == n or names(n, own[a:b])), None)
+    if at is None or cov.CONDITION.search(own[:at]) or cov.ALLERGIC_TO.search(own[:at]):
+        return False
+    lead = re.split(r"[,;:]|\b(?:and|then|but|to)\b", own[:at], flags=I)[-1]
+    return not (L.STOP_MED.search(lead) or cov.REFUSED.search(lead) or re.search(r"\bfrom\W*$", lead, I)) and bool(_VERB.search(own[:at]) or _schedule(own))
+
+
+def as_said(n: str, own: str, eye: str = "NA") -> dict:
+    """The words about this drug laid out as a prescription (name, eye, directions), nothing left out behind the name, for the physician to correct and confirm. Never a line one
+    press files: that is prescription(), which only takes what is sure. eye: used when these words name none."""
+    own = " ".join(own.split()).strip(" .;")
+    drugs = _drugs(own)
+    k = next((k for k, d in enumerate(drugs) if d[2] == n), next((k for k, d in enumerate(drugs) if names(n, own[d[0]:d[1]])), None))
+    if k is None:
+        return {"name": n, "eye": eye, "sig": own, "oral": _oral(f"{n} {own}")}
+    start, end, name = _product(n, own, *drugs[k][:2])
+    if d := _DROPS.match(own, end):
+        end = d.end()
+    lead = own[drugs[k - 1][1] if k else 0:start]
+    said = own[end:drugs[k + 1][0] if k + 1 < len(drugs) else len(own)]
+    if not _schedule(said):                      # "moxifloxacin and prednisolone four times a day"; "every hour moxifloxacin"
+        last = own[drugs[-1][1]:]
+        said = f"{said} {last}" if k + 1 < len(drugs) and _schedule(last) else f"{lead} {said}" if _schedule(lead) else said
+    elif (verb := _VERB.search(lead)) and _CHANGES.match(verb["verb"]):
+        said = f"{verb['verb'].lower()} {said.lstrip(' ,:;')}"
+    named = [m.group(1).lower() for m in sr.SIDE.finditer(said)]
+    eyes = sr.sides(said)
+    if len(named) > 1 or sr.CORRECTION.search(own):
+        eye = "NA"                               # "right eye, or left eye rather": the physician says which
+    elif named:
+        said, eye = _EYE_WORDS.sub(" ", said, count=1), "OU" if len(eyes) == 2 else next(iter(eyes))
+    edge = r"(?:(?:the )?plan|and|then|also|in|for|of|the|with|start|begin|use|we|will|to)\b"
+    sig = re.sub(rf"^(?:\W*{edge})*[\s,.;:]*|(?:[\s,.;:]+{edge})*[\s,.;:]*$", "", " ".join(said.split()), flags=I)
+    return {"name": _written(name), "eye": eye, "sig": re.sub(r"\s+(?=[,.;])", "", sig), "oral": _oral(f"{name} {said}")}
+
+
+def not_prescribed(plan: str | None, meds, active) -> list[dict]:
+    """The drugs the plan tells the patient to use that this note does not prescribe and the medication list does not hold: one line each in the signing window. It holds nothing up
+    (a sample, a drug from elsewhere), so when unsure the line is shown."""
+    from . import coverage as cov, med_list
+    out: list[dict] = []
+    for s, e in sr.sentences(plan or ""):
+        sent = " ".join(plan[s:e].split())
+        for _, _, n in () if cov.QUESTION.search(sent) else _drugs(sent):
+            own = own_part(f"medications[{n}]", sent)
+            if not _to_use(n, own) or cov.PAST.search(own):
+                continue
+            line = {**as_said(n, own), "words": own.strip(" .;"), "said": _around(sent, plan), "also": ""}
+            mine = lambda x: med_list.drugs(x) & med_list.drugs(line["name"])  # noqa: E731
+            if any(mine(m.name) and med_list._same_eye(m.eye, line["eye"]) for m in meds) or any(mine(x["name"]) and x["eye"] == line["eye"] for x in out):
+                continue
+            listed = [r for r in active if mine(r["name"]) and med_list._same_eye(r["eye"], line["eye"])]
+            if listed and (not _schedule(own) or (v := _VERB.search(own)) and _STAYS.match(v["verb"]) or any(med_list._nothing_new(r, SimpleNamespace(**line)) for r in listed)):
+                continue
+            out.append(line)
+    return out
+
+
 def extras(field: str | None, message: str, text: str, others=None, filed: str = "") -> dict:
-    """What the screen needs beside a "not in the draft" item: {"own": [...], "rx": [...]}. rx only when every quoted sentence is a sure line.
+    """What the screen needs beside a "not in the draft" item: {"own": [...], "rx": [...]}. rx only when every quoted sentence is a sure line,
+    else "write": the same words laid out for the physician to correct before anything is prescribed.
     others: every "not in the draft" item, {field: the sentences it quotes}. filed: the words of the note's plan, orders, prescriptions and follow-up."""
     quotes = quoted(message)
     if not quotes or not re.match(r"follow_up|medications\[|orders\[|procedures\[", field or ""):
@@ -755,6 +838,9 @@ def extras(field: str | None, message: str, text: str, others=None, filed: str =
             out["rx"] = lines
             for x, q in zip(lines, quotes):
                 x["also"] = beside(field, q, x["words"], others, filed)
+        elif all(_to_use(field[field.index("[") + 1:-1], p["words"]) for p in out["own"]):
+            out["write"] = [{**as_said(field[field.index("[") + 1:-1], p["words"], p["eye"]), "words": p["words"], "also": p["also"], "said": _around(" ".join(q.split()), text)}
+                            for p, q in zip(out["own"], quotes)]
     return out
 
 

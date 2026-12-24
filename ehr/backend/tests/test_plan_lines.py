@@ -265,3 +265,20 @@ def test_only_what_was_taken_here_today(said, titles):
 ])
 def test_an_order_stands_only_for_the_same_thing(title, entry, same):
     assert pl._holds(entry, title) is same
+
+
+# ---------- one act is asked about once ----------
+
+def test_a_scraping_taken_today_is_not_ordered_again():
+    ulcer = dict(before="Cornea right eye 2 mm central infiltrate. Assessment: bacterial corneal ulcer right eye. Plan: ", after=" Return tomorrow.")
+    assert asked("Corneal scraping and culture taken from the right eye today.", **ulcer) == []
+    assert asked("Repeat corneal scraping tomorrow.", **ulcer), "one still to be done is a task"
+    for p in ("Corneal scraping and culture not taken today.", "Culture taken today. Corneal scraping tomorrow.", "Culture taken today. Corneal scraping both eyes."):
+        assert any("scraping" in x for x in asked(p, **ulcer)), p
+
+
+def test_the_day_a_culture_was_taken_is_not_the_day_to_call():
+    plan = "Corneal scraping and culture taken today. Call her with the culture result in three days."
+    assert order_details.order_due("Call her with the culture result in three days", plan, TODAY) == dt.date(2026, 12, 27)
+    assert order_details.order_due("Call her with the culture result", "Culture taken, call today with the result.", TODAY) == TODAY
+    assert order_details.order_due("Corneal culture", "Corneal culture today.", TODAY) == TODAY

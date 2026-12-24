@@ -4,7 +4,7 @@
 // 2. lib/encounter/model.ts addDictated: an eye is filled in only when the words name exactly one.
 import assert from "node:assert/strict";
 import { WhisperTranscriber } from "../lib/ambient/transcriber.ts";
-import { addDictated, addLabel, addWays, asksEye, dropDiagnosis, newerChart, planEnough, saidAll } from "../lib/encounter/model.ts";
+import { addDictated, addLabel, addWays, asksEye, dropDiagnosis, newerChart, planEnough, saidAll, writeRx } from "../lib/encounter/model.ts";
 
 let mic, tick, worker, answer = () => "";
 globalThis.window = { setInterval: (f) => { tick = f; return 1; } };
@@ -95,6 +95,19 @@ const tests = {
     for (const x of [add('"Stop timolol."', "a stopped medication"), add('"Switch timolol to brimonidine twice a day."', "a medication")]) {
       assert.equal(x.medications.length, 0); assert.match(x.findings.plan_text, /^Observe; .*timolol/);
     }
+  },
+  "a prescription written from the dictated words: the button says exactly what it files, and waits for a name, an eye and directions"() {
+    const note = { findings: { plan_text: "Observe" }, orders: [], medications: [{ name: "a", eye: "OD", sig: "b" }] }, row = { name: " moxifloxacin ", eye: "NA", sig: "every hour\n around the clock ", words: "", said: "", pick: true };
+    assert.deepEqual(writeRx(note, [row]), { label: "Prescribe: choose the eye first", note: null });
+    const done = writeRx(note, [{ ...row, eye: "OD", pick: false }]);
+    assert.equal(done.label, "Prescribe moxifloxacin, right eye: every hour around the clock");
+    assert.deepEqual(done.note, { ...note, medications: [...note.medications, { name: "moxifloxacin", eye: "OD", sig: "every hour around the clock" }] });
+    assert.equal(writeRx(note, [{ ...row, pick: false }]).label, "Prescribe moxifloxacin: every hour around the clock");      // a tablet
+    for (const x of [{ name: " " }, { sig: "" }]) assert.equal(writeRx(note, [{ ...row, pick: false, ...x }]).note, null);
+    // the advice of the same sentence goes into the plan, and the button says so
+    const said = "Moxifloxacin every hour right eye but only if she can, shield at night.", item = { kind: "uncertain", field: "medications[moxifloxacin]", code: "not_in_draft", message: `X: a medication was dictated ("${said}") but is not in the draft`, write: [{ ...row, also: "shield at night" }] };
+    const both = writeRx(note, [{ ...row, eye: "OD", pick: false }], item);
+    assert.match(both.label, /in the plan: “shield at night”$/); assert.match(both.note.findings.plan_text, /^Observe; shield at night\.?$/i);
   },
   "a drug the server read: one button prescribes exactly the line it shows, the other files plan text, and an eye that was not said is asked for"() {
     const note = (plan_text = "") => ({ findings: { plan_text }, orders: [], medications: [], follow_up: null, billing: { procedures: [], icd10_codes: [], diagnostics: [], visit_code: {} } });

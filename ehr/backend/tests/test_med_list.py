@@ -450,3 +450,16 @@ def test_a_signed_line_listed_twice(env, h, sent, sig):
     assert [t["title"] for t in _rx(env, h, pid)] == ([] if sent else ["Prescription not sent electronically: timolol 0.5% OU twice a day"])
     _take_off(env, h, pid, TIM)
     assert [t["title"] for t in _rx(env, h, pid)] == (["Tell the pharmacy it is stopped: timolol 0.5%"] if sent else [])
+
+
+def test_a_drug_that_stays_plan_text_is_named_at_signing_and_holds_nothing_up(env, h):
+    """It may be a sample or on the chart already: one line in the signing window, no question, and never a staff task to prescribe it."""
+    eid, pid, body = visit(env, h, "Moxifloxacin every hour right eye.")
+    body["medications"] = []
+    got = preview(env, h, eid, body)
+    assert [(x["words"], x["name"], x["eye"], x["sig"]) for x in got["not_prescribed"]] == [("Moxifloxacin every hour right eye", "moxifloxacin", "OD", "every hour")]
+    assert preview(env, h, eid, {**body, "medications": [{"name": "moxifloxacin", "eye": "OD", "sig": "every hour"}]})["not_prescribed"] == []
+    from tests.review_util import sign_confirming
+    r = sign_confirming(env["client"], h["provider"], eid, body)
+    assert r.status_code == 200, r.text
+    assert not [t for t in owner_rows(env, "SELECT title FROM tasks WHERE patient_id = %s", pid) if "moxifloxacin" in t["title"].lower()]

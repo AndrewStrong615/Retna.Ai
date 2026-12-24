@@ -301,3 +301,60 @@ def test_a_renamed_line_keeps_the_question_about_a_guessed_eye():
     got = review_protocol.evaluate(encounter_id="e", source_version=1, working_revision=1, ai=ai, masked=text, on_file={}, findings=ai.findings, billing=ai.billing, orders=ai.orders,
                                    medications=[scribe.MedDraft(name="Pred Forte", eye="OD", sig="every two hours")], follow_up=ai.follow_up, stops=[], acks=[])["open"]
     assert any("no eye in the dictation" in i["message"] for i in got)
+
+
+# ---------- no sure line: the words laid out for the physician ----------
+
+def cards(text):
+    d = scribe.structure(text, {})
+    d.review = scribe.review(d, text, {})
+    return {i["field"]: i for i in review_protocol.evaluate(encounter_id="e", source_version=1, working_revision=1, ai=d, masked=text, on_file={}, findings=d.findings, billing=d.billing,
+                                                            orders=d.orders, medications=d.medications, follow_up=d.follow_up, stops=[], acks=[])["open"]}
+
+
+def test_an_unsure_drug_can_be_written_from_its_own_words():
+    text = ("Cornea right eye 2 mm central infiltrate. Assessment: bacterial corneal ulcer right eye. Plan: Corneal scraping and culture taken from the right eye today. "
+            "Moxifloxacin every hour right eye. Return tomorrow. Call her with the culture result in three days.")
+    i = cards(text)["medications[moxifloxacin]"]
+    assert ("rx" in i) != ("write" in i)                  # one or the other, never both
+    text = "Assessment: iritis right eye. Plan: Prednisolone acetate every hour right eye, but she wants to think it over. Return tomorrow."
+    i = cards(text)["medications[prednisolone acetate]"]
+    assert "rx" not in i and [(x["name"], x["eye"], x["sig"]) for x in i["write"]] == [("prednisolone acetate", "OD", "every hour, but she wants to think it over")], "nothing behind the name is left out"
+    assert "Return tomorrow" in i["write"][0]["said"]     # the sentences around it are shown with the form
+
+
+@pytest.mark.parametrize("own, eye, want", [
+    ("moxifloxacin four times a day right eye, or left eye rather", "OD", "NA"), ("moxifloxacin four times a day", "OS", "OS"), ("moxifloxacin four times a day both eyes", "NA", "OU")])
+def test_the_eye_of_the_form_is_never_a_guess(own, eye, want):
+    assert own_words.as_said("moxifloxacin", own, eye)["eye"] == want
+
+
+def test_only_a_drug_the_patient_is_told_to_use_can_be_written():
+    for text in ("Plan: Stop timolol both eyes. Return in 3 months.", "Plan: She refused latanoprost. Return in 3 months.", "Plan: If the pressure rises, start timolol twice a day. Return in 3 months."):
+        assert all("write" not in i for i in cards("Assessment: glaucoma both eyes. " + text).values()), text
+
+
+def _left(plan, meds=(), chart=()):
+    return [x["words"] for x in own_words.not_prescribed(plan, [scribe.MedDraft(name=n, eye=e, sig=s) for n, e, s in meds],
+                                                         [{"med_id": "1", "name": n, "eye": e, "sig": s, "encounter_id": None} for n, e, s in chart])]
+
+
+def test_a_drug_that_stays_plan_text_is_named():
+    plan = "Moxifloxacin every hour right eye. Return tomorrow."
+    assert _left(plan) == ["Moxifloxacin every hour right eye"]
+    assert _left(plan, meds=[("Vigamox", "OD", "every hour")]) == [], "a brand of the same drug prescribes it"
+    assert _left(plan, meds=[("moxifloxacin", "OS", "every hour")]) != [], "the other eye does not"
+    assert _left("Continue latanoprost at bedtime both eyes.", chart=[("latanoprost", "OU", "at bedtime")]) == []
+    assert _left("Increase latanoprost to twice a day both eyes.", chart=[("latanoprost", "OU", "at bedtime")]) != []
+    for quiet in ("Stop timolol both eyes.", "If the pressure rises, start timolol twice a day.", "Should we start timolol twice a day?", "She refused latanoprost."):
+        assert _left(quiet) == [], quiet
+
+
+def test_the_correct_visits_name_nothing_and_a_lost_prescription_is_always_named():
+    import json
+    from pathlib import Path
+    for v in json.loads((Path(__file__).parent / "whole_visits.json").read_text(encoding="utf-8")):
+        chart = (v.get("chart") or {}).get("medications") or []
+        assert _left(v["p"], v["meds"], chart) == [], v["name"]
+        text = " ".join(f"{n} {sig} {eye}." for n, eye, sig in v["meds"] if own_words._drugs(n) and sig != "continue")
+        assert len(_left(text)) == len({n for n, _, sig in v["meds"] if own_words._drugs(n) and sig != "continue"}), text

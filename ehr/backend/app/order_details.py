@@ -43,6 +43,8 @@ HOSPITAL = re.compile(rf"\b{_GO}\b{_WHOM} (?:to|over to) (?:(?!the\b|her\b|his\b
 # ... and it is an emergency also without the word "now". A hospital's eye clinic, its records and a planned operation are none.
 SENDS = re.compile(rf"\b{_GO}\b{_WHOM} (?:to|over to) (?:(?!the\b|her\b|his\b)\w+ ){{0,2}}?{_EMERGENCY}\b(?! (?:records?|notes?|doctor|physician))|\b(?:send|sending|transfer|go|going|take|bring|straight|directly){_WHOM} to (?:(?:the|a|an) )?(?:(?!eye\b)\w+ )?hospital\b(?! (?:\w+ )?(?:clinic|lab|dentist|records?))"
                    rf"|\b(?:admit(?!s)|hospitali[sz]e|ambulance|911|ems|stroke (?:team|alert|code)|code stroke)\b|\b(?:needs?|requires?|will|must|should) (?:be |to be )?(?:hospital |direct )?(?:admitted|admission)\b|\bdirect admission\b|\b(?:be seen in|needs) {_EMERGENCY}\b|\bbe at the hospital\b|^\W*(?:to )?{_EMERGENCY}(?=\W*$| (?:now|today|tonight|tomorrow|immediately|at once|asap|for|transfer|evaluation)\b)", re.IGNORECASE)
+# "Corneal scraping and culture taken today": that day says when it was taken, not when somebody has to call with its result
+_SAMPLE = re.compile(r"\b(?:cultures?|scrapings?|biops(?:y|ies)|swabs?|specimens?|smears?)\b[^.;\n]*\b(?:taken|done|sent|obtained|collected|performed|plated|submitted)\b(?!.*\b(?:results?|call|phone|urgent\w*|stat|asap|rush)\b)", re.IGNORECASE)
 _NO_HURRY = re.compile(r"\b(?:if|unless|when|sent|went|goes|last|yesterday|ago|january|february|march|april|june|july|august|september|october|november|december|(?:for|with) (?:(?:any|sudden|new|severe) )?(?:trouble|difficulty|loss|vision loss|weakness|signs|symptoms|worse\w*|chest pain|severe pain))\b", re.IGNORECASE)
 
 
@@ -62,7 +64,8 @@ def order_due(title: str, plan: str | None, today: dt.date) -> dt.date | None:
                   text, flags=re.IGNORECASE)
     words = [w for w in re.findall(r"[a-z]{2,}", title.lower()) if not _GENERIC.fullmatch(w)] or (["refer"] if "refer" in title.lower() else [])
     said = [title] + ([] if _LATER.search(title) else
-                      [s for s in re.split(r"[.;\n]", text) if any(re.search(rf"\b{w[:5]}", s, re.IGNORECASE) for w in words)])
+                      [s for s in re.split(r"[.;\n]", text) if any(re.search(rf"\b{w[:5]}", s, re.IGNORECASE) for w in words)
+                       and not (re.search(r"\bresults?\b", title, re.IGNORECASE) and _SAMPLE.search(s))])
     days = [0] if SENDS.search(title) and not _LATER.search(title) and not _NO_HURRY.search(title) else []      # "Send to the emergency room" needs no "now"
     for s in said:
         days += [0] if _NOW.search(s) else [1] if re.search(r"\btomorrow\b", s, re.IGNORECASE) else []

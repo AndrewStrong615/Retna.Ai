@@ -15,8 +15,9 @@ import { Dictation, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
+import { startWriting } from "./WriteRx";
 import { CancelVisit, CancelledView } from "@/components/CancelVisit";
-import { saidAll } from "@/lib/encounter/model";
+import { saidAll, type Writing } from "@/lib/encounter/model";
 import { askBeforeLeaving } from "@/lib/keys";
 import { useAmbient } from "@/lib/ambient/useAmbient";
 import { AMBIENT_ENABLED } from "@/lib/encounter/flag";
@@ -65,6 +66,7 @@ function Inner({ id }: { id: string }) {
   // (words that came back stand in the dictation box: it must be the one that is shown)
   const ambientOn = amb.phase !== "off" && amb.phase !== "checking" && w.open && w.provider && !dictateInstead && !dict.pending;
   const [recSecs, setRecSecs] = useState(0);
+  const [form, setWriting] = useState<Writing | null>(null), writing = w.note && w.editable ? form : null;      // a prescription being written (WriteRx.tsx), asked for in the review or in the signing window
   const mid = useMedia("(min-width: 1100px)");
   const { tm, setListening } = w;
 
@@ -92,7 +94,7 @@ function Inner({ id }: { id: string }) {
   // Unsaved work is never dropped silently: every way off the page asks first (lib/keys.ts), also while a signature is on its way.
   const recording = ["opening", "recording", "pausing", "stopping"].includes(amb.phase) || amb.unsent > 0;
   const lose = useRef("");
-  lose.current = w.sign.status === "submitting" ? "The note is being signed. Leave anyway?" : recording ? "The conversation is being recorded. Leave and stop the recording?" : !w.dirty && !dict.pending ? ""
+  lose.current = w.sign.status === "submitting" ? "The note is being signed. Leave anyway?" : recording ? "The conversation is being recorded. Leave and stop the recording?" : writing ? "You are writing a prescription. Leave and lose it?" : !w.dirty && !dict.pending ? ""
     : w.mode === "on" || !w.note ? "Your latest words or edits are not saved yet. Leave and lose them?" : "You have edits that are not saved on the server. Leave and lose them?";
   useEffect(() => askBeforeLeaving(() => lose.current), []);
 
@@ -113,7 +115,7 @@ function Inner({ id }: { id: string }) {
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
       <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} /></>;
   const side = w.open && (w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
-  const review = <NoteReview w={w} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
+  const review = <NoteReview w={w} writing={writing} setWriting={setWriting} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
   const footer =
       <footer className="quiet">{w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={dict.pending || w.gen.status === "processing" || w.sign.status === "submitting"} />}
@@ -152,7 +154,7 @@ function Inner({ id }: { id: string }) {
             {!mid && w.open && w.note && !ambientOn && dictation}{footer}</div>
           {mid && side && <aside className="margin" aria-label="Dictation and review">{dictation}{review}{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
         </div>
-        <ActionBar w={w} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
+        <ActionBar w={w} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>
   );

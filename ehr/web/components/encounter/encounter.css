@@ -501,3 +501,10 @@
 .ws .imaging .sechead a.btn { margin-left: 6px; } @media (pointer: coarse) { .ws .imaging .sechead { margin-bottom: 8px; } }
 .ws .paper .ctx .src + button.link { margin-left: 8px; } .ws [data-testid=history-open] { margin-top: 8px; }
 @media (pointer: coarse) { .ws :is(.margin, .paper) .rv .acts button { min-height: 40px; } }
+
+/* a prescription written by hand from the dictated words: what was said, then medicine, eye and directions */
+.ws .writerx { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 8px; align-items: end; margin: 8px 0 4px; }
+.ws .writerx > p, .ws .writerx .wide, .ws .writerx > .acts { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.ws .writerx label { display: grid; gap: 3px; font-size: 12px; color: var(--ink2); margin: 0; } .ws .writerx :is(input, select, textarea) { width: 100%; min-height: 40px; font-size: 14px; background: #fff; }
+.ws .writerx .acts { display: flex; flex-wrap: wrap; gap: 6px; max-width: none; justify-content: flex-start; } .ws .writerx .acts button { min-height: 40px; white-space: normal; text-align: left; }
+@media (pointer: coarse) { .ws .writerx :is(input, select, .acts button) { min-height: 44px; } }
