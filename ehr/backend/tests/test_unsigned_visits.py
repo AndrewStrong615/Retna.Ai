@@ -138,7 +138,7 @@ def test_the_technician_writes_the_reason(env, h):
     assert r.status_code == 409 and r.json()["detail"]["conflicts"]["chief_complaint"]["on_file"] == "Flashes OS" and not seen()["findings"]
     assert put(chief_complaint="Floaters", iop_od=15, replaces={"chief_complaint": "Flashes OS"}).status_code == 200
     assert seen()["chief_complaint"] == "Floaters" and seen()["findings"]["iop_od"] == 15
-    assert put(chief_complaint=" ").status_code == 422 and put(chief_complaint="x" * 301).status_code == 422
+    assert put(chief_complaint=" ").status_code == 422 and put(chief_complaint="x" * 1001).status_code == 422
     assert put("frontdesk", chief_complaint="x").status_code == 403
     assert put(dilation_time="2026-12-22T15:07:22.123Z").status_code == 200
     assert put(dilation_time="2026-12-22T09:07:22.123-06:00").status_code == 200                       # the same moment is no conflict
