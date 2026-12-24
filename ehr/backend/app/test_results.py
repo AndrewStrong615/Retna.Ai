@@ -538,6 +538,11 @@ def _open(text: str, findings) -> list[Piece]:
 
 def covers(text: str, findings, quote: str) -> bool:
     """Are these words the result of a test that stands under the test results or is asked about here? Then nobody else asks about them."""
+    try:
+        if not pieces(text):      # no test in the whole dictation: most visits, and this is asked for every clause of them
+            return False
+    except Exception:
+        pass                      # reported below
     parts = [x for x in _parts(quote) if not (said_findings.EYE_ONLY.match(x) and sr.sides(x))]
     if len(parts) > 1 and ANY.search(quote):      # "gonio open OU, TBUT 5/6"
         return all(covers(text, findings, x) for x in parts)
@@ -668,8 +673,11 @@ def not_here(s: str) -> bool:
     return bool(not_ours(s) or NO_BILL.search(s) or NOT_DONE.search(s) or UNDONE.search(s) or re.search(r"\?|\bwill not\b|\bscreening van\b|\bdownstairs\b|\b(?:weeks?|months?|days?|years?) (?:back|ago)\b|\byesterday\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\bby (?:primary care|the pcp|her pcp|his pcp)\b|\bat (?!our\b|this\b|today|the slit|both|each)[A-Z]\w+", s))
 
 
+@lru_cache(8)
 def done_today(text: str) -> list[tuple[str, str, str]]:
     """(code, what it is, the words) of every test plainly said to be done here today."""
+    if not ANY.search(text):
+        return []
     spoken, out, open_ = _spoken(text), {}, False
     if NO_BILL.search(text):
         return []
