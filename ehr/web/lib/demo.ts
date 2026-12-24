@@ -207,7 +207,7 @@ function visitOf(db: Db, e: Row, user: string) {
   const names = (k: string) => [...new Set([pt[k], ...before.map((c: Row) => c[k])])].join("\n");
   const notes = db.notes.filter((x) => x.encounter_id === e.encounter_id), draft = notes.filter((x) => x.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
   return { today: today(), user, encounter: { ...e, first_name: names("first_name"), last_name: names("last_name"), dob: pt.dob }, patient: { first_name: pt.first_name, last_name: pt.last_name, dob: pt.dob }, corrections: before,
-    findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: of(db.tasks, "open"),
+    findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: of(db.tasks),
     ai_draft: draft ?? null, last_version: Math.max(0, ...notes.map((x) => x.version)), working: db.drafts?.find((x) => x.encounter_id === e.encounter_id) ?? null };
 }
 
@@ -501,7 +501,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, "provider", "technician", "admin");
     const by = USERS.find((u) => u.role === role)!.full_name;
     if (m.source === "signed visit" && m.encounter_id) {   // prescribed here: it may still wait to be sent, or be at the pharmacy
-      const tasks = await ask("stop-med", { reason: body?.reason ?? null }, undefined, { medications: [m], tasks: db.tasks.filter((t) => t.patient_id === m.patient_id && t.status === "open") });
+      const tasks = await ask("stop-med", { reason: body?.reason ?? null }, undefined, { medications: [m, ...db.medications.filter((x) => x.patient_id === m.patient_id && x.status === "active" && x !== m)], tasks: db.tasks.filter((t) => t.patient_id === m.patient_id) });
       for (const [kind, title, eye, to, detail] of tasks) task(db, m.patient_id, m.encounter_id, kind, title, eye, to, null, detail);
       return done(Object.assign(db.medications.find((x) => x.med_id === p[1])!, { stopped_by_name: by }));
     }

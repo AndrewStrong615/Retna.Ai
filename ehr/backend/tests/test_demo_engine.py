@@ -219,6 +219,41 @@ def test_a_prescription_changed_again_and_stopped_on_the_chart(both):
     same(both, "changed and stopped", story)
 
 
+@pytest.mark.parametrize("sent", [False, True])
+@pytest.mark.parametrize("name", ["the other eye later", "listed twice, the signed one stopped", "listed twice, the typed one stopped", "changed, then stopped"])
+def test_what_the_pharmacy_must_hear_when_a_signed_medicine_is_stopped(both, name, sent):
+    def story(a):
+        pid, seen = new_visit(a)[0], []
+        _, body = draft(a, eid := ok(a("provider", "GET", f"/patients/{pid}"))["encounters"][0]["encounter_id"], "Assessment: primary open angle glaucoma both eyes. Plan: start timolol 0.5% OU twice daily. Return in 6 weeks.", [MILD])
+        body["billing"]["icd10_codes"] = [MILD]
+        assert sign(a, eid, body)[-1][0] == 200
+        if sent:
+            task = next(t for t in ok(a("technician", "GET", "/tasks")) if t["patient_id"] == pid and t["kind"] == "rx")
+            ok(a("technician", "POST", f"/tasks/{task['task_id']}/done", {"resolution": "called in", "outcome": "done"}))
+        if "twice" in name:
+            ok(a("technician", "POST", f"/patients/{pid}/medications", {"name": "timolol 0.5%", "eye": "OU", "sig": "twice daily"}))
+        else:
+            _, eid = new_visit(a, pid=pid)
+            say = "stop timolol left eye." if name.startswith("the other") else "timolol 0.5% OU once daily."
+            _, body = draft(a, eid, f"Assessment: primary open angle glaucoma both eyes. Plan: {say} Return in 6 weeks.", [MILD])
+            body["billing"]["icd10_codes"] = [MILD]
+            asked = ok(listed(a, eid, body))
+            body["medication_list"] = {"shown": asked["shown"], "answers": [{"med_id": q["med_id"], "stop": True} for q in asked["questions"]]}
+            assert sign(a, eid, body)[-1][0] == 200
+            seen.append(chart(a, pid))
+        for first in ("source", None):      # then every line that is left
+            lines = [m for m in ok(a("provider", "GET", f"/patients/{pid}"))["medications"] if m["status"] == "active"]
+            if first and "typed" in name:
+                lines = [m for m in lines if m["source"] != "signed visit"]
+            elif first and "twice" in name:
+                lines = [m for m in lines if m["source"] == "signed visit"]
+            if lines:
+                ok(a("technician", "POST", f"/medications/{lines[0]['med_id']}/stop", {"reason": "patient quit"}))
+                seen.append(chart(a, pid))
+        return seen, next_visit(a, pid)
+    same(both, name, story)
+
+
 def test_an_allergy_recorded_after_the_visit_ends_its_reminder(both):
     def story(a):
         pid, eid = new_visit(a)
