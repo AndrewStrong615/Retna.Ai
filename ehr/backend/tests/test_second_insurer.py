@@ -1192,3 +1192,16 @@ def test_another_insurers_number_in_small_letters_is_refused_too(env, h, tmp_pat
     new = fixed(env, h, claim, tmp_path)
     number = claim_row(env, new["claim_id"])["payer_claim_number"]
     assert press(env, h, part_of(env, h, eid, new["claim_id"]), "send", replaces=number.lower()).status_code == 422
+
+
+def test_after_a_take_back_the_other_plans_number_is_not_asked_for(env, h, tmp_path, visit):
+    """Both plans at PLAN-A: A1 is billed again, and what A2 got as the second one is no claim of A1's."""
+    pid, eid, claim = visit
+    edit(env, h, pid, **SAME)
+    finish(env, h, claim, tmp_path, to="paid")
+    [s] = seconds(env, h, eid)
+    work(claim, s, CountingHouse(tmp_path))
+    press(env, h, s, "remit")
+    old = taken_back(env, h, claim["claim_id"], tmp_path)
+    r = correct(env, h, old["claim_id"], **body_of(claim))
+    assert r.status_code == 201 and (r.json()["member_id"], r.json()["frequency_code"]) == ("A1", "1"), r.text

@@ -176,8 +176,8 @@ def _open_elsewhere(versions, payer, aside=None) -> str | None:
                  and (v["last_attempt_at"] or v["submitted_at"]) and v["clearinghouse_status"] in ("submitted", "accepted", "error"))) or None
 
 
-def _as_second(conn, encounter_id, versions, payer) -> dict | None:
-    return insured.got_as_second(conn, encounter_id, payer, max((v["created_at"] for v in versions if v["payer_id"] == payer and _went_out(v)), default=None))
+def _as_second(conn, encounter_id, versions, payer, aside) -> dict | None:
+    return insured.got_as_second(conn, encounter_id, payer, max((v["created_at"] for v in versions if v["payer_id"] == payer and _went_out(v)), default=None), aside)
 
 
 def _unknown_insurer(claims, insurers) -> list[str]:
@@ -234,7 +234,7 @@ def get_claim(claim_id: UUID, conn=conn_for):
             "payer_processed": any(_processed(v) for v in standing if _same_plan(v, c["payer_id"], aside(c["payer_id"]))),
             "insurer_changed": bool(insurer_changed(c, insurers := _insurers(conn, versions, c["patient_id"]))),
             "insurers": [{"payer_id": p, **x, "number": _payer_number(conn, {**c, "payer_id": p}, aside(p)),
-                          "other_plan": p == c["payer_id"] and aside(p) is not None and aside(p) == insured.key(c["member_id"]), "billed": any(v["payer_id"] == p and _same_plan(v, p, aside(p)) for v in standing), "open_elsewhere": _open_elsewhere(versions, p, aside(p)), "as_second": _as_second(conn, c["encounter_id"], standing, p),
+                          "other_plan": p == c["payer_id"] and aside(p) is not None and aside(p) == insured.key(c["member_id"]), "billed": any(v["payer_id"] == p and _same_plan(v, p, aside(p)) for v in standing), "open_elsewhere": _open_elsewhere(versions, p, aside(p)), "as_second": _as_second(conn, c["encounter_id"], standing, p, aside(p)),
                           "processed": any(_processed(v) for v in standing if _same_plan(v, p, aside(p)))} for p, x in insurers.items()],
             "voidable": [{"payer_id": v["payer_id"], "payer_number": v["payer_claim_number"], "paid_amount": v["paid_amount"]} for v in _voidable(versions)],
             "self_pay": _self_pay(conn, c, versions), "drugs": charges.drug_box(conn, c),
@@ -332,7 +332,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(409, f"{paid_by} paid this visit: take that claim back before billing {payer}")
     # another insurer's number means nothing to this one
     of = lambda same: {n for v in versions if _same_plan(v, payer, aside) == same for n in (v["payer_claim_number"], v["original_ref"]) if n}
-    as_second = payer and _as_second(conn, old["encounter_id"], versions, payer)
+    as_second = payer and _as_second(conn, old["encounter_id"], versions, payer, aside)
     if body.payer_claim_number and not as_second and (body.payer_claim_number in of(False) - of(True) or (moved and body.payer_claim_number not in of(True) and not any(v["payer_id"] == payer for v in versions))):
         raise HTTPException(422, f"claim number {body.payer_claim_number} is not from {payer}{f', member ID {member}' if aside else ''}: leave it out")
     if as_second and body.payer_claim_number and insured.from_another(conn, old["encounter_id"], payer, body.payer_claim_number):
@@ -358,7 +358,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     ref = body.payer_claim_number or (_payer_number(conn, {**old, "payer_id": payer}, aside) if processed or (unsure and not moved) else None)
     # This insurer got the visit as the SECOND one since (the clinic has changed the order): a person says what it has on file, or it is billed twice
     if as_second and not body.not_on_file and (earlier or not body.payer_claim_number):
-        raise HTTPException(422, f"{payer} got a claim for this visit as the second insurer ({'number ' + as_second['number'] if as_second['number'] else 'not decided yet'}): ask them what they have, then give its number or "
+        raise HTTPException(422, f"{payer} got a claim for this visit as the second insurer (member ID {as_second['member'] or 'not known'}, {'number ' + as_second['number'] if as_second['number'] else 'not decided yet'}): ask them what they have, then give its number or "
                                  "confirm that it is not on file there")
     ref = None if as_second and not body.payer_claim_number else ref
     if processed and not ref:

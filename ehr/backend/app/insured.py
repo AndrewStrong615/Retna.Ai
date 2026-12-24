@@ -52,13 +52,14 @@ def problem(chart, today: dt.date) -> str | None:
     return None
 
 
-def got_as_second(conn, encounter_id, payer, since) -> dict | None:
-    """What an insurer got for this visit as the SECOND one, as far as its latest claim as the first one (made at `since`) cannot know of it: {number, open}. The clinic has changed the order.
-    Not with both plans at one insurer: there each plan has claims of its own, until the first one's is taken back."""
-    rows = conn.execute("SELECT payer_claim_number AS n, posted_at IS NULL AS open FROM second_claims s WHERE encounter_id = %s AND payer_id = %s AND (sent_at IS NOT NULL OR status = 'submitting') "
+def got_as_second(conn, encounter_id, payer, since, aside=None) -> dict | None:
+    """What an insurer got for this visit as the SECOND one, as far as its latest claim as the first one (made at `since`) cannot know of it: {number, member, open}. The clinic has changed the order.
+    Not with both plans at one insurer: there each plan has claims of its own, until the first one's is taken back; aside = the member ID of the plan that is not meant."""
+    rows = conn.execute("SELECT payer_claim_number AS n, member_id, posted_at IS NULL AS open FROM second_claims s WHERE encounter_id = %s AND payer_id = %s AND payer_key(member_id) IS DISTINCT FROM %s AND (sent_at IS NOT NULL OR status = 'submitting') "
                         "AND coalesce(greatest(sent_at, posted_at), now()) > coalesce(%s, '-infinity'::timestamptz) AND NOT EXISTS (SELECT 1 FROM billing_claims b WHERE b.claim_id = s.claim_id "
-                        "AND b.payer_id = s.payer_id AND NOT claim_cancelled(b)) ORDER BY posted_at DESC NULLS LAST", (encounter_id, payer, since)).fetchall()
-    return {"number": next((r["n"] for r in rows if r["n"]), None), "open": any(r["open"] for r in rows)} if rows else None
+                        "AND b.payer_id = s.payer_id AND NOT claim_cancelled(b)) ORDER BY posted_at DESC NULLS LAST", (encounter_id, payer, aside, since)).fetchall()
+    last = next((r for r in rows if r["n"]), rows[0]) if rows else None
+    return {"number": last["n"], "member": last["member_id"], "open": any(r["open"] for r in rows)} if rows else None
 
 
 def from_another(conn, encounter_id, payer, number) -> bool:
