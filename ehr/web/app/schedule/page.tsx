@@ -56,7 +56,7 @@ export default function Schedule() {
       start({ ...c, provider_id: c.doctor_id ?? c.answered_by }, { reason: said, call: { task, said, today: c.answer === "today" } });
     }).catch((x) => setMsg({ text: `Could not open the call: ${errText(x)}`, cls: "bad" }));
   }, []);
-  const reason = booking?.reason.trim() ?? "", of = `${booking?.p.patient_id}|${reason}`, plain = !booking || !!booking.move || DEMO || role() === "provider" || reason.length < 3 || reason === booking.call?.said;   // nothing to ask about
+  const reason = booking?.reason.trim() ?? "", of = `${booking?.p.patient_id}|${reason}`, plain = !booking || !!booking.move || DEMO || role() === "provider" || reason.length < 2 || reason === booking.call?.said;   // nothing to ask about
   const check = () => api<{ ask: boolean }>(`/patients/${booking!.p.patient_id}/calls/check`, { body: { said: reason, booked: true }, background: true })
     .then((r) => r.ask, () => true).then((ask) => { setAsking({ of, ask }); return ask; });   // no answer: ask
   useEffect(() => { if (plain || asking.of === of) return; const t = setTimeout(() => void check(), 300); return () => clearTimeout(t); }, [of, plain]);

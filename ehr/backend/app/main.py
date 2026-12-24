@@ -809,7 +809,7 @@ class FindingsIn(BaseModel):
 
 
 class FindingsPut(FindingsIn):
-    chief_complaint: required_text(1, 300) | None = None   # the visit's reason: kept on the encounter, saved from the same page
+    chief_complaint: required_text(1, 1000) | None = None   # the visit's reason: kept on the encounter, saved from the same page; two of them after check_in() joined a booking
     replaces: dict[str, str] = {}   # field -> the value on file the person saw and chose to replace
 
 
@@ -2137,7 +2137,7 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
         _late_booking_over(conn, user, a["recall_id"])
     elif joined:
         # both reasons: what the desk was told may be the worse one, and from now on it stands nowhere else (calls._AT_VISIT)
-        enc = conn.execute("UPDATE encounters SET chief_complaint = CASE WHEN position(lower(%(r)s) IN lower(chief_complaint)) > 0 THEN chief_complaint ELSE concat_ws('; booked for: ', chief_complaint, %(r)s) END "
+        enc = conn.execute("UPDATE encounters SET chief_complaint = CASE WHEN lower(chief_complaint) = lower(%(r)s) THEN chief_complaint ELSE nullif(concat_ws('; booked for: ', chief_complaint, %(r)s), '') END "
                            "WHERE encounter_id = %(e)s RETURNING *", {"r": a["reason"], "e": enc["encounter_id"]}).fetchone()
     else:
         by = conn.execute("SELECT full_name, role = 'provider' AND disabled_at IS NULL AS here FROM users WHERE user_id = %s",
@@ -2150,6 +2150,8 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
                            (a["patient_id"], a["provider_id"], a["reason"])).fetchone()
     conn.execute("UPDATE appointments SET status = 'checked-in', encounter_id = %s WHERE appointment_id = %s",
                  (enc["encounter_id"], appointment_id))
+    if joined:
+        calls.joined(conn, user, appointment_id, enc["status"] in ("signed", "billed"))
     enc = {k: v for k, v in enc.items() if k != "chief_complaint" and not k.startswith("urgent_noted")}   # clinical text and measurements, as in the desk's chart
     return {"encounter": enc, "eligibility": elig, "joined": joined}
 

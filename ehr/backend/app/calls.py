@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, db, drug_check, med_list, said_risks, scribe_review, treatments
-from .call_words import ordinary, worrying
+from .call_words import _BACK, ordinary, worrying
 from .main import FRONT, _patient_exists, _send_rx, _task, app, chart_lists, conn_for
 from .textcheck import required_text, trim
 
@@ -31,8 +31,9 @@ WEEK = 7
 OPEN = (None, "callback", "again")      # the newest answer: a doctor still has to answer
 
 
-# the patient has been here since the answer, or came between the call and the answer and is still here; and did not leave unseen
-_CAME = ("EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = {p} AND e.status <> 'cancelled' AND (e.created_at > {answered} OR e.created_at > {taken} AND e.status IN ('queued', 'in-progress')) "
+# the patient has been here since the answer, or came between the call and the answer (or into a visit that was open before) and is still here; and did not leave unseen: a visit of an earlier day that nobody began with counts as that
+_CAME = ("EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = {p} AND e.status <> 'cancelled' AND NOT (e.status = 'queued' AND e.date_of_service < current_date) "
+         "AND (e.created_at > {answered} OR e.status IN ('queued', 'in-progress') AND e.date_of_service = current_date AND (e.created_at > {taken} OR e.encounter_id = (SELECT j.encounter_id FROM appointments j WHERE j.appointment_id = c.appointment_id))) "
          "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id AND x.status = 'left'))")
 
 
@@ -89,6 +90,8 @@ def take_call(patient_id: UUID, body: CallIn, user=Depends(auth.require_role(*DE
 _NO_NEWS = {"after an operation or injection", "sudden or getting worse", "something is wrong"}      # beside a complaint that is on the doctors' lists at this moment
 # seen since the call: signed for good, whatever was booked for it
 _SEEN = "EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = c.patient_id AND e.created_at > c.taken_at AND e.status <> 'cancelled')"
+_HERE = ("EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = c.patient_id AND e.created_at > c.taken_at AND e.status = 'in-progress' AND e.date_of_service = current_date "
+         "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id AND x.status = 'left'))")
 
 
 def from_booking(conn, user, a: dict, eye: bool = False, task_id=None) -> bool:
@@ -97,19 +100,22 @@ def from_booking(conn, user, a: dict, eye: bool = False, task_id=None) -> bool:
     has not come in since. True: a call was made."""
     lately = _treated(conn, a["patient_id"])
     words, eyes = worrying(a["reason"], booked=True, treated=bool(lately)), scribe_review.sides(a["reason"] or "")
-    if not (words or eye) or user["role"] == "provider" or len(trim(a["reason"] or "")) < 3:
+    said = trim(a["reason"] or "")[:500]
+    if not (words or eye) or user["role"] == "provider" or not said:
         return False
     if task_id and conn.execute("SELECT 1 FROM tasks t JOIN patient_calls c USING (call_id, clinic_id) WHERE t.task_id = %s AND starts_with(c.said, %s)", (task_id, trim(a["reason"]))).fetchone():
         return False
-    for c in conn.execute(f"SELECT c.said, c.urgent, c.words, w.answer, {_WAITS} AS waits, {_SEEN} AS seen, %s::timestamptz::date = current_date AS soon FROM patient_calls c LEFT JOIN appointments a ON a.appointment_id = c.appointment_id {_NEWEST} WHERE c.patient_id = %s AND c.taken_at > now() - interval '7 days'", (a["starts_at"], a["patient_id"])).fetchall():
+    for c in conn.execute(f"SELECT c.said, c.urgent, c.words, w.answer, {_WAITS} AS waits, {_SEEN} AS seen, {_HERE} AS here, %s::timestamptz::date = current_date AS soon FROM patient_calls c LEFT JOIN appointments a ON a.appointment_id = c.appointment_id {_NEWEST} WHERE c.patient_id = %s AND c.taken_at > now() - interval '7 days'", (a["starts_at"], a["patient_id"])).fetchall():
         news, had = set(words) - _NO_NEWS, set(c["words"])
         known = set(words) <= had if words else c["said"].lower() == trim(a["reason"]).lower()      # no word to compare: only the same sentence is no news
         if not c["urgent"] or (theirs := scribe_review.sides(c["said"])) and eyes - theirs:      # the other eye is news
             continue
+        if c["here"] and known and not c["soon"] and _BACK.search(said):      # at the desk after the examination: "eye pain recheck" in a week
+            return False
         if c["waits"] and (news and news <= had or known) or not c["seen"] and (c["answer"] == "today" and c["soon"] and not eye and news <= had or c["answer"] in ("today", "week") and known):
             return False
     conn.execute("INSERT INTO patient_calls (call_id, patient_id, said, urgent, words, appointment_id, taken_by) VALUES (%s, %s, %s, true, %s, %s, %s)",
-                 (uuid.uuid4(), a["patient_id"], trim(a["reason"])[:500], [*words, *([lately] if lately else [])], a["appointment_id"], user["sub"]))
+                 (uuid.uuid4(), a["patient_id"], said if len(said) > 2 else f'"{said}"', [*words, *([lately] if lately else [])], a["appointment_id"], user["sub"]))
     return True
 
 
@@ -301,6 +307,13 @@ def reopen(conn, user, call_id, why: str):
     conn.execute("INSERT INTO call_answers (call_id, answer, words, answered_by) VALUES (%s, 'again', %s, %s)", (call_id, trim(" ".join(why.split())[:500]), user["sub"]))
 
 
+def joined(conn, user, appointment_id, signed: bool):
+    """Checked in to a visit that was there before: the doctor may be in it without these words, or has signed without them. Being at that visit is no answer: the call is asked again, in so many words."""
+    for c in conn.execute(f"SELECT c.call_id FROM patient_calls c {_NEWEST} WHERE c.appointment_id = %s AND (w.answer IS NULL OR w.answer IN ('callback', 'again'))", (appointment_id,)).fetchall():
+        reopen(conn, user, c["call_id"], "Today's visit was signed before the desk checked them in with these words. Were they seen for this?" if signed else
+               "They are here, in a visit that was open before these words came. Look at them before you sign.")
+
+
 @app.post("/calls/{call_id}/answer", status_code=201)
 def answer_call(call_id: UUID, body: Answer, user=Depends(auth.require_role("provider")), conn=conn_for):
     c = _locked(conn, call_id)
@@ -427,9 +440,9 @@ def not_this_patient(call_id: UUID, body: Mistake, user=Depends(auth.require_rol
 
 # ---------- the front desk's part (main.task_done) ----------
 
-def told(conn, user, t: dict):
+def told(conn, user, t: dict, starts_at=None):
     """The front desk closes "come today" / "come this week" as done. Without a booking that is still ahead nobody would notice that the patient never came: it is refused. Booked later than the
-    doctor asked for: the call is asked again (True)."""
+    doctor asked for: the call is asked again (True). starts_at: the booking made for this; else the next one there is."""
     if t["kind"] != "call" or not t["call_id"] or t["title"] not in (SAY["today"], SAY["week"]):
         return
     days = 0 if t["title"] == SAY["today"] else WEEK
@@ -437,6 +450,7 @@ def told(conn, user, t: dict):
                      "AND a.starts_at > now() - interval '30 minutes') AS booked FROM patient_calls c WHERE c.call_id = %(c)s", {"on": t["created_at"], "c": t["call_id"]}).fetchone()
     if r["came"]:
         return
+    r["booked"] = starts_at or r["booked"]
     if not r["booked"]:
         raise HTTPException(409, "the patient has no appointment ahead: book it on the schedule first. If they will not come or could not be reached, press Not reached and say why: the doctors see the call again")
     if conn.execute("SELECT %s::timestamptz::date - %s::timestamptz::date AS n", (r["booked"], t["created_at"])).fetchone()["n"] > days:
@@ -452,7 +466,7 @@ def booked(conn, user, task_id, a: dict) -> bool:
         raise HTTPException(409, f"Nothing was booked. {changed(conn, task_id) or 'Somebody has closed this task meanwhile'}. Look at the tasks and the patient's chart first.")
     if a["starts_at"] < dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=30):
         raise HTTPException(409, "Nothing was booked: this time has passed. Choose a later one.")
-    return bool(told(conn, user, t))
+    return bool(told(conn, user, t, a["starts_at"]))
 
 
 def held(conn, t: dict, check_on: dt.date):

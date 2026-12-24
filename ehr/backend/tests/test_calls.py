@@ -1709,3 +1709,109 @@ def test_a_warning_already_overridden_stays_so(env, who):
     assert despite and answer(c, who["provider"], cid, "refill", refills=[{**want(med), "despite": despite}]).status_code == 201
     _stop(c, who, med, "listed twice")
     assert not titled(c, tech, pid, "Refill", "rx").get("wait")
+
+
+# ---------- a booking checked in to a visit that was there before; what the second reviewer found ----------
+
+def _joined(c, desk, doc, pid, opened, reason):
+    """The doctor has a visit open (its reason: opened), the desk books with `reason` and checks in to that visit."""
+    me = c.get("/providers", headers=desk).json()[0]["user_id"]
+    eid = c.post("/encounters", headers=doc, json={"patient_id": pid, "provider_id": me, "chief_complaint": opened}).json()["encounter_id"]
+    return eid, _reason(c, desk, pid, reason).json()
+
+
+def test_checked_in_to_an_open_visit_the_doctor_is_asked(env, who):
+    """They may have the visit on the screen, without the words. The call stays until somebody answers, below whoever is on the phone, and can be answered with the patient in the room."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid, other = new_patient(c, desk), new_patient(c, desk)
+    eid, a = _joined(c, desk, doc, pid, "glasses", "sudden loss of vision OD")
+    assert a["called"]
+    r = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk)
+    assert r.status_code == 200 and r.json()["joined"]
+    mine, = [x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid]
+    assert mine["state"] == "waiting" and mine["first"] and mine["came"] and "Look at them before you sign" in mine["answer_words"]
+    phone = call(c, desk, other, "sudden loss of vision")["call_id"]
+    assert [x["patient_id"] for x in c.get("/calls", headers=doc).json() if x["patient_id"] in (pid, other)] == [other, pid]
+    answer(c, doc, mine["call_id"], "today", was=mine["answer_id"])
+    assert _close(c, desk, desk_tasks(c, desk, pid)[0]) == 200          # they are here: nothing to book
+    assert not listed(c, doc, mine["call_id"]) and listed(c, doc, phone)
+
+
+@pytest.mark.parametrize("opened,reason,after", [
+    ("IOP check, no eye pain", "eye pain", "IOP check, no eye pain; booked for: eye pain"), ("denies flashes", "flashes", "denies flashes; booked for: flashes"),
+    ("Eye pain", "eye pain", "Eye pain"), (None, None, None), ("glasses", None, "glasses"), (None, "eye pain", "eye pain")])
+def test_the_reasons_of_a_joined_visit(env, who, opened, reason, after):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    eid, a = _joined(c, desk, doc, new_patient(c, desk), opened, reason)
+    assert c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["joined"]
+    assert owner_rows(env, "SELECT chief_complaint AS x FROM encounters WHERE encounter_id = %s", eid)[0]["x"] == after
+
+
+def test_a_long_joined_reason_can_be_saved(env, who):
+    c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
+    eid, a = _joined(c, desk, doc, new_patient(c, desk), "glasses " * 37, "eye pain " * 22)
+    c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk)
+    was = owner_rows(env, "SELECT chief_complaint AS x FROM encounters WHERE encounter_id = %s", eid)[0]["x"]
+    r = c.put(f"/encounters/{eid}/findings", headers=tech, json={"chief_complaint": was + ", OD", "replaces": {"chief_complaint": was}, "iop_od": 14})
+    assert len(was) > 300 and r.status_code == 200, r.text
+
+
+def test_nobody_began_yesterday(env, who):
+    """Checked in, never touched, never "Left": the next day nobody may read "has come in since", and it stands where it stood."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    a = _reason(c, desk, pid, "sudden loss of vision").json()
+    c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk)
+    owner_rows(env, "UPDATE encounters SET date_of_service = date_of_service - 1, created_at = created_at - interval '1 day' WHERE patient_id = %s RETURNING 1 AS x", pid)
+    owner_rows(env, "UPDATE patient_calls SET taken_at = taken_at - interval '2 days' WHERE patient_id = %s RETURNING 1 AS x", pid)
+    row, = [x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid]
+    assert row["first"] and row["state"] == "waiting" and not row["came"]
+
+
+def test_another_booking_does_not_answer_for_this_one(env, who):
+    """Glasses today, and "come today" for the eye pain is booked in five days: the doctors are asked."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    _reason(c, desk, pid, "glasses fitting")
+    cid = call(c, desk, pid, "eye pain")["call_id"]
+    answer(c, doc, cid, "today")
+    r = _reason(c, desk, pid, "eye pain", 5, call_task=desk_tasks(c, desk, pid)[0]["task_id"]).json()
+    assert r["late"] and listed(c, doc, cid)["answer"] == "again"
+
+
+@pytest.mark.parametrize("reason", ["RD", "FB", "VH"])
+def test_two_letters_are_enough(env, who, reason):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    assert c.post(f"/patients/{pid}/calls/check", headers=desk, json={"said": reason, "booked": True}).json()["first"]
+    assert _reason(c, desk, pid, reason).json()["called"] and reason in next(x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid)["said"]
+
+
+@pytest.mark.parametrize("reason,called", [("eye pain recheck", False), ("eye pain", True), ("eye pain recheck, worse", True), ("eye pain recheck, flashes", True)])
+def test_the_recheck_booked_at_the_desk(env, who, reason, called):
+    """Before the visit is signed: what the doctor is just looking at is no news when they come back for it."""
+    c, desk, tech = env["client"], who["frontdesk"], who["technician"]
+    pid = new_patient(c, desk)
+    a = _reason(c, desk, pid, "eye pain").json()
+    eid = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"]
+    assert c.put(f"/encounters/{eid}/findings", headers=tech, json={"iop_od": 14}).status_code == 200
+    assert _reason(c, desk, pid, reason, 7).json()["called"] is called
+
+
+def test_reasons_of_the_second_reviewer():
+    errands = ["comp exam", "CEE", "NPE", "MRx", "rx check", "glasses pick up", "glasses remake", "new patient comprehensive", "checkup", "check up", "6 months", "1 yr", "CL refit", "BRVO injection", "eye exam"]
+    assert [x for x in errands if call_words.worrying(x, booked=True) or not call_words.ordinary(x)] == []
+    asked = ["glaucoma, pressure right eye", "left eye pressure, glaucoma patient", "needs eye exam today", "macular degeneration, needs exam today", "dry amd, needs injection today", "ERM left eye today", "checkup, left eye",
+             "OD", "hm", "2 weeks"]
+    assert [x for x in asked if not call_words.worrying(x, booked=True) and call_words.ordinary(x)] == []
+
+
+def test_checked_in_to_a_visit_that_is_signed(env, who):
+    """The desk says that visit was this booking. The words never stood on it: the doctor is asked."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    eid, a = _joined(c, desk, doc, pid, "glasses", "eye pain")
+    owner_rows(env, "UPDATE encounters SET status = 'signed', signed_at = now(), signed_by = provider_id WHERE encounter_id = %s RETURNING 1 AS x", eid)
+    assert c.post(f"/appointments/{a['appointment_id']}/check-in?seen=true", headers=desk).status_code == 200
+    row, = [x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid]
+    assert row["state"] == "waiting" and "signed before the desk" in row["answer_words"]
