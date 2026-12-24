@@ -61,7 +61,7 @@ function Viewer() {
       // "recorded" is shown only once the page shows what the server now holds (new read, history, image revision). If the refresh fails,
       // the save is still reported as stored, but the page says it is out of date instead of looking finished.
       const fresh = await load();
-      setMsg(fresh ? { text: done, cls: "ok" } : { text: done.replace(/\.$/, "") + " on the server, but this page could not refresh. Press Try again before saving again.", cls: "warn" });
+      setMsg(fresh ? { text: done, cls: "ok" } : { text: done.replace(/\.$/, "") + " on the server, but this page could not refresh. Reload before saving again.", cls: "warn" });
     } catch (x: any) {
       if (x?.detail?.code === "images_changed") { setChanged(x.detail); setMsg(null); await load(); }   // refresh the images, keep the text
       else { setMsg({ text: errText(x), cls: "bad" }); if (x?.status === 409) await load(); }

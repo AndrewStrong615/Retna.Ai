@@ -249,8 +249,8 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   // the read is saved, the connection drops before any answer, and then the physician types more: those words are never dropped
   await box(page, pL).fill('first words');
   const down = /\/api\/(imaging\/|patients\/[^/]+\/imaging|encounters\/[^/]+\/scan-words)/, drop = async (x) => { if (x.request().method() === 'PUT') await x.fetch(); await x.abort(); };
-  await page.route(down, drop); await save(page).click(); await card(page, pL).getByText('not known whether this read was saved').waitFor(); await page.unroute(down, drop);
-  await page.waitForFunction((x) => !document.querySelector(`[data-study="${x}"] textarea`).disabled, pL);
+  await page.route(down, drop); await save(page).click(); await card(page, pL).getByText('not known whether this read was saved').waitFor();
+  await page.waitForFunction((x) => !document.querySelector(`[data-study="${x}"] textarea`).disabled, pL); await page.unroute(down, drop);   // the page has asked again and given up: still no answer
   await box(page, pL).fill('first words, and a new small PED'); await back(page); await page.getByTestId('scan-lost').waitFor();
   check(reads([pL])[pL] === 'first words' && /new small PED/.test(await page.getByTestId('scan-lost').innerText()), 'typed after a lost answer: the read on file is the first one, and the later words are shown as not saved');
   await page.getByTestId('scan-lost').getByRole('button').click();

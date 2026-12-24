@@ -58,7 +58,7 @@ export default function Claims() {
       <TryAgain what={known ? "The claims below may be out of date." : "The claims could not be loaded."} err={lost} again={() => loadRows()} />
       <TryAgain what="The claims to second insurers could not be loaded." err={lostSeconds} again={() => loadSeconds()} />
       <SecondClaims rows={seconds} done={(m) => { setMsg(m); return load(); }} />
-      <div className="tabs" role="tablist">{GROUPS.map(([l, f], k) => <button key={l} role="tab" aria-selected={t === k} className={t === k ? "on" : ""} onClick={() => setTab(k)}>{l}<b>{rows.filter(f).length}</b></button>)}</div>
+      <div className="tabs" role="tablist">{GROUPS.map(([l, f], k) => <button key={l} role="tab" aria-selected={t === k} className={t === k ? "on" : ""} onClick={() => setTab(k)}>{l}{known && <b>{rows.filter(f).length}</b>}</button>)}</div>
       <div style={{ overflowX: "auto" }}><table>
         <thead><tr><th>Date</th><th>Patient</th><th>Codes</th><th>Charge</th><th>Status</th><th>Why / acknowledgements</th><th /></tr></thead>
         <tbody>
@@ -94,7 +94,7 @@ export default function Claims() {
               onDone={(text) => { setOpen(null); setMsg({ text, cls: "ok" }); setTab(0); load(); }} /></td></tr>}</Fragment>))}
         </tbody>
       </table></div>
-      {shown.length === 0 && <p className="muted" style={{ padding: "12px 10px" }}>{rows.length ? "No claims in this list." : "No claims yet."}</p>}
+      {known && shown.length === 0 && <p className="muted" style={{ padding: "12px 10px" }}>{rows.length ? "No claims in this list." : "No claims yet."}</p>}
     </Shell>
   );
 }

@@ -104,7 +104,7 @@ export function PatientPicker({ onPick, action = "Select", find }: { onPick: (p:
             <span className="r"><span className="pill dark">{action}</span></span>
           </button>
         ))}</div>}
-      {!form && !err && q.trim() && found.q !== q && <p className="muted sm" role="status">Searching…</p>}
+      {!form && !err && !lost && q.trim() && found.q !== q && <p className="muted sm" role="status">Searching…</p>}
       {!form && !err && q.trim() && found.q === q && found.rows.length === 0 && <p className="muted" style={{ marginTop: 10 }}>No match. Try fewer letters, the phone number or the birthday{find ? "." : ", or press New patient."}</p>}
       {!form && found.rows.length >= 50 && <p className="muted sm">Only the first 50 are shown. Type more of the name, or the birthday.</p>}
     </div>

@@ -116,12 +116,13 @@ function Waiting({ c, name, done, hold, say }: { c: any; name?: React.ReactNode;
 const same = (a: Call[] | null, b: Call[] | null) => JSON.stringify(a) === JSON.stringify(b);
 /** The open calls, read again every 20 seconds. busy(): somebody is in the middle of an answer. Then nothing on the screen moves or changes: the newer list waits as `fresh` until show(). */
 function useCalls(path: string, busy = () => false) {
-  const [rows, setRows] = useState<Call[] | null>(null), [fresh, setFresh] = useState<Call[] | null>(null), [err, setErr] = useState(""), sent = useRef(0), shown = useRef<Call[] | null>(null);
+  const [rows, setRows] = useState<Call[] | null>(null), [fresh, setFresh] = useState<Call[] | null>(null), [err, setErr] = useState(""), sent = useRef(0), running = useRef(0), shown = useRef<Call[] | null>(null);
   const put = (got: Call[]) => { if (shown.current && !same(shown.current, got)) moved(); shown.current = got; setRows(got); };
   const hold = useRef(busy); hold.current = busy;
   // own: the call this page has just changed. Its card changes or goes, whatever else is held
   const load = async (background = false, own?: string) => {
     const n = ++sent.current;
+    running.current++;
     try {
       const got = await api<Call[]>(path, { background });
       if (n !== sent.current) return;
@@ -130,13 +131,14 @@ function useCalls(path: string, busy = () => false) {
         if (!shown.current || !hold.current() || same(shown.current, got)) { setFresh(null); return put(got); }
         setFresh(got); }));
     } catch (x) { if (n === sent.current) setErr(errText(x)); }
+    finally { running.current--; }
   };
   const show = () => { if (fresh) put(fresh); setFresh(null); };
   // an answer that was saved counts at once, also when the list cannot be read right now
   const patch = (id: string, now: any) => { sent.current++; if (shown.current) put(shown.current.flatMap((c) => (c.call_id !== id ? [c] : now.state === "answered" ? [] : [{ ...c, ...now }]))); };
   useEffect(() => {
     void load();
-    const t = setInterval(() => void load(true), 20000), back = () => { if (document.visibilityState === "visible") void load(true); };
+    const t = setInterval(() => { if (!running.current) void load(true); }, 20000), back = () => { if (document.visibilityState === "visible") void load(true); };
     addEventListener("focus", back);
     return () => { sent.current++; clearInterval(t); removeEventListener("focus", back); };
   }, [path]);

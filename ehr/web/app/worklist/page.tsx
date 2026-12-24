@@ -46,18 +46,21 @@ export default function Worklist() {
     // Latest request wins (PR 83 review round 4): the timer, focus and the first load can overlap, and an OLDER answer that
     // arrives last (data or error) would put back a stale day, e.g. a signed patient as "next" for N to open. Each request
     // is numbered; an answer is used only if no newer request has been sent since.
-    let sent = 0;
+    // The timer waits while a request is under way: on a silent connection each poll would overtake the one before, and nobody would be told.
+    let sent = 0, running = 0;
     const load = (background = false) => {
       const n = ++sent; setLoads((k) => k + 1);
-      if (role() === "provider") api<any[]>("/encounters/unsigned", { background })
+      running++;
+      const old = role() === "provider" && api<any[]>("/encounters/unsigned", { background })
         .then((r) => { if (n === sent) { setLate(r); setLateErr(false); } })
         .catch(() => { if (n === sent) setLateErr(true); });
-      return api<any[]>("/encounters", { background })
+      const day = api<any[]>("/encounters", { background })
         .then((r) => whenFree(() => { if (n === sent) { setRows(r); setLost(""); } }))
         .catch((x) => { if (n === sent) setLost(errText(x)); });
+      return Promise.all([day, old]).finally(() => running--);
     };
     now.current = load; load();
-    const t = setInterval(() => load(true), 10000);   // picks up check-ins and finished intakes without a reload
+    const t = setInterval(() => running || load(true), 10000);   // picks up check-ins and finished intakes without a reload
     const m = setInterval(() => tick((n) => n + 1), 30000);   // waits keep counting between loads
     // back on this tab or window (another tab may have changed the day): refresh at once instead of waiting for the timer
     const back = () => { if (document.visibilityState === "visible") load(true); };

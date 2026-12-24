@@ -1,7 +1,7 @@
 "use client";
 // The front desk's follow-up list: every return visit a signed plan asked for, and every missed or cancelled
 // appointment, until it is booked, or closed with a reason. The server decides what is on it (GET /recalls).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errText, link } from "@/lib/api";
 import { clock } from "@/lib/time";
 import { Msg } from "@/components/Shell";
@@ -21,10 +21,15 @@ export function FollowUps() {
   const [past, setPast] = useState<any[]>([]);
   const [providers, setProviders] = useState<Doctor[]>([]);
   const [open, setOpen] = useState<Slot & { id: string; how: "book" | "close"; reason: string; n: number } | null>(null);
+  const form = useRef(open); form.current = open;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [lost, setLost] = useState(""), [noDoctors, setNoDoctors] = useState("");   // why the lists, or the doctors, could not be loaded
-  const load = () => Promise.all([api("/recalls"), api("/appointments?unresolved=true")]).then(([r, a]) => { setRows(r); setPast(a); setLost(""); }).catch((x) => setLost(errText(x)));
+  const load = () => Promise.all([api("/recalls"), api("/appointments?unresolved=true")]).then(([r, a]) => {
+    const o = form.current;   // closed or booked by somebody else while the form stood open: what was typed is not thrown away in silence
+    if (o && !r.some((x: any) => x.recall_id === o.id)) { setOpen(null); setMsg((m) => ({ text: `${m?.cls === "bad" ? m.text + " " : ""}This follow-up is not open any more.${o.reason.trim() ? ` You had written: “${o.reason.trim()}”` : ""}`, cls: "bad" })); }
+    setRows(r); setPast(a); setLost("");
+  }).catch((x) => setLost(errText(x)));
   const loadDoctors = () => api("/providers").then((x) => { setProviders(x); setNoDoctors(""); }).catch((x) => setNoDoctors(errText(x)));
   useEffect(() => { void load(); void loadDoctors(); }, []);
   // One request at a time; the list is read again afterwards, also when the server refused (someone else was faster).

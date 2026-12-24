@@ -38,7 +38,7 @@ export default function Schedule() {
   const load = (n = ++asked.current, day = shownDay.current, background = false) => api(`/appointments?day=${day}`, { background }).then((r) => { if (n === asked.current) { setGot({ day, rows: r }); setLost(""); } })
     .catch((x) => { if (n === asked.current && !background) setLost(errText(x)); });
   useEffect(() => {
-    void load();
+    setLost(""); void load();
     const t = setInterval(() => void load(asked.current, shownDay.current, true), 20000);   // shows who the doctor is finished with
     return () => clearInterval(t);
   }, [date]);

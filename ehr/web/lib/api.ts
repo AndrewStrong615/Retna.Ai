@@ -155,7 +155,7 @@ export function detailText(d: any): string {
 // background: a request the page makes on its own (a poll). The server does not count it as the person working, so a
 // screen left open does not keep the session alive past the idle timeout.
 // raw: a file sent as the request body as it is (imaging uploads), with its Content-Type `type`.
-type Opts = { method?: string; body?: unknown; auth?: string; background?: boolean; raw?: Blob; type?: string; headers?: Record<string, string>; signal?: AbortSignal };
+type Opts = { method?: string; body?: unknown; auth?: string; background?: boolean; raw?: Blob; type?: string; headers?: Record<string, string>; signal?: AbortSignal; once?: boolean };   // once: the caller asks again by itself
 
 // Weak wireless. A READ that got no answer, or a server fault (5xx), is asked again by itself, twice within a few seconds; one that stays silent
 // is given up instead of hanging. 401, 403, 404, 409 ... are answers: asked once. A SAVE is never sent twice from here, whatever happens: it may
@@ -163,8 +163,9 @@ type Opts = { method?: string; body?: unknown; auth?: string; background?: boole
 // These POST routes only look something up; backend/tests/test_asked_again.py proves for each that it changes nothing but the access log.
 const LOOKS_UP = /^\/(patients\/search|diagnosis-codes|imaging\/instances\/[^/]+\/links|patients\/[^/]+\/calls\/check|encounters\/[^/]+\/(check-meds|medication-list|urgent-check))$/;
 const AGAIN_MS = [600, 1800];     // the waits before the second and the third try
-const SILENCE_MS = 10000;         // nothing heard for so long, also in the middle of an answer: this try is over. A slow answer that still arrives is not cut
-const LAST_START_MS = 12000;      // no new try after that, so a dead connection is said after about 20 s
+const SILENCE_MS = [8000, 16000]; // nothing heard for so long, also in the middle of an answer: this try is over. The first is short (the request itself may have been
+                                  // lost), any other long: a busy server may need its time, and must not be asked over and over
+const LAST_START_MS = 12000;      // no new try after that, so a dead connection is said after about 25 s
 const methodOf = (o: Opts) => o.method ?? (o.body || o.raw ? "POST" : "GET");
 const isRead = (path: string, o: Opts) => methodOf(o) === "GET" || (methodOf(o) === "POST" && !o.raw && LOOKS_UP.test(path));
 const NO_ANSWER = "The server did not answer. Check the wireless connection.", FAULT = "The server had a problem.";
@@ -178,21 +179,21 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
   // every try of one read carries the same number: in the access log they are one look at the chart (audit.py)
   const start = Date.now(), number = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
   for (let n = 0; ; n++) {
-    try { return await ask<T>(path, opts, number); }
+    try { return await ask<T>(path, opts, { number, silence: n || opts.once || opts.background ? SILENCE_MS[1] : SILENCE_MS[0] }); }
     catch (x: any) {
       const lost = !x?.status || x.status >= 500;
-      if (!lost || x.signIn || opts.signal?.aborted || n === AGAIN_MS.length || Date.now() - start > LAST_START_MS) throw x;
+      if (!lost || x.signIn || opts.once || opts.signal?.aborted || n === AGAIN_MS.length || Date.now() - start > LAST_START_MS) throw x;
       await new Promise((r) => setTimeout(r, AGAIN_MS[n] * (0.75 + Math.random() / 2)));   // not all tablets of a clinic at the same moment
       if (opts.signal?.aborted) throw opts.signal.reason;
     }
   }
 }
 
-/** Fetches a read and its whole answer, giving up after SILENCE_MS without a sign of life. */
-async function fetchRead(url: string, init: RequestInit): Promise<{ res: Response; data: any }> {
+/** Fetches a read and its whole answer, giving up after `silence` ms without a sign of life. */
+async function fetchRead(url: string, init: RequestInit, silence: number): Promise<{ res: Response; data: any }> {
   const stop = new AbortController(), theirs = init.signal, leave = () => stop.abort(theirs!.reason);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const alive = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), SILENCE_MS); };
+  const alive = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), silence); };
   if (theirs?.aborted) leave(); else theirs?.addEventListener("abort", leave);
   alive();
   try {
@@ -213,21 +214,21 @@ async function fetchRead(url: string, init: RequestInit): Promise<{ res: Respons
   } finally { clearTimeout(timer); theirs?.removeEventListener("abort", leave); }
 }
 
-// One request (and once more after a refreshed sign-in). number: it is a read, see api().
-async function ask<T>(path: string, opts: Opts, number?: string, retried = false): Promise<T> {
+// One request (and once more after a refreshed sign-in). look: it is a read, see api().
+async function ask<T>(path: string, opts: Opts, look?: { number: string; silence: number }, retried = false): Promise<T> {
   const bearer = opts.auth ?? token(), url = "/api" + path;
   const init: RequestInit = {
     method: methodOf(opts),
     headers: { "Content-Type": opts.raw ? opts.type ?? "application/octet-stream" : "application/json", "X-Requested-With": "aetheris",
-      ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(number ? { "X-Aetheris-Read": number } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(opts.headers ?? {}) },
+      ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(look ? { "X-Aetheris-Read": look.number } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(opts.headers ?? {}) },
     body: opts.raw ?? (opts.body ? JSON.stringify(opts.body) : undefined), signal: opts.signal,
   };
-  const read = number ? await fetchRead(url, init) : null, res = read?.res ?? await fetch(url, init);
+  const read = look ? await fetchRead(url, init, look.silence) : null, res = read?.res ?? await fetch(url, init);
   if (res.status === 401 && opts.auth === undefined && typeof window !== "undefined" && !onLogin()) {
     // refused with an older token than the one this tab holds by now (this answer came after a refresh): just ask again
     const newer = !!token() && token() !== bearer;
     const fresh = retried ? false : newer || await refreshSession();
-    if (fresh) return ask<T>(path, opts, number, !newer);   // one retry after a refresh; asking again with a newer token does not use it up
+    if (fresh) return ask<T>(path, opts, look, !newer);   // one retry after a refresh; asking again with a newer token does not use it up
     if (fresh === null) throw Object.assign(new Error("The server could not be reached. Try again shortly."), { status: 503, signIn: true });   // the refresh has its own waiting time and rules: asked again by a person only
     return sessionEnded();
   }
@@ -240,10 +241,10 @@ async function ask<T>(path: string, opts: Opts, number?: string, retried = false
     const how = methodOf(opts);
     if (d?.code === "joined" && !opts.raw && !/\/(join|apart|correct)\b/.test(path) && (how === "POST" || how === "GET" && path.startsWith(`/patients/${d.was}/`))) {
       const there = (x: string) => x.replaceAll(d.was, d.joined_into), again = opts.body ? there(JSON.stringify(opts.body)) : undefined;
-      if (there(path) !== path || again !== JSON.stringify(opts.body)) return ask<T>(there(path), { ...opts, body: again ? JSON.parse(again) : undefined }, number);
+      if (there(path) !== path || again !== JSON.stringify(opts.body)) return ask<T>(there(path), { ...opts, body: again ? JSON.parse(again) : undefined }, look);
     }
     const said = detailText(d ?? res.statusText);
-    throw Object.assign(new Error(number && res.status >= 500 && /^(internal server error|bad gateway|service unavailable|gateway time-?out)?$/i.test(said) ? FAULT : said),
+    throw Object.assign(new Error(look && res.status >= 500 && /^(internal server error|bad gateway|service unavailable|gateway time-?out)?$/i.test(said) ? FAULT : said),
       { status: res.status, detail: d });
   }
   return data as T;

@@ -28,7 +28,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   const { urls, get } = useLinks();
   const seq = useRef(0);
   const load = () => {
-    const mine = ++seq.current; setErr("");
+    const mine = ++seq.current;
     return getImaging(patientId).then((x) => { if (mine !== seq.current) return; if (x.patient?.patient_id === patientId) { setD(x); setErr(""); } else setErr("Imaging answered for a different patient and was not shown."); })
       .catch((x) => { if (mine === seq.current) setErr(errText(x)); });
   };
