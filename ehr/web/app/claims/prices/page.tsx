@@ -28,7 +28,7 @@ export default function Prices() {
   };
   return (
     <Shell crumb={<b>Prices</b>}>
-      <div className="ph"><div><h1>Prices</h1><div className="sub">What the clinic charges for each code. {admin ? "" : "Set by your administrator."}</div></div><a className="r" href={link("/claims")}>Back to claims</a></div>
+      <div className="ph"><div><h1>Prices</h1><div className="sub">What the clinic charges for each code. {admin ? "" : "Set by your administrator."}</div></div><a className="r btn" href={link("/claims")}>Back to claims</a></div>
       <Msg m={msg} />
       {kept && <div className="callout" data-testid="kept" style={{ marginBottom: 12 }}>{kept.n} waiting claim{kept.n === 1 ? "" : "s"} for earlier visits {kept.n === 1 ? "keeps" : "keep"} the price before. <button className="mini" disabled={busy} onClick={async () => { const { n, ...b } = kept; setBusy(true); await save(b, true).catch((x) => setMsg({ text: errText(x), cls: "bad" })); setBusy(false); }}>Use {usd(kept.price)} from {kept.effective_from} on</button></div>}
       {missing.length > 0 && <div className="callout" style={{ marginBottom: 12 }}>Claims wait for a price: {missing.map((r, k) => <span key={r.code}>{k > 0 && ", "}<button className="mini" onClick={() => { setQ(r.code); setOpen(r.code); }}>{r.code}</button> ({r.waiting})</span>)}</div>}

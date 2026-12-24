@@ -115,7 +115,7 @@ function Inner({ id }: { id: string }) {
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
   const footer =
       <footer className="quiet">{w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={dict.pending || w.gen.status === "processing" || w.sign.status === "submitting"} />}
-        <a href={link(`/visit?id=${id}&view=classic`)}>Use the old visit screen</a></footer>;
+        <a className="btn" href={link(`/visit?id=${id}&view=classic`)}>Use the old visit screen</a></footer>;
   const center = (
     <div className="col-note">
       {w.open && amb.phase !== "off" && <IdentityBanner a={amb} enc={enc} />}

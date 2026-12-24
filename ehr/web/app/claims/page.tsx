@@ -48,7 +48,7 @@ export default function Claims() {
   const mine = rows.filter((r) => (billing() ? r.attention : r.can_answer)).length;
   return (
     <Shell crumb={<b>Claims</b>} right={<span className="chipl">Test clearinghouse · nothing sent to payers</span>}>
-      <div className="ph"><div><h1>Claims</h1><div className="sub">${unpaid.toFixed(2)} not paid yet · {mine} need{mine === 1 ? "s" : ""} you</div></div>{billing() && <a className="r" href={link("/claims/prices")}>Prices</a>}</div>
+      <div className="ph"><div><h1>Claims</h1><div className="sub">${unpaid.toFixed(2)} not paid yet · {mine} need{mine === 1 ? "s" : ""} you</div></div>{billing() && <a className="r btn" href={link("/claims/prices")}>Prices</a>}</div>
       <Msg m={msg} />
       <div className="tabs" role="tablist">{GROUPS.map(([l, f], k) => <button key={l} role="tab" aria-selected={t === k} className={t === k ? "on" : ""} onClick={() => setTab(k)}>{l}<b>{rows.filter(f).length}</b></button>)}</div>
       <div style={{ overflowX: "auto" }}><table>
@@ -56,7 +56,7 @@ export default function Claims() {
         <tbody>
           {shown.map((r) => (<Fragment key={r.claim_id}>
             <tr className={r.clearinghouse_status === "review" && r === review[0] ? "sel" : ""}>
-              <td className="muted">{r.date_of_service}</td><td><b>{r.last_name}, {r.first_name}</b></td><td className="mono sm">{codeText(r)}</td><td className="mono" style={{ whiteSpace: "nowrap" }}>{usd(r.total_charges)}{r.to_do?.some((x: any) => x.kind === "price") && <span className="warn"> + ?</span>}</td>
+              <td className="muted" style={{ whiteSpace: "nowrap" }}>{r.date_of_service}</td><td><b>{r.last_name}, {r.first_name}</b></td><td className="mono sm">{codeText(r)}</td><td className="mono" style={{ whiteSpace: "nowrap" }}>{usd(r.total_charges)}{r.to_do?.some((x: any) => x.kind === "price") && <span className="warn"> + ?</span>}</td>
               <td>{r.closed_at && r.clearinghouse_status !== "paid" ? <span className="pill">{r.self_pay_amount != null ? "patient billed" : `closed, was ${r.clearinghouse_status}`}</span> : <span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{takenBack(r) ? "taken back" : r.clearinghouse_status}</span>}
                 {r.environment !== "production" && <div className="muted sm" title={r.coding_version ?? ""}>TEST claim: not sent to a payer</div>}</td>
               <td className="sm">{r.closed_at && <div><b>{r.self_pay_amount != null ? `Billed to the patient, ${usd(r.self_pay_amount)}:` : "Closed:"}</b> {r.closed_reason}</div>}{r.correction_reason && <div><b>{r.frequency_code === "8" ? "Take back:" : "Corrected:"}</b> {r.correction_reason}</div>}
@@ -72,8 +72,8 @@ export default function Claims() {
                 <span className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
                   {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
                   {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div style={{ whiteSpace: "pre-line" }}>{r.status_detail}</div>}</span></td>
-              <td style={{ textAlign: "right" }}><span className="row" style={{ justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
-                {r.clearinghouse_status === "review" && !r.closed_at && billing() && <>{role() !== "biller" && <a className="sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a>}{r.to_do?.some((x: any) => x.kind === "drug") ? <button className="primary mini" onClick={() => show(r.claim_id, false)}>Drug…</button> : <button className={r.review_reasons?.some((x: string) => separate(r, x)) ? "mini" : "primary mini"} disabled={busy === r.claim_id || r.waiting_for_confirmation?.length > 0 || r.to_do?.length > 0} onClick={() => act(r.claim_id, "approve", `approved, ${usd(r.total_charges)}`, { state: r.state })}>Approve and submit</button>}</>}
+              <td style={{ textAlign: "right" }}><span className="row claimacts">
+                {r.clearinghouse_status === "review" && !r.closed_at && billing() && <>{role() !== "biller" && <a className="btn sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a>}{r.to_do?.some((x: any) => x.kind === "drug") ? <button className="primary mini" onClick={() => show(r.claim_id, false)}>Drug…</button> : <button className={r.review_reasons?.some((x: string) => separate(r, x)) ? "mini" : "primary mini"} disabled={busy === r.claim_id || r.waiting_for_confirmation?.length > 0 || r.to_do?.length > 0} onClick={() => act(r.claim_id, "approve", `approved, ${usd(r.total_charges)}`, { state: r.state })}>Approve and submit</button>}</>}
                 {["submitted", "accepted"].includes(r.clearinghouse_status) && billing() && <button className="mini" onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
                 {["rejected", "error"].includes(r.clearinghouse_status) && r.paid_amount == null && !r.closed_at && billing() && <button className="mini" title="Send the same claim again, after fixing something outside it such as the member ID" onClick={() => act(r.claim_id, "resubmit")}>Resend</button>}
                 {r.late && !r.closed_at && billing() && <button className="mini" onClick={() => show(r.claim_id, false, true)}>Still waiting…</button>}

@@ -2,7 +2,7 @@
 .scans { container-type: inline-size; }
 .scan { border-top: 1px solid var(--line); padding: 14px 0 16px; }
 .scan:first-child { border-top: 0; padding-top: 4px; }
-.scan header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; } .scan header a { margin-left: auto; font-size: 13px; }
+.scan header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; } .scan header a { margin-left: auto; }
 .scan .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; margin-bottom: 10px; }
 .scan .cap { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-variant-numeric: tabular-nums; } .scan .cap.now { color: var(--ink); font-weight: 600; }
 .scan .tile { border: 0; padding: 0; margin: 0 0 6px; background: none; } .scan .tile img { width: 100%; max-height: 56vh; object-fit: contain; border-radius: 8px; background: #000; }

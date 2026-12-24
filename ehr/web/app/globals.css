@@ -85,7 +85,6 @@ button.primary { background: var(--brand); border-color: var(--brand); color: va
 button.primary:hover:not(:disabled) { background: #000; box-shadow: 0 6px 16px rgba(20,25,35,.18); }
 button.big { min-height: 52px; font-size: 16px; padding: 0 22px; border-radius: 12px; }
 button.rec { background: var(--bad); border-color: var(--bad); color: #fff; }
-button.link { border: 0; background: none; min-height: 36px; padding: 0 8px; color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
 button.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
 button:disabled { opacity: .45; cursor: default; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; } th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--line2); vertical-align: middle; }
@@ -174,7 +173,7 @@ h1 { font-size: 26px; margin: 0; }
 .nowline::after { content: ""; flex: 1; height: 1.5px; background: #c4552c; }
 .side .who { border-top: 0; padding: 8px 0 0; gap: 2px; }
 .side .me { padding: 8px; gap: 9px; font-size: 13px; color: #4b5160; }
-.side .whoacts { display: flex; gap: 2px; padding: 0 2px; } .side .whoacts a, .side .whoacts button { font-size: 12px; color: #9aa0ab; min-height: 28px; padding: 0 6px; text-decoration: none; }
+.side .whoacts { display: flex; gap: 2px; padding: 0 2px; } .side .whoacts a, .side .whoacts button { font-size: 12px; color: var(--muted); min-height: 28px; padding: 0 6px; text-decoration: none; border: 0; background: none; font-weight: 500; }
 /* right of the sidebar: a grey breadcrumb line, then one white sheet */
 .app { min-height: 100vh; }
 .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -200,6 +199,14 @@ input, textarea, select { min-height: 36px; padding: 7px 11px; font-size: 14px; 
 td input { min-height: 32px; }
 label { font-size: 11.5px; }
 @media (pointer: coarse) { button { min-height: 44px; } input, select { min-height: 44px; } .side a { min-height: 40px; } }
+/* The small side action ("Edit", "Remove", "Open viewer"): a button is never bare underlined text. button.link and a.btn (a link that acts like a button) look the
+   same as .mini. Underlined text is left for real links in running text: a visit's date, a scan's name. */
+button.link, a.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 3px 10px; border: 1px solid #d5d9e1; border-radius: 8px; background: #fff; color: var(--ink); font-size: 12px; line-height: 1.35; font-weight: 500; text-decoration: none; vertical-align: middle; }
+a.btn { transition: background-color .14s, border-color .14s; } :is(button.link, a.btn):hover:not(:disabled) { background: #f5f6f8; border-color: #b9bfca; } a.btn.sm { white-space: nowrap; }
+a { text-decoration-color: rgba(61, 90, 156, .4); text-underline-offset: 3px; } a:hover { text-decoration-color: currentColor; }
+/* everything that folds open says so with a small triangle in front (the ones left out here draw their own) */
+details:not(.fold, .extras, .earlier) > summary::before { content: "▸"; flex: none; width: 15px; color: var(--muted); } details[open]:not(.fold, .extras, .earlier) > summary::before { content: "▾"; }
+a.pill { text-decoration: none; border: 1px solid #d5d9e1; background: #fff; color: var(--ink); } a.pill.warn { border-color: #ecd08a; background: var(--warn-bg); color: var(--warn); } a > .chip { border: 1px solid #d5d9e1; background: #fff; }
 /* tabs, tiles, lists, tables, status pills, boxes and callouts */
 .tabs { margin-bottom: 16px; } .tabs button { min-height: 0; padding: 5px 11px; border-radius: 8px; font-size: 13px; } .tabs b { margin-left: 4px; }
 .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
@@ -224,7 +231,10 @@ h3 { font-size: 11px; letter-spacing: .05em; }
 .qlist .li b { font-weight: 600; } .qlist .li .m { color: var(--muted); font-size: 12.5px; }
 .qlist .li .r { margin-left: auto; display: flex; gap: 8px; align-items: center; flex: none; }
 .qlist .empty { padding: 16px; color: var(--muted); }
-.mini { min-height: 0 !important; padding: 4px 10px !important; font-size: 12px !important; }
+/* room around the small buttons where they stand in a line of text */
+.lists .item .src { margin-right: 8px; } .lists .item button.link { margin: 2px 6px 2px 0; } .lists section > .row { margin: 4px 0; } a:has(> .chip) { margin-left: 6px; }
+.claimacts { justify-content: flex-end; gap: 6px; min-width: 262px; } .claimacts > * { white-space: nowrap; } @media (max-width: 900px) { table:has(.claimacts) :is(th, td) { padding-left: 5px; padding-right: 5px; } }   /* two and two, never a word per line */
+.mini { min-height: 0 !important; padding: 4px 10px !important; font-size: 12px !important; } @media (pointer: coarse) { .mini { min-height: 40px !important; } button.link, a.btn { min-height: 40px; } }
 .box { border: 1px solid #eceef1; border-radius: 12px; padding: 16px; }
 .box h3, .box > h2 { font: 700 15px var(--serif); margin: 0 0 10px; display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; color: var(--ink); }
 .box h3 .r, .box > h2 .r { margin-left: auto; font: 500 12px var(--sans); color: var(--muted); }
@@ -282,10 +292,9 @@ main.signin { max-width: 420px; padding: 14vh 0 40px; } main.signin .card { padd
 .palette .results button kbd.go { margin-left: auto; }
 .palette .hint { display: flex; gap: 14px; margin: 0; padding: 10px 18px; border-top: 1px solid #eceef1; font-size: 11.5px; color: #9aa0ab; }
 .palette .results p { padding: 10px 18px; }
-.topbar a { color: var(--muted); text-decoration: none; } .topbar a:hover { color: var(--ink); } .topbar a b { color: var(--ink); }
+.topbar a { color: var(--muted); text-decoration: none; } .topbar a:hover { color: var(--ink); } .topbar :is(a b, a.btn) { color: var(--ink); }
 @media (min-width: 901px) { .side { height: calc(100vh - 28px); } .app { min-height: calc(100vh - 28px); } }
 .lists .item { font-size: 13px; } .lists h3 { font: 700 14px var(--serif); text-transform: none; letter-spacing: 0; color: var(--ink); }
-.lists button.link, .box button.link { font-size: 12.5px; text-decoration: none; min-height: 28px; }
 /* classic visit screen's sign bar: the same centred dark dock as the workspace */
 .signbar { left: calc(var(--side) + (100vw - var(--side)) / 2); right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100vw - var(--side) - 56px); bottom: 20px; }
 @media (max-width: 900px) { .signbar { left: 8px !important; right: 8px !important; transform: none; width: auto; max-width: none; } }
@@ -387,7 +396,7 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 @media (pointer: coarse) { .heard button { min-height: 44px; } }
 /* the physician's chart (components/DoctorChart.tsx): one column, the medical story first, the rest folded under it */
 .ws .paper.dchart { padding: 0; box-shadow: none; min-height: 0; }
-.dchart .editable { display: flex; gap: 8px; align-items: flex-start; } .dchart .editable > div { flex: 1; min-width: 0; } .ws .dchart .editable > button { order: 1; flex: none; min-height: 0; padding: 0 2px; font-size: 13px; }
+.dchart .editable { display: flex; gap: 8px; align-items: flex-start; } .dchart .editable > div { flex: 1; min-width: 0; } .ws .dchart .editable > button { order: 1; flex: none; }
 .dchart .known3 { margin-top: 18px; } .dchart .known3 .lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 28px; } .dchart .known3 .lists > p { grid-column: 1 / -1; } .dchart .known3 .lists section { margin: 0; }
 .ws .dchart .lists h3 { font: 600 13px/1.4 var(--sans); color: var(--muted); letter-spacing: 0; text-transform: none; margin: 0 0 2px; }
 .dchart .lists .item { border-bottom: 0; padding: 2px 0; font-size: 14px; } .dchart .lists .chip.bad { font-size: 14px; } .dchart .lists .muted { font-size: 13px; }
@@ -398,7 +407,7 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 .fold { border-top: 1px solid var(--line); } .fold > summary { font-size: 14px; font-weight: 500; min-height: 46px; } .fold > summary::before, .ws .earlier > summary::before { content: "▸"; flex: none; width: 18px; color: var(--muted); } .fold[open] > summary::before, .ws .earlier[open] > summary::before { content: "▾"; } .fold[open] { padding-bottom: 18px; }
 .fold .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 14px; align-items: start; }
 @media (max-width: 700px) { .dchart .known3 .lists { grid-template-columns: 1fr; gap: 12px; } .dchart .visit { grid-template-columns: 70px minmax(0, 1fr); } }
-@media (pointer: coarse) { .ws .dchart .editable > button { min-height: 44px; min-width: 44px; margin: -12px 0; } .dchart details summary { min-height: 44px; } .dchart .visit > a { min-height: 44px; margin: -9px 0; padding: 9px 0; } }
+@media (pointer: coarse) { .ws .dchart .editable > button { min-width: 44px; } .dchart details summary { min-height: 44px; } .dchart .visit > a { min-height: 44px; margin: -9px 0; padding: 9px 0; } }
 
 /* urgent measurements (lib/urgent.ts): the only red on the lists */
 .urgt { color: var(--bad); font-weight: 600; } .sdot.urg { background: var(--bad); }
