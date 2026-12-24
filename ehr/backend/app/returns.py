@@ -181,8 +181,16 @@ def return_days(follow_up: str | None, plan: str | None) -> list[int]:
     return _booked(follow_up, plan)
 
 
+# "Call her with the pathology result in one week": a phone call, no visit; plan_lines.py asks who makes it. Only this whole wording: a visit that is lost is worse than one too many.
+_NEWS = r"(?:with|about|regarding)(?: (?:the|her|his|their|all|final|and|of|on|results?|pathology|path|biopsy|cultures?|labs?|lab work|blood|tests?|mri|ct|scan|report|genetic))+"
+_IN = r"(?:in|within) (?:about )?\w+(?: (?:to|or) \w+)?[ -](?:days?|weeks?|months?)\b"
+_PHONE = re.compile(r"(?:^|(?<=[.;,\n:]))\s*(?:(?:plan|we|i|i'll|we'll|will|please|also|and|then|to|staff|office)\b\W*)*(?:call|phone|telephone|text|notify)(?: (?:back|her|him|them|the patient|patient|pt|mom|mother|dad|father|family))* "
+                    rf"(?:{_NEWS} {_IN}|{_IN} {_NEWS})(?=\s*(?:[.;,\n]|$|and\b|then\b))", re.IGNORECASE)
+
+
 def _booked(follow_up: str | None, plan: str | None) -> list[int]:
     day0 = dt.date(2000, 1, 1)
+    plan = _PHONE.sub(" ", plan or "")
     said = f"{follow_up or ''}\n{plan or ''}"
     mine = recall_due(spoken_interval(follow_up), day0)
     if scribe_review.AS_NEEDED.fullmatch(follow_up or "") and not scribe_review.names_a_visit(plan or ""):      # "only if it comes back": the plan's "should clear in 2 weeks" is no visit; any other interval may be

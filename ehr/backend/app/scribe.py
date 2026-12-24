@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, plan_lines, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
 
 PROMPT_VERSION = "scribe-prompt 2026-12-24.2"   # stored with every draft; bump when PROMPT changes
 
@@ -250,6 +250,10 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     # What an order lost or exchanged (order_details.py). On the submitted note scribe_final.review_lists asks this itself.
     add_joined(items, order_details.differences(result, transcript), order_details.CODE)
     f = result.findings
+    # The rest of the plan: what is no drug, order, visit or letter and nobody is told about (plan_lines.py). After every other question, so that nothing is asked twice.
+    items += [ReviewItem(kind=k, field=fld, message=m, code=plan_lines.CODE)
+              for k, fld, m in plan_lines.questions(coverage.physician_words(heard), f.plan_text, f.plan_text, result.orders, result.billing,
+                                                    [(i.kind, i.field, i.message) for i in items if i.kind in BLOCKING])]
     if not f.assessment_text:
         items.append(ReviewItem(kind="missing", field="assessment_text", message="no assessment dictated"))
     if not f.plan_text and not result.follow_up:
@@ -386,6 +390,7 @@ def structure(text: str, baseline: dict) -> ScribeResult:
     refraction.clear(result)                      # glasses measurements: never the model's; refraction.questions asks about the dictated ones
     spoken_headings.fill(result, text)            # "..., assessment, dry eye": an empty assessment or plan, from behind its own heading
     test_results.clear(result)                     # what a test measured is asked about, never written down by a model
+    plan_lines.fill(result, text, Order)          # a biopsy or culture taken today: its result is on the list of orders
     return result
 
 
