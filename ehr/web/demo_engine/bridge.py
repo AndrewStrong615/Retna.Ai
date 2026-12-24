@@ -239,7 +239,7 @@ def _sign(conn, visit, body, user):
             "tasks": tasks, "problems": problems, "confirmed": confirmed, "met": _met(conn, {**x["lists"], "problems": on_list}),
             "unanswered": [{"label": label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]} for q in x["unanswered"]], "unclear": x["unclear"],
             "reminders": said_risks.reminders(*said_risks.not_on_chart({**x["lists"], "problems": on_list}, x["masked"])),
-            "orders": [{**o.model_dump(), "due": main.order_due(o.title, f.plan_text, dos), "names_a_time": bool(main._NAMES_A_TIME.search(o.title))} for o in body.orders],
+            "orders": [{**o.model_dump(), "due": main.order_due(o.title, f.plan_text, dos), "names_a_time": bool(main._NAMES_A_TIME.search(o.title)), "errand": main.plan_lines.errand(o.title)} for o in body.orders],
             "returns": [dos + dt.timedelta(days=n) for n in main.return_days(body.follow_up, f.plan_text)],
             "claim_reasons": [*b.ncci_flags, *scribe.claim_warnings(b, dos), *scribe.postop_warning(b, f.assessment_text),
                               *([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed {', '.join(changed['removed']) or 'none'}): ask the physician if they look wrong"]

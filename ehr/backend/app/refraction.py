@@ -644,6 +644,9 @@ def _region(text: str, run: _Run) -> Region | None:
     return r
 
 
+# "Elevation limited minus 2 right eye": how far an eye can turn, no lens. Only whole numbers up to 5 right behind the name of the movement.
+MOVES = re.compile(r"(\b(?:elevation|depression|(?:ab|ad|supra|infra)duction|(?:under|over)-?action|ductions?|versions?|motility)\b[^.;\n\d]{0,40}?)((?:\bminus |-)(?:[1-5]|one|two|three|four|five)\b)"
+                   r"(?! ?(?:[.:/]\d|point\b|and an? (?:half|quarter)|sph\w*|cyl\w*|axis|x\b|at\b|add\b|plus\b|minus\b|[+-]|\d))", I)
 SIGN = re.compile(r"^[+-]|^(?:minus|plus)$|[¼½¾]", I)
 
 
@@ -656,8 +659,11 @@ def regions(text: str) -> list[Region]:
     """Every place where powers of a lens are said."""
     if not re.search(r"\d|plano|\b(?:minus|plus|refract\w*|mrx|add|prisms?)\b", text, I):
         return []
+    turned = text
+    for _ in range(4):                                                    # "right eye minus 2, left eye minus 3"; the places of all other words stay the same
+        turned = MOVES.sub(lambda m: m[1] + " " * len(m[2]), turned)
     out = []
-    for run in _runs(_tokens(text)):
+    for run in _runs(_tokens(turned)):
         try:
             r = _region(text, run)
         except Exception as exc:                                         # never a lost dictation over a reading fault: the words are asked about

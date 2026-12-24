@@ -33,11 +33,19 @@ _GENERIC = re.compile(r"refer\w*|order\w*|repeat|schedule|obtain|please|evaluat\
                       r"od|os|ou|to|in|of|at|by|on|or|an|dr")
 
 
+RESULT = sr.RESULT
+_ER = r"(?:the )?(?:nearest |local )?(?:e\.?r\.?|e\.?d\.?|emergency(?: (?:room|department|dept|ward|service))?|hospital|operating room|o\.?r\.?(?= (?:now|today|tonight|tomorrow|for)|\W*$)|theat(?:er|re)|trauma cent(?:er|re)|inpatient|ward)\b"
+HOSPITAL = re.compile(rf"\b(?:send|sent|sending|transfer\w*|transport|direct|go|going|goes|went|take|taken|proceed\w*|present|report|head|refer\w*|over|straight|directly|immediately)\b(?: \w+){{0,4}}? (?:to|over to) (?:(?!the\b)\w+ ){{0,3}}?{_ER}"
+                      rf"|\b(?:admit|admission|admitted|hospitali[sz]\w*|ambulance|911)\b|^\W*(?:to )?{_ER}|\bcall ahead\b", re.IGNORECASE)
+
+
 def order_due(title: str, plan: str | None, today: dt.date) -> dt.date | None:
     """The day an order is wanted, if the physician's own words want it within 3 days ('today', 'urgent', 'within 48 hours'); such a
     task is urgent. None = no hurry was said. Read from the title and the plan's sentences about the same thing (a title can lose
     the 'today'), unless the title names a later time itself. Only ever brings a task forward: a longer interval is often the
     clinic's own return visit, and as a due date it would hide the task. A wrong 'urgent' costs a look; a missed one, the patient."""
+    if RESULT.match(title):                          # "Biopsy done today": today is the day it was taken, not the day of its result
+        return None
     text = re.sub(r"\bDr\.", "Dr", "\n".join(" ".join(x.split()) for x in (plan or "").splitlines() if x.strip()), flags=re.IGNORECASE)
     # "Refer to retina. This is urgent" / "... Needs to be seen today" / "Urgent. Refer to retina": one instruction, two sentences
     # A lone "Urgent." can belong to the sentence before or after it: both. "Return immediately for flashes" is advice, not an order.
@@ -48,7 +56,7 @@ def order_due(title: str, plan: str | None, today: dt.date) -> dt.date | None:
     words = [w for w in re.findall(r"[a-z]{2,}", title.lower()) if not _GENERIC.fullmatch(w)] or (["refer"] if "refer" in title.lower() else [])
     said = [title] + ([] if _LATER.search(title) else
                       [s for s in re.split(r"[.;\n]", text) if any(re.search(rf"\b{w[:5]}", s, re.IGNORECASE) for w in words)])
-    days = []
+    days = [0] if HOSPITAL.search(title) and not _LATER.search(title) and not re.search(r"\b(?:if|unless|when)\b", title, re.IGNORECASE) else []      # "Send to the emergency room" needs no "now"
     for s in said:
         days += [0] if _NOW.search(s) else [1] if re.search(r"\btomorrow\b", s, re.IGNORECASE) else []
         for m in _SOON.finditer(s):
