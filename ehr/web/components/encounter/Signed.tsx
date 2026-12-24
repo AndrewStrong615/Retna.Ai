@@ -8,12 +8,13 @@ import { claimCodes, EXAM, isEmpty, MEASURED } from "@/lib/encounter/model";
 import { EYE } from "@/components/Shell";
 import { SignedTreatments } from "@/components/Treatments";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
+import { SignedGlasses } from "./Glasses";
 import { EyeB } from "./Header";
 import "./signing.css";
 
 export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
   const { enc } = w, f = enc.findings ?? {};
-  const [amend, setAmend] = useState(""), [err, setErr] = useState("");
+  const [amend, setAmend] = useState(""), [err, setErr] = useState(""), [saving, setSaving] = useState(false);
   // an amendment still being typed is not lost by a wrong press: leaving asks first
   useEffect(() => askBeforeLeaving(() => amend.trim() ? "Your amendment is not saved yet. Leave and lose it?" : ""), [amend]);
   const note = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
@@ -30,6 +31,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
       <SignedTreatments list={note?.content?.treatments} rows={enc.context?.treatments} encounterId={enc.encounter_id} />
       {note?.content?.medications?.map((m: any, i: number) => <div key={i} className="item">Rx: {m.name} {EYE(m.eye)} {m.sig}</div>)}
       {note?.content?.orders?.map((o: any, i: number) => <div key={i} className="item">Order: {o.title} {EYE(o.eye)}</div>)}
+      <SignedGlasses w={w} />
       {c?.follow_up && <div className="item">Follow-up: {c.follow_up}</div>}
       {enc.letters?.map((l: any) => <div key={l.letter_id} className="item" data-testid="signed-letter">{l.corrects ? "Corrected letter" : "Letter"} to {l.label}{l.to_name ? ` (${l.to_name})` : ""}: {l.sent_on ? `${l.how} on ${day(l.sent_on)}` : l.ask ? `held, the front desk will ask you first. ${l.task_detail}` : l.task_status === "open" ? "with the front desk, not sent yet" : `not sent. ${l.resolution ?? ""}`} <a className="btn" href={link(`/letter?id=${l.letter_id}`)}>Open letter</a></div>)}
       {c?.billing && <div className="item" data-testid="signed-codes">Codes: {[...claimCodes(c.billing), ...c.billing.icd10_codes.map((d: any) => d.code)].join(" · ")}</div>}
@@ -37,7 +39,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
       {note?.transcript && <details><summary className="muted">Original dictation</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.transcript}</pre></details>}
       {w.provider && <div className="row" style={{ marginTop: 8 }}>
         <input style={{ flex: 1 }} value={amend} onChange={(e) => setAmend(e.target.value)} placeholder="Add an amendment (the signed version stays; the patient gets these words on paper)" aria-label="Amendment" />
-        <button onClick={() => w.addAmendment(amend).then(() => setAmend("")).catch((x) => setErr(String(x.message ?? x)))} disabled={!amend.trim()}>Add amendment</button></div>}
+        <button onClick={() => { setSaving(true); setErr(""); w.addAmendment(amend).then(() => setAmend("")).catch((x) => setErr(String(x.message ?? x))).finally(() => setSaving(false)); }} disabled={saving || !amend.trim()}>Add amendment</button></div>}
       {err && <p className="bad" role="alert">{err}</p>}
     </section>
   );

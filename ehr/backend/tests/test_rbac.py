@@ -12,14 +12,14 @@ ROLES = ("provider", "technician", "frontdesk", "biller", "admin")
 
 @pytest.fixture
 def day(env, monkeypatch):
-    """One signed visit in the demo clinic with imaging, a glasses Rx, a claim and tasks."""
+    """One signed visit in the demo clinic with imaging, a contact lens Rx, a claim and tasks."""
     monkeypatch.setattr(worker, "redis_client", lambda: FakeRedis())
     c = env["client"]
     h = {r: login(c, f"{r}@demo.example") for r in ROLES}
     eid, note, body = visit(c, h["provider"], TEXT + " Order visual field OU.")
     study = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "oct_macula", "eye": "OS"}).json()
     rx = c.post(f"/encounters/{eid}/prescriptions", headers=h["provider"],
-                json={"kind": "glasses", "od": {"sph": -1.0}, "os": {"sph": -1.25}}).json()
+                json={"kind": "contacts", "od": {"sph": -1.0, "bc": 8.6, "dia": 14.2}, "os": {"sph": -1.25, "bc": 8.6, "dia": 14.2}}).json()
     s = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body).json()
     pid = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["patient_id"]
     return {"c": c, "h": h, "eid": eid, "pid": pid, "study": study["study_id"], "rx": rx["rx_id"],
@@ -88,7 +88,7 @@ def test_other_clinic_sees_nothing(day):
     assert c.get(f"/encounters/{eid}", headers=o["provider"]).status_code == 404          # notes, findings, imaging
     assert c.put(f"/imaging/{day['study']}", headers=o["provider"], json={"interpretation": "x", "image_revision": 0}).status_code == 404
     assert c.post(f"/encounters/{eid}/prescriptions", headers=o["provider"],
-                  json={"kind": "glasses", "od": {"sph": 0}, "os": {"sph": 0}}).status_code == 404
+                  json={"kind": "contacts", "od": {"sph": 0, "bc": 8.6, "dia": 14.2}, "os": {"sph": 0, "bc": 8.6, "dia": 14.2}}).status_code == 404
     assert c.post(f"/encounters/{eid}/amend", headers=o["provider"], json={"text": "x"}).status_code == 404
     assert all(x["claim_id"] != cid for x in c.get("/claims", headers=o["biller"]).json())
     assert c.post(f"/claims/{cid}/approve", headers=o["biller"]).status_code == 409

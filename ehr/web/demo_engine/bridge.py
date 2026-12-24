@@ -194,10 +194,11 @@ def _typed(x, key=""):
     return x
 
 
-# Every name a patient had is masked, as deid.NAMES does it in SQL. No log of who looked, no scans, and no letters: the demo says so.
+# Every name a patient had is masked, as deid.NAMES does it in SQL. No log of who looked, no scans, no letters and no glasses prescription: the demo says so.
 audit.read = lambda conn, table, rows, key: rows
 imaging.sweep = lambda conn: None
 letters.wanted = lambda *a: []
+main._glasses = lambda *a: None
 db.today = lambda conn: conn.v["today"]
 
 # ---------- what lib/demo.ts may ask ----------

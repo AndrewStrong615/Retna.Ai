@@ -89,7 +89,7 @@ def draft(a, eid, say, dx=()):
 
 
 def listed(a, eid, body):
-    return a("provider", "POST", f"/encounters/{eid}/medication-list", {**{k: body[k] for k in ("medications", "orders", "follow_up")}, **{k: body["findings"].get(k) for k in ("assessment_text", "plan_text")}})
+    return a("provider", "POST", f"/encounters/{eid}/medication-list", {**{k: body[k] for k in ("medications", "orders", "follow_up")}, **{k: body["findings"].get(k) for k in ("assessment_text", "plan_text", "refraction_od", "refraction_os")}})
 
 
 def sign(a, eid, body):
@@ -392,6 +392,9 @@ def test_glasses_measurements(both):
         note, body = draft(a, eid, "MRx OD -2.25 -0.50 x 090 20/20, OS -1.75 DS 20/20. Assessment: glaucoma suspect both eyes. Plan: return in 1 year.", [MILD])
         body["billing"]["icd10_codes"] = [MILD]
         body["findings"] = {**body["findings"], "refraction_od": "-2.25 -0.50 x 090 20/20", "refraction_os": "-1.75 sphere 20/20"}
+        asked = ok(listed(a, eid, body))              # the signing window: the server offers a prescription, the demo has none (LEFT_OUT)
+        assert bool(asked["glasses"]) == isinstance(a, Real), asked
+        body["medication_list"] = {"shown": asked["shown"], "answers": []}
         done = sign(a, eid, body)
         assert done[-1][0] == 200, done
         again = ok(a("provider", "POST", "/encounters", {"patient_id": pid}))["encounter_id"]

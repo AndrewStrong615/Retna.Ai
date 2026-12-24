@@ -107,7 +107,7 @@ def _earlier(conn, visits):
     """Per visit the measurements of the signed visits before it, newest first (as main.context compares them)."""
     rows = conn.execute(
         "SELECT v.encounter_id AS visit, p.* FROM encounters v CROSS JOIN LATERAL ("
-        f"SELECT e.encounter_id, e.date_of_service, e.signed_at, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment') AS amended, {', '.join('f.' + k for k in MEASURED)} FROM encounters e "
+        f"SELECT e.encounter_id, e.date_of_service, e.signed_at, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment' AND NOT n.content ? 'glasses') AS amended, {', '.join('f.' + k for k in MEASURED)} FROM encounters e "
         "JOIN clinical_findings f USING (encounter_id, clinic_id) WHERE e.patient_id = v.patient_id AND e.encounter_id <> v.encounter_id "
         "AND e.status IN ('signed', 'billed') AND (e.date_of_service < v.date_of_service OR (e.date_of_service = v.date_of_service AND e.signed_at < now())) "
         "AND num_nonnulls(f.va_sc_od, f.va_sc_os, f.va_cc_od, f.va_cc_os) > 0 ORDER BY e.date_of_service DESC, e.signed_at DESC LIMIT 8) p "

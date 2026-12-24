@@ -534,6 +534,8 @@ class AnswerIn(BaseModel):
 def answer_codes(claim_id: UUID, body: AnswerIn, user=Depends(auth.require_role("provider")), conn=conn_for):
     """Yes: the text becomes an amendment that carries the codes, and the biller can approve the claim. No: nothing is
     added to the note, and the biller gets a task with the answer. Neither sends the claim."""
+    # the visit first, then the prices, then the claim: the order of a correction of the note, or the two could deadlock
+    conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM billing_claims WHERE claim_id = %s) FOR NO KEY UPDATE", (claim_id,))
     charges.steady(conn)
     c = conn.execute("SELECT b.*, e.patient_id, e.provider_id FROM billing_claims b JOIN encounters e USING (encounter_id, "
                      "clinic_id) WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()

@@ -51,7 +51,7 @@ async function apiLogin(seeded) {
       const open = async (e) => { await page.goto(`${WEB}/visit?id=${e}`); check(await visitScreen(page) === 'workspace', 'the new visit screen'); await t('note').waitFor(); };
       const steady = () => page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-item][data-open=true] [data-testid=confirm-item]'); return b && !b.disabled; });
       const shot = (n) => page.screenshot({ path: `${SHOTS}/glasses_${n}_${name}.png`, fullPage: name === 'ipad' });
-      const signIt = async () => { await t('dx-offer').first().click(); await page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-sign]'); return b && !b.disabled; }); await t('review-sign').click(); await pressSign(page); await t('signed-note').waitFor(); };
+      const signIt = async (look) => { await t('dx-offer').first().click(); await page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-sign]'); return b && !b.disabled; }); await t('review-sign').click(); if (look) await look(); await pressSign(page); await t('signed-note').waitFor(); };
       const shown = (text) => t('signed-note').getByText(text, { exact: true }).waitFor();   // the record is read again after Sign
       const onFile = (e) => JSON.parse(psql(`SELECT json_build_array(refraction_od, refraction_os) FROM clinical_findings WHERE encounter_id = '${e}'`));
 
@@ -61,18 +61,38 @@ async function apiLogin(seeded) {
       check(/Costco numbers/.test(await card().innerText()) && /also said: "Left only got to 20\/40\."/.test(await card().innerText()), 'with the words around it'); await shot('asked_plain');
       await card().getByTestId('file-lines').click(); await page.waitForFunction(() => !document.querySelector('[data-testid=review-item][data-open=true]'));
       check(await field('refraction_od').inputValue() === '-2.25 -0.50 x 090 add +2.00 20/20' && await field('refraction_os').inputValue() === '-1.75 sphere add +2.00 20/20', 'one press: both eyes stand in the note, with the add');
-      await shot('filed'); await signIt();
+      await shot('filed');
+      const q = t('glasses-question'), yes = t('glasses-write'), none = t('glasses-none');
+      await signIt(async () => {      // asked with the numbers, never answered in advance
+        await q.waitFor(); check(/-2\.25 -0\.50 x 090 add \+2\.00/.test(await q.innerText()) && await yes.getAttribute('aria-pressed') === 'false' && await none.getAttribute('aria-pressed') === 'false', 'the signing window asks whether to write the prescription, with its numbers, and nothing is chosen');
+        await page.waitForTimeout(800); const y = async () => (await t('confirm-sign').boundingBox()).y, at = await y(); check(/No answer/.test(await t('asks-left').innerText()), 'left open, staff will ask');
+        await none.click(); await yes.click(); check(await yes.getAttribute('aria-pressed') === 'true' && await none.getAttribute('aria-pressed') === 'false' && await y() === at, 'one press answers, and nothing moved');
+        await t('glasses-bill').click(); await page.waitForFunction(() => /92015/.test(document.querySelector('[data-testid=sum-codes]').innerText)); check(await y() === at, 'the refraction code is added only by a press'); await shot('sign'); });
       await shown('-2.25 -0.50 x 090 add +2.00 20/20'); check(true, 'the signed note shows them');
       check((await onFile(E))[1] === '-1.75 sphere add +2.00 20/20', 'and they are on file');
+      const rx = t('signed-glasses'), sheet = t('rx-sheet'); check(/92015/.test(await t('signed-codes').innerText()), 'the claim holds 92015');
+      await rx.getByText('-1.75 sphere add +2.00').waitFor(); await rx.scrollIntoViewIfNeeded(); await shot('signed');
+      await page.goto(`${WEB}/summary?id=${E}`); await sheet.waitFor();
+      check(/-2\.25\s+-0\.50\s+090\s+none\s+\+2\.00/.test(await sheet.innerText()) && /signed electronically by/.test(await sheet.innerText()) && await t('rx-slip').isVisible(), 'the page the front desk prints holds the prescription and the slip the patient signs');
+      check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'nothing runs off the page'); await sheet.scrollIntoViewIfNeeded(); await shot('sheet');
+      await page.evaluate(() => { window.print = () => {}; }); await page.getByRole('button', { name: 'Print', exact: true }).click(); await t('printed').getByText('Last printed').waitFor();
+      if (name === 'desktop') { const pdf = await page.pdf({ path: `${SHOTS}/glasses_printed.pdf`, format: 'Letter', preferCSSPageSize: true }); check((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length === 2, 'on paper: the take-home page, then the prescription on a sheet of its own'); }
+      // a correction of the note holds it until the physician has said that it still stands; other numbers replace it
+      await page.goto(`${WEB}/visit?id=${E}`); await rx.waitFor(); await page.getByLabel('Amendment').fill('Right and left eye were swapped.'); await page.getByRole('button', { name: 'Add amendment' }).click(); await t('glasses-held').waitFor(); await shot('held');
+      await page.goto(`${WEB}/summary?id=${E}`); await t('tell').waitFor(); check(await sheet.count() === 0 && /glasses prescription/.test(await t('tell').innerText()), 'a corrected note: the prescription does not print, and the front desk hears why');
+      await page.goto(`${WEB}/visit?id=${E}`); await t('glasses-held').getByRole('button', { name: 'Still right' }).click(); await t('glasses-held').waitFor({ state: 'detached' });
+      await t('glasses-correct').click(); await page.getByLabel('Glasses OD').fill('-1.75 -0.5'); await page.getByLabel('Reason').fill('eyes swapped'); await page.getByRole('button', { name: 'Save the prescription' }).click(); await rx.getByRole('alert').getByText(/axis/).waitFor(); check(await page.getByLabel('Glasses OD').inputValue() === '-1.75 -0.5', 'a cylinder without its axis is refused, and the words stay');
+      await page.getByLabel('Glasses OD').fill('-1.75 add +2.00'); await page.getByLabel('Glasses OS').fill('-2.25 -0.50 x 90 add +2.00'); await page.getByRole('button', { name: 'Save the prescription' }).click(); await rx.getByText(/-2\.25 -0\.50 x 090 add \+2\.00/).waitFor(); await t('glasses-correct').waitFor(); await shot('corrected');
+      await page.goto(`${WEB}/summary?id=${E}`); await sheet.waitFor(); check(/\(OS\)\s+-2\.25/.test(await sheet.innerText()) && await t('out-of-date').isVisible(), 'the corrected one prints, and the paper given before is out of date'); check(await t('rx-moved').isVisible(), 'the page says that older numbers in the words of the doctor do not count');
 
       // ---- 2. not sure whose numbers: one press files what is shown
       E = await visit('Right eye minus 2.50 minus 0.50 axis 90. Left eye minus 1.75.' + PLAN); await open(E); await card().waitFor(); await steady();
       check(/-2\.50 -0\.50 x 090/.test(await card().innerText()) && /-1\.75 sphere/.test(await card().innerText()) && await t('review-sign').isDisabled(), 'the question shows both lines, and the note cannot be signed');
-      check(/Last time: -2\.25/.test(await t('glasses-od').count() ? await t('glasses-od').innerText() : 'Last time: -2.25'), 'last time stands beside them');
+      check(await t('glasses-od').count() === 0 || /Last time: -1\.75/.test(await t('glasses-od').innerText()), 'last time stands beside them');
       check((await card().locator('.acts button').allInnerTexts()).at(-1).startsWith('Leave it out'), '"Leave it out" is the last button');
       await shot('asked'); await card().getByTestId('file-lines').click(); await page.waitForFunction(() => document.querySelector('#f-refraction_os')?.value);
       await page.waitForFunction(() => !document.querySelector('[data-testid=review-item][data-open=true]'));
-      check(await field('refraction_od').inputValue() === '-2.50 -0.50 x 090' && /Last time: -2\.25 -0\.50 x 090/.test(await t('glasses-od').innerText()), 'one press filed them; last time stands below');
+      check(await field('refraction_od').inputValue() === '-2.50 -0.50 x 090' && /Last time: -1\.75 sphere add \+2\.00 .*corrected after signing/.test(await t('glasses-od').innerText()), 'one press filed them; below stands last time, as it was corrected');
       check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'nothing runs off the page');
       await shot('pressed');
       // ---- 3. an impossible number cannot be signed
@@ -98,7 +118,10 @@ async function apiLogin(seeded) {
       check((await onFile(E)).join() === '-2.75 -0.50 x 095,-1.75 sphere', 'saved in the one written form');
       check(!page.errs.length, 'no page errors ' + page.errs.join(' | ')); await c.close();
       await api(`/encounters/${E}/process`, { token: prov, body: { transcript: PLAN.trim() } }); c = await ctx(PROV); await open(E);
-      check(/Technician today: -2\.75 -0\.50 x 095/.test(await t('glasses-od').innerText()), 'the doctor sees the technician’s numbers'); await shot('technician'); await signIt();
+      check(/Technician today: -2\.75 -0\.50 x 095/.test(await t('glasses-od').innerText()), 'the doctor sees the technician’s numbers'); await shot('technician');
+      await signIt(async () => { await t('glasses-question').waitFor(); check(/As the technician measured it/.test(await t('glasses-question').innerText()), 'it says that they are the technician\u2019s numbers'); });
+      check(/No glasses prescription was written/.test(await t('signed-glasses').innerText()), 'the signed note says that there is none');
+      await t('glasses-none-needed').click(); await t('glasses-none-needed').waitFor({ state: 'detached' }); check(/No glasses prescription is needed/.test(await page.getByTestId('signed-note').innerText()), 'left open at signing, answered on the signed note');
       await shown('-2.75 -0.50 x 095'); check(true, 'and they are in the signed note');
       // ---- 6. the doctor refines them: one press, and it says what it replaces
       E = await visit(); await api(`/encounters/${E}/findings`, { method: 'PUT', token: tech, body: { refraction_od: '-2.75', refraction_os: '-1.75' } });
