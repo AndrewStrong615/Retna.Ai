@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, coverage, db, deid
+from . import audit, auth, coverage, db, deid, glasses
 from .main import FRONT, _task, app, conn_for
 from .textcheck import required_text, trim
 
@@ -431,20 +431,31 @@ EXAM = [("lids", "Lids"), ("conjunctiva", "Conjunctiva"), ("cornea", "Cornea"), 
 EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 
 
+GLASSES_CHANGED = "the glasses prescription was changed. Any glasses numbers below no longer count."
+
+
+def names_glasses(signed: dict) -> bool:
+    """Do the words of this signed note that a letter repeats name a glasses power?"""
+    f = signed.get("findings") or {}
+    return bool(glasses.POWERS.search(" ".join(str(x) for x in (f.get("assessment_text"), f.get("plan_text"), signed.get("follow_up")) if x)))
+
+
 def compose(conn, letter) -> dict:
     """The letter as it reads now. `version` changes with its words, so a letter printed before a correction cannot be recorded as sent."""
     e = conn.execute("SELECT e.date_of_service, e.signed_at, p.first_name, p.last_name, p.dob, u.full_name AS physician, c.name AS clinic, c.address_line, c.city, c.state, c.zip, c.phone "
                      "FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id JOIN clinics c ON c.clinic_id = e.clinic_id WHERE e.encounter_id = %s",
                      (letter["encounter_id"],)).fetchone()
-    # an answer about billing codes, or a corrected glasses prescription, is an amendment too, and nobody else's business
-    notes = conn.execute("SELECT note_id, version, kind, content, created_at::date AS day FROM notes WHERE encounter_id = %s AND (kind = 'signed' OR kind = 'amendment' AND NOT content ?| ARRAY['billing_codes', 'glasses']) "
+    # an answer about billing codes is an amendment too, and nobody else's business
+    notes = conn.execute("SELECT note_id, version, kind, content, created_at::date AS day FROM notes WHERE encounter_id = %s AND (kind = 'signed' OR kind = 'amendment' AND NOT content ? 'billing_codes') "
                          "ORDER BY version", (letter["encounter_id"],)).fetchall()
     audit.read(conn, "notes", notes, "note_id")
+    c = next(n for n in notes if n["kind"] == "signed")["content"]
+    named = names_glasses(c)                                                 # a changed glasses prescription matters only to a letter that names powers, and there without the numbers
+    notes = [n for n in notes if n["kind"] == "signed" or "glasses" not in n["content"] or named and n["content"]["glasses"] != "none"]
     given = audit.read(conn, "treatments", conn.execute("SELECT treatment_id, name, eye, drug FROM treatments WHERE encounter_id = %s AND removed_at IS NULL ORDER BY recorded_at, name, eye",
                                                         (letter["encounter_id"],)).fetchall(), "treatment_id")      # as on the chart: a drug the staff filled in since, not one taken off as wrong
     surname = _doctor_named_like(conn, letter)
     say = lambda t: _words(t, surname)
-    c = next(n for n in notes if n["kind"] == "signed")["content"]
     f = c["findings"]
     of_eye = lambda eye: f", {EYES[eye]}" if eye in EYES else ""
     pair = lambda k, unit="": ", ".join(f"{EYES[x]} {f[f'{k}_{x.lower()}']}{unit}" for x in ("OD", "OS") if f.get(f"{k}_{x.lower()}") not in (None, ""))
@@ -455,7 +466,7 @@ def compose(conn, letter) -> dict:
             if v:
                 exam.setdefault(eye, []).append(f"{name}: {v}")
     listed = c.get("medication_list") or {}
-    sections = [("Correction, added after the note was signed", [f"{n['day']}: {say(n['content'].get('text'))}" for n in notes if n["kind"] == "amendment"]),      # first: it changes how the rest reads
+    sections = [("Correction, added after the note was signed", [f"{n['day']}: {GLASSES_CHANGED if 'glasses' in n['content'] else say(n['content'].get('text'))}" for n in notes if n["kind"] == "amendment"]),      # first: it changes how the rest reads
                 ("Assessment", [say(f.get("assessment_text"))]),
                 ("Plan", [say(f.get("plan_text"))]),
                 ("Treatment at this visit", [t["name"] + of_eye(t["eye"]) + (f": {t['drug']}" if t["drug"] else "") for t in given]),

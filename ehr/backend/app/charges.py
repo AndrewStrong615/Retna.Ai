@@ -132,7 +132,7 @@ def _plain_lot(lot) -> bool:
 
 
 def _amendments(conn, encounter_id) -> list[str]:
-    return [r["text"] or "" for r in conn.execute("SELECT content->>'text' AS text FROM notes WHERE encounter_id = %s AND kind = 'amendment' ORDER BY version", (encounter_id,))]
+    return [r["text"] or "" for r in conn.execute("SELECT content->>'text' AS text FROM notes WHERE encounter_id = %s AND kind = 'amendment' AND NOT content ? 'glasses' ORDER BY version", (encounter_id,))]      # written by glasses_routes.py, about glasses alone
 
 
 def _off(rows) -> list:
@@ -173,9 +173,9 @@ def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str], bool]
     if not payer:
         return f"no insurer on the patient's chart. {ask}", True, [], False
     visits, about = {}, lambda x: MOLECULE.get(x["code"]) == p[1] if "code" in x else _about(x, p[1])
-    for v in conn.execute("SELECT b.*, e.encounter_id AS visit, e.date_of_service AS dos, (SELECT count(*) FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment')::int AS later, "
+    for v in conn.execute("SELECT b.*, e.encounter_id AS visit, e.date_of_service AS dos, (SELECT count(*) FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment' AND NOT n.content ? 'glasses')::int AS later, "
                           # what the notes say about who supplies it, visits without an injection too
-                          "(SELECT jsonb_agg(jsonb_build_array(coalesce(n.transcript, n.content->>'text'), n.content->'findings') ORDER BY n.version) FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind IN ('signed', 'amendment') "
+                          "(SELECT jsonb_agg(jsonb_build_array(coalesce(n.transcript, n.content->>'text'), n.content->'findings') ORDER BY n.version) FROM notes n WHERE n.encounter_id = e.encounter_id AND (n.kind = 'signed' OR n.kind = 'amendment' AND NOT n.content ? 'glasses') "
                           "AND concat_ws(' ', n.transcript, n.content->'findings', n.content->>'text') ~* %s) AS notes FROM encounters now JOIN encounters e USING (patient_id, clinic_id) "
                           "LEFT JOIN billing_claims b ON b.encounter_id = e.encounter_id WHERE now.encounter_id = %s AND e.encounter_id <> now.encounter_id ORDER BY e.date_of_service DESC, e.created_at DESC, b.created_at DESC", (drug_words.SUPPLY_SQL, encounter_id)):
         visits.setdefault(v["visit"], []).append(v)

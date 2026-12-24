@@ -43,6 +43,8 @@ export const notPrinted = (s?: Standing): string => !s?.state || s.state === "wi
 export function SignedGlasses({ w }: { w: ReturnType<typeof useEncounter> }) {
   const { enc } = w, f = enc.findings ?? {}, rx = [...(enc.prescriptions ?? [])].reverse().find((r: any) => r.kind === "glasses"), live = rx && !rx.withdrawn;
   const [edit, setEdit] = useState<{ od: string; os: string; reason: string } | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState(""), mine = w.provider && !!enc.glasses?.mine, why = live ? notPrinted(enc.glasses) : "";
+  // the question of the signing window was left open: the front desk is told to ask until one of the two is said
+  const asked = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed")?.content?.glasses, unanswered = !rx && !!asked?.od && !!asked?.os && asked.prescribed == null && !(enc.notes ?? []).some((n: any) => n.kind === "amendment" && n.content.glasses === "none");
   useEffect(() => askBeforeLeaving(() => (edit ? "The glasses prescription you are writing is not saved. Leave and lose it?" : "")), [edit]);
   if (!rx && !f.refraction_od && !f.refraction_os) return null;
   const send = async (body: { od?: string; os?: string; withdrawn?: boolean; reason: string }) => {
@@ -57,8 +59,9 @@ export function SignedGlasses({ w }: { w: ReturnType<typeof useEncounter> }) {
     <div className="item" data-testid="signed-glasses">
       {live ? <><b>Glasses prescription</b>, expires {dateWords(rx.expires_on)}:<br /><Numbers od={rxLine(rx.od)} os={rxLine(rx.os)} /></> : rx ? <b>Glasses prescription withdrawn.</b> : <>No glasses prescription was written.</>}
       {rx?.reason && <div className="muted small" data-testid="glasses-reason">{dateWords(rx.created_at)}: {rx.reason}</div>}
-      {why && <p className="warn" data-testid="glasses-held">{why}{mine && ["held", "again", "unsigned"].includes(enc.glasses.state) && <> <button disabled={busy} onClick={once(() => void send({ od: rxLine(rx.od), os: rxLine(rx.os), reason: "looked at again: still right" }))}>Still right</button></>}</p>}
-      {mine && !edit && <div><button className="link" data-testid="glasses-correct" onClick={() => setEdit({ od: live ? rxLine(rx.od) : f.refraction_od ?? "", os: live ? rxLine(rx.os) : f.refraction_os ?? "", reason: "" })}>{live ? "Correct or withdraw" : "Write one"}</button></div>}
+      {why && <p className="warn" data-testid="glasses-held">{why}{mine && !edit && ["held", "again", "unsigned"].includes(enc.glasses.state) && <> <button disabled={busy} onClick={once(() => void send({ od: rxLine(rx.od), os: rxLine(rx.os), reason: "looked at again: still right" }))}>Still right</button></>}</p>}
+      {mine && !edit && <div><button className="link" data-testid="glasses-correct" onClick={() => setEdit({ od: live ? rxLine(rx.od) : f.refraction_od ?? "", os: live ? rxLine(rx.os) : f.refraction_os ?? "", reason: "" })}>{live ? "Correct or withdraw" : "Write one"}</button>
+        {unanswered && <button className="link" data-testid="glasses-none-needed" disabled={busy} onClick={once(() => void send({ withdrawn: true, reason: "none needed" }))}>None needed</button>}</div>}
       {edit && <div className="rxedit">{box("od")}{box("os")}
         <label className="fld">Reason<input value={edit.reason} aria-label="Reason" placeholder={live ? "What was wrong" : "Written after signing"} onChange={(x) => setEdit({ ...edit, reason: x.target.value })} /></label>
         <div className="row"><button className="primary" disabled={busy || edit.reason.trim().length < 3 || !edit.od.trim() || !edit.os.trim()} onClick={once(() => void send({ od: edit.od, os: edit.os, reason: edit.reason }))}>Save the prescription</button>

@@ -83,7 +83,7 @@ async function apiLogin(seeded) {
       await page.goto(`${WEB}/visit?id=${E}`); await t('glasses-held').getByRole('button', { name: 'Still right' }).click(); await t('glasses-held').waitFor({ state: 'detached' });
       await t('glasses-correct').click(); await page.getByLabel('Glasses OD').fill('-1.75 -0.5'); await page.getByLabel('Reason').fill('eyes swapped'); await page.getByRole('button', { name: 'Save the prescription' }).click(); await rx.getByRole('alert').getByText(/axis/).waitFor(); check(await page.getByLabel('Glasses OD').inputValue() === '-1.75 -0.5', 'a cylinder without its axis is refused, and the words stay');
       await page.getByLabel('Glasses OD').fill('-1.75 add +2.00'); await page.getByLabel('Glasses OS').fill('-2.25 -0.50 x 90 add +2.00'); await page.getByRole('button', { name: 'Save the prescription' }).click(); await rx.getByText(/-2\.25 -0\.50 x 090 add \+2\.00/).waitFor(); await t('glasses-correct').waitFor(); await shot('corrected');
-      await page.goto(`${WEB}/summary?id=${E}`); await sheet.waitFor(); check(/\(OS\)\s+-2\.25/.test(await sheet.innerText()) && await t('out-of-date').isVisible(), 'the corrected one prints, and the paper given before is out of date');
+      await page.goto(`${WEB}/summary?id=${E}`); await sheet.waitFor(); check(/\(OS\)\s+-2\.25/.test(await sheet.innerText()) && await t('out-of-date').isVisible(), 'the corrected one prints, and the paper given before is out of date'); check(await t('rx-moved').isVisible(), 'the page says that older numbers in the words of the doctor do not count');
 
       // ---- 2. not sure whose numbers: one press files what is shown
       E = await visit('Right eye minus 2.50 minus 0.50 axis 90. Left eye minus 1.75.' + PLAN); await open(E); await card().waitFor(); await steady();
@@ -121,6 +121,7 @@ async function apiLogin(seeded) {
       check(/Technician today: -2\.75 -0\.50 x 095/.test(await t('glasses-od').innerText()), 'the doctor sees the technician’s numbers'); await shot('technician');
       await signIt(async () => { await t('glasses-question').waitFor(); check(/As the technician measured it/.test(await t('glasses-question').innerText()), 'it says that they are the technician\u2019s numbers'); });
       check(/No glasses prescription was written/.test(await t('signed-glasses').innerText()), 'the signed note says that there is none');
+      await t('glasses-none-needed').click(); await t('glasses-none-needed').waitFor({ state: 'detached' }); check(/No glasses prescription is needed/.test(await page.getByTestId('signed-note').innerText()), 'left open at signing, answered on the signed note');
       await shown('-2.75 -0.50 x 095'); check(true, 'and they are in the signed note');
       // ---- 6. the doctor refines them: one press, and it says what it replaces
       E = await visit(); await api(`/encounters/${E}/findings`, { method: 'PUT', token: tech, body: { refraction_od: '-2.75', refraction_os: '-1.75' } });

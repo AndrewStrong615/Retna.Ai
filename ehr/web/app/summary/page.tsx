@@ -60,7 +60,8 @@ export default function SummaryPage() {
         <p className="who">{c.patient}, born {c.dob}. Seen by {c.physician}.{c.interpreter && <> <b>Interpreter needed: {c.interpreter}.</b></>}</p>
         {c.corrections.length > 0 && <section className="fix" data-testid="fix"><h2>Corrected after your visit</h2>{c.corrections.map((x: any, i: number) => <p key={i}>{x.day}: {x.text}</p>)}
           <p>Where this is different from the rest of the page, this counts.</p></section>}
-        {c.glasses?.state === "withdrawn" && <section className="fix" data-testid="rx-withdrawn"><h2>Your glasses prescription was withdrawn</h2><p>If you have a copy of the one from this visit, do not use it. Ask us for a new one.</p></section>}
+        {c.glasses?.state === "withdrawn" && <section className="fix" data-testid="rx-withdrawn"><h2>Your glasses prescription was withdrawn</h2><p>If you have a copy of the one from this visit, do not use it, and no glasses numbers in your doctor&apos;s words below. Ask us about a new one.</p></section>}
+        {c.glasses?.moved && c.glasses.state !== "withdrawn" && <section className="fix" data-testid="rx-moved"><h2>Your glasses prescription was changed after your visit</h2><p>{c.glasses.state ? "Glasses numbers in your doctor's words below do not count any more." : "Only the prescription on its own sheet counts. Glasses numbers in your doctor's words below do not count any more."}</p></section>}
         {c.plan && <section data-testid="plan"><h2>What your doctor wrote</h2><p className="plan">{c.plan}</p></section>}
         <section><h2>Your medicines</h2>
           {c.newer_visit ? <p><b>Your medicines may have changed since.</b> Follow the page of your visit on {c.newer_visit}.</p> : <>

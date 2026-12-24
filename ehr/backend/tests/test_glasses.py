@@ -325,9 +325,10 @@ def test_a_newer_prescription_makes_no_paper_wrong(env, h):
     printed(c, h, eid)
     signed(c, h, pid=pid)
     assert not page(c, h, eid)["printed"]["out_of_date"] or page(c, h, eid)["content"]["newer_visit"]
-    from app import glasses as g
-    sheet = {"state": None, "eyes": [["Right eye (OD)", "-1.00"]]}
-    assert not any(g.changed(sheet, {"state": s, "eyes": None}) for s in ("newer", "again", "expired")) and g.changed(sheet, None) and g.changed(sheet, {"state": "withdrawn", "eyes": None}) and g.changed(None, sheet) and not g.changed(sheet, sheet)
+    old, new = [["Right eye (OD)", "-1.00"]], [["Right eye (OD)", "-2.00"]]
+    say = lambda have, state, eyes=None: glasses.news(have, {"state": state, "eyes": eyes})
+    assert not any(say(old, s) for s in ("newer", "again", "expired", "held", "unsigned")) and not say(old, None, old) and not say(None, "withdrawn") and not glasses.news(old, None)
+    assert say(old, None, new) and say(None, None, new) and say(old, "withdrawn")
 
 
 def test_numbers_that_were_corrected_or_withdrawn_stand_on_no_paper(env, h):
@@ -397,3 +398,119 @@ def test_a_correction_and_the_billing_worker_at_the_same_moment(env, h):
             notes = [pool.submit(c.post, f"/encounters/{eid}/amend", headers=h["provider"], json={"text": f"Addition {i}."}) for i in range(2)]
         assert [n.result().status_code for n in notes] == [201, 201]
         [s.result() for s in sent]
+
+
+def close_desk(env, c, h, pid):
+    for t in desk(env, pid):
+        assert c.post(f"/tasks/{t['task_id']}/done", headers=h["frontdesk"], json={"resolution": "Told them on the phone."}).status_code == 200
+
+
+def test_a_withdrawal_reaches_the_patient_who_has_the_paper(env, h):
+    """Held in between, and that call was closed: the patient still has the sheet at home."""
+    c = env["client"]
+    eid, pid = signed(c, h)
+    printed(c, h, eid)
+    assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "The right lens has a cataract too."}).status_code == 201
+    close_desk(env, c, h, pid)
+    printed(c, h, eid)                                                                         # without the sheet: it takes nothing back
+    assert change(c, h, eid, withdrawn=True).status_code == 201
+    assert len(desk(env, pid)) == 1 and page(c, h, eid)["printed"]["out_of_date"]
+    close_desk(env, c, h, pid)
+    assert change(c, h, eid, od=OD, os=OS).status_code == 201 and len(desk(env, pid)) == 1      # told not to use it, and now they may: news again
+
+
+def test_still_right_about_the_paper_they_have_is_no_call(env, h):
+    c = env["client"]
+    eid, pid = signed(c, h)
+    printed(c, h, eid)
+    assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "No letter to PCP."}).status_code == 201
+    assert not desk(env, pid) and not page(c, h, eid)["printed"]["out_of_date"]
+    assert change(c, h, eid, od=OD, os=OS, reason="still right").status_code == 201
+    assert not desk(env, pid) and not page(c, h, eid)["printed"]["out_of_date"]
+
+
+def test_the_call_names_the_page_with_the_glasses(env, h):
+    """The newer page had another change, and the one task spoke of that page alone."""
+    c = env["client"]
+    a, pid = signed(c, h)
+    printed(c, h, a)
+    b, _, _, body = new_visit(c, h, TEXT, pid=pid)
+    assert sign_confirming(c, h["provider"], b, body).status_code == 200
+    printed(c, h, b)
+    new_visit(c, h, TEXT, pid=pid)                                                             # here again today: nothing is looked at
+    assert c.post(f"/patients/{pid}/medications", headers=h["provider"], json={"name": "Timolol 0.5%", "sig": "twice a day", "eye": "OU"}).status_code == 201 and not desk(env, pid)
+    assert change(c, h, a, od="-3.00 sphere", os=OS).status_code == 201
+    [t] = desk(env, pid)
+    assert str(t["encounter_id"]) == a and t["detail"].count("page of the visit on") == 2
+
+
+def test_numbers_in_the_plan_do_not_count_after_a_correction(env, h):
+    c = env["client"]
+    eid, _ = signed(c, h, text="Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: new glasses OD -2.25 -0.50 x 090, OS -1.75. Letter to primary care. Return in 1 year.")
+    p = page(c, h, eid)
+    assert "-2.25" in p["content"]["plan"] and not p["content"]["glasses"]["moved"]
+    [l] = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"]
+    read = lambda: c.get(f"/letters/{l['letter_id']}", headers=h["frontdesk"]).text
+    assert "no longer count" not in read()
+    assert change(c, h, eid, od="-7.75 sphere", os=OS).status_code == 201
+    p = page(c, h, eid)
+    assert p["content"]["glasses"]["moved"] and any("only the prescription sheet counts" in t for t in p["tell"]) and "7.75" not in str(p["content"]["corrections"])
+    assert "no longer count" in read() and "7.75" not in read()
+
+
+@pytest.mark.parametrize("text, powers", [("New glasses OD -2.25", True), ("minus 2 both eyes", True), ("plano", True), ("Return in 1-2 weeks.", False), ("Continue latanoprost at bedtime.", False)])
+def test_words_that_may_be_a_power(text, powers):
+    assert bool(glasses.POWERS.search(text)) is powers
+
+
+def test_an_older_one_with_a_cylinder_of_zero_can_be_withdrawn(env, h):
+    c = env["client"]
+    eid, _, body = ready(c, h)
+    assert sign_confirming(c, h["provider"], eid, {**body, "glasses": {"od": OD, "os": OS, "on": False}}).status_code == 200
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("SET session_replication_role = replica")
+        conn.execute("INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, expires_on) SELECT clinic_id, encounter_id, 'glasses', '{\"sph\": -2, \"cyl\": 0.0}', '{\"sph\": 0, \"cyl\": 0.0}', current_date + 400 FROM encounters WHERE encounter_id = %s", (eid,))
+    assert change(c, h, eid, withdrawn=True).status_code == 201 and standing(c, h, eid)["state"] == "withdrawn"
+
+
+def test_a_signed_wording_from_before_a_rule_does_not_break_it(env, h):
+    c = env["client"]
+    eid, pid = signed(c, h)
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("SET session_replication_role = replica")
+        conn.execute("UPDATE clinical_findings SET refraction_os = 'balance add +2.00' WHERE encounter_id = %s", (eid,))
+    assert change(c, h, eid, od=OD, os="balance").status_code == 201 and page(c, h, eid)["content"]["glasses"]["moved"]
+    last = c.get(f"/encounters/{new_visit(c, h, TEXT, pid=pid)[0]}", headers=h["provider"]).json()["context"]["last_refraction"]
+    assert last["os"] == "balance"
+
+
+def test_none_needed_can_be_said_later(env, h):
+    c = env["client"]
+    eid, _, body = ready(c, h)
+    assert sign_confirming(c, h["provider"], eid, body).status_code == 200
+    assert any("did not say whether" in t for t in page(c, h, eid)["tell"])
+    assert change(c, h, eid, withdrawn=True, reason="none needed").status_code == 201
+    p = page(c, h, eid)
+    assert not any("lasses" in t for t in p["tell"]) and not p["content"]["corrections"] and not rows(env, eid)
+    assert change(c, h, eid, withdrawn=True, reason="none needed").status_code == 409
+    assert change(c, h, eid, od=OD, os=OS, reason="needed after all").status_code == 201 and page(c, h, eid)["content"]["glasses"]["state"] is None
+
+
+def test_the_database_never_takes_one_of_an_open_visit_for_signed(env, h):
+    c = env["client"]
+    eid, _, body = ready(c, h)
+    clinic, doctor = owner_rows(env, "SELECT clinic_id, provider_id FROM encounters WHERE encounter_id = %s", eid)[0].values()
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("SELECT set_config('app.user_id', %s, true)", (str(doctor),))
+        conn.execute("INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, expires_on, written_by) VALUES (%s, %s, 'glasses', '{\"sph\": 9}', '{\"sph\": 9}', current_date + 30, %s)", (clinic, eid, doctor))
+    assert sign_confirming(c, h["provider"], eid, {**body, "glasses": {"od": OD, "os": OS, "on": False}}).status_code == 200
+    assert page(c, h, eid)["content"]["glasses"]["state"] == "unsigned"
+
+
+def test_a_glasses_correction_asks_nobody_about_the_drug(env, h):
+    from app import charges
+    c = env["client"]
+    eid, _ = signed(c, h)
+    assert change(c, h, eid, od="-3.00 sphere", os=OS).status_code == 201
+    with psycopg.connect(env["owner"], row_factory=psycopg.rows.dict_row) as conn:
+        assert charges._amendments(conn, eid) == []
