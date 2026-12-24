@@ -9,12 +9,13 @@ const EYES = [["OD", "Right eye"], ["OS", "Left eye"], ["OU", "Both eyes"], ["NA
 export const startWriting = (lines: Write[], item?: string): Writing => ({ item, rows: lines.map((x) => ({ ...x, pick: x.eye === "NA" && !x.oral })) });
 
 export function WriteRx({ v, set, note, item, file, disabled }: { v: Writing; set: (v: Writing | null) => void; note: Note; item?: Item; file: (make: (n: Note) => Note | null) => void; disabled: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), opened = useRef(Date.now());
   useEffect(() => { const t = setTimeout(() => { box.current?.scrollIntoView({ block: "center" }); box.current?.querySelector<HTMLElement>("[data-first]")?.focus(); }); return () => clearTimeout(t); }, []);      // later: a window that closes gives the cursor back first
   const { label, note: ready } = writeRx(note, v.rows, item);
   const edit = (k: number, x: Partial<Writing["rows"][number]>) => set({ ...v, rows: v.rows.map((r, j) => j === k ? { ...r, ...x } : r) });
   return (
-    <div ref={box} className="writerx" role="group" aria-label="Write the prescription" data-testid="write-rx">
+    <div ref={box} className="writerx" role="group" aria-label="Write the prescription" data-testid="write-rx"
+      onKeyDown={(e) => { if (/^[1-3]$/.test(e.key) && Date.now() - opened.current < 400) e.preventDefault(); }}>{/* the key that opened the form, pressed twice, is no direction */}
       {v.rows.map((r, k) => <Fragment key={k}>
         {r.said && r.said !== v.rows[k - 1]?.said && <p className="small">Said: “{r.said}”</p>}
         <label>Medicine<input value={r.name} maxLength={200} disabled={disabled} onChange={(e) => edit(k, { name: e.target.value })} /></label>

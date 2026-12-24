@@ -127,6 +127,7 @@ async function apiLogin(seeded) {
       if (write) {
         await t('not-prescribed').getByRole('button').click(); await t('sign-dialog').waitFor({ state: 'detached' }); await t('write-rx').waitFor(); await shot('6_form');
         check(await t('write-rx').getByLabel('Directions').evaluate((e) => e === document.activeElement), 'the form is open on the page, the cursor in the directions');
+        check(await t('review-sign').isDisabled() && /writing a prescription/.test(await page.locator('#sign-why').textContent()), 'a half written prescription cannot be lost by signing');
         await t('write-rx-file').click(); await ready(); await t('review-sign').click(); await t('sum-meds').waitFor(); await page.waitForTimeout(800); check(await t('not-prescribed').count() === 0, 'once written, the line is gone');
       }
       await page.waitForTimeout(800); await t('confirm-sign').click(); await t('signed-note').waitFor();

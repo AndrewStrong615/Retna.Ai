@@ -344,7 +344,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
                 {!two && bothB}
                 {still && !pick.plan_new && <button disabled={!editable} onClick={() => focus("plan_text", "finding")} data-testid="edit-plan">Edit the plan</button>}
                 {plan && <button disabled={!canAct} onClick={() => w.take(r, (n) => intoPlan(n, r))} data-testid="into-plan">Add to plan text only</button>}
-                {write && <button disabled={!canAct} onClick={() => setWriting(startWriting(write, r.id))} data-testid="write-it">Write the prescription</button>}
+                {write && <button disabled={!canAct || !!writing} onClick={() => setWriting(startWriting(write, r.id))} data-testid="write-it">Write the prescription</button>}
                 {enough && !rx && leave}
                 {!pick && addWays(note, r, w.transcript, eye).map((a, i) => <button key={i} className={enough || rx || write || /^procedures/.test(r.field ?? "") ? "" : "primary"} disabled={!canAct || a.wait} onClick={() => { w.upd((n) => addWays(n, r, w.transcript, eye).find((x) => x.label === a.label)?.note ?? n); w.flush(); }} data-testid="add-dictated">{a.label}</button>)}
                 {side >= 0 && <button disabled={!editable} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}

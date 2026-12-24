@@ -282,3 +282,5 @@ def test_the_day_a_culture_was_taken_is_not_the_day_to_call():
     assert order_details.order_due("Call her with the culture result in three days", plan, TODAY) == dt.date(2026, 12, 27)
     assert order_details.order_due("Call her with the culture result", "Culture taken, call today with the result.", TODAY) == TODAY
     assert order_details.order_due("Corneal culture", "Corneal culture today.", TODAY) == TODAY
+    for plan in ("Urgent corneal culture taken today.", "Culture taken today, call me tonight with the result.", "Culture taken, result needed today."):
+        assert order_details.order_due("Call her with the culture result", plan, TODAY) == TODAY, plan

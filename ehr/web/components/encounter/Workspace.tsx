@@ -58,7 +58,6 @@ function Inner({ id }: { id: string }) {
   const amb = useAmbient({ enabled: AMBIENT_ENABLED, encounterId: id, open: w.open, provider: w.provider, note: w.note, edits: w.corrections, finalizeBasis: w.finalizeBasis, structure: w.structure, reloadLatest: w.reloadLatest, loadDraft: () => w.load() });
   const blockKey = JSON.stringify(amb.blockers);
   const listening = dict.status === "listening", live = listening || dict.status === "loading";
-  useEffect(() => { w.setExternal([...amb.blockers, ...(dict.pending && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: live ? "You are dictating. Stop, then sign." : "Your last words are still being written down." }] : [])]); }, [blockKey, dict.pending, live, !!w.note]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [dictateInstead, setDictateInstead] = useState(false);
   // a running microphone keeps its panel (and its Stop button) on the page: the conversation panel only takes over when nothing is being dictated
   useEffect(() => { if (dict.pending) setDictateInstead(true); }, [dict.pending]);
@@ -66,7 +65,10 @@ function Inner({ id }: { id: string }) {
   // (words that came back stand in the dictation box: it must be the one that is shown)
   const ambientOn = amb.phase !== "off" && amb.phase !== "checking" && w.open && w.provider && !dictateInstead && !dict.pending;
   const [recSecs, setRecSecs] = useState(0);
-  const [form, setWriting] = useState<Writing | null>(null), writing = w.note && w.editable ? form : null;      // a prescription being written (WriteRx.tsx), asked for in the review or in the signing window
+  const [form, setForm] = useState<{ draft: number | null; v: Writing } | null>(null);      // a prescription being written (WriteRx.tsx), asked for in the review or in the signing window
+  const made = w.note?.draft_version ?? null, writing = w.note && w.editable && form?.draft === made ? form.v : null, setWriting = (v: Writing | null) => setForm(v && { draft: made, v });      // a newer note may say another eye: its own words are laid out again
+  useEffect(() => { w.setExternal([...amb.blockers, ...(dict.pending && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: live ? "You are dictating. Stop, then sign." : "Your last words are still being written down." }] : []),
+    ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "You are writing a prescription. Prescribe it or cancel it, then sign." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing]);   // eslint-disable-line react-hooks/exhaustive-deps
   const mid = useMedia("(min-width: 1100px)");
   const { tm, setListening } = w;
 
