@@ -249,6 +249,12 @@ def purge_ambient(url=None) -> int:
         return conn.execute("SELECT ambient_purge() AS n").fetchone()["n"]
 
 
+def purge_spoken_words(url=None) -> int:
+    """Erase dictated words that got into no note within a day (definer function, worker role only; migration 050)."""
+    with db.connect(url or _db()) as conn, conn.transaction():
+        return conn.execute("SELECT spoken_words_purge() AS n").fetchone()["n"]
+
+
 def run():
     _db()   # refuse to start without the worker's own database role
     r = redis_client()
@@ -267,6 +273,10 @@ def run():
                 print("ambient purge: erased", purge_ambient(), "expired ambient session transcripts")
             except Exception as exc:
                 print("ambient purge failed, will retry:", type(exc).__name__)
+            try:
+                print("spoken words purge: erased", purge_spoken_words(), "dictations that got into no note within a day")
+            except Exception as exc:
+                print("spoken words purge failed, will retry:", type(exc).__name__)
         try:
             done = run_once()
             files = imaging_cleanup.run_due(_db())   # removed images' files still to delete from storage (migration 014)

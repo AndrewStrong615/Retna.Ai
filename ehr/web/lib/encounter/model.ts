@@ -18,11 +18,19 @@ export function reworded(transcript: string, made: string): string {
   while (z < Math.min(now.length, was.length) - a && now[now.length - 1 - z] === was[was.length - 1 - z]) z++;
   return now.slice(a, now.length - z).join(" ");
 }
+/** `whole` holds `part` as sentences of its own: it begins with it, or `part` stands between two sentence ends (`end`: only at its very end).
+ *  "CME OD." does not stand in "No CME OD.". When unsure: no, and the words are asked about instead of dropped. */
+export function stands(whole: string, part: string, end = false): boolean {
+  const flat = (s: string) => s.replace(/\s+/g, " ").trim(), w = flat(whole), p = flat(part);
+  if (!p || w === p || (!end && w.startsWith(p + " "))) return true;
+  for (let i = w.indexOf(p, 1); i >= 0; i = w.indexOf(p, i + 1)) if (/[.!?] $/.test(w.slice(0, i)) && (i + p.length === w.length || (!end && /[.!?]$/.test(p) && w[i + p.length] === " "))) return true;
+  return false;
+}
 /** The dictation box when the note on screen is replaced by one the server made from `now`: words that are in no note yet stay, after the server's.
  *  now = "" with a note before: that dictation was erased on the server (a recording discarded, consent withdrawn), so only words added to it stay. */
 export function carry(transcript: string, made: string, now: string): string {
   const more = saidSince(transcript, made), flat = (s: string) => ` ${s.replace(/\s+/g, " ").trim()} `;
-  if (!more || flat(now).includes(flat(transcript))) return now;
+  if (!more || stands(now, transcript)) return now;
   if (flat(now) === flat(made)) return transcript;   // the same dictation: nothing to replace
   if (now.trim() && flat(transcript).startsWith(flat(now))) return transcript;   // the server's words and then more (added words whose answer got lost)
   if (!now.trim() && changedSince(transcript, made)) return "";

@@ -11,6 +11,11 @@ export const getImaging = (patientId: string) => api(`/patients/${patientId}/ima
 export const structure = (id: string, transcript: string) => api<Note>(`/encounters/${id}/process`, { body: { transcript } });
 // ICD-10 codes by words, or the best matches for the assessment (backend/app/diagnosis_search.py). Offers only: nothing is stored.
 export const diagnosisCodes = (q: string, assessment: string) => api<{ codes: Note["billing"]["icd10_codes"]; named: number }>("/diagnosis-codes", { body: { q: q.slice(0, 200), assessment: assessment.slice(0, 20000) } });
+// Dictated words that are in no note yet (backend/app/spoken_words.py; lib/encounter/useSpokenWords.ts is the only caller)
+export type Kept = { words: string; draft_version: number; revision: number; saved_at: string | null };
+const soon = () => AbortSignal.timeout(10_000);   // a save that never answers is a failed one: the screen says so and tries again
+export const keptWords = (id: string, background = false) => api<Kept>(`/encounters/${id}/spoken-words`, { background, signal: soon() });
+export const keepWords = (id: string, body: { words: string; draft_version: number; expected_revision: number }, background = false) => api<{ revision: number; saved_at: string | null }>(`/encounters/${id}/spoken-words`, { method: "PUT", body, background, signal: soon() });
 type Service = { code: string; description: string };
 export type BillingCodes = { visit: Service[]; procedures: Service[]; tests: Service[] };
 export const billingCodes = () => api<BillingCodes>("/billing-codes");

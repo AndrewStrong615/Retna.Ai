@@ -62,6 +62,8 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
     ("GET", "/encounters/{encounter_id}/physician-draft"): {"provider"},   # tested in test_physician_drafts
     ("PUT", "/encounters/{encounter_id}/physician-draft"): {"provider"},
+    ("GET", "/encounters/{encounter_id}/spoken-words"): {"provider"},   # tested in test_spoken_words
+    ("PUT", "/encounters/{encounter_id}/spoken-words"): {"provider"},
     ("POST", "/encounters/{encounter_id}/sign"): {"provider"},
     ("POST", "/encounters/{encounter_id}/cancel"): {"provider"},   # tested in test_cancelled_visits
     ("POST", "/encounters/{encounter_id}/amend"): {"provider"},
@@ -271,6 +273,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/encounters/{encounter_id}/urgent-noted"): {"seen": ["pressure 58 right eye"]},
         ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
         ("POST", "/encounters/{encounter_id}/add-words"): {"transcript": "Lens OS clear.", "draft_version": 1, "working_revision": 1},
+        ("PUT", "/encounters/{encounter_id}/spoken-words"): {"words": "x"},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/medication-list"): {"medications": []},
         ("PUT", "/encounters/{encounter_id}/physician-draft"): {

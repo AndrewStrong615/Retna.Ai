@@ -8,6 +8,7 @@ import { ReadyDictations } from "@/components/Demo";
 import { Heard, SpeechLoading } from "@/components/Heard";
 import { DEMO } from "@/lib/api";
 import { mmss } from "@/lib/encounter/model";
+import { WordsKept } from "./WordsKept";
 import { chartOf } from "@/lib/speech/open";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import type { useDictation } from "@/lib/useDictation";
@@ -65,6 +66,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       <label htmlFor="tx" className="sr">Dictation text</label>
       <textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
         placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
+      <WordsKept words={w.words} off={busy || signing} />
       {DEMO && !w.note && !words && !live && <ReadyDictations onPick={w.setText} />}
       {dict.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
       {dict.silent && <p role="status" data-testid="speech-silent">Nothing heard yet. If you are speaking, check that the microphone is not muted and that the browser uses the right one.</p>}
