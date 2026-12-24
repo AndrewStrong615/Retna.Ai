@@ -1054,6 +1054,23 @@ def test_answered_while_two_people_shared_a_chart(env, who, sent, newest):
     assert [t["title"][:12] for t in desk_tasks(c, tech, b, "rx")] == (["Tell the pha"] if sent else [])
 
 
+def test_one_call_as_it_stands_now(env, who):
+    """The page asks for one call: before an answered one is changed, and to find out whether an answer without a reply had arrived."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    c.post(f"/patients/{pid}/medications", headers=desk, json={"name": "latanoprost 0.005%", "eye": "OU", "sig": "at bedtime"})
+    cid, other, mine = call(c, desk, pid, "eye pain")["call_id"], call(c, desk, pid, "flashes")["call_id"], str(uuid.uuid4())
+    one = lambda heads, x=cid: c.get(f"/calls?call_id={x}", headers=heads).json()  # noqa: E731
+    assert [(r["call_id"], r["state"]) for r in one(doc)] == [(cid, "waiting")]
+    assert answer(c, doc, cid, "line", words="Use tears.", answer_id=mine).status_code == 201
+    assert listed(c, doc, cid) is None                         # off every list
+    r = one(doc)[0]
+    assert (r["state"], r["answer"], r["answer_words"], r["answer_id"]) == ("answered", "line", "Use tears.", mine) and r["beside"]["medicines"][0]["line"].startswith("latanoprost")
+    assert "beside" not in one(desk)[0]                         # the front desk sees no diseases here either
+    assert one(doc, other)[0]["state"] == "waiting" and one(doc, uuid.uuid4()) == []
+    assert c.get(f"/calls?call_id={cid}", headers=who["biller"]).status_code == 403
+
+
 def test_whose_patient(env, who):
     """The doctor of the last signed visit; nobody's (or a doctor's who left) = every doctor's."""
     c, desk, doc = env["client"], who["frontdesk"], who["provider"]

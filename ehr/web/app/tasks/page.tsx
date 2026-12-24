@@ -67,8 +67,9 @@ export default function Tasks() {
   const [late, setLate] = useState<any[]>([]);
   const [lateErr, setLateErr] = useState("");
   const [fresh, setFresh] = useState<any[] | null>(null);   // a newer list, while a form is open: it waits for "Show"
-  const put = (x: any[]) => { setRows(x); setFresh(null); return x; };
-  const load = (): Promise<any[] | void> => api("/tasks").then(put).catch((x) => setMsg({ text: errText(x), cls: "bad" })).finally(() => {
+  const [stale, setStale] = useState("");   // the list could not be read again: says nothing about what was just saved
+  const put = (x: any[]) => { setRows(x); setFresh(null); setStale(""); return x; };
+  const load = (): Promise<any[] | void> => api("/tasks").then(put).catch((x) => setStale(errText(x))).finally(() => {
     // the role is known only after a request has settled: a new tab has no token until the session is refreshed
     setDesk(["frontdesk", "admin"].includes(role() ?? ""));
     setDoctor(role() === "provider"); setTech(role() === "technician");
@@ -92,7 +93,7 @@ export default function Tasks() {
     addEventListener(TASKS, news); return () => removeEventListener(TASKS, news);
   }, []);
   // the task of the open form is not in the list any more: closed or changed by somebody else. What was typed is not thrown away in silence
-  const over = (x: any[]) => { if (!open || x.some((t) => t.task_id === open.id)) return ""; setOpen(null); return ` This task is not open any more.${open.text.trim() && open.text !== "Patient told" ? ` You had written: “${open.text.trim()}”` : ""}`; };
+  const over = (x: any[], failed = false) => { if (!open || x.some((t) => t.task_id === open.id)) return ""; setOpen(null); return ` This task is not open any more${failed ? ": it was probably saved, look at the patient's chart" : ""}.${open.text.trim() && open.text !== "Patient told" ? ` You had written: “${open.text.trim()}”` : ""}`; };
   const show = () => { const x = fresh ?? rows, gone = over(x); if (gone) setMsg({ text: gone.trim(), cls: "bad" }); moved(); put(x); };
   // Every ending says what happened, and it stays on file (who, when, what). Waiting keeps the task here until a chosen day.
   const save = async () => {
@@ -102,10 +103,10 @@ export default function Tasks() {
     try {
       // page after page; one that is already stored is not stored twice, so after a failure the same form can simply be sent again
       if (open.how === "done") for (const f of open.files) await api(`/tasks/${open.id}/report`, { raw: f, type: f.type });
-      await api(`/tasks/${open.id}/done`, { body: { outcome: open.how, resolution: open.text, check_on: open.how === "waiting" ? open.on : undefined, ...(open.kind === "order" && open.how === "done" && !open.result && !open.files.length && { result_to_read: false }) } });
-      setOpen(null); setMsg({ text: words(open.kind).saved[open.how] + (open.kind === "order" && open.how === "done" && open.result && role() !== "provider" ? " The result is on the physicians' list to read." : "") + (open.urgent && open.how === "waiting" && ASKED.includes(open.kind) && open.kind !== "call" && role() !== "provider" ? " It is urgent, so the physicians have been told." : ""), cls: "ok" });
-    } catch (x) { failed = errText(x); setMsg({ text: failed, cls: "bad" }); }
-    const x = await load(), gone = failed && x ? over(x) : "";
+      const r = await api<any>(`/tasks/${open.id}/done`, { body: { outcome: open.how, resolution: open.text, check_on: open.how === "waiting" ? open.on : undefined, ...(open.kind === "order" && open.how === "done" && !open.result && !open.files.length && { result_to_read: false }) } });
+      setOpen(null); setMsg({ text: r.note ?? words(open.kind).saved[open.how] + (open.kind === "order" && open.how === "done" && open.result && role() !== "provider" ? " The result is on the physicians' list to read." : "") + (open.urgent && open.how === "waiting" && ASKED.includes(open.kind) && open.kind !== "call" && role() !== "provider" ? " It is urgent, so the physicians have been told." : ""), cls: "ok" });
+    } catch (x: any) { failed = x?.status ? errText(x) : "No answer from the server."; setMsg({ text: failed, cls: "bad" }); }
+    const x = await load(), gone = failed && x ? over(x, failed === "No answer from the server.") : "";
     if (gone) setMsg({ text: failed + gone, cls: "bad" });
     read.current = Date.now(); setBusy(false);
     if (open.kind === "call") callsChanged();
@@ -150,7 +151,7 @@ export default function Tasks() {
           <div key={t.task_id} className="li" style={{ flexWrap: "wrap" }}>
             <i className="sdot ready" style={{ margin: "5px 0 0" }} aria-hidden="true" />
             <div style={{ flex: "1 1 260px", minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye, t.title)}
-              <div className="m" style={{ whiteSpace: "pre-line" }}>{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} <LanguageChip p={t} /> · {t.due_on ? `${t.due_on < today ? "overdue since" : "due"} ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div></div>
+              <div className="m" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} <LanguageChip p={t} /> · {t.due_on ? `${t.due_on < today ? "overdue since" : "due"} ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div></div>
             <div className="r">
               {t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span>
               {(t.kind === "follow-up" || t.title.startsWith("Call the patient: come")) && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
@@ -175,12 +176,14 @@ export default function Tasks() {
     <Shell crumb={<b>Tasks</b>}>
       <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk || !(rows.length + unread.length + people.length) ? "Made" : `${rows.length + unread.length + people.length} task${rows.length + unread.length + people.length === 1 ? "" : "s"} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
-      {!DEMO && (doctor ? <DoctorCalls answered={load} hold={!!open} /> : (desk || tech) && <WaitingCalls hold={!!open} />)}
+      {stale && <p className="bad" role="alert">Could not refresh the tasks: {stale}</p>}
+      {!DEMO && doctor && <DoctorCalls answered={load} hold={!!open} />}
       {fresh && open && <NewsBar up={doctor} onShow={show}>The tasks have changed</NewsBar>}
       {silent(people.filter((x) => x.some((t) => t.urgent)), "Urgent and overdue with the staff")}
       {toRead(unread.filter((s) => s.urgent), "Urgent: images and reports to read")}
       {/* keys: moving the lists keeps what is being typed in them */}
-      {(urgent ? ["tasks", "others"] : ["others", "tasks"]).map((k) => k === "others" ? <div key={k}>{others}</div>
+      {(urgent ? ["tasks", "calls", "others"] : ["calls", "others", "tasks"]).map((k) => k === "others" ? <div key={k}>{others}</div>
+        : k === "calls" ? <div key={k}>{!DEMO && (desk || tech) && <WaitingCalls hold={!!open} />}</div>
         : <div key={k} style={{ marginBottom: 26 }}>{!urgent && (desk || unread.length + late.length > 0) && <h2>Other tasks</h2>}{list}</div>)}
     </Shell>
   );

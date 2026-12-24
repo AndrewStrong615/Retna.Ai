@@ -113,7 +113,7 @@ _ROWS = (f"SELECT c.*, w.*, a.starts_at, a.status AS booking, p.first_name, p.la
          "AND NOT EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = c.patient_id AND e.created_at > w.answered_at AND e.status <> 'cancelled' AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id AND x.status = 'left')) "
          "AND NOT EXISTS (SELECT 1 FROM appointments n WHERE n.patient_id = c.patient_id AND n.created_at > w.answered_at AND n.status IN ('scheduled', 'checked-in') AND (w.answer = 'week' OR n.starts_at::date <= current_date))) AS not_told, "
          "EXISTS (SELECT 1 FROM call_answers x WHERE x.call_id = c.call_id AND x.answer = 'today') AS same_day, "
-         "(SELECT string_agg(k.resolution, ' ' ORDER BY k.done_at) FROM tasks k WHERE k.call_id = c.call_id AND k.kind = 'call' AND k.status <> 'open') AS desk_said "
+         "(SELECT string_agg(k.resolution, ' ' ORDER BY k.done_at) FROM tasks k WHERE k.call_id = c.call_id AND k.kind = 'call' AND k.status = 'done') AS desk_said "
          f"FROM patient_calls c JOIN patients p USING (patient_id, clinic_id) JOIN users t ON t.user_id = c.taken_by LEFT JOIN appointments a ON a.appointment_id = c.appointment_id {_NEWEST} ")
 # a booking's words are seen with the visit: once that is signed nobody has to answer them any more
 _WAITS = ("(w.answer IS NULL OR w.answer IN ('callback', 'again')) AND NOT EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = a.encounter_id AND e.status IN ('signed', 'billed'))")
@@ -156,11 +156,12 @@ def _beside(conn, r: dict) -> dict:
 
 
 @app.get("/calls")
-def calls(brief: bool = False, patient_id: UUID | None = None, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
-    """Every call that waits for a doctor, and every "come today" that the patient has not heard for an hour. First the worrying ones, then the doctor's own patients, then by age."""
+def calls(brief: bool = False, patient_id: UUID | None = None, call_id: UUID | None = None, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
+    """Every call that waits for a doctor, and every "come today" that the patient has not heard for an hour. First the worrying ones, then the doctor's own patients, then by age.
+    call_id: this one call as it stands now, answered or not (a doctor changes the answer; a page asks whether its answer arrived)."""
     now = conn.execute("SELECT now() AS t").fetchone()["t"]
-    rows = [_public(r, now) for r in conn.execute(f"{_ROWS} WHERE ({_WAITS} OR w.answer IN ('today', 'week') AND EXISTS (SELECT 1 FROM tasks k WHERE k.call_id = c.call_id AND k.kind = 'call' AND k.status = 'open')) AND (%(p)s::uuid IS NULL OR c.patient_id = %(p)s) ORDER BY c.taken_at", {"p": patient_id}).fetchall()]
-    rows = [r for r in rows if r["state"] != "answered"]
+    rows = [_public(r, now) for r in conn.execute(f"{_ROWS} WHERE (c.call_id = %(c)s OR %(c)s::uuid IS NULL AND ({_WAITS} OR w.answer IN ('today', 'week') AND EXISTS (SELECT 1 FROM tasks k WHERE k.call_id = c.call_id AND k.kind = 'call' AND k.status = 'open'))) AND (%(p)s::uuid IS NULL OR c.patient_id = %(p)s) ORDER BY c.taken_at", {"p": patient_id, "c": call_id}).fetchall()]
+    rows = [r for r in rows if call_id or r["state"] != "answered"]
     names = {d["user_id"]: d["full_name"] for d in conn.execute("SELECT user_id, full_name FROM users WHERE role = 'provider'").fetchall()}
     audit.read(conn, "patients", rows, "patient_id")
     audit.read(conn, "patient_calls", rows, "call_id")

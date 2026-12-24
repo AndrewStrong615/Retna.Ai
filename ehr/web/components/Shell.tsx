@@ -111,7 +111,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
       const desk = r === "frontdesk" || r === "admin", now = (t: any) => t.title.endsWith("come today");
       const tell = (x: any[]) => whenFree(() => { dispatchEvent(new CustomEvent(TASKS, { detail: x }));   // the Tasks page shows the same rows
         if (desk) setCalls(x.filter((t) => t.kind === "call" && t.urgent && !(t.due_on > day)).sort((a, b) => +now(b) - +now(a)).map((t) => ({ ...t, first: true, mine: true, say: t.title.replace(/^Call the patient: /, "") }))); });
-      const ring = () => one("calls", r === "provider" && !DEMO, "/calls?brief=true", (x) => whenFree(() => { setCount((c) => ({ ...c, calls: x.length })); setCalls(x.map((c: any) => ({ ...c, say: c.state === "told" ? `not told yet: ${ANSWER.today}` : `${c.answer === "again" ? "asked again: " : ""}${c.words.join(", ") || "eye problem"}` }))); }));
+      const ring = () => one("calls", r === "provider" && !DEMO, "/calls?brief=true", (x) => whenFree(() => { setCount((c) => ({ ...c, calls: x.length })); setCalls(x.map((c: any) => ({ ...c, say: c.state === "told" ? `not told yet: ${ANSWER[c.answer]}` : `${c.answer === "again" ? "asked again: " : ""}${c.words.join(", ") || "eye problem"}` }))); }));
       phone = () => { ring(); one("tasks", true, "/tasks", tell); }; addEventListener(CALLS, phone);
       const load = () => {
         one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); dispatchEvent(new CustomEvent(VISITS, { detail: x })); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });

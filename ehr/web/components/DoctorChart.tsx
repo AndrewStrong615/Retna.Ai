@@ -2,7 +2,7 @@
 // The physician's chart: the medical story first (allergies, medications, problems, numbers per eye, the last visit and its plan, treatments, what is open), then one
 // row per visit with what was done and seen there. Rare buttons wait behind one "Edit" per box; billing, insurance and closed items are folded in `children`.
 import { useRef, useState } from "react";
-import { link } from "@/lib/api";
+import { DEMO, link } from "@/lib/api";
 import { born } from "@/lib/people";
 import { ageOf, clock, dateWords } from "@/lib/time";
 import { daysBetween, EYE_WORDS, span, what, type Given } from "@/lib/encounter/treatments";
@@ -79,7 +79,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
         <div className="whom"><div className="nmline"><h1>{p.first_name} {p.last_name}</h1><span className="meta">{[p.dob && `${ageOf(p.dob)} y`, p.sex && p.sex !== "U" && `sex ${p.sex}`, `DOB ${born(p.dob)}`, p.phone, `ID ${String(p.patient_id).slice(0, 8)}`].filter(Boolean).join(" · ")}</span></div></div></div>
         <LanguageChip p={p} ask /></header>
       {top}
-      {p.calls?.length > 0 && <DoctorCalls patient={id} answered={load} again={again} />}
+      {p.calls && !DEMO && <DoctorCalls patient={id} answered={load} again={again} />}
       <section className="known3" aria-label="Allergies, medications, problems"><Editable name="allergies, medications and problems">{(edit) => <ChartLists pid={id} lists={p} edit={edit} onChange={load} />}</Editable></section>
       {now ? <section aria-label="Measurements" data-testid="measurements">
         <Measurements chart edit={{ pid: id, done: load }} enc={{ findings: now, encounter_id: now.encounter_id, date_of_service: now.date_of_service, notes: now.amended ? [{ kind: "amendment" }] : [], context: { trend: measured.slice(1), treatments: given, pressure: p.pressure } }} />
