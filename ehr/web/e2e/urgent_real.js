@@ -252,7 +252,7 @@ const login = async (email) => {
   }
   // weak words from the phone move nobody, but the visit and the intake still show them
   const p9 = await api('/patients?confirm_new=true', { token: T.desk, body: { first_name: 'Test', last_name: 'Quiet' + tag, dob: '1950-02-02' } });
-  await api(`/patients/${p9.patient_id}/calls`, { token: T.desk, body: { call_id: crypto.randomUUID(), said: 'red eye, sticky' } });
+  const weak = await api(`/patients/${p9.patient_id}/calls`, { token: T.desk, body: { call_id: crypto.randomUUID(), said: 'red eye, sticky' } });
   const quiet = (await api('/encounters', { token: T.doc, body: { patient_id: p9.patient_id, chief_complaint: 'Glaucoma follow-up' } })).encounter_id;
   for (const [page, path] of [[t, '/intake?id='], [d, '/visit?id=']]) {
     await page.goto(WEB + path + quiet);
@@ -268,6 +268,9 @@ const login = async (email) => {
   await api(`/encounters/${curtain}/process`, { token: T.doc, body: { transcript: 'Retinal detachment left eye. Assessment: retinal detachment left eye.' } });
   await d.goto(WEB + '/worklist'); await d.waitForSelector('[data-testid=wl-row]');
   check(await d.locator(`[data-testid=wl-row]:has-text("Curtain${tag}") [data-testid=urgent-why]`).count() === 0, 'U9: once the doctor has a note, the words stand in it');
+  // leave no open call behind: the next script of the group starts from an empty list
+  for (const x of await api('/tasks', { token: T.desk })) if (x.kind === 'call' && x.last_name === 'Called' + tag) await api(`/tasks/${x.task_id}/done`, { token: T.desk, body: { outcome: 'done', resolution: 'Patient told' } });
+  await api(`/calls/${weak.call_id}/answer`, { token: T.doc, body: { answer: 'spoke' } });
   check(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
   await browser.close();
   console.log(`urgent measurements real-stack e2e: all ${count} checks passed`);
