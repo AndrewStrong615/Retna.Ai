@@ -7,14 +7,15 @@ import { clock } from "@/lib/time";
 import { dayWords } from "@/components/BookingTime";
 import { LanguageChip } from "@/components/Language";
 import { Msg } from "@/components/Shell";
+import { TryAgain } from "@/components/TryAgain";
 
 export function ToMove({ again, busy, onMove }: { again: unknown; busy: boolean; onMove: (a: any) => void }) {
   const [rows, setRows] = useState<any[]>([]);
   const [all, setAll] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
-  const [failed, setFailed] = useState(false);
-  const load = (background: boolean) => api<any[]>("/appointments/to-move", { background }).then((r) => { setRows(r); setFailed(false); }).catch(() => setFailed(true));   // tried again with the next refresh of the day
+  const [failed, setFailed] = useState("");
+  const load = (background: boolean) => api<any[]>("/appointments/to-move", { background }).then((r) => { setRows(r); setFailed(""); }).catch((x) => setFailed(errText(x)));   // tried again with the next refresh of the day
   useEffect(() => void load(true), [again]);
   const keep = async (a: any) => {
     if (!confirm(`Does ${a.first_name} ${a.last_name} come on ${dayWords(a.starts_at)} at ${clock(a.starts_at)} all the same? ${a.why} The appointment stays as it is and leaves this list.`)) return;
@@ -23,7 +24,7 @@ export function ToMove({ again, busy, onMove }: { again: unknown; busy: boolean;
     await load(false);
     setSaving(false);
   };
-  if (failed && !rows.length) return <p className="sm warn" role="status">Could not check whether patients are booked on closed days.</p>;
+  if (failed && !rows.length) return <TryAgain what="Could not check whether patients are booked on closed days." err={failed} again={() => load(false)} />;
   if (!rows.length && !msg) return null;
   const n = rows.length;
   return (

@@ -7,6 +7,7 @@ import { askBeforeLeaving } from "@/lib/keys";
 import { born, startForm, type Patient } from "@/lib/people";
 import { INSURED, MoreInsurance, toSend } from "@/components/Insurance";
 import { LanguageChip, LanguageFields } from "@/components/Language";
+import { TryAgain } from "@/components/TryAgain";
 
 export type { Patient };
 const EMPTY = { first_name: "", last_name: "", dob: "", sex: "U", phone: "", email: "", language: "", needs_interpreter: "", insurance_payer_id: "", insurance_member_id: "", primary_care_name: "", referring_name: "", ...(Object.fromEntries(INSURED.map((k) => [k, ""])) as {}) };
@@ -23,15 +24,16 @@ export function PatientPicker({ onPick, action = "Select", find }: { onPick: (p:
   const [form, setForm] = useState<typeof EMPTY | null>(null);
   const [dups, setDups] = useState<Patient[]>([]);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(""), [lost, setLost] = useState("");   // lost: why the search got no answer
   const newest = useRef(0), typed = useRef(false);
   useEffect(() => askBeforeLeaving(() => (typed.current ? "The new patient is not registered yet. Leave and lose what you typed?" : "")), []);
 
+  const search = (n: number) => api<Patient[]>("/patients/search", { body: { q } })   // a slow answer to earlier words never replaces a newer one
+    .then((rows) => { if (n === newest.current) { setFound({ q, rows }); setLost(""); } }).catch((x) => { if (n === newest.current) setLost(errText(x)); });
   useEffect(() => {
-    const n = ++newest.current;   // a slow answer to earlier words never replaces a newer one
+    const n = ++newest.current; setLost("");
     if (!q.trim()) { setErr(""); return setFound({ q, rows: [] }); }
-    const t = setTimeout(() => api<Patient[]>("/patients/search", { body: { q } })
-      .then((rows) => { if (n === newest.current) { setFound({ q, rows }); setErr(""); } }).catch((x) => { if (n === newest.current) setErr(errText(x)); }), 200);
+    const t = setTimeout(() => void search(n), 200);
     return () => clearTimeout(t);
   }, [q]);
 
@@ -69,6 +71,7 @@ export function PatientPicker({ onPick, action = "Select", find }: { onPick: (p:
         {!find && <button disabled={busy} onClick={() => { typed.current = false; setErr(""); setDups([]); setForm(form ? null : { ...EMPTY, ...startForm(q) }); }}>{form ? "Cancel" : "New patient"}</button>}
       </div>
       {err && <p className="bad" role="alert">{err}</p>}
+      <TryAgain what="The search got no answer." err={lost} again={() => search(++newest.current)} />
       {form && (
         <fieldset className="card inset" disabled={busy} style={{ minWidth: 0 }}>
           <div className="grid">
@@ -101,7 +104,7 @@ export function PatientPicker({ onPick, action = "Select", find }: { onPick: (p:
             <span className="r"><span className="pill dark">{action}</span></span>
           </button>
         ))}</div>}
-      {!form && !err && q.trim() && found.q !== q && <p className="muted sm" role="status">Searching…</p>}
+      {!form && !err && !lost && q.trim() && found.q !== q && <p className="muted sm" role="status">Searching…</p>}
       {!form && !err && q.trim() && found.q === q && found.rows.length === 0 && <p className="muted" style={{ marginTop: 10 }}>No match. Try fewer letters, the phone number or the birthday{find ? "." : ", or press New patient."}</p>}
       {!form && found.rows.length >= 50 && <p className="muted sm">Only the first 50 are shown. Type more of the name, or the birthday.</p>}
     </div>

@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { freshCode } = require('./totp');
+const { pressSign } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -201,7 +202,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   } else {
   await confirmAll(page);
   check(await page.isEnabled('[data-testid=review-sign]'), 'all items confirmed: Review & sign enabled');
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page);
   await page.waitForSelector('[data-testid=sign-stale]');
   check(status(E1).status !== 'signed' && /Load latest/.test(await page.innerText('[data-testid=sign-stale]')), 'stale draft: server refused, nothing signed, explicit "Load latest draft"');
   check(await page.isDisabled('[data-testid=review-sign]') && /newer draft/.test(await page.innerText('[data-testid=blocked-reason]')), 'signing stays blocked until the newer draft is loaded');
@@ -213,13 +214,14 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await confirmAll(page);
   await shot(page, '2_draft_ready_for_review');
   await apiRoute(/\/api\/encounters\/[^/]+\/sign$/, (route) => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ detail: { problems: ['resolve before signing: example server refusal'] } }) }), 1);
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=sign-rejected]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=sign-rejected]');
   check(/example server refusal/.test(await page.innerText('[data-testid=sign-rejected]')) && status(E1).status !== 'signed' && !(await page.locator('[data-testid=signed-banner]').count()), 'server refusal shown with its reason; no success shown; still unsigned');
   // the refusal keeps the note NOT ready (it used to go back to "Ready to sign"); with nothing to change, the physician asks for a re-check explicitly
   check(await page.isDisabled('[data-testid=review-sign]') && await page.locator('[data-testid=ready]').count() === 0 && /server problem/.test(await page.innerText('[data-testid=blocked-reason]')), 'after the refusal: not ready, the action bar names the server problem');
   await page.click('[data-testid=recheck]'); await page.waitForSelector('[data-testid=ready]');
   const before = posts('/sign');
   await page.click('[data-testid=review-sign]');
+  await page.waitForSelector('[data-testid=confirm-sign][aria-disabled=false]'); await page.waitForTimeout(800);   // as pressSign
   await page.dblclick('[data-testid=confirm-sign]');
   await page.waitForSelector('[data-testid=signed-banner]');
   check(posts('/sign') - before === 1, 'double-clicking Sign sends ONE signature request');
@@ -294,14 +296,14 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await mark('[data-testid=imaging]'); await mark('#tx');
   await pc.click('[data-testid=structure]'); await pc.waitForSelector('[data-testid=review]');
   check(await same('[data-testid=imaging]') && await same('#tx') && await pc.locator('.margin [data-testid=context]').count() === 1 && await pc.locator('[data-testid=context]').count() === 1, 'with the note: scans and dictation stay as they were, the last visit moved beside it, once');
-  await pc.click('[data-testid=review-sign]'); await pc.click('[data-testid=confirm-sign]'); await pc.waitForSelector('[data-testid=signed-banner]');
+  await pc.click('[data-testid=review-sign]'); await pressSign(pc); await pc.waitForSelector('[data-testid=signed-banner]');
   check(await same('[data-testid=imaging]'), 'after signing the scans are still the same panel');
   const routine = await read(pc);
   await open(pc, E6); await pc.fill('#tx', HEDGED); await count(pc);
   await pc.click('[data-testid=structure]'); await pc.waitForSelector('[data-testid=review]');
   await pc.locator('#f-assessment_text').click(); await pc.keyboard.type(' mild', { delay: 5 });
   await confirmAll(pc);
-  await pc.click('[data-testid=review-sign]'); await pc.click('[data-testid=confirm-sign]'); await pc.waitForSelector('[data-testid=signed-banner]');
+  await pc.click('[data-testid=review-sign]'); await pressSign(pc); await pc.waitForSelector('[data-testid=signed-banner]');
   const exception = await read(pc);
   console.log(`MEASURED interaction counts (not physician time): routine visit, nothing flagged = ${routine.clicks} clicks, ${routine.keys} keys; visit with one flagged item and one typed correction = ${exception.clicks} clicks, ${exception.keys} keys`);
   check(routine.clicks === 3 && routine.keys === 0, 'routine flow: Finish, Review & sign, Sign = 3 clicks, 0 keys (dictation excluded)');

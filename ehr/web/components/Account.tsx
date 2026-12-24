@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errText, role } from "@/lib/api";
 import { day } from "@/components/Shell";
+import { TryAgain } from "@/components/TryAgain";
 
 export const usd = (x: any) => `$${Math.abs(Number(x)).toFixed(2)}`;
 export const owes = (b: any) => (Number(b) > 0 ? `owes ${usd(b)}` : Number(b) < 0 ? `paid ahead ${usd(b)}` : "nothing owed");
@@ -13,9 +14,9 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
   const [voiding, setVoiding] = useState<{ id: string; reason: string } | null>(null);
   const [limit, setLimit] = useState("");
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(""), [lost, setLost] = useState("");   // lost: why the account could not be loaded
   const saveId = useRef("");   // one number per filled-in form: pressing Save again after a lost answer cannot record it twice
-  const load = () => api(`/patients/${pid}/account`).then((x) => (setA(x), x)).catch((x) => (setErr(errText(x)), null));
+  const load = () => api(`/patients/${pid}/account`).then((x) => (setA(x), setLost(""), x)).catch((x) => (setLost(errText(x)), null));
   useEffect(() => void load(), [pid]);
   const start = (kind: string, visit?: any) => {
     saveId.current = crypto.randomUUID(); setErr(""); setVoiding(null);
@@ -44,9 +45,10 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
   const toSecond = async (v: any) => { setBusy(true); setErr(""); await api(`/claims/${v.claim_id}/second`, { method: "POST" }).catch((x) => setErr(errText(x))); await load(); setBusy(false); };
   const cancel = () => { setF(null); setVoiding(null); setA(null); setErr(""); load(); };   // after a lost answer the old balance may be wrong
   const biller = ["biller", "admin"].includes(role() ?? "");
-  if (!a) return err ? <p className="alert bad" role="alert">{err}</p> : <p className="muted">Loading...</p>;
+  const again = <TryAgain what={a ? "The account below may be out of date." : "The account could not be loaded."} err={lost} again={load} />;
+  if (!a) return <>{err && <p className="alert bad" role="alert">{err}</p>}{!lost && <p className="muted">Loading...</p>}{again}</>;
   return (
-    <div data-testid="account">
+    <div data-testid="account">{again}
       <h3>Account <span className={"pill r " + (Number(a.balance) > 0 ? "warn" : "")} data-testid="balance">{owes(a.balance)}</span></h3>
       {Number(a.waiting) > 0 && <p className="muted sm" style={{ margin: "0 0 8px" }} data-testid="waiting">{usd(a.waiting)} is waiting for a second insurer: do not ask the patient for it{Number(a.balance) < 0 && ", and do not refund yet"}.</p>}
       {a.visits.map((v: any) => <div key={v.claim_id} className="kv2"><span>Visit {v.date_of_service}</span><span>{v.self_pay ? "billed to the patient" : Number(v.waiting) > 0 ? `waiting for ${v.second_payer},` : <>patient&apos;s share</>} {usd(Number(v.waiting) || v.share)}

@@ -9,6 +9,7 @@ import { api, claim, errText, type Role } from "@/lib/api";
 import { Msg, ROLE_NAME, Shell } from "@/components/Shell";
 import { Modal } from "@/components/encounter/Modal";
 import "@/components/encounter/encounter.css";
+import { TryAgain } from "@/components/TryAgain";
 
 type Notice = { text: string; cls: string } | null;
 type Issued = { name: string; email: string; code: string; expires_at: string };
@@ -18,10 +19,11 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` :
 export default function Staff() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [msg, setMsg] = useState<Notice>(null);
+  const [lost, setLost] = useState("");   // why it could not be loaded
   const [open, setOpen] = useState<string | "new" | null>(null);
   const [issued, setIssued] = useState<Issued | null>(null);
   const [ask, setAsk] = useState<((ok: boolean) => void) | null>(null);   // the 6-digit question, while one is waiting
-  const load = () => api<any[]>("/users").then(setRows).catch((x) => { setRows(null); setMsg({ text: `Could not load the accounts: ${errText(x)}`, cls: "bad" }); });
+  const load = () => api<any[]>("/users").then((x) => { setRows(x); setLost(""); }).catch((x) => { setRows(null); setLost(errText(x)); });
   useEffect(() => void load(), []);
   useEffect(() => { if (issued) return askBeforeLeaving(() => "The one-time code is not shown again. Leave without it?") as () => void; }, [issued]);
 
@@ -60,8 +62,9 @@ export default function Staff() {
         <div className="ph"><div><h1>Staff</h1><div className="sub">Everyone who can sign in at this clinic.</div></div>
           <div className="r"><button className="primary" onClick={() => { setMsg(null); setOpen("new"); }}>Add a person</button></div></div>
         <Msg m={msg} />
+        <TryAgain what="Could not load the accounts." err={lost} again={load} />
         {rows && admins.filter((u) => u.has_password).length === 1 && <div className="callout" style={{ marginBottom: 14 }} data-testid="one-admin">You are the only administrator. If you lose your phone or password, nobody here can let you back in: {admins.length > 1 ? "the second administrator has not used their one-time code yet." : "add a second administrator. A person has one role, so a doctor who becomes Admin can no longer sign visits."}</div>}
-        {rows === null && !msg && <p className="muted">Loading…</p>}
+        {rows === null && !lost && <p className="muted">Loading…</p>}
         {rows && <div className="qlist">{active.map(row)}</div>}
         {closed.length > 0 && <details style={{ marginTop: 18 }}><summary className="muted">Closed accounts ({closed.length})</summary><div className="qlist" style={{ marginTop: 8 }}>{closed.map(row)}</div></details>}
       </div>

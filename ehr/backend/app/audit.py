@@ -1,6 +1,7 @@
 """Read auditing. Writes are logged by database triggers (001_init.sql); reads cannot
 fire triggers, so every query that returns PHI goes through read() below."""
 import contextlib
+import re
 import threading
 import time
 
@@ -19,12 +20,19 @@ REPEAT_SECONDS = 1800
 _shown: dict[tuple, tuple] = {}
 _lock = threading.Lock()
 
+# A page whose answer got lost asks again by itself (web/lib/api.ts), and every try is logged. All tries of one read carry the same number in this
+# header, so that the report below can count them as one look: the first one's. Only tries this close together: a number used again
+# later is a new look, so nobody can hide a look behind an old number.
+READ_HEADER = "x-aetheris-read"
+SAME_READ_SECONDS = 90
+
 
 class Request:
     """What read() needs to know about the request a connection serves."""
 
-    def __init__(self, session, route, background):
+    def __init__(self, session, route, background, number=None):
         self.session, self.route, self.background = session, route, background
+        self.number = number if re.fullmatch("[0-9a-f]{16}", number or "") else None
         self.logged = {}
         self.a_line = False
         self.again = False
@@ -58,7 +66,7 @@ class Request:
             _shown.update(self.logged)
 
     def detail(self):
-        return Jsonb({"route": self.route, **({"background": True} if self.background else {}), **({"line": True} if self.a_line else {})})
+        return Jsonb({"route": self.route, **({"background": True} if self.background else {}), **({"line": True} if self.a_line else {}), **({"number": self.number} if self.number else {})})
 
 
 def track(conn, request: Request | None):
@@ -167,17 +175,20 @@ def chart_access(conn, patient_id, days):
         f" UNION ALL SELECT 'patients', other::text FROM ({_JOINED}) j"      # hidden from every query on patients
     return conn.execute(
         f"""WITH mine AS (SELECT DISTINCT * FROM ({records}) r),
-        rows AS (SELECT a.*, CASE WHEN action <> 'READ' THEN 'changed' WHEN detail->>'route' = ANY(%(lists)s) OR detail->>'line' = 'true' THEN 'listed'
+        rows AS (SELECT a.*, CASE WHEN detail ? 'number' AND a.timestamp < min(a.timestamp) OVER same + make_interval(secs => %(same)s)
+                                  THEN min(a.timestamp) OVER same ELSE a.timestamp END AS at,
+                             CASE WHEN action <> 'READ' THEN 'changed' WHEN detail->>'route' = ANY(%(lists)s) OR detail->>'line' = 'true' THEN 'listed'
                                   WHEN detail->>'background' = 'true' THEN 'shown'
                                   WHEN detail ?| ARRAY['route', 'via'] THEN 'opened' ELSE 'unknown' END AS how
                  FROM audit_logs a JOIN mine USING (table_name, record_id)
-                 WHERE a.clinic_id = current_clinic() AND a.timestamp > now() - make_interval(days => %(days)s))
-        SELECT r.timestamp::date AS day, r.user_id, u.full_name, u.role, min(r.timestamp) AS first_at, max(r.timestamp) AS last_at,
+                 WHERE a.clinic_id = current_clinic() AND a.timestamp > now() - make_interval(days => %(days)s)
+                 WINDOW same AS (PARTITION BY a.user_id, detail->>'route', detail->>'number'))
+        SELECT r.at::date AS day, r.user_id, u.full_name, u.role, min(r.timestamp) AS first_at, max(r.timestamp) AS last_at,
                -- one look at a chart is several requests and many rows: count the minutes in which it happened
-               count(DISTINCT date_trunc('minute', r.timestamp)) FILTER (WHERE how = 'opened') AS opened,
-               count(DISTINCT date_trunc('minute', r.timestamp)) FILTER (WHERE how = 'shown') AS shown,
-               count(DISTINCT date_trunc('minute', r.timestamp)) FILTER (WHERE how = 'listed') AS listed,
-               count(DISTINCT date_trunc('minute', r.timestamp)) FILTER (WHERE how = 'unknown') AS unknown,
+               count(DISTINCT date_trunc('minute', r.at)) FILTER (WHERE how = 'opened') AS opened,
+               count(DISTINCT date_trunc('minute', r.at)) FILTER (WHERE how = 'shown') AS shown,
+               count(DISTINCT date_trunc('minute', r.at)) FILTER (WHERE how = 'listed') AS listed,
+               count(DISTINCT date_trunc('minute', r.at)) FILTER (WHERE how = 'unknown') AS unknown,
                coalesce(array_agg(DISTINCT r.table_name) FILTER (WHERE how = 'changed'), '{{}}') AS changed
         FROM rows r LEFT JOIN users u USING (user_id)
-        GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, last_at DESC""", {"p": patient_id, "days": days, "lists": list(LISTS)}).fetchall()
+        GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, last_at DESC""", {"p": patient_id, "days": days, "lists": list(LISTS), "same": SAME_READ_SECONDS}).fetchall()

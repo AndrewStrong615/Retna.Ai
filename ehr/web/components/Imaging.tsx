@@ -8,6 +8,7 @@ import { api, DEMO, errText, link, role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import { Msg } from "@/components/Shell";
 import { CLOSED } from "@/components/CancelVisit";
+import { TryAgain } from "@/components/TryAgain";
 
 export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field", outside_report: "Outside report" };
 const EYE_WORDS: Record<string, string> = { OD: "OD · right eye", OS: "OS · left eye", OU: "OU · both eyes", unknown: "Eye unknown", NA: "Eye n/a" };
@@ -80,15 +81,17 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [pick, setPick] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState("");   // why it could not be loaded
   const [form, setForm] = useState<any>(null);
   const { urls, get } = useLinks();
-  const load = () => api(`/patients/${pid}/imaging`).then((x) => { setD(x); return true; }).catch((x) => { setMsg({ text: errText(x), cls: "bad" }); return false; });
+  const load = () => api(`/patients/${pid}/imaging`).then((x) => { setD(x); setLost(""); return true; }).catch((x) => { setLost(errText(x)); return false; });
   useEffect(() => { if (pid && !DEMO) load(); }, [pid]);
   useReturn(() => { if (pid && !DEMO && d) load(); });   // scans may have been read or added in another tab
   useEffect(() => onForm?.(!!form), [!!form]);   // an upload not finished
 
   if (DEMO) return <><h3>Imaging</h3><p className="muted">Imaging needs the real server (image storage); it is not part of this browser demo.</p></>;
-  if (!d) return <><h3>Imaging</h3><Msg m={msg} /><p className="muted">Loading...</p></>;
+  const again = <TryAgain what={d ? "The images below may be out of date." : "The images could not be loaded."} err={lost} again={load} />;
+  if (!d) return <><h3>Imaging</h3>{!lost && <p className="muted">Loading...</p>}{again}</>;
 
   const all = d.studies.flatMap((s: any) => s.instances.map((i: any) => ({ ...i, study: s })));
   const picked = pick.map((id) => all.find((x: any) => x.instance_id === id)).filter(Boolean);
@@ -103,7 +106,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
       const r = await api(`/imaging/instances/${iid}/remove`, { body: { reason } });
       changed?.();   // the page around this panel shows reads too
       const fresh = await load();   // first the list without the picture, then the message that it is gone
-      setMsg(fresh ? { text: r.message, cls: r.file_deletion === "pending" ? "warn" : "ok" } : { text: `${r.message} This page could not refresh: reload it.`, cls: "warn" });
+      setMsg(fresh ? { text: r.message, cls: r.file_deletion === "pending" ? "warn" : "ok" } : { text: `${r.message} This page could not refresh.`, cls: "warn" });
     }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
@@ -116,7 +119,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
         {canUpload && <button onClick={() => setForm(form ? null : { study: "", kind: "", eye: "", encounter: encounterId ? "yes" : "" })}>{form ? "Cancel upload" : "Add images"}</button>}
       </div>
       {!d.storage.production_ready && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
-      <Msg m={msg} />
+      <Msg m={msg} />{again}
       {unread > 0 && <p className="callout"><a className="btn" href={link(`/imaging?visit=${encounterId}`)} target="_blank" rel="noreferrer">Read {unread === 1 ? "today's scan" : `today's ${unread} scans`} beside the last one</a></p>}
       {form && <Upload pid={pid} encounterId={encounterId} visitDay={visitDay} studies={d.studies} form={form} setForm={setForm}
         done={(text) => { setForm(null); setMsg({ text, cls: "ok" }); load(); }} />}

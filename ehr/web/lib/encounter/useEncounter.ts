@@ -390,9 +390,10 @@ export function useEncounter(id: string) {
   const medKey = JSON.stringify(note && [note.medications, givenToday(note)]), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
   useEffect(() => {
     if (!note || !open) return;
+    let newest = true;   // the answer about an earlier list may come late, after the newer one
     const t = setTimeout(() => srv.checkMeds(id, note)
-      .then((stop) => alive.current && setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
-    return () => clearTimeout(t);
+      .then((stop) => alive.current && newest && setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
+    return () => { newest = false; clearTimeout(t); };
   }, [medKey, chartKey, note?.draft_version]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- review: what is open, what is confirmed, what is being re-checked -------------------------------------------------------

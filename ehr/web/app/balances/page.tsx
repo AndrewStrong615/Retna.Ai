@@ -7,19 +7,21 @@ import { askBeforeLeaving } from "@/lib/keys";
 import { LanguageChip } from "@/components/Language";
 import { ClinicHours } from "@/components/ClinicHours";
 import { owes, usd } from "@/components/Account";
+import { TryAgain } from "@/components/TryAgain";
 
 export default function Balances() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [ahead, setAhead] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
-  useEffect(() => void api("/balances").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" })), []);
+  const [lost, setLost] = useState("");   // why it could not be loaded
+  const load = () => api("/balances").then((x) => { setRows(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
   const of = (a: boolean) => (rows ?? []).filter((r) => (Number(r.balance) < 0) === a);
   const shown = of(ahead);
   return (
     <Shell crumb={<b>Balances</b>}>
-      <div className="ph"><div><h1>Balances</h1><div className="sub">{rows ? `${usd(of(false).reduce((n, r) => n + Number(r.balance), 0))} owed by patients` : "Loading..."}</div></div></div>
-      <Msg m={msg} />
-      <div className="tabs" role="tablist">{[false, true].map((a) => <button key={String(a)} role="tab" aria-selected={ahead === a} className={ahead === a ? "on" : ""} onClick={() => setAhead(a)}>{a ? "Paid ahead" : "Owes"}<b>{of(a).length}</b></button>)}</div>
+      <div className="ph"><div><h1>Balances</h1><div className="sub">{rows ? `${usd(of(false).reduce((n, r) => n + Number(r.balance), 0))} owed by patients` : !lost && "Loading..."}</div></div></div>
+      <TryAgain what="The balances could not be loaded." err={lost} again={load} />
+      <div className="tabs" role="tablist">{[false, true].map((a) => <button key={String(a)} role="tab" aria-selected={ahead === a} className={ahead === a ? "on" : ""} onClick={() => setAhead(a)}>{a ? "Paid ahead" : "Owes"}{rows && <b>{of(a).length}</b>}</button>)}</div>
       <table>
         <thead><tr><th>Patient</th><th>Phone</th><th>Balance</th><th>{ahead ? "" : "Owed since"}</th></tr></thead>
         <tbody>{shown.map((r) => <tr key={r.patient_id}><td><a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a></td>
@@ -36,8 +38,9 @@ export default function Balances() {
 function BillingRules() {
   const [r, setR] = useState<any>(null);
   const [m, setM] = useState<{ text: string; cls: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => void api("/clinic/billing-rules").then(setR).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
+  const [busy, setBusy] = useState(false), [lost, setLost] = useState("");
+  const load = () => api("/clinic/billing-rules").then((x) => { setR(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
   const admin = role() === "admin";
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setM(null);
@@ -51,6 +54,7 @@ function BillingRules() {
       {r && <><label>A biller may write off per patient in a year ($)<input type="number" required min="0" max="100000" step="0.01" disabled={!admin} value={r.writeoff_limit} onChange={(e) => setR({ ...r, writeoff_limit: e.target.value })} /></label>
         <label>Discount for patients without insurance (%)<input type="number" required min="0" max="90" step="1" disabled={!admin} value={r.self_pay_discount} onChange={(e) => setR({ ...r, self_pay_discount: e.target.value })} /></label>
         {admin && <div><button className="primary mini" disabled={busy}>Save rules</button></div>}</>}
+      <TryAgain what="The billing rules could not be loaded." err={lost} again={load} />
       <Msg m={m} />
     </form>
   );
@@ -62,8 +66,9 @@ function ClinicDetails() {
   const [d, setD] = useState<any>(null);
   const [old, setOld] = useState<any>({});
   const [m, setM] = useState<{ text: string; cls: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => void api("/clinic/details").then((x) => { setD(x); setOld(x); }).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
+  const [busy, setBusy] = useState(false), [lost, setLost] = useState("");
+  const load = () => api("/clinic/details").then((x) => { setD(x); setOld(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
   const body = Object.fromEntries(DETAILS.map(([k]) => [k, d?.[k]]).filter(([k, v]) => (v ?? "") !== (old[k] ?? "")));      // only what was changed: another administrator may have corrected the rest
   const unsaved = Object.keys(body).length > 0;
   useEffect(() => askBeforeLeaving(() => unsaved ? "The clinic's details are not saved yet. Leave without saving them?" : "") as () => void, [unsaved]);
@@ -80,6 +85,7 @@ function ClinicDetails() {
       <p className="muted sm" style={{ margin: 0 }}>Printed on the page patients take home and on letters. The name and address also go on insurance claims: write them as the insurers have them on file.</p>
       {d && <>{DETAILS.map(([k, label, max]) => <label key={k}>{label}<input required={!!old[k]} maxLength={max} value={d[k] ?? ""} onChange={(e) => { setM(null); setD({ ...d, [k]: e.target.value }); }} /></label>)}
         <div><button className="primary mini" disabled={busy}>Save clinic</button></div></>}
+      <TryAgain what="The clinic's details could not be loaded." err={lost} again={load} />
       <Msg m={m} />
     </form>
   );

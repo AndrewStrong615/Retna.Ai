@@ -4,6 +4,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { pressSign } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -61,7 +62,7 @@ async function apiLogin(seeded) {
     const b = page.locator('[data-testid=review-sign], button:has-text("Review & Sign")').first();
     for (let i = 0; i < 100 && !(await b.isEnabled()); i++) await sleep(100);
     await b.click();
-    if (await page.locator('[data-testid=workspace]').count()) await page.click('[data-testid=confirm-sign]');
+    if (await page.locator('[data-testid=workspace]').count()) await pressSign(page);
   };
   const open = async (E) => { await page.goto(WEB + '/visit?id=' + E); await page.locator('[data-testid=review-sign], button:has-text("Review & Sign")').first().waitFor(); await page.waitForTimeout(2500); };
   const text = () => page.innerText('body');

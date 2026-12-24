@@ -8,7 +8,7 @@ import type { Note, Write } from "./model";
 import { givenToday } from "./treatments";
 import { nextUrgent, waitsFirst } from "@/lib/urgent";
 
-export const getEncounter = (id: string, background = false) => api(`/encounters/${id}`, { background });
+export const getEncounter = (id: string, background = false, once = false) => api(`/encounters/${id}`, { background, once });
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
 export const structure = (id: string, transcript: string) => api<Note>(`/encounters/${id}/process`, { body: { transcript } });
 // ICD-10 codes by words, or the best matches for the assessment (backend/app/diagnosis_search.py). Offers only: nothing is stored.
@@ -53,7 +53,7 @@ export async function afterLostAnswer(id: string, tries = 3): Promise<"signed" |
   let seen: "open" | "unknown" = "unknown";
   for (let k = 0; k < tries; k++) {
     if (k) await new Promise((r) => setTimeout(r, 1500));
-    try { const { status } = await getEncounter(id); if (["signed", "billed"].includes(status)) return "signed"; if (status === "cancelled") return "cancelled"; seen = "open"; } catch { seen = "unknown"; }
+    try { const { status } = await getEncounter(id, false, true); if (["signed", "billed"].includes(status)) return "signed"; if (status === "cancelled") return "cancelled"; seen = "open"; } catch { seen = "unknown"; }
   }
   return seen;
 }

@@ -11,6 +11,7 @@ import { FollowUps } from "@/components/FollowUps";
 import { KINDS } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
 import { byPatient, sameWords } from "@/lib/late";
+import { TryAgain } from "@/components/TryAgain";
 
 // Answered on the Claims page, which closes the task. The title is ASK in backend/app/claims.py.
 const toClaims = (t: any) => t.kind === "claim-review" || t.title === "Confirm codes for a corrected claim";
@@ -67,15 +68,17 @@ export default function Tasks() {
   const [late, setLate] = useState<any[]>([]);
   const [lateErr, setLateErr] = useState("");
   const [fresh, setFresh] = useState<any[] | null>(null);   // a newer list, while a form is open: it waits for "Show"
+  const [known, setKnown] = useState(false), [looked, setLooked] = useState(false);   // the tasks have come at least once; the other lists have answered
+  const roles = useRef(false);   // whose page this is, is known
   const [stale, setStale] = useState("");   // the list could not be read again: says nothing about what was just saved
-  const put = (x: any[]) => { setRows(x); setFresh(null); setStale(""); return x; };
+  const put = (x: any[]) => { setRows(x); setFresh(null); setStale(""); setKnown(true); return x; };
+  const loadUnread = () => api("/imaging/unread").then((x) => { setUnread(x); setUnreadErr(""); }).catch((x) => setUnreadErr(errText(x)));
+  const loadLate = () => api("/tasks/overlooked").then((x) => { setLate(x); setLateErr(""); }).catch((x) => setLateErr(errText(x)));
   const load = (): Promise<any[] | void> => api("/tasks").then(put).catch((x) => setStale(errText(x))).finally(() => {
     // the role is known only after a request has settled: a new tab has no token until the session is refreshed
-    setDesk(["frontdesk", "admin"].includes(role() ?? ""));
+    roles.current = !!role(); setDesk(["frontdesk", "admin"].includes(role() ?? ""));
     setDoctor(role() === "provider"); setTech(role() === "technician");
-    if (role() === "provider") return Promise.all([
-      api("/imaging/unread").then((x) => { setUnread(x); setUnreadErr(""); }).catch((x) => setUnreadErr(errText(x))),
-      api("/tasks/overlooked").then((x) => { setLate(x); setLateErr(""); }).catch((x) => setLateErr(errText(x)))]);
+    if (role() === "provider") return Promise.all([loadUnread(), loadLate()]).then(() => setLooked(true));
   });
   useEffect(() => void load(), []);
   const read = useRef(0);   // when this page itself last asked: an older answer of the sidebar's must not bring a closed task back
@@ -86,6 +89,7 @@ export default function Tasks() {
     const news = (e: Event) => {
       const x = (e as CustomEvent).detail, n = now.current;
       if (n.busy || Date.now() - read.current < 3000) return;
+      if (!roles.current && role()) return void load();   // a new tab whose first request failed: the lists of this role were never asked for
       if (JSON.stringify(x) === JSON.stringify(n.rows)) return setFresh(null);
       if (n.open) return setFresh(x);
       moved(); put(x);
@@ -95,6 +99,8 @@ export default function Tasks() {
   // the task of the open form is not in the list any more: closed or changed by somebody else. What was typed is not thrown away in silence
   const over = (x: any[], failed = false) => { if (!open || x.some((t) => t.task_id === open.id)) return ""; setOpen(null); return ` This task is not open any more${failed ? ": it was probably saved, look at the patient's chart" : ""}.${open.text.trim() && open.text !== "Patient told" ? ` You had written: “${open.text.trim()}”` : ""}`; };
   const show = () => { const x = fresh ?? rows, gone = over(x); if (gone) setMsg({ text: gone.trim(), cls: "bad" }); moved(); put(x); };
+  // "Try again" while a form is open: the newer list waits for "Show", like the sidebar's
+  const again = () => !now.current.open ? load() : api("/tasks").then((x) => { if (!now.current.open) return void put(x); setStale(""); setFresh(JSON.stringify(x) === JSON.stringify(now.current.rows) ? null : x); }).catch((x) => setStale(errText(x)));
   // Every ending says what happened, and it stays on file (who, when, what). Waiting keeps the task here until a chosen day.
   const save = async () => {
     if (!open || busy) return;
@@ -139,14 +145,14 @@ export default function Tasks() {
       </section>;
   const others = <>
       {desk && <FollowUps />}
-      {unreadErr && <p className="bad" role="alert">Could not check for unread images: {unreadErr}</p>}
+      <TryAgain what="Could not check for unread images." err={unreadErr} again={loadUnread} />
       {toRead(unread.filter((s) => !s.urgent), "Images and reports to read")}
-      {lateErr && <p className="bad" role="alert">Could not check for overdue orders and return visits: {lateErr}</p>}
+      <TryAgain what="Could not check for overdue orders and return visits." err={lateErr} again={loadLate} />
       {silent(people.filter((x) => !x.some((t) => t.urgent)), "Overdue with the staff")}
   </>;
   const list = (
       <div className="qlist">
-        {rows.length === 0 && <p className="empty">No tasks waiting. New ones appear here when a visit is signed.</p>}
+        {rows.length === 0 && (known || !stale) && <p className="empty">{known ? "No tasks waiting. New ones appear here when a visit is signed." : "Loading…"}</p>}
         {rows.map((t) => (
           <div key={t.task_id} className="li" style={{ flexWrap: "wrap" }}>
             <i className="sdot ready" style={{ margin: "5px 0 0" }} aria-hidden="true" />
@@ -177,7 +183,8 @@ export default function Tasks() {
     <Shell crumb={<b>Tasks</b>}>
       <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk || !(rows.length + unread.length + people.length) ? "Made" : `${rows.length + unread.length + people.length} task${rows.length + unread.length + people.length === 1 ? "" : "s"} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
-      {stale && <p className="bad" role="alert">Could not refresh the tasks: {stale}</p>}
+      <TryAgain what="Could not refresh the tasks." err={stale} again={again} />
+      {doctor && known && !looked && <p className="muted sm" role="status">Looking for unread images and overdue orders…</p>}
       {!DEMO && doctor && <DoctorCalls answered={load} hold={!!open} />}
       {fresh && open && (() => { const w = fresh.find((t) => t.task_id === open.id)?.wait, isNew = w && w !== rows.find((t) => t.task_id === open.id)?.wait;   // the open form is about a drug that the chart has just ruled out
         return <NewsBar up={doctor} hot={!!isNew} onShow={show}>{isNew ? <b>WAIT, ask the doctor before it is called in. {w}</b> : "The tasks have changed"}</NewsBar>; })()}

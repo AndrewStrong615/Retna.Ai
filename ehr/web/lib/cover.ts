@@ -17,7 +17,7 @@ export function coverRestored() {
     if (!e.persisted) return;
     for (;;) {
       try {
-        if ((await Promise.race([api<{ user_id: string }>("/auth/me"), late()])).user_id !== user) return location.reload();
+        if ((await Promise.race([api<{ user_id: string }>("/auth/me", { once: true }), late()])).user_id !== user) return location.reload();
         delete root.dataset.covered;
         return;
       } catch {

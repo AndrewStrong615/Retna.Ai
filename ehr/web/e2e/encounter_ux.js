@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { freshCode } = require('./totp');
+const { pressSign } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -128,7 +129,7 @@ const out = { label: LABEL, at: new Date().toISOString(), sizes: {}, flows: {}, 
   const reset = () => page.evaluate(() => { window.__ux.clicks = 0; window.__ux.keys = 0; window.__ux.scrolls = 0; });
   const openE = async (id) => { await page.goto(`${WEB}/visit?id=${id}`); await page.waitForSelector('[data-testid=workspace]'); };
   const saved = () => page.waitForSelector('[data-testid=save-state][data-s=saved]', { timeout: 20000 });
-  const signFlow = async () => { await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); };
+  const signFlow = async () => { await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); };
 
   // 2. routine visit after dictation (the dictation box is typed by the script, like the existing suites: speech cannot run here)
   { const E = await mkE('routine'); await openE(E); await page.fill('#tx', ROUTINE); await reset();
@@ -180,7 +181,7 @@ const out = { label: LABEL, at: new Date().toISOString(), sizes: {}, flows: {}, 
   { const E = await mkE('dry AMD'); await openE(E); await page.fill('#tx', DRY_AMD); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review]'); await saved(); await page.waitForTimeout(1500);
     const before = await readState(); await page.screenshot({ path: `${SHOTS}/billing_dry_amd_1568.png` });
     let after = null;
-    if (before.signEnabled) { await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForTimeout(2500); after = await readState(); await page.screenshot({ path: `${SHOTS}/billing_dry_amd_after_sign_1568.png` }); }
+    if (before.signEnabled) { await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForTimeout(2500); after = await readState(); await page.screenshot({ path: `${SHOTS}/billing_dry_amd_after_sign_1568.png` }); }
     out.readiness.dryAmd = { before, afterSignAttempt: after }; }
   // scenario 2: routine visit, the physician removes the last diagnosis code
   { const E = await mkE('remove last code'); await openE(E); await page.fill('#tx', ROUTINE); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review]'); await saved();
@@ -189,7 +190,7 @@ const out = { label: LABEL, at: new Date().toISOString(), sizes: {}, flows: {}, 
     await saved(); await page.waitForTimeout(1500);
     const before = await readState(); await page.screenshot({ path: `${SHOTS}/billing_removed_code_1568.png` });
     let after = null;
-    if (before.signEnabled) { await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForTimeout(2500); after = await readState(); await page.screenshot({ path: `${SHOTS}/billing_removed_code_after_sign_1568.png` }); }
+    if (before.signEnabled) { await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForTimeout(2500); after = await readState(); await page.screenshot({ path: `${SHOTS}/billing_removed_code_after_sign_1568.png` }); }
     out.readiness.removedCode = { before, afterSignAttempt: after }; }
 
   fs.writeFileSync(path.join(SHOTS, `ux_${LABEL}.json`), JSON.stringify(out, null, 2));
