@@ -2,10 +2,11 @@
 // Billing: claims needing a person first (review queue), then every claim's trip through the
 // (test) clearinghouse: 999 and 277CA acknowledgements, 835 payment or denial, correction (a new claim that replaces the old one) or resending.
 import { Fragment, useEffect, useState } from "react";
-import { api, errText, link, role } from "@/lib/api";
+import { api, DEMO, errText, link, role } from "@/lib/api";
 import { billing, ClaimDetail, codeText, CORRECTABLE, sentence, StillWaiting, takenBack } from "@/components/ClaimDetail";
 import { Msg, Shell } from "@/components/Shell";
 import { usd } from "@/components/Account";
+import { SecondClaims } from "@/components/SecondClaims";
 
 const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad", denied: "bad", error: "bad", review: "warn", pending: "warn", queued: "warn", submitting: "warn" };
 
@@ -14,11 +15,11 @@ const separate = (r: any, x: string) => { const m = /add modifier (25|57)/.exec(
 const settled = (r: any, x: string) => (!r.no_insurer && x.startsWith("no insurance on file")) || (x.includes("add modifier") && !separate(r, x));
 
 export default function Claims() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<any[]>([]), [seconds, setSeconds] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [tab, setTab] = useState<number | null>(null);
   const [open, setOpen] = useState<{ id: string; edit: boolean; wait?: boolean } | null>(null);
-  const load = (background = false) => api("/claims", { background }).then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  const load = (background = false) => Promise.all([api("/claims", { background }).then(setRows), !DEMO && billing() && api("/second-claims", { background }).then(setSeconds)]).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   // Every 5 s while a claim is just going out, else once a minute: the list holds every unpaid claim, and each read is audited.
   const moving = rows.some((r) => ["pending", "queued", "submitting"].includes(r.clearinghouse_status) && Date.now() - Date.parse(r.next_attempt_at ?? r.created_at) < 120000);
   useEffect(() => void load(), []);
@@ -45,11 +46,12 @@ export default function Claims() {
   const shown = rows.filter(GROUPS[t][1]);
   if (["No answer", "Denied"].includes(GROUPS[t][0])) shown.reverse();   // oldest first: payers stop accepting late claims
   const unpaid = rows.filter((r) => r.clearinghouse_status !== "paid" && !r.closed_at).reduce((n, r) => n + Number(r.total_charges || 0), 0);
-  const mine = rows.filter((r) => (billing() ? r.attention : r.can_answer)).length;
+  const mine = rows.filter((r) => (billing() ? r.attention : r.can_answer)).length + seconds.filter((s) => s.attention).length;
   return (
     <Shell crumb={<b>Claims</b>} right={<span className="chipl">Test clearinghouse · nothing sent to payers</span>}>
       <div className="ph"><div><h1>Claims</h1><div className="sub">${unpaid.toFixed(2)} not paid yet · {mine} need{mine === 1 ? "s" : ""} you</div></div>{billing() && <a className="r btn" href={link("/claims/prices")}>Prices</a>}</div>
       <Msg m={msg} />
+      <SecondClaims rows={seconds} done={(m) => { setMsg(m); return load(); }} />
       <div className="tabs" role="tablist">{GROUPS.map(([l, f], k) => <button key={l} role="tab" aria-selected={t === k} className={t === k ? "on" : ""} onClick={() => setTab(k)}>{l}<b>{rows.filter(f).length}</b></button>)}</div>
       <div style={{ overflowX: "auto" }}><table>
         <thead><tr><th>Date</th><th>Patient</th><th>Codes</th><th>Charge</th><th>Status</th><th>Why / acknowledgements</th><th /></tr></thead>
@@ -70,7 +72,7 @@ export default function Claims() {
                 {!r.overdue && !r.closed_at && r.check_on && ["submitted", "accepted"].includes(r.clearinghouse_status) && <div>Ask the payer again on {r.check_on}</div>}
                 {r.review_reasons?.filter((x: string) => !settled(r, x)).map((x: string) => <div key={x}>{x}{separate(r, x) && r.clearinghouse_status === "review" && !r.closed_at && billing() && <> <button className="mini" disabled={busy === r.claim_id} onClick={() => act(r.claim_id, "exam-separate", `modifier ${separate(r, x)} added`)}>{r.provider_name} says it was separate: add {separate(r, x)}</button></>}</div>)}
                 <span className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
-                  {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
+                  {r.paid_amount != null && <div>paid ${r.paid_amount}, {seconds.some((s) => s.claim_id === r.claim_id) ? "left for the second insurer" : "patient owes"} ${r.patient_responsibility}</div>}
                   {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div style={{ whiteSpace: "pre-line" }}>{r.status_detail}</div>}</span></td>
               <td style={{ textAlign: "right" }}><span className="row claimacts">
                 {r.clearinghouse_status === "review" && !r.closed_at && billing() && <>{role() !== "biller" && <a className="btn sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a>}{r.to_do?.some((x: any) => x.kind === "drug") ? <button className="primary mini" onClick={() => show(r.claim_id, false)}>Drug…</button> : <button className={r.review_reasons?.some((x: string) => separate(r, x)) ? "mini" : "primary mini"} disabled={busy === r.claim_id || r.waiting_for_confirmation?.length > 0 || r.to_do?.length > 0} onClick={() => act(r.claim_id, "approve", `approved, ${usd(r.total_charges)}`, { state: r.state })}>Approve and submit</button>}</>}

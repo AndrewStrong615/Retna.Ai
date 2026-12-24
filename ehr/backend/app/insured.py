@@ -1,0 +1,59 @@
+"""Whose insurance, and which one next (migration 053): the plans on a patient's chart, for the API and the billing worker."""
+import datetime as dt
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from .textcheck import required_text
+
+FIELDS = ("insurance_payer_id", "insurance_member_id", "insurance_holder", "second_payer_id", "second_member_id", "second_holder")
+
+# The first insurer's claim of the visit is being replaced or taken back: its figures may change, so nothing goes to the second one. `b`: the claim the second one hangs on.
+CORRECTING = ("EXISTS (SELECT 1 FROM billing_claims n WHERE n.encounter_id = b.encounter_id AND n.claim_id <> b.claim_id AND n.superseded_at IS NULL AND n.closed_at IS NULL "
+              "AND n.clearinghouse_status NOT IN ('paid', 'denied'))")
+
+
+class Holder(BaseModel):
+    """The person whose plan it is, when it is not the patient's own. relation: what the patient is to them."""
+    model_config = ConfigDict(extra="forbid")
+    relation: Literal["spouse", "child", "other"]
+    first_name: required_text(1, 100)
+    last_name: required_text(1, 100)
+    dob: dt.date
+
+
+def key(v) -> str | None:
+    """As payer_key() in SQL."""
+    return (v or "").strip().upper() or None
+
+
+def plans(chart) -> list[dict]:
+    return [{"payer": key(chart[f"{k}_payer_id"]), "member": chart[f"{k}_member_id"], "holder": chart[f"{k}_holder"]} for k in ("insurance", "second") if key(chart[f"{k}_payer_id"])]
+
+
+def chart(conn, patient_id) -> dict:
+    return conn.execute(f"SELECT {', '.join(FIELDS)} FROM patients WHERE patient_id = %s", (patient_id,)).fetchone()
+
+
+def problem(chart, today: dt.date) -> str | None:
+    """What cannot be right about the insurance on a chart, in words."""
+    if not key(chart["second_payer_id"]) and (key(chart["second_member_id"]) or chart["second_holder"]):
+        return "the second insurer has no payer ID"
+    if key(chart["second_payer_id"]) and not key(chart["insurance_payer_id"]):
+        return "there is a second insurer but no first one: make it the first, or remove it"
+    if key(chart["second_payer_id"]) and all(key(chart[f"insurance_{k}"]) == key(chart[f"second_{k}"]) for k in ("payer_id", "member_id")):
+        return "both insurers are the same plan"
+    if any(chart[f"{k}_holder"] and not "1900-01-01" <= chart[f"{k}_holder"]["dob"] <= today.isoformat() for k in ("insurance", "second")):
+        return "the birthday of the person who holds the plan cannot be right"
+    return None
+
+
+def other(chart, payer, member) -> tuple[dict | None, bool]:
+    """The plan on the chart besides the one that got this claim, and whether that is certain: a claim that went to an insurer the chart no longer names may belong to other times."""
+    both = plans(chart)
+    mine = [p for p in both if p["payer"] == key(payer)]
+    if len(mine) == 2:                                # both parents with the same insurer: told apart by the member ID
+        mine = [p for p in mine if key(p["member"]) == key(member)] or mine
+    if mine:
+        return next((p for p in both if p is not mine[0]), None), True
+    return (both[1] if len(both) == 2 else None), False

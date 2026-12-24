@@ -21,7 +21,7 @@ DESK = ("frontdesk", "admin")
 DESK_ONLY = ("frontdesk",)                              # sees no diseases
 BUSY = "Somebody is working on one of these charts at this moment. Nothing was changed: try again in a minute."
 # What belongs together is taken over together, never the street of one chart with the city of the other.
-GROUPS = (("sex",), ("phone",), ("email",), ("address_line", "city", "state", "zip"), ("emergency_contact",), ("insurance_payer_id", "insurance_member_id"), ("language", "needs_interpreter"),
+GROUPS = (("sex",), ("phone",), ("email",), ("address_line", "city", "state", "zip"), ("emergency_contact",), ("insurance_payer_id", "insurance_member_id", "insurance_holder", "second_payer_id", "second_member_id", "second_holder"), ("language", "needs_interpreter"),
           ("primary_care_name", "primary_care_contact"), ("referring_name", "referring_contact"))
 INSURER, LANGUAGE = GROUPS[5], GROUPS[6]
 MIXED = "Two people were mixed up on this chart: go through the lists with the patient"

@@ -5,13 +5,14 @@ import { api, errText, go, link, qs } from "@/lib/api";
 import { askBeforeLeaving, leaveAnyway } from "@/lib/keys";
 import { born } from "@/lib/people";
 import { dateWords } from "@/lib/time";
+import { SHOWN, words } from "@/components/Insurance";
 import { mayJoin, SEX, speaks } from "@/components/JoinCharts";
 import { CONTACT } from "@/components/PatientDetails";
 import { PatientPicker } from "@/components/PatientPicker";
 import { EYE, Msg, Shell } from "@/components/Shell";
 import "./join.css";
 
-const INSURER = ["insurance_payer_id", "insurance_member_id"];
+const INSURER = ["insurance_payer_id", "insurance_member_id", ...SHOWN.map(([k]) => k)];
 const when = (t: string) => `${dateWords(t)}, ${new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 
 export default function JoinPage() {
@@ -73,14 +74,14 @@ export default function JoinPage() {
     <PatientPicker find action="Compare" onPick={(p) => (p.patient_id === ids[0] ? setMsg({ text: "That is the chart you came from. Pick the other one.", cls: "warn" }) : go(ids[0] ? `/join?a=${ids[0]}&b=${p.patient_id}` : `/join?a=${p.patient_id}`))} /><Msg m={msg} /></Shell>;
   if (!x) return <Shell crumb={crumb}>{msg ? <Msg m={msg} /> : <p className="muted">Loading...</p>}</Shell>;
 
-  const sides = [x.kept, x.other], differ = (a: any, b: any) => String(a ?? "").trim().toLowerCase() !== String(b ?? "").trim().toLowerCase();
+  const sides = [x.kept, x.other], differ = (a: any, b: any) => String(words(a) ?? "").trim().toLowerCase() !== String(words(b) ?? "").trim().toLowerCase();
   const list = (rows: any[], one: (r: any) => React.ReactNode) => rows.length ? <ul>{rows.map((r, i) => <li key={i}>{one(r)}</li>)}</ul> : <span className="muted">none recorded</span>;
   const row = (label: string, cell: (c: any) => React.ReactNode, values?: (c: any) => unknown) => {
     const [a, b] = sides.map(values ?? (() => null));
     return <tr key={label} className={values && a && b && differ(a, b) ? "differs" : undefined}><th scope="row">{label}</th>{sides.map((c, i) => <td key={i}>{cell(c)}</td>)}</tr>; };
   // what will stand on the kept chart: its own word, or, where it says nothing, the other one's
   const filled = { ...x.filled, ...(insurer === "other" && Object.fromEntries(INSURER.filter((k) => differ(x.kept[k], x.other[k])).map((k) => [k, x.other[k]]))) };
-  const contact = (k: string) => (c: any) => c === x.kept && k in filled ? <><span className="muted">{c[k] ? `${c[k]}, then ` : ""}will be </span>{filled[k] ?? "empty"}</> : c[k] ?? <span className="muted">none</span>;
+  const contact = (k: string) => (c: any) => c === x.kept && k in filled ? <><span className="muted">{c[k] ? `${words(c[k])}, then ` : ""}will be </span>{words(filled[k]) ?? "empty"}</> : words(c[k]) ?? <span className="muted">none</span>;
   const later = "language" in filled || "needs_interpreter" in filled ? { ...x.kept, ...filled } : null;
   const ready = reason.trim().length >= 3 && x.questions.every((q: any) => yes.includes(q.code)) && (!x.two_insurers || insurer);
   return (
@@ -101,13 +102,13 @@ export default function JoinPage() {
             {row("Visits", (c) => list(c.visits.slice(0, 6), (v) => <>{dateWords(v.date_of_service)} · {v.provider} <span className="pill">{v.status}</span></>))}
             {sides.some((c) => c.visits.length > 6) && row("", (c) => c.visits.length > 6 ? <span className="muted">and {c.visits.length - 6} more</span> : null)}
             {sides.some((c) => c.appointments.length) && row("Booked", (c) => list(c.appointments, (a) => when(a.starts_at)))}
-            {CONTACT.filter(([k]) => sides.some((c) => c[k])).map(([k, l]) => row(l, contact(k), (c) => c[k]))}
+            {[...CONTACT, ...SHOWN].filter(([k]) => sides.some((c) => c[k])).map(([k, l]) => row(l, contact(k), (c) => c[k]))}
             {sides.some(speaks) && row("Language", (c) => c === x.kept && later ? <><span className="muted">{speaks(c) && `${speaks(c)}, then `}will be </span>{speaks(later)}</> : speaks(c) || <span className="muted">not asked</span>, speaks)}
             {row("Chart since", (c) => dateWords(c.created_at))}
           </tbody></table>
         {x.two_insurers && <div className="callout" data-testid="which-insurer"><b>Which insurance is right now?</b>
-          {(["kept", "other"] as const).map((k) => <label key={k} className="check"><input type="radio" name="insurer" checked={insurer === k} onChange={() => setInsurer(k)} />{INSURER.map((f) => x[k][f]).filter(Boolean).join(", member ")}</label>)}
-          <span className="muted sm">Claims already sent keep the insurer they went to. One that is not sent yet and would change its insurer waits for the biller.</span></div>}
+          {(["kept", "other"] as const).map((k) => <label key={k} className="check"><input type="radio" name="insurer" checked={insurer === k} onChange={() => setInsurer(k)} />{[x[k].insurance_payer_id, x[k].insurance_member_id].filter(Boolean).join(", member ")}{x[k].second_payer_id && `, then ${[x[k].second_payer_id, x[k].second_member_id].filter(Boolean).join(", member ")}`}</label>)}
+          <span className="muted sm">Claims already sent keep the insurer they went to. One that is not sent yet and would change its insurer waits for the biller. Does this person have both? Choose the one that comes first, and enter the other one as the second insurer on the chart afterwards.</span></div>}
         {x.questions.map((q: any) => <label key={q.code} className="check callout" data-testid={`ask-${q.code}`}><input type="checkbox" checked={yes.includes(q.code)} onChange={(e) => setYes(e.target.checked ? [...yes, q.code] : yes.filter((c) => c !== q.code))} />
           <span><b>{q.text}</b> {q.code === "open_visits" ? "I will see to it." : "It is one person all the same."}</span></label>)}
         <label>How do you know they are one person?<input list="why-joined" maxLength={300} value={reason} placeholder="e.g. registered twice, asked the patient" onChange={(e) => setReason(e.target.value)} />

@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -390,10 +390,22 @@ class Demographics(BaseModel):
     needs_interpreter: bool | None = None
     insurance_payer_id: str | None = None
     insurance_member_id: str | None = None
+    insurance_holder: insured.Holder | None = None              # None: the plan is the patient's own
+    second_payer_id: str | None = Field(None, max_length=80)
+    second_member_id: str | None = Field(None, max_length=80)
+    second_holder: insured.Holder | None = None
     primary_care_name: required_text(2, 200) | None = None       # who letters go to (letters.py); contact = a mailing address or fax number
     primary_care_contact: required_text(2, 300) | None = None
     referring_name: required_text(2, 200) | None = None
     referring_contact: required_text(2, 300) | None = None
+
+
+def _insurance(data: dict, chart: dict, today: dt.date) -> dict:
+    """data as it can be stored; 422 if the two plans on the chart would not make sense together."""
+    data = {k: Jsonb(v) if k in ("insurance_holder", "second_holder") and v else v for k, v in data.items()}
+    if data.keys() & set(insured.FIELDS) and (wrong := insured.problem({k: v.obj if isinstance(v := data.get(k, chart.get(k)), Jsonb) else v for k in insured.FIELDS}, today)):
+        raise HTTPException(422, wrong)
+    return data
 
 
 class PatientIn(Demographics):
@@ -412,7 +424,7 @@ def create_patient(body: PatientIn, confirm_new: bool = False, conn=conn_for):
     same = patients_mod.questions(conn, body.model_dump(), confirm_new, body.seen)
     if same:
         raise HTTPException(409, {"possible_duplicates": patients_mod.as_json(same)})
-    data = body.model_dump(exclude_none=True, exclude={"seen"})
+    data = _insurance({**body.model_dump(exclude_none=True, exclude={"seen"}), **body.model_dump(mode="json", exclude_none=True, include={"insurance_holder", "second_holder"})}, {}, db.today(conn))
     cols = [sql.Identifier(k) for k in data]
     return patients_mod.shown(conn.execute(sql.SQL("INSERT INTO patients (clinic_id, {c}) VALUES (current_clinic(), {v}) RETURNING *").format(
         c=sql.SQL(", ").join(cols), v=sql.SQL(", ").join(sql.Placeholder(k) for k in data)), data).fetchone())
@@ -423,11 +435,13 @@ def update_patient(patient_id: UUID, body: Demographics, conn=conn_for):
     data = body.model_dump(exclude_unset=True)
     if not data:
         raise HTTPException(422, "no fields")
+    chart = conn.execute("SELECT * FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,)).fetchone()
+    if not chart:
+        raise HTTPException(404, "patient not found")
+    data = _insurance({**data, **body.model_dump(mode="json", exclude_unset=True, include={"insurance_holder", "second_holder"})}, chart, db.today(conn))
     p = conn.execute(sql.SQL("UPDATE patients SET {s} WHERE patient_id = %(pid)s RETURNING *").format(
         s=sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in data)),
         {**data, "pid": patient_id}).fetchone()
-    if not p:
-        raise HTTPException(404, "patient not found")
     return patients_mod.shown(p)
 
 
@@ -1943,7 +1957,7 @@ CLAIM_ATTENTION = f"(b.closed_at IS NULL AND (b.clearinghouse_status IN ('review
 @app.get("/claims/count", dependencies=[Depends(auth.require_role("biller", "admin"))])
 def claims_count(conn=conn_for):
     """The sidebar's number, asked for every 20 s: no patient data, so not one audited read per claim."""
-    return conn.execute(f"SELECT count(*) AS attention FROM billing_claims b WHERE superseded_at IS NULL AND {CLAIM_ATTENTION}").fetchone()
+    return conn.execute(f"SELECT (SELECT count(*) FROM billing_claims b WHERE superseded_at IS NULL AND {CLAIM_ATTENTION}) + (SELECT count(*) FROM second_claims s WHERE {second.ATTENTION}) AS attention").fetchone()
 
 
 @app.get("/claims", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
@@ -2452,7 +2466,7 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
                          (c["patient_id"],)).fetchone()
     try:
         r = clearinghouse.get().remit({**c, "authorized_cpts": {a["cpt_code"] for a in auths},
-                                       "copay": copay and copay["copay"]})
+                                       "copay": copay and copay["copay"], "second": insured.other(insured.chart(conn, c["patient_id"]), c["payer_id"], c["member_id"])[0]})
     except NotImplementedError as exc:
         raise HTTPException(501, str(exc))
     out = conn.execute(
@@ -2491,6 +2505,7 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
     elif r.status == "denied":
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Claim denied {r.denial_code or ''}".strip(),
               "NA", "biller", detail=f"{r.detail} Fix the cause (e.g. get the prior auth), then correct the claim on the Claims page.")
+    second.first_answered(conn, {**c, **out}, r)
     if claims_mod._taken_back({**c, **out}):
         b = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (c["patient_id"],)).fetchone()
         if b["balance"] < 0:
@@ -2551,6 +2566,7 @@ from . import spoken_words  # noqa: E402   # Dictated words that are in no note 
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
+from . import second_claims as second  # noqa: E402   # The second insurer's part of a visit (migration 053): /second-claims
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
 from . import staff  # noqa: E402,F401   # Staff accounts, one-time codes, own password (migration 042): /users, /auth/setup, /auth/password, /auth/confirm
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1

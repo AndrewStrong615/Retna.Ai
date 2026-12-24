@@ -7,16 +7,17 @@ import { askBeforeLeaving } from "@/lib/keys";
 import { born, type Patient } from "@/lib/people";
 import { dateWords } from "@/lib/time";
 import { mayJoin } from "@/components/JoinCharts";
+import { INSURED, MoreInsurance, toSend } from "@/components/Insurance";
 import { LanguageFields } from "@/components/Language";
 import { Who } from "@/components/PatientPicker";
 
 export const CONTACT: [string, string][] = [["phone", "Phone"], ["email", "Email"], ["address_line", "Address"], ["city", "City"], ["state", "State"], ["zip", "ZIP"],
   ["emergency_contact", "Emergency contact"], ["insurance_payer_id", "Payer ID"], ["insurance_member_id", "Member ID"],
   ["primary_care_name", "Primary care doctor"], ["primary_care_contact", "Primary care address or fax"], ["referring_name", "Referring doctor"], ["referring_contact", "Referring doctor's address or fax"]];
-const WHO = ["first_name", "last_name", "dob", "sex"] as const, REST = [...CONTACT.map(([k]) => k), "language", "needs_interpreter"];
+const WHO = ["first_name", "last_name", "dob", "sex"] as const, REST = [...CONTACT.map(([k]) => k), "language", "needs_interpreter", ...INSURED];
 const SEX: Record<string, string> = { M: "male", F: "female", U: "not recorded" };
 type V = Record<string, string>;
-const pick = (p: any, keys: readonly string[]): V => Object.fromEntries(keys.map((k) => [k, String(p[k] ?? (k === "sex" ? "U" : ""))]));
+const pick = (p: any, keys: readonly string[]): V => Object.fromEntries(keys.map((k) => [k, String(k.split(".").reduce((x, y) => x?.[y], p) ?? (k === "sex" ? "U" : ""))]));
 
 export function PatientDetails({ p, done, close, reload }: { p: any; done: (said: { text: string; cls: string } | null) => void; close: () => void; reload: () => void }) {
   const [was, setWas] = useState(() => pick(p, [...WHO, ...REST]));   // what this form was opened with
@@ -44,7 +45,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
           : { text: `Corrected to ${r.first_name} ${r.last_name}, born ${born(r.dob)}. Insurance was checked again with these details: ${r.insurance}.`, cls: "warn" };
       }
       const rest = [...changed(REST), ...(first ? ["sex"] : [])];
-      if (rest.length) await api(`/patients/${p.patient_id}`, { method: "PATCH", body: Object.fromEntries(rest.map((k) => [k, v[k].trim() || null])) });
+      if (rest.length) await api(`/patients/${p.patient_id}`, { method: "PATCH", body: toSend(v, rest) });
       done(said); return;
     } catch (x: any) {
       setJoined(x.detail?.joined_into ?? "");
@@ -71,6 +72,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
         <datalist id="why-corrected">{["Misspelled at registration", "Birthday typed wrong", "Name changed (marriage)", "Read from the ID"].map((x) => <option key={x} value={x} />)}</datalist></label>
       <p className="muted sm" style={{ margin: "6px 0 0" }}>The old {who.includes("first_name") || who.includes("last_name") ? "name" : who.includes("dob") ? "birthday" : "entry"} stays on file. Signed notes, and letters and claims already sent, do not change.</p></div>}
     <div className="grid">{CONTACT.map(([k, l]) => field(k, l))}<LanguageFields v={v as any} set={(x) => set(x as V)} /></div>
+    {!DEMO && <MoreInsurance v={v} set={set} />}
     {ask && <div className="alert warn" role="alert" data-testid="look-again">
       {ask.different_person && <p style={{ margin: "0 0 8px" }}><b>This would make {p.first_name} {p.last_name}, born {born(p.dob)}, into somebody else.</b> Everything on this chart, allergies and notes included, would then be under the new name. For another person, register a new patient.</p>}
       {ask.possible_duplicates.length > 0 && <><b>There is already a chart like this:</b>

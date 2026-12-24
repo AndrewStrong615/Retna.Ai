@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, claims, db, letters, med_list, problem_list, said_risks, scan_orders, summary
+from . import auth, claims, db, insured, letters, med_list, problem_list, said_risks, scan_orders, summary
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -297,6 +297,14 @@ def _sent_out(conn, j: dict) -> list[str]:
         line = f"The claim for the visit of {_day(c['date_of_service'])} went to {' '.join(v for v in (c['payer_id'], c['member_id']) if v)} while two charts were joined by mistake"
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "This claim went to another person's insurance", None, "biller", detail=f"{line}. This patient's chart names another insurance. Correct the claim on the Claims page.")
         out.append(f"{line}: the biller is asked to correct it.")
+    for c in conn.execute("SELECT s.encounter_id, s.payer_id, s.member_id, e.patient_id, e.date_of_service, to_jsonb(p) AS now FROM second_claims s JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id) "
+                          "WHERE e.patient_id IN (%s, %s) AND greatest(s.created_at, s.open_since, s.posted_at) > %s AND s.attempts > 0 AND s.status NOT IN ('review', 'pending') ORDER BY e.date_of_service", (*both, j["joined_at"])).fetchall():      # not sent yet: the worker looks at the chart
+        then = {**dict.fromkeys(insured.FIELDS), **(j["kept_details"] if c["patient_id"] == j["kept"] else j["details"])}
+        if any((p["payer"], insured.key(p["member"])) == (c["payer_id"], insured.key(c["member_id"])) for p in insured.plans(c["now"]) + insured.plans(then)):
+            continue
+        line = f"The claim to the second insurer for the visit of {_day(c['date_of_service'])} went to {' '.join(v for v in (c['payer_id'], c['member_id']) if v)} while two charts were joined by mistake"
+        _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "This claim went to another person's insurance", None, "biller", detail=f"{line}. This patient's chart does not name that insurance. Ask {c['payer_id']} to take it back.")
+        out.append(f"{line}: the biller is asked to have it taken back.")
     for g in conn.execute("SELECT l.*, e.date_of_service, t.status AS task_status, p.primary_care_name, p.referring_name FROM letters l JOIN tasks t USING (task_id) JOIN encounters e ON e.encounter_id = l.encounter_id "
                           "JOIN patients p ON p.patient_id = l.patient_id WHERE l.patient_id IN (%s, %s) AND l.recipient IN ('primary care', 'referring') AND l.named IS NULL AND greatest(l.created_at, l.sent_at) > %s", (*both, j["joined_at"])).fetchall():
         own = g["primary_care_name"] if g["recipient"] == "primary care" else g["referring_name"]

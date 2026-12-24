@@ -67,7 +67,7 @@ def _versions(conn, encounter_id) -> list:
         if not v["payer_id"]:
             w = next((w for w in versions if w["payer_id"] and w["clearinghouse_status"] == "paid" and w["original_ref"] and (
                       w["original_ref"] == v["payer_claim_number"] or (not v["payer_claim_number"] and w["replaces_claim_id"] == v["claim_id"]))), None)
-            v.update({k: w[k] for k in ("payer_id", "member_id")} if w else {})
+            v.update({k: w[k] for k in ("payer_id", "member_id", "plan_holder")} if w else {})
     return versions
 
 
@@ -108,12 +108,12 @@ def unsigned_codes(conn, claim) -> list[str]:
 
 
 def _insurers(conn, versions, patient_id) -> dict:
-    """Every insurer this visit's claims went to, and the one on the patient's chart now: {payer_id: {member_id, on_chart}}."""
-    out = {v["payer_id"]: {"member_id": v["member_id"], "on_chart": False} for v in versions if v["payer_id"]}
-    now = conn.execute("SELECT payer_key(insurance_payer_id) AS payer_id, insurance_member_id AS member_id FROM patients "
+    """Every insurer this visit's claims went to, and the one on the patient's chart now: {payer_id: {member_id, holder, on_chart}}."""
+    out = {v["payer_id"]: {"member_id": v["member_id"], "holder": v["plan_holder"], "on_chart": False} for v in versions if v["payer_id"]}
+    now = conn.execute("SELECT payer_key(insurance_payer_id) AS payer_id, insurance_member_id AS member_id, insurance_holder AS holder FROM patients "
                        "WHERE patient_id = %s", (patient_id,)).fetchone()
     if now["payer_id"]:
-        out[now["payer_id"]] = {"member_id": now["member_id"], "on_chart": True}
+        out[now["payer_id"]] = {"member_id": now["member_id"], "holder": now["holder"], "on_chart": True}
     return out
 
 
@@ -367,12 +367,12 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     new = conn.execute(
         "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, to_do, drugs_unbilled, "
         "clearinghouse_status, review_reasons, environment, coding_version, replaces_claim_id, correction_reason, corrected_by, "
-        "frequency_code, original_ref, prior_auth_number, payer_id, member_id, chart_payer_id) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, 'review', %s, %s, "
-        "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+        "frequency_code, original_ref, prior_auth_number, payer_id, member_id, plan_holder, chart_payer_id) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, 'review', %s, %s, "
+        "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
         (old["encounter_id"], Jsonb(new_bill["cpt_codes"]), Jsonb([d.model_dump() for d in body.icd10_codes]),
          Jsonb(new_bill["modifiers"]), new_bill["total_charges"], Jsonb(new_bill["to_do"]), Jsonb(new_bill["drugs_unbilled"]),
          Jsonb(reasons), clearinghouse.environment(), coding.label(rules), claim_id, body.reason, user["sub"],
-         "7" if ref else "1", ref, body.prior_auth_number, payer, member,
+         "7" if ref else "1", ref, body.prior_auth_number, payer, member, Jsonb(insurers[payer]["holder"]) if payer and insurers[payer]["holder"] else None,
          next((p for p, x in insurers.items() if x["on_chart"]), None))).fetchone()
     charges.ask_admin(conn, new_bill["to_do"])
     charges.ended(conn, new, old)
@@ -420,11 +420,11 @@ def void_claim(claim_id: UUID, body: VoidIn, user=Depends(auth.require_role("bil
     new = conn.execute(
         "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, drugs_unbilled, clearinghouse_status, "
         "review_reasons, environment, coding_version, prior_auth_number, replaces_claim_id, correction_reason, corrected_by, frequency_code, "
-        "original_ref, payer_id, member_id) SELECT clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, drugs_unbilled, 'review', %s, %s, coding_version, "
-        "prior_auth_number, %s, %s, %s, '8', %s, %s, %s FROM billing_claims WHERE claim_id = %s RETURNING *",
+        "original_ref, payer_id, member_id, plan_holder) SELECT clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, drugs_unbilled, 'review', %s, %s, coding_version, "
+        "prior_auth_number, %s, %s, %s, '8', %s, %s, %s, %s FROM billing_claims WHERE claim_id = %s RETURNING *",
         (Jsonb([f"takes back payer claim {ref}: {paid['payer_id'] or 'the payer'} will want its {paid['paid_amount']} back"]
                + _unknown_insurer([paid], _insurers(conn, versions, old["patient_id"]))), clearinghouse.environment(),
-         claim_id, body.reason, user["sub"], ref, paid["payer_id"], paid["member_id"], paid["claim_id"])).fetchone()
+         claim_id, body.reason, user["sub"], ref, paid["payer_id"], paid["member_id"], paid["plan_holder"] and Jsonb(paid["plan_holder"]), paid["claim_id"])).fetchone()
     close_tasks(conn, user, old["encounter_id"], "claim is being taken back", keep=LATE_ANSWER)   # a second payment, if any, is still to be sorted out
     _task(conn, old["patient_id"], old["encounter_id"], "claim-review", "Approve taking back a paid claim", None, "biller",
           detail="It is sent only after it is approved on the Claims page.")

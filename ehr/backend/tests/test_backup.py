@@ -69,6 +69,8 @@ def clinic(env, tmp_path_factory):  # noqa: F811
             claims[status] = run(env["owner"], "INSERT INTO billing_claims (clinic_id, encounter_id, clearinghouse_status, lease_until) VALUES "
                                  "(%s, %s, %s, CASE WHEN %s = 'submitting' THEN now() + interval '5 min' END) RETURNING claim_id",
                                  (cid, enc, status, status))[0][0]
+            run(env["owner"], "INSERT INTO second_claims (clinic_id, encounter_id, claim_id, payer_id, status, lease_until, open_since) VALUES (%s, %s, %s, 'PLAN-B', %s, "
+                "CASE WHEN %s = 'submitting' THEN now() + interval '5 min' END, CASE WHEN %s = 'accepted' THEN now() END)", (cid, enc, claims[status], status, status, status))
         else:
             run(env["owner"], "INSERT INTO ambient_sessions (clinic_id, encounter_id, patient_id, provider_id, state, consent_given_by, consent_method, "
                 "consent_recorded_by, request_id, provider_kind, expires_at, snapshot) VALUES (%s, %s, %s, %s, 'recording', 'patient', 'verbal', %s, "
@@ -112,6 +114,8 @@ def test_records_and_images_come_back_and_the_ehr_runs_on_them(clinic, empty):
         # a claim that was on its way is not sent again by itself; the others are as they were
         status = {k: run(url, "SELECT clearinghouse_status FROM billing_claims WHERE claim_id = %s", (v,))[0][0] for k, v in clinic["claims"].items()}
         assert status == {"pending": "error", "submitting": "error", "review": "review", "accepted": "accepted"}
+        second = {k: run(url, "SELECT status FROM second_claims WHERE claim_id = %s", (v,))[0][0] for k, v in clinic["claims"].items()}
+        assert second == status and run(config.WORKER_DATABASE_URL, "SELECT * FROM second_jobs_due(10)") == []
         assert run(config.WORKER_DATABASE_URL, "SELECT * FROM claim_jobs_due(10)") == []
         tasks = c.get("/tasks", headers=login(c, "biller@demo.example")).json()
         assert sum(t["title"] == "Claim held after a restore: was it sent?" for t in tasks) == 2

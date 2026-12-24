@@ -5,7 +5,7 @@ import { engineState, kept, NOT_HERE, NOT_KEPT } from "@/lib/demo_engine";
 
 // Everything a visitor could look for and not find. A part that is added to the demo leaves this sentence.
 export const LEFT_OUT = "The note, its questions, the drug checks and the codes come from the real system's own code, running in your browser (its simple note maker, not the AI one). Not in this demo: scans and photos, letters to other doctors, " +
-  "filing another doctor's report, the patient's take-home page and glasses prescription, target pressures with the corneal thickness and angle of earlier visits, the warnings while a technician types (urgent pressure or vision, dilating drops), moving urgent patients to the top, billing of the injected drug itself, joining two charts of one person, patients' phone calls to the doctor, entering opening hours and days away, staff accounts and the record of who opened a chart. Schedule, tasks, claims and payments are simplified.";
+  "filing another doctor's report, the patient's take-home page and glasses prescription, target pressures with the corneal thickness and angle of earlier visits, the warnings while a technician types (urgent pressure or vision, dilating drops), moving urgent patients to the top, billing of the injected drug itself, joining two charts of one person, a second insurer or a plan held by somebody else, patients' phone calls to the doctor, entering opening hours and days away, staff accounts and the record of who opened a chart. Schedule, tasks, claims and payments are simplified.";
 
 export function DemoBanner() {
   const [s, set] = useState<string>(engineState);

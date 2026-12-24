@@ -22,7 +22,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from . import clearinghouse, coding, config, db, imaging_cleanup, logsafe, x12
+from . import clearinghouse, coding, config, db, imaging_cleanup, insured, logsafe, x12
 
 QUEUE = "claims"                                                 # Redis list used only as a wake-up signal
 PURGE_SECONDS = 3600   # how often the worker deletes old ended sessions (session_purge)
@@ -36,7 +36,8 @@ SELECT b.*, b.next_attempt_at <= now() AS due, b.lease_until < now() AS lease_ov
        e.date_of_service, e.patient_id, p.first_name, p.last_name, p.dob, p.sex,
        -- the insurer this claim belongs to; the chart's while it is the same one (its member ID may have been fixed) or none is set yet
        CASE WHEN chart THEN payer_key(p.insurance_payer_id) ELSE b.payer_id END AS insurance_payer_id,
-       CASE WHEN chart AND NOT (b.frequency_code = '8' AND b.payer_id IS NOT NULL) THEN p.insurance_member_id ELSE b.member_id END AS insurance_member_id, c.name AS clinic_name, c.npi AS clinic_npi, c.tax_id, c.address_line,
+       CASE WHEN chart AND NOT (b.frequency_code = '8' AND b.payer_id IS NOT NULL) THEN p.insurance_member_id ELSE b.member_id END AS insurance_member_id,
+       CASE WHEN chart AND NOT (b.frequency_code = '8' AND b.payer_id IS NOT NULL) THEN p.insurance_holder ELSE b.plan_holder END AS insurance_holder, c.name AS clinic_name, c.npi AS clinic_npi, c.tax_id, c.address_line,
        c.city, c.state, c.zip, u.full_name AS provider_name, u.npi AS provider_npi
 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
 JOIN patients p USING (patient_id, clinic_id) JOIN clinics c ON c.clinic_id = b.clinic_id
@@ -76,11 +77,15 @@ def enqueue(clinic_id, claim_id, r=None):
     return True
 
 
-def _event(conn, claim_id, frm, to, attempt, **extra):
+def _event(conn, claim_id, frm, to, attempt, table="billing_claims", **extra):
     """One CLAIM audit row per transition. No PHI: states, attempt number, the kind of failure."""
     conn.execute("INSERT INTO audit_logs (clinic_id, user_id, action, table_name, record_id, detail) "
-                 "VALUES (current_clinic(), current_app_user(), 'CLAIM', 'billing_claims', %s, %s)",
-                 (str(claim_id), Jsonb({"from": frm, "to": to, "attempt": attempt, **extra})))
+                 "VALUES (current_clinic(), current_app_user(), 'CLAIM', %s, %s, %s)",
+                 (table, str(claim_id), Jsonb({"from": frm, "to": to, "attempt": attempt, **extra})))
+
+
+def _json(v):
+    return Jsonb(v) if v else None
 
 
 def _task(conn, c, title, detail):
@@ -143,19 +148,21 @@ def process(clinic_id, claim_id, house=None):
             _task(conn, c, "Claim not sent: correct or close it", why)
             return to
         attempt = c["attempts"] + 1
-        before = (c["payer_id"], c["member_id"])   # put back if this attempt certainly does not arrive: an unsent claim follows the chart
+        before = (c["payer_id"], c["member_id"], _json(c["plan_holder"]))   # put back if this attempt certainly does not arrive: an unsent claim follows the chart
         first, _, last = c["provider_name"].partition(" ")
         c.update(provider_first=first, provider_last=last or first)
         control = conn.execute("SELECT nextval('x12_control_seq')").fetchone()["nextval"]
         try:   # a claim that cannot be built (no coding set for its date, bad data) can never succeed: no retry
             c["fees"] = coding.resource(c["date_of_service"])["fees"]   # only for lines from before migration 041, which carry no charge
+            # the insurer that comes after this one is named on the claim, so that this one can pass it on (Medicare does)
+            c["second"] = insured.other(insured.chart(conn, c["patient_id"]), c["insurance_payer_id"], c["insurance_member_id"])[0] if c["frequency_code"] != "8" else None
             edi = x12.build_837p(c, control)
         except Exception as exc:
             _fail(conn, c, attempt, f"Claim could not be built: {str(exc)[:400]}", "build")
             return "error"
         conn.execute("UPDATE billing_claims SET clearinghouse_status = 'submitting', attempts = %s, "
-                     "last_attempt_at = now(), lease_until = now() + make_interval(secs => %s), payer_id = %s, member_id = %s WHERE claim_id = %s",
-                     (attempt, LEASE_SECONDS, c["insurance_payer_id"], c["insurance_member_id"], claim_id))
+                     "last_attempt_at = now(), lease_until = now() + make_interval(secs => %s), payer_id = %s, member_id = %s, plan_holder = %s WHERE claim_id = %s",
+                     (attempt, LEASE_SECONDS, c["insurance_payer_id"], c["insurance_member_id"], _json(c["insurance_holder"]), claim_id))
         _event(conn, claim_id, c["clearinghouse_status"], "submitting", attempt)
 
     # 2. send (nothing locked, no transaction open)
@@ -179,7 +186,7 @@ def process(clinic_id, claim_id, house=None):
                   "Check there before resubmitting.", "ambiguous")
             return "error"
         if retry:
-            conn.execute("UPDATE billing_claims SET payer_id = %s, member_id = %s, clearinghouse_status = 'pending', "
+            conn.execute("UPDATE billing_claims SET payer_id = %s, member_id = %s, plan_holder = %s, clearinghouse_status = 'pending', "
                          "lease_until = NULL WHERE claim_id = %s", (*before, claim_id))
             if attempt >= MAX_ATTEMPTS:
                 _fail(conn, c, attempt, f"Not sent after {attempt} attempts; last: {retry}.", "gave up")
@@ -203,6 +210,66 @@ def process(clinic_id, claim_id, house=None):
     return res.status
 
 
+def process_second(clinic_id, second_id, house=None):
+    """One attempt at a second insurer's claim (second_claims.py): the same three steps as process(). It shows on the Claims page, so it makes no tasks."""
+    def put(conn, to, detail, attempt, frm="submitting", wait=0, **extra):
+        conn.execute("UPDATE second_claims SET status = %s, status_detail = %s, lease_until = NULL, next_attempt_at = now() + make_interval(secs => %s), "
+                     "open_since = CASE WHEN %s IN ('submitted', 'accepted') OR %s THEN now() END WHERE second_id = %s", (to, detail, wait, to, extra.get("failure") in ("lease expired", "ambiguous"), second_id))
+        if to != frm:
+            _event(conn, second_id, frm, to, attempt, "second_claims", **extra)
+        return to
+
+    with db.scoped(clinic_id, "", _db()) as conn:
+        s = conn.execute("SELECT claim_id FROM second_claims WHERE second_id = %s", (second_id,)).fetchone()
+        c = s and conn.execute(CLAIM_SQL, (s["claim_id"],)).fetchone()      # the first insurer's claim is locked first, as everywhere
+        s = c and conn.execute(f"SELECT s.*, s.next_attempt_at <= now() AS due, s.lease_until < now() AS lease_over, {insured.CORRECTING} AS correcting FROM second_claims s JOIN billing_claims b USING (claim_id) "
+                               "WHERE second_id = %s FOR UPDATE OF s", (second_id,)).fetchone()
+        if not s or s["status"] not in ("pending", "submitting") or not (s["due"] if s["status"] == "pending" else s["lease_over"]):
+            return None
+        if s["status"] == "submitting":
+            return put(conn, "error", "The worker stopped during submission; the clearinghouse may or may not have received it. Check there first.", s["attempts"], failure="lease expired")
+        if s["correcting"]:
+            put(conn, "pending", "Waits: the first insurer's claim is being corrected.", s["attempts"], "pending", 3600)
+            return None
+        plan = insured.other(insured.chart(conn, c["patient_id"]), c["payer_id"], c["member_id"])[0]
+        if not plan or (plan["payer"], insured.key(plan["member"]), plan["holder"]) != (s["payer_id"], insured.key(s["member_id"]), s["plan_holder"]):
+            return put(conn, "review", "Not sent: the insurance on the patient's chart has changed. Send it again to use what the chart says now.", s["attempts"], "pending", failure="insurer changed")
+        attempt = s["attempts"] + 1
+        given, _, last = c["provider_name"].partition(" ")
+        control = conn.execute("SELECT nextval('x12_control_seq')").fetchone()["nextval"]
+        try:
+            edi = x12.build_837p({**c, "provider_first": given, "provider_last": last or given, "fees": coding.resource(c["date_of_service"])["fees"], "claim_id": second_id,
+                                  "insurance_payer_id": s["payer_id"], "insurance_member_id": s["member_id"], "insurance_holder": s["plan_holder"], "prior_auth_number": None,      # the first insurer's
+                                  "original_ref": s["original_ref"], "frequency_code": "7" if s["original_ref"] else "1",
+                                  "first": {"payer": c["payer_id"] or c["insurance_payer_id"], "member": c["member_id"] if c["payer_id"] else c["insurance_member_id"],
+                                            "holder": c["plan_holder"] if c["payer_id"] else c["insurance_holder"], "paid": c["paid_amount"] or 0, "share": c["patient_responsibility"] or 0,
+                                            "adjustment": c["adjustment"] or 0, "day": c["posted_at"].astimezone(conn.info.timezone), "number": c["payer_claim_number"]}}, control)
+        except Exception as exc:
+            return put(conn, "error", f"Claim could not be built: {str(exc)[:400]}", attempt, "pending", failure="build")
+        conn.execute("UPDATE second_claims SET status = 'submitting', attempts = %s, lease_until = now() + make_interval(secs => %s) WHERE second_id = %s", (attempt, LEASE_SECONDS, second_id))
+        _event(conn, second_id, "pending", "submitting", attempt, "second_claims")
+
+    retry = ambiguous = None
+    try:
+        res = (house or clearinghouse.get()).submit(str(second_id), edi)
+    except clearinghouse.NotSent as exc:
+        retry = str(exc)[:400] or "not sent"
+    except Exception as exc:
+        ambiguous = f"{type(exc).__name__}: {str(exc)[:400]}"
+
+    with db.scoped(clinic_id, "", _db()) as conn:
+        s = conn.execute("SELECT * FROM second_claims WHERE second_id = %s FOR UPDATE", (second_id,)).fetchone()
+        if s["status"] != "submitting" or s["attempts"] != attempt:
+            return None
+        if ambiguous:
+            return put(conn, "error", f"Submission failed and may have reached the clearinghouse ({ambiguous}). Check there first.", attempt, failure="ambiguous")
+        if retry and attempt >= MAX_ATTEMPTS:
+            return put(conn, "error", f"Not sent after {attempt} attempts; last: {retry}.", attempt, failure="gave up")
+        if retry:
+            return put(conn, "pending", f"Not sent (attempt {attempt}): {retry}. Retrying automatically.", attempt, wait=BACKOFF_SECONDS * 2 ** (attempt - 1), failure="not sent")
+        return put(conn, res.status, " ".join(x for x in (res.detail, res.reference and f"Clearinghouse number {res.reference}.") if x), attempt)
+
+
 def system_task(clinic_id, title, detail):
     """A job failed outside any one claim (e.g. the database was down): admin's system queue. One open task per
     title, so a job retried every few seconds does not flood the queue."""
@@ -219,15 +286,16 @@ def run_once(house=None, limit=50):
     """Work every claim that is due now, oldest first. Returns [(claim_id, outcome)]. A failure of one job (e.g.
     the database went away mid-step) is logged and left for the next pass: the claim is still in the database."""
     with db.connect(_db()) as conn, conn.transaction():
-        jobs = conn.execute("SELECT * FROM claim_jobs_due(%s)", (limit,)).fetchall()
+        jobs = [(process, j["clinic_id"], j["claim_id"]) for j in conn.execute("SELECT * FROM claim_jobs_due(%s)", (limit,)).fetchall()] + \
+               [(process_second, j["clinic_id"], j["second_id"]) for j in conn.execute("SELECT * FROM second_jobs_due(%s)", (limit,)).fetchall()]
     out = []
-    for j in jobs:
+    for work, clinic, claim in jobs:
         try:
-            out.append((str(j["claim_id"]), process(j["clinic_id"], j["claim_id"], house)))
+            out.append((str(claim), work(clinic, claim, house)))
         except Exception as exc:
-            print("retry later:", j["claim_id"], logsafe.error(exc))
-            system_task(j["clinic_id"], f"Billing job for claim {j['claim_id']} failed, retrying", str(exc))
-            out.append((str(j["claim_id"]), None))
+            print("retry later:", claim, logsafe.error(exc))
+            system_task(clinic, f"Billing job for claim {claim} failed, retrying", str(exc))
+            out.append((str(claim), None))
     return out
 
 

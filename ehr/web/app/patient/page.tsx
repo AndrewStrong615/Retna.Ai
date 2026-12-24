@@ -15,6 +15,7 @@ import { Joined, mayJoin, OtherChart } from "@/components/JoinCharts";
 import { TreatmentsBox } from "@/components/Treatments";
 import { LanguageChip } from "@/components/Language";
 import { born } from "@/lib/people";
+import { SHOWN, words } from "@/components/Insurance";
 import { Before, CONTACT, PatientDetails } from "@/components/PatientDetails";
 
 type Ev = { at: string; kind: string; title: React.ReactNode; detail?: React.ReactNode };
@@ -67,7 +68,7 @@ export default function Chart() {
   const doctor = role() === "provider", recalls = (p.recalls ?? []).filter((r: any) => !doctor || !["due", "scheduled"].includes(r.status));
   const form = edit && <PatientDetails p={p} reload={load} close={() => setEdit(false)} done={(said) => { setEdit(false); setMsg(said); load(); }} />;
   const both = <><OtherChart pid={id} rows={p.other_charts} mixed={p.mixed_up} /><Before p={p} /><Joined p={p} reload={load} /></>;
-  const contact = <p className="muted" style={{ margin: "0 0 16px" }}>{[...CONTACT, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>;
+  const contact = <p className="muted" style={{ margin: "0 0 16px" }}>{[...CONTACT, ...SHOWN, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${words(p[k])}`).join(" · ") || "No contact details yet."}</p>;
   const timeline = <div className="qlist">
           {ev.length === 0 && <p className="empty">Nothing yet.</p>}
           {ev.map((e, i) => <div key={i} className="li"><span className="tm" style={{ width: 84 }}>{day(e.at)}</span><div style={{ minWidth: 0 }}><b>{e.kind}</b> <span className="m">·</span> {e.title}{e.detail}</div></div>)}
