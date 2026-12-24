@@ -122,7 +122,7 @@ HEDGE = re.compile(
     r"can'?t (?:rule out|exclude|tell)|not excluded|unable to (?:exclude|tell)|appears?|seems?|suggestive|equivocal|"
     r"borderline|could be|might|may be|question of|versus|vs\.?)\b|\?", re.I)
 HIST = re.compile(
-    r"\b(history of|hx of|h/o|s/p|status post|previously|previous visit|prior|last (?:visit|year|week|month)|"
+    r"\b(history of|hx of|h/o|s/p|status post|previously|previous visit|prior(?! auth)|last (?:visit|year|week|month)|"
     r"\w+ (?:days?|weeks?|months?|years?) ago|(?:days?|weeks?|months?|years?) ago|was (?:done|performed|taken|placed|lasered|"
     r"treated|stopped)|were (?:stopped|done|taken)|had|resolved|already|earlier)\b", re.I)
 NOW = re.compile(r"\b(today|now|currently|present(?:ly)?|this visit)\b", re.I)
@@ -309,7 +309,7 @@ def check_time(field: str, value: str, quotes: list[str], transcript: str) -> li
 
 IOP_SENT = re.compile(r"\b(iop|pressures?|intraocular(?! (?:lens|implant|foreign|surgery|gas|oil)\b)|tension|tonometry)\b", re.I)
 # "Phaco right eye on January 14.": a number right behind the name of a month is a date, no pressure. "may" is mostly a verb: only as "May" or "on may".
-MONTH_DAY = re.compile(r"\b(?:(?i:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?<=on )may)|May)\.? (?:the )?\d{1,2}\b(?!\.\d)")
+MONTH_DAY = re.compile(r"\b(?:(?i:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?<=on )may)|May)\.? (?:the )?\d{1,2}\b(?!\.\d)(?!,? ?(?:in |on )?(?:the )?(?:right|left|od|os|ou|both|and|/)\b)(?! ?/)")
 UNIT_AFTER = re.compile(r"^\s*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?|hours?|hrs?|percent|%|times|drops?|mg|minutes)\b", re.I)
 GRADE_AFTER = re.compile(r"^\s*(?:\+|plus\b)", re.I)        # "15 left, cornea clear, lens 1 plus": 1 is a grade, no pressure
 CUP = re.compile(r"\b(?:nerves?|discs?|cups?|cupping|cup[- ]to[- ]disc|c ?/ ?d|c ?: ?d)\b", re.I)
@@ -736,10 +736,11 @@ NO_EYE = re.compile(r"\b(?:mri|mra|ct|cta|x-?ray|carotid|doppler|chest)\b", re.I
 
 
 # "Result of the corneal culture": the order plan_lines.taken() writes when something was taken today and sent away
-RESULT = re.compile(r"\W*result of the (?=(?:.*\W)?(biops|cultur))", re.I)
+SPECIMEN_RESULT = re.compile(r"\W*result of the (?=(?:.*\W)?(biops|cultur|patholog|swab|pcr))", re.I)
 
 
 def order_issues(orders, transcript: str) -> list[dict]:
+    from . import plan_lines      # imports this module, so not at the top
     out, taken = [], {}
     spans = [(s, e) for s, e in sentences(transcript)]
     filed: dict = {}                                      # the eyes each request is filed for ("OCT OD" and "OCT OS" are one request)
@@ -751,7 +752,7 @@ def order_issues(orders, transcript: str) -> list[dict]:
 
         def add(kind, code, msg, **more):
             out.append({"kind": kind, "field": field, "code": code, "message": msg, "bound": {**base, **more}})
-        if (m := RESULT.match(o.title)) and re.search(rf"\b{m[1]}", transcript, re.I):      # its words are ours; that something was taken was said
+        if (m := SPECIMEN_RESULT.match(o.title)) and re.search(rf"\b{m[1]}|\bhistolog|\bspecimen|\bpath\b", transcript, re.I):      # its words are ours; that something was taken was said
             continue
         ot = _wanted(o)
         # a title without the heading it was dictated under ("Plan: OCT left eye." -> "OCT left eye") still belongs to that sentence, not to an earlier one;
@@ -780,7 +781,7 @@ def order_issues(orders, transcript: str) -> list[dict]:
             look += [t for t in asks if finding or sides(t) - eyes][:1]
         rest = transcript[transcript.rfind(said[-1]) + len(said[-1]):] if said else ""
         after = next((rest[x:y] for x, y in sentences(rest)), "")
-        for t in dict.fromkeys(look):
+        for t in dict.fromkeys(look if o.eye != "NA" or not plan_lines.no_eye(o.title) else ()):
             sd = sides(t)
             if (o.eye == "NA" and (len(sd) == 1 or sd and o.kind == "imaging" and not NO_EYE.search(o.title)) or (o.eye in ("OD", "OS") and sd and sd != {o.eye}) or (o.eye == "OU" and len(sd) == 1)) \
                     and (TAKEN_BACK.search(transcript) or not _eye_settled(o, said, eyes, after)):

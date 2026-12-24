@@ -645,7 +645,7 @@ def _region(text: str, run: _Run) -> Region | None:
 
 
 # "Elevation limited minus 2 right eye": how far an eye can turn, no lens. Only whole numbers up to 5 right behind the name of the movement.
-MOVES = re.compile(r"(\b(?:elevation|depression|(?:ab|ad|supra|infra)duction|(?:under|over)-?action|ductions?|versions?|motility)\b[^.;\n\d]{0,40}?)((?:\bminus |-)(?:[1-5]|one|two|three|four|five)\b)"
+MOVES = re.compile(r"(\b(?:elevation|depression|(?:ab|ad|supra|infra)duction|(?:under|over)-?action|ductions?|versions?|motility)\b(?:(?!\b(?:refraction|manifest|mrx|wearing|wears|cycloplegic|glasses|lens\w*|retinoscopy|vision)\b)[^.;\n\d]){0,40}?)((?:\bminus |-)(?:[1-5]|one|two|three|four|five)\b)"
                    r"(?! ?(?:[.:/]\d|point\b|and an? (?:half|quarter)|sph\w*|cyl\w*|axis|x\b|at\b|add\b|plus\b|minus\b|[+-]|\d))", I)
 SIGN = re.compile(r"^[+-]|^(?:minus|plus)$|[¼½¾]", I)
 

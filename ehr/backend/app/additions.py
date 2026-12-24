@@ -457,7 +457,7 @@ def question(st: Steps, unclear: list[tuple[str, bool]], review: list[scribe.Rev
     for s, changes in unclear:
         if not re.search(r"[,;]|\band\b", s, I) and any("stopped_in_dictation" in (i.code or "") and s in i.message and i.message not in asked and stands(i.kind, i.field) for i in review):
             continue                                 # "Stop latanoprost.": the line it stops asks already, in these words
-        if not changes and any(i.code == plan_lines.CODE and scribe._norm(s).strip(" .;") in {scribe._norm(t["words"]) for t in plan_lines.tasks(i.message)} for i in review):
+        if not changes and any(i.code == plan_lines.CODE and all(any(scribe._norm(s[a:b]) in scribe._norm(t["words"]) for t in plan_lines.tasks(i.message)) for a, b, _ in plan_lines._parts(s)) for i in review):
             continue                                 # "CT orbits now.": the question about the plan shows it, with a button
         ask(review, "uncertain", f"added_words[{sr.item_key(s, taken)}]", f"Check the note: “{s}” " + ("may change what stands in the note" if changes else NO_PLACE))
     return picks

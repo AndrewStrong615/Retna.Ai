@@ -24,7 +24,7 @@ from . import redness, scribe_review as sr
 
 I = re.I
 CODE = "order_detail"
-_NOW = re.compile(r"(?<!not )(?<!not an )(?<!non[- ])\b(?:urgent(?:ly)?|emergen(?:t|tly|cy)|stat|asap|as soon as possible|immediate(?:ly)?|(?:right )?now|right away|"
+_NOW = re.compile(r"(?<!not )(?<!not an )(?<!non[- ])\b(?:urgent(?:ly)?|emergen(?:t|tly|cy)|stat|asap|as soon as possible|immediate(?:ly)?|(?:right )?now(?! that\b)|right away|"
                   r"at once|promptly|without delay|straight away|as soon as you can|same[- ]day|today|tonight|this (?:morning|afternoon|evening)|end of (?:the )?day|first thing|(?:next|first|soonest) available|within the hour|(?:sen[dt]|go) to (?:the )?(?:ed|er)|(?:cannot|can't|do not|don't) wait)\b", re.IGNORECASE)
 _ALONE = r"(?:urgent(?:ly)?|stat|asap|as soon as possible|same[- ]day|today|immediately|emergency)"
 _SOON = re.compile(r"\b(?:((?:a )?(?:couple(?: of)?|few))|(\w{1,9}?)(?: ?(?:-|–|to|or) ?\w{1,9}?)?)[ -]?(?:business )?(h|hrs?|hours?|days?)\b", re.IGNORECASE)
@@ -33,10 +33,17 @@ _GENERIC = re.compile(r"refer\w*|order\w*|repeat|schedule|obtain|please|evaluat\
                       r"od|os|ou|to|in|of|at|by|on|or|an|dr")
 
 
-RESULT = sr.RESULT
-_ER = r"(?:the )?(?:nearest |local )?(?:e\.?r\.?|e\.?d\.?|emergency(?: (?:room|department|dept|ward|service))?|hospital|operating room|o\.?r\.?(?= (?:now|today|tonight|tomorrow|for)|\W*$)|theat(?:er|re)|trauma cent(?:er|re)|inpatient|ward)\b"
-HOSPITAL = re.compile(rf"\b(?:send|sent|sending|transfer\w*|transport|direct|go|going|goes|went|take|taken|proceed\w*|present|report|head|refer\w*|over|straight|directly|immediately)\b(?: \w+){{0,4}}? (?:to|over to) (?:(?!the\b)\w+ ){{0,3}}?{_ER}"
-                      rf"|\b(?:admit|admission|admitted|hospitali[sz]\w*|ambulance|911)\b|^\W*(?:to )?{_ER}|\bcall ahead\b", re.IGNORECASE)
+RESULT = sr.SPECIMEN_RESULT
+_EMERGENCY = r"(?:the )?(?:nearest |local |closest )?(?:e\.?r\.?|e\.?d\.?|emergency(?: (?:room|department|dept|ward|service))?|(?:trauma|stroke) cent(?:er|re))"
+_PLACE = rf"(?:{_EMERGENCY}|(?:the )?(?:nearest |local )?(?:hospital|operating room|o\.?r\.?(?= (?:now|today|tonight|tomorrow|for)|\W*$)|theat(?:er|re)|inpatient|ward))\b"
+_GO = r"(?:send|sent|sending|transfer\w*|direct|go|going|goes|went|take|taken|proceed\w*|present|report|head|straight|directly|immediately|over)"
+_WHOM = r"(?: (?:her|him|them|the patient|patient|pt|directly|straight|over|back|right|now|today|tonight|immediately|urgently|emergently|by \w+))*"
+# somebody has to bring the patient to a hospital (plan_lines.py)
+HOSPITAL = re.compile(rf"\b{_GO}\b{_WHOM} (?:to|over to) (?:(?!the\b|her\b|his\b)\w+ ){{0,2}}?{_PLACE}|\btransfer\w* to\b|\b(?:admit(?!s)|admission (?:to|for)|hospitali[sz]e|ambulance|911)\b|^\W*(?:to )?{_PLACE}|\bcall ahead\b|\b{_EMERGENCY}\b(?= (?:now|today|tonight|immediately|at once|right away)\b)|\b(?:in|at) {_EMERGENCY}(?=\W*$)", re.IGNORECASE)
+# ... and it is an emergency also without the word "now". A hospital's eye clinic, its records and a planned operation are none.
+SENDS = re.compile(rf"\b{_GO}\b{_WHOM} (?:to|over to) (?:(?!the\b|her\b|his\b)\w+ ){{0,2}}?{_EMERGENCY}\b(?! (?:records?|notes?|doctor|physician))|\b(?:send|sending|transfer|go|going|take|straight|directly){_WHOM} to (?:(?:the|a|an) )?(?:(?!eye\b)\w+ )?hospital\b(?! (?:\w+ )?(?:clinic|lab|dentist|records?))"
+                   rf"|\b(?:admit(?!s)|hospitali[sz]e|ambulance|911)\b|^\W*(?:to )?{_EMERGENCY}(?=\W*$| (?:now|today|tonight|tomorrow|immediately|at once|asap|for|transfer|evaluation)\b)", re.IGNORECASE)
+_NO_HURRY = re.compile(r"\b(?:if|unless|when|sent|went|goes|last|yesterday|ago|january|february|march|april|june|july|august|september|october|november|december|(?:for|with) (?:(?:any|sudden|new|severe) )?(?:trouble|difficulty|loss|vision loss|weakness|signs|symptoms|worse\w*|chest pain|severe pain))\b", re.IGNORECASE)
 
 
 def order_due(title: str, plan: str | None, today: dt.date) -> dt.date | None:
@@ -56,7 +63,7 @@ def order_due(title: str, plan: str | None, today: dt.date) -> dt.date | None:
     words = [w for w in re.findall(r"[a-z]{2,}", title.lower()) if not _GENERIC.fullmatch(w)] or (["refer"] if "refer" in title.lower() else [])
     said = [title] + ([] if _LATER.search(title) else
                       [s for s in re.split(r"[.;\n]", text) if any(re.search(rf"\b{w[:5]}", s, re.IGNORECASE) for w in words)])
-    days = [0] if HOSPITAL.search(title) and not _LATER.search(title) and not re.search(r"\b(?:if|unless|when)\b", title, re.IGNORECASE) else []      # "Send to the emergency room" needs no "now"
+    days = [0] if SENDS.search(title) and not _LATER.search(title) and not _NO_HURRY.search(title) else []      # "Send to the emergency room" needs no "now"
     for s in said:
         days += [0] if _NOW.search(s) else [1] if re.search(r"\btomorrow\b", s, re.IGNORECASE) else []
         for m in _SOON.finditer(s):

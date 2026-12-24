@@ -206,3 +206,62 @@ def test_long_and_odd_input_is_quick():
         pl.taken(text)
         returns.return_days(None, text)
     assert time.perf_counter() - t < 12
+
+
+# ---------- what two reviewers found (2026-12-24) ----------
+SENTENCES = json.loads((Path(__file__).parent / "plan_sentences.json").read_text(encoding="utf-8"))
+
+
+def reviewed(plan):
+    t = plan if re.search(r"ssessment|lan:", plan) else f"Assessment: dry eye both eyes. Plan: {plan}"
+    d = scribe.structure(t, {})
+    return t, d, scribe.review(d, t, {})
+
+
+def test_what_somebody_has_to_do_is_never_only_words():
+    silent = []
+    for s in SENTENCES["staff"]:
+        t, d, items = reviewed(s)
+        if not (d.orders or d.medications or d.billing.procedures or returns.return_days(d.follow_up, d.findings.plan_text) or pl._letters(t) or [i for i in items if i.kind in scribe.BLOCKING]):
+            silent.append(s)
+    assert set(silent) <= set(SENTENCES["silent"])
+
+
+def test_advice_reasons_and_remarks_are_not_asked_about():
+    needless = [s for s in SENTENCES["nobody"] if any(i.code == pl.CODE for i in reviewed(s)[2])]
+    assert set(needless) <= set(SENTENCES["needless"])
+
+
+@pytest.mark.parametrize("plan,lines", [
+    ("Pars plana vitrectomy, left eye, next month.", [("Pars plana vitrectomy, left eye, next month", "OS")]),      # its eye and time stay with it
+    ("Once the infection clears, dacryocystorhinostomy left side.", [("Once the infection clears, dacryocystorhinostomy left side", "OS")]),      # and its condition
+    ("Cataract surgery right eye. Cardiac clearance for cataract surgery.", [("Cardiac clearance for cataract surgery", "NA")]),
+    ("No MRI, CT or lumbar puncture.", []), ("Discussed risks including bleeding, infection and need for more surgery.", []),
+    ("Avoid spicy food, alcohol and hot drinks.", []), ("Trabeculectomy, if the drops fail.", []),
+    ("Return in 6 months with OCT and visual field.", []), ("Return in 6 months with visual field and OCT.", []),
+    ("Go to the emergency room for trouble breathing or swallowing.", []), ("Go to the emergency room with any weakness, numbness or trouble speaking.", []),
+    ("If imaging cannot be done today, send her to the emergency room.", [("If imaging cannot be done today, send her to the emergency room", "NA")]),
+])
+def test_a_line_keeps_what_belongs_to_it(plan, lines):
+    assert [(x["words"], x["eye"]) for i in reviewed(plan)[2] if i.code == pl.CODE for x in pl.tasks(i.message)] == lines
+
+
+@pytest.mark.parametrize("said,titles", [
+    ("Lesion excised right lower lid, sent to path.", ["Result of the pathology"]), ("Swabbed for HSV PCR right eye.", ["Result of the swab"]),
+    ("Corneal cultures were done today and are pending.", ["Result of the corneal culture"]), ("Shave biopsy left lower lid performed with no complications.", ["Result of the biopsy"]),
+    ("Biopsy done by dermatology.", []), ("Biopsy done at Mayo in October.", []), ("Biopsy form completed.", []), ("Consent obtained for biopsy.", []), ("Biopsy can be done next week.", []),
+    ("Liver biopsy done, sarcoid.", []), ("Cultures were sent at the first visit, no growth so far.", []), ("She had a biopsy taken today by dermatology.", []), ("Blood cultures drawn.", []),
+])
+def test_only_what_was_taken_here_today(said, titles):
+    d = scribe.structure(f"Assessment: lid lesion. Plan: {said}", {})
+    assert [o.title for o in d.orders if o.title.startswith("Result")] == titles
+    assert not [i for i in scribe.review(d, f"Assessment: lid lesion. Plan: {said}", {}) if "nothing like it" in i.message]
+
+
+@pytest.mark.parametrize("title,entry,same", [
+    ("Corneal cross-linking right eye", "CXL OD", True), ("Selective laser trabeculoplasty right eye", "SLT OD", True), ("Send to the ER now", "Emergency room transfer, immediate", True),
+    ("Cardiac clearance for cataract surgery", "Cataract surgery right eye", False), ("Prior authorization for Eylea", "Eylea injection", False), ("Trabeculectomy right eye", "SLT OD", False),
+    ("Ptosis repair left eye", "Ptosis visual field", False), ("Chest CT", "Chest x-ray", False),
+])
+def test_an_order_stands_only_for_the_same_thing(title, entry, same):
+    assert pl._holds(entry, title) is same

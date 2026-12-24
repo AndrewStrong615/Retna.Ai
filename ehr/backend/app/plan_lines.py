@@ -3,16 +3,20 @@
 Why: signing turns prescriptions, orders, return visits and letters into work for somebody. Anything else in the plan stayed words, and nobody was asked or told
 (25 of 40 ordinary plan sentences, an open globe's "Send to the emergency room now" among them). A longer list of tests would only move the edge.
 
-questions() accounts for every part of the plan instead: it is a drug, an order on the list, something billed, a return visit, a letter, already asked about by another
-check, said to be done, or advice and reasons in words that are all known (KNOWN). What is none of these is ONE question with one line each; a press makes it an order,
-and signing makes that a task the way it always did. When unsure it asks.
+questions() goes through every part of the plan instead. _wanted() keeps the parts somebody has to do; what is on the list of orders, among the codes, booked as a
+return visit, written as a letter or asked about by another check is taken off; the rest is ONE question with one line each. A press makes it an order, and signing
+makes that a task the way it always did.
 
-taken() is the one thing written down without a question: a biopsy or culture taken today gets the order "Result of the biopsy", so that somebody looks for it.
+taken() is the one thing written down without a question: a biopsy or culture taken here today gets the order "Result of the biopsy", so that somebody looks for it.
 
 Rules:
 - Pure and deterministic. It only adds a question. No line is ever filed, billed or prescribed by itself.
-- A part is left out because every word of it is known, or because the thing itself stands somewhere. Never because its sentence was asked about for something else.
-- "Send to the emergency room" is never only words, also outside the plan. To allow a harmless wording add WORDS to KNOWN, never a looser rule.
+- A part that names work (WORK: a test, an operation, a specialist, a call, paperwork, a hospital) is asked about unless one of the known ways to say "no", "not yet",
+  "done", "if ..." or "told to the patient" stands in it or governs its list. A short name that is no known word (KNOWN) is asked about too.
+- A list keeps what governs it: "No MRI, CT or lumbar puncture", "Discussed risks including bleeding and more surgery", "Return in 6 months with OCT and visual field".
+- An order stands for a part only if it is the same thing: paperwork about an operation is not the operation (ADMIN).
+- "Send to the emergency room" is never only words, also outside the plan, unless it is a warning ("... for trouble breathing") or long over.
+- tests/plan_sentences.json holds two reviewers' sentences: run old against new after any change of a word list, and read each new one by eye.
 """
 import re
 from functools import lru_cache
@@ -27,50 +31,87 @@ RESULT = order_details.RESULT                                       # the order 
 
 # ---------- what is work for somebody ----------
 HOSPITAL = order_details.HOSPITAL
-CONTACT = re.compile(r"\b(?:call(?:ing)?|phone|telephone|message|contact(?! lens| wear|s\b)|reach out to|speak (?:to|with)|talk (?:to|with)|discuss (?:\w+ ){0,3}?with|touch base with|check with|coordinate|co-?manage\w*|e-?mail|fax|notify|inform|remind|ask|let (?:\w+ ){1,4}know|page|text|loop in|"
+CONTACT = re.compile(r"\b(?:call(?:ing)?|phone(?! (?:number|call|alarm|remind))|telephone|text (?:her|him|them|the patient|patient)|message|contact(?! lens| wear|s\b)|reach out to|speak (?:to|with)|talk (?:to|with)|discuss (?:[\w-]+ ){0,3}?with|touch base with|check with|coordinate|co-?manage\w*|e-?mail|fax|notify|inform|remind|ask|tell|let (?:\w+ ){1,4}know|page|loop in|"
                      r"send (?:\w+ ){0,4}?(?:records?|notes?|images?|photos?|scans?|results?|report)|update (?:her|his|their|the) (?:doctor|pcp|family|daughter|son|wife|husband))\b", I)
-# "call at once for redness", "call us if ...", "ask for the drops": said to the patient
-SELF = re.compile(r"\b(?:call|phone|contact|message|text|ask|page|let|notify|inform|speak to|talk to)(?: (?:us|me|the (?:office|clinic)|our (?:office|clinic)|back|in|right away|at once|immediately|promptly|asap|sooner|first|anytime|any time|early|same day|the same day|now))*"
-                  r"\W*(?:$|\b(?:if|for|with|when(?:ever)?|should|at|about|sooner|earlier|and return|or return|or come|know)\b)", I)
-_THING = (r"ct|cta|ctv|mri|mra|mrv|mr|pet|dexa|x-?ray|x ray|ultrasound|ultrasonogra\w+|doppler|duplex|echo(?:cardiogra\w+)?|ekg|ecg|eeg|emg|erg|eog|vep|ncs|holter|tests?|testing|titers?|titres?|serolog\w+|antibod\w+|cultures?|biops\w+|stud(?:y|ies)|"
-          r"scans?|panels?|levels?|screen(?:ing)?|labs?|lab ?work|blood ?(?:work|test\w*|draw|count|sugar|cultures?|pressure check)|cbc|cmp|bmp|esr|crp|ace|lysozyme|ana|anca|rpr|fta|vdrl|hla\S*|quantiferon|t-?spot|ppd|tsh|tsi|trab\b|t3|t4|a1c|glucose|creatinine|lipids?|"
-          r"inr|platelets?|urinalysis|urine|spinal tap|lumbar puncture|imaging|angiogra\w+|venogra\w+|autofluorescence|faf|icg|photo(?:s|graph\w*)?|topograph\w+|tomograph\w+|pentacam|pachymetry|gonioscopy|biometry|a-?scan|b-?scan|oct|octa|fields?|perimetry|"
-          r"specular\w*|endothelial cell count|microscopy|aberromet\w+|wavefront|refraction|prism\w*|sensorimotor|orthoptic\w*|swab|pcr|patholog\w+|cytology|specimen|genetic\w*|genotyp\w+|allergy test\w*|monitoring|measurements?|(?:lens |iol )?calculations?|polysomnogra\w+|oximetry|work-?up|assessment|screen for")
+# said to the patient: "call at once for redness", "call us if ...", "call with any questions". "Call with the results" is the staff's.
+SELF = re.compile(r"\b(?:call|phone|contact|message|text|ask|page|let|notify|inform|tell|speak to|talk to)(?: (?:us|me|the (?:office|clinic)|our (?:office|clinic)|back|in|right away|at once|immediately|promptly|asap|sooner|first|anytime|any time|early|same day|the same day|now))*"
+                  r"\W*(?:$|\b(?:if|for|when(?:ever)?|should|sooner|earlier|and return|or return|or come|know|with (?:any|new|more|worse\w*|questions?|problems?|concerns?|changes?|symptoms?|pain|redness|flash\w*|floater\w*|vision|sudden|increas\w+)|about any)\b)", I)
+_THING = (r"iv(?! contrast)|intravenous|ct|cta|ctv|mri|mra|mrv|pet|dexa|x-?ray|x ray|ultrasound|ultrasonogra\w+|doppler|duplex|echo(?:cardiogra\w+)?|ekg|ecg|eeg|emg|erg|eog|vep|ncs|holter|tests?|testing|titers?|titres?|serolog\w+|antibod\w+|cultures?|biops\w+|stud(?:y|ies)|"
+          r"scans?|panels?|levels?|screening|screen (?:for|her|him|them|the|family|siblings)|labs?|lab ?work|blood ?(?:work|test\w*|draw|count|sugar|glucose|cultures?|pressure (?:check|now|today))|cbc|cmp|bmp|esr|crp|sed rate|ace|lysozyme|ana|anca|rpr|fta|vdrl|hla\S*|quantiferon|t-?spot|ppd|tsh|tsi|trab antibod\w+|t3|t4|a1c|"
+          r"glucose|creatinine|potassium|liver (?:enzymes?|function)|lfts?|tpmt|g6pd|kidney function|lipids?|inr|platelets?|white count|urinalysis|urine|electrophoresis|vitamin \w+ levels?|spinal tap|lumbar puncture|lp|imaging|angiogra\w+|venogra\w+|autofluorescence|faf|fa|icg|photo(?:s|graph\w*)?|topograph\w+|"
+          r"tomograph\w+|pentacam|pachymetry|pachy|gonioscopy|gonio|biometry|a-?scan|b-?scan|oct|octa|(?:visual )?fields?|perimetry|schirmer|specular\w*|endothelial cell count|microscopy|aberromet\w+|wavefront|refraction|prism\w*|sensorimotor|orthoptic\w*|swab|pcr|patholog\w+|cytology|specimen|genetic\w*|"
+          r"genotyp\w+|allergy test\w*|measurements?|(?:lens |iol )?calculations?|polysomnogra\w+|oximetry|work-?up|pressure curve|diurnal\w*|(?:repeat|recheck|check) (?:the |her |his )?(?:eye |blood )?pressure (?:now|today|in \w+ (?:minutes|hours?))")
 TEST = re.compile(rf"\b(?:{_THING})\b", I)
 _BODY = re.compile(r"\b(?:ct|cta|mri|mra|pet|x-?ray|x ray|doppler|echo\w*|imaging|ultrasound|scan)\b", I)
 SURGERY = re.compile(r"\b(?:\w+(?:ectom(?:y|ies)|otom(?:y|ies)|ostom(?:y|ies)|plast(?:y|ies)|pexy|rrhaph(?:y|ies)|tripsy|centesis|desis|lysis)|surger(?:y|ies)|surgical\w*|operat(?:e|ion|ing|ive)\w*|excis\w+|resect\w+|repair\w*|remov(?:e|al)|transplant\w*|graft\w*|"
-                     r"implant\w*|explant\w*|shunt|valve|stent|tube|phaco\w*|ppv|dsaek|dsek|dmek|pkp?|dalk|dcr|slt|alt|lpi|prp|yag|mig?s|trab|lasers?|cross-?link\w*|cxl|lasik|prk|smile|icl|evisceration|buckle|peel\w*|drain(?:age)?|incis\w+|i ?(?:&|and) ?d|"
-                     r"inject\w*|implantation|procedure|botox|filler|cryo\w*|debrid\w*|scrap\w+|lens exchange|irrigat\w+|probing|intubation|tarsorrhaphy|epilat\w+|suture (?:removal|lysis)|take out|patch graft|intervention|re-?operat\w+)\b", I)
-CARE = re.compile(r"\b(?:evaluat\w+|consult\w*|refer\w*|therap(?:y|ist)|rehab\w*|physio\w*|counsel(?:l?ing|or)|(?:second|another) opinion|specialist|clinic|services?|program|support group|social work\w*|home (?:health|nurse|care)|nurs(?:e|ing)|dietici?an|nutrition\w*|cessation|"
-                  r"clearance|optometr\w+|optician|ocularist|prosthe\w+|neurolog\w+|neurosurg\w+|rheumatolog\w+|endocrin\w+|cardiolog\w+|dermatolog\w+|oncolog\w+|allergist|hematolog\w+|nephrolog\w+|psych\w+|ent|p[ae]?ediatric\w*|infectious disease|"
-                  r"internist|internal medicine|primary care|pcp|(?:primary|family|regular|eye|retina|other|own) (?:care )?(?:doctor|physician)|dentist|pharmac\w+|school|dmv|employer|occupational|physical|vision (?:therapy|services|rehab\w*)|state services|blind)\b", I)
-DESK = re.compile(r"\b(?:schedul\w+|book\w*|arrang\w+|set (?:\w+ ){0,2}?up|order\w*|obtain\w*|request\w*|records?|authori[sz]ation|prior auth\w*|approv\w+|insurance|forms?|paperwork|letters?|notes? for|certificat\w+|work note|disability|copy|copies|interpreter|transport\w*|ride|(?:re)?fit(?:ting|ted)?|"
-                  r"(?:fit|dispense|loan|provide|give) (?:\w+ ){0,3}?(?:lens(?:es)?|samples?|glasses|shield|magnifier|device|kit|sheet|handout)|trial (?:lens\w*|frame)|enroll\w*|register|sign (?:\w+ )?up|assistance program|report to|add (?:\w+ ){0,3}list|waitlist|waiting list|get|have (?:her|him|them)|"
-                  r"follow up (?:on|with)|track|chase|look (?:up|for)|find out|confirm|verify|check on|vaccin\w+|immuni[sz]\w+|tetanus|shot)\b", I)
+                     r"implant\w*|explant\w*|shunt|valve|stent|tube|phaco\w*|ce/?iol|ce/pciol|ppv|dsaek|dsek|dmek|pkp?|dalk|dcr|slt|alt|lpi|prp|yag|mig?s|trab|lasers?|cross-?link\w*|cxl|lasik|prk|smile|icl|evisceration|enucleation|exenteration|buckle|peel\w*|drain(?:age)?|incis\w+|i ?(?:&|and) ?d|"
+                     r"ipl|needling|amniotic|prokera|reposition\w*|inject\w*|procedure|botox|filler|cryo\w*|debrid\w*|scrap\w+|lens exchange|irrigat\w+|probing|intubation|tarsorrhaphy|tarsal strip|levator|washout|(?:ac|vitreous) tap|tap and inject|exam(?:ination)? under anesth\w+|eua|epilat\w+|suture (?:removal|lysis)|take out|patch graft|re-?operat\w+)\b", I)
+_SPECIALTY = r"retina|cornea|glaucoma|uveitis|oculoplastics?|plastics|neuro(?:-?ophth\w*)?|strabismus|pediatrics|ophthalmology"
+CARE = re.compile(r"\b(?:evaluat\w+|consult\w*|refer\w*|therapist|(?:physical|occupational|vision|speech) therapy|rehab\w*|physio\w*|counsel(?:l?ing|or)|(?:second|another) opinion|specialist|clinic|services?|program|support group|social work\w*|home (?:health|nurse|care)|nurs(?:e|ing)|dietici?an|nutrition\w*|"
+                  r"infusion|anesthesia|h ?(?:&|and) ?p|clearance|optometr\w+|optician|ocularist|prosthe\w+|neurolog\w+|neurosurg\w+|rheumatolog\w+|endocrin\w+|cardiolog\w+|dermatolog\w+|oncolog\w+|pulmonolog\w+|allergist|hematolog\w+|nephrolog\w+|psych\w+|ent|p[ae]?ediatrician|infectious disease|"
+                  r"internist|internal medicine|primary care|pcp|(?:primary|family|regular|eye|retina|other|own) (?:care )?(?:doctor|physician)|dentist|pharmac\w+|dmv|employer|low vision|vision (?:services|rehab\w*)|state services|"
+                  rf"(?:{_SPECIALTY})(?= (?:today|tomorrow|tonight|now|(?:this|next) (?:week|month|morning|afternoon)|on (?:mon|tues|wednes|thurs|fri)day|(?:mon|tues|wednes|thurs|fri)day|asap|urgent\w*|on call|appointment|consult\w*|eval\w*|visit|to see|clinic|specialist|service|surgeon))|(?:pediatric ophthalmology|neuro-?ophthalmology|retina|cornea|oculoplastics|uveitis)(?= for (?:the|her|his|a|possible|evaluation|second)\b)|(?:seen by|add on with|see|with) (?:the )?(?:{_SPECIALTY}))\b", I)
+DESK = re.compile(r"\b(?:schedul\w+|book|arrang\w+|set (?:\w+ ){0,2}?up|order\w*|obtain|request\w*|records?|authori[sz]ation|prior auth\w*|approval|insurance|forms?|paperwork|letters?|notes? for|(?:needs|get) a note|certificat\w+|work note|disability|copy of|copies|interpreter|transport\w*|wheelchair|placard|"
+                  r"(?:re-?)?fit(?:ting|ted)?(?! well| fine| good| better)|(?:fit|dispense|loan|provide|give|order) (?:[\w-]+ ){0,3}?(?:lens(?:es)?|samples?|glasses|magnifier|device|kit|coupon|plugs|shield)|samples?|trial (?:lens\w*|frame)|enroll\w*|register|sign (?:\w+ )?up|assistance program|report to|add (?:\w+ ){0,3}list|(?:add|update) (?:\w+ ){0,3}(?:allerg\w+|medication list|chart)|(?:school|work) (?:note|excuse)|excuse (?:from|for)|isolation room|(?:switch|change) (?:the |her |his )?pharmac\w+|(?:do|same for) the (?:left|right|other|second|fellow) eye|waitlist|waiting list|"
+                  r"follow up (?:on|with)|track|chase|postoperative (?:visit|check|appointment)|look (?:up|for|into)|find out|confirm|verify|check on|vaccin\w+|immuni[sz]\w+|tetanus)\b", I)
 WORK = (HOSPITAL, CONTACT, SURGERY, TEST, CARE, DESK)
+# paperwork and preparation: an order that only shares the name of the operation, test or drug does not stand for it ("Cardiac clearance for cataract surgery" beside "Cataract surgery")
+ADMIN = {"contact": CONTACT, **{n: re.compile(rf"\b(?:{p})", I) for n, p in {
+    "clearance": r"clearance|clear\b", "insurance": r"authori|prior auth|approv|insur|coupon|assistance", "records": r"records?\b|copy of|copies|operative report|request", "before it": r"creatinine|pregnan|sedat|h ?(?:&|and) ?p\b|anesthesia|calculat", "form": r"paperwork|forms?\b|interpret|transport",
+    "pharmacy": r"pharmac|infusion|samples?\b", "fitting": r"(?:re)?fit(?:ting)?\b", "hospital": r"(?:er|ed)\b(?= )|emergency|hospital|admi[ts]|ambulance|911"}.items()}}
 
 # ---------- what is not ----------
 FORMAT = re.compile(r"\b(?:drops?|gtts?|ointment|gel|tablets?|pills?|capsules?|tears|vitamins?|supplements?|omega[- ]?3|fish oil|areds\w*|steroids?|antibiotics?|antivirals?|nsaids?|\d+(?:\.\d+)? ?(?:mg|mcg|micrograms?|milligrams?|grams?|percent|%|units?|ml|cc))\b", I)
-PLANNED_TEST = re.compile(r"\bconsider\w*|\bmay\b|\bmight\b|\bcould\b|\bwould\b|\bpossibl[ey]\b|\bperhaps\b|\beventual\w*|\bdown the (?:road|line)\b|\bcandidate\b|\boptions?\b|\bversus\b|\bvs\b", I)
-TALK = re.compile(r"^\W*(?:(?:we|i|again|also|and|then|long|briefly|today|extensively)\W+)*(?:discuss\w*|review\w*|explain\w*|counsel+ed|went over|talked|offered|educat\w+|instruct\w*|advis\w+|warn\w*|reassur\w*|recommend(?:ed)? against|declin\w+|defer\w*|refus\w+|risks?|benefits|consent\w*|questions|all questions|"
-                  r"(?:she|he|they|patient|the patient|family|mom|dad|mother|father|parents) (?:understand\w*|agree\w*|declin\w*|refus\w*|decided against|does not want|doesn't want|do not want|is aware|are aware|will think|wants to (?:wait|think)|prefers? to wait))\b", I)
-WANTS = re.compile(r"\b(?:wants?(?! to (?:wait|think|avoid|hold))|elects?|wishes|would like(?! to (?:wait|think|avoid|hold))|agrees? to|proceed|go(?:ing)? ahead|schedul\w+|book\w*|order\w*|refer|send)\b", I)
-NOT = re.compile(r"\b(?:no|not|never|none|without|hold off(?: on)?|defer\w*|declin\w+|refus\w+|avoid\w*|cancel\w*|don'?t|doesn'?t|won'?t|nothing|against|instead of|rather than|deny|denies|too early for|no need for)\b", I)
-PLAIN_NOT = re.compile(r"\b(?:without|no|non)[- ](?:iv |any )?(?:contrast|dye|delay|sedation|fail|later than|dilation)\b|\b(?:cannot|can't|do not|don't) (?:wait|delay|miss|forget)\b", I)
-DONE = re.compile(r"\b(?:done|given|performed|completed|removed|taken|placed|inserted|applied|sent|obtained|collected|drawn|injected|treated|measured|reviewed|finished|tolerated|signed|provided|dispensed|completed|filled|received|explained|discussed|taught|shown|demonstrated|repeated|covered|scheduled already|already|was|were|today'?s|went well|had)\b|^\W*(?:\w+ ){0,2}(?!need|urged|indeed|red|bed|med)[a-z]{3,}(?:ated|rmed|osed|aced|tched|lated|ssed)\b", I)
-AHEAD = re.compile(r"\b(?:will be|to be|be (?:done|given|sent)|needs?|must|should|tomorrow|next|has to|have to|get|when|once|until|after|sent? (?:her|him|them|the patient|patient|pt)?\W*(?:now|directly|straight|over)?\W*to)\b", I)
-RESULTS = re.compile(r"\b(?:is|was|of) \d|\b(?:is|was|came back|are|were) (?:normal|negative|positive|high|low|fine|stable|elevated|(?:five|six|seven|eight|nine|ten|eleven|twelve)\b)|\b(?:showed|shows|reveals|confirms)\b", I)
-AT_ONCE = re.compile(r"\b(?:now|today|tonight|stat|at once)\b", I)
+MAYBE = re.compile(r"\bconsider\w*|\bmay\b|\bmight\b|\bcould\b(?! we)|\bwould\b(?! (?:like|get|order|send|refer|call|benefit|recommend))|\blikely\b|\bpossibl[ey]\b|\bperhaps\b|\bmaybe\b|\beventual\w*|\b(?:down the (?:road|line)|later on)\b|\boptions?\b|\bversus\b|\bvs\b|\bthreshold\b|\bready to\b", I)
+# a sentence that talks about something: so do all parts of its list ("Discussed risks including bleeding, infection and need for more surgery")
+TALK = re.compile(r"^\W*(?:(?:we|i|again|also|and|then|long|briefly|today|extensively|have|had|a|the)\W+)*(?:discussed|discussion|discuss (?:risks|options|surgery|the)\b(?!.*\bwith (?:dr|her \w*(?:doctor|ist)\b|his \w*(?:doctor|ist)\b|\w+ology))|reviewed|review\b|explain\w*|counsel+(?:ed|ing)|went over|talked|offered|educat\w+|instruct\w*|advis\w+|told|warn\w*|reassur\w*|stress\w*|emphasi\w+|encourag\w+|importance|"
+                  r"recommend(?:ed)? against|recommended|declin\w+|defer\w*|refus\w+|risks?\b|benefits|consent\w*|informed consent|(?:total )?time (?:spent|\d+)|already|questions|all questions|answered|findings|"
+                  r"(?:she|he|they|patient|the patient|family|mom|dad|mother|father|parents) (?:\w+ ){0,1}?(?:understand\w*|agree\w* with|declin\w*|refus\w*|decided against|does not want|doesn't want|do not want|is aware|are aware|will think|wants to (?:wait|think)|prefers? to wait|asked))\b", I)
+WANTS = re.compile(r"\b(?:wants? (?:to (?:proceed|go ahead|have|schedule|book|do)|it|the|surgery|laser)|elects?|wishes to|would like (?:to (?:proceed|go ahead|have|schedule|book|do)|the|it|surgery)|agrees? to (?:proceed|have|the|surgery|laser|start)|ready to schedule|proceed|go(?:ing)? ahead|schedul(?:e|ing)|book|order|refer|send)\b", I)
+UNWANTED = re.compile(r"\b(?:declin\w+|refus\w+|hold off|holds? off|prefers|wait\b|waiting|think about|not (?:want|ready|now|interested)|defer\w*|does ?n[o']t want|against|already)\b", I)
+_NO = r"no|not|never|none|without|hold off(?: on)?|defer\w*|declin\w+|refus\w+|avoid\w*|cancel\w*|don'?t|doesn'?t|won'?t|nothing|against|instead of|rather than|deny|denies|too early for|no need for|unnecessary"
+NOT = re.compile(rf"\b(?:{_NO})\b", I)
+NOT_FIRST = re.compile(rf"^\W*(?:(?:and|she|he|they|patient|pt|the patient|there is|is|are|has|i do|we do|do|does|did|will|should|please)\W+)*(?:{_NO})\b", I)
+NOT_AFTER = re.compile(r"\b(?:not|no longer|never|isn'?t|aren'?t) (?:\w+ )?(?:needed|necessary|indicated|required|wanted|warranted|recommended|due|ready|performed|done|today|at this (?:time|point)|yet|now)\b|\b(?:unnecessary|deferred|cancell?ed|on hold|postponed|declined|refused|optional)\b", I)
+PLAIN_NOT = re.compile(r"\b(?:without|no|non)[- ](?:iv |any )?(?:contrast|dye|delay|sedation|fail|later than|dilation|rush)\b|\bnot (?:before|until|later than|earlier than) (?:[\w']+ ?){1,3}|\b(?:cannot|can't|do not|don't) (?:wait|delay|miss|forget)\b", I)
+DONE = re.compile(r"\b(?:done|given|performed|completed|removed|taken|placed|inserted|applied|sent|obtained|collected|drawn|injected|treated|measured|reviewed|finished|tolerated|signed|provided|dispensed|filled|received|explained|discussed|taught|shown|demonstrated|repeated|covered|scheduled already|already|was|were|today'?s|went well|had|"
+                  r"excised|biopsied|cultured|epilated|drained|incised|repaired|printed|handed|scheduled (?:for|on)|ordered|booked|cleared|arranged|in place)\b|^\W*(?:\w+ ){0,2}(?!need|urged|indeed|red|bed|med)[a-z]{3,}(?:ated|rmed|osed|aced|tched|lated|ssed)\b", I)
+AHEAD = re.compile(r"\b(?:will be|to be|be (?:\w+ )?(?:done|given|sent|seen)|needs?|must|should|tomorrow|next|has to|have to|get|once|until|sent? (?:(?:her|him|them|the patient|patient|pt) (?:(?:now|directly|straight|over) )?|(?:now|directly|straight|over) )to)\b", I)
+RESULTS = re.compile(r"\b(?:is|was|of) \d|\b(?:is|was|came back|are|were) (?:normal|negative|positive|high|low|fine|stable|elevated|(?:five|six|seven|eight|nine|ten|eleven|twelve)\b)|\b(?:showed|shows?|reveals|confirms|grew|normal per)\b|^\W*(?:[\w-]+ ){1,3}(?:pending|stable|unchanged|normal|negative|unremarkable|reliable|clean|complete|clear|quiet|attached)\W*$", I)
+AT_ONCE = re.compile(r"\b(?:now(?! that| off| on )|today|tonight|stat|at once)\b", I)
 IF_POSSIBLE = re.compile(r"\b(?:if|when|as soon as|whenever) (?:at all )?(?:possible|available|able|feasible|they can|we can|covered|approved|not (?:already )?done)\b", I)      # no condition: it is wanted
-NOW = re.compile(r"\b(?:now|today|tonight|stat|asap|urgent\w*|emergen\w+|immediate\w*|right away|at once|same day|tomorrow)\b", I)
-IF = re.compile(r"\b(?:if|unless|in case|should (?:it|she|he|they|the|this|her|his|there)|sooner|or sooner|earlier (?:if|for)|only (?:if|when)|when(?:ever)? (?:it|she|he|they|the)|pending)\b", I)
-# an unknown word counts in what could be an instruction or a thing to get, not in a remark ("Her specialist disagrees", "That printout is not hers")
-REMARK = re.compile(r"\b(?:i|she|he|they|it|this|that|these|those|there|who|which|is|are|was|were|has|have|had|does|did|can|may|might|will|looks?|seems?|means?|belongs?|says?|said|came|got|left the|hers|his|not|never)\b|^\W*(?:no|avoid|keep|stop|finish|continue|start|begin|take|use|"
-                    r"resume|hold|taper\w*|alternat\w+|extend|add|increase|decrease|discontinue|more|less|tight|dear|thank\w*)\b", I)
-SECTION = re.compile(r"\W*(?:(?:left|right|both) eyes?\W+)?(?:assessment|impression|billing|exam|slit lamp exam|chief complaint|history|(?:past|current|family|social) \w+(?: history)?|allergies|medications|objective|subjective|findings)\b(?:\s*:|\W*$)|\W*(?:(?:my|second|first|end of|problem|slit lamp) )+(?:assessment|impression|dictation|exam|problem|one|two|three|\d)\b", I)
+NOW = re.compile(r"\b(?:now(?! that)|today|tonight|stat|asap|urgent\w*|emergen\w+|immediate\w*|right away|at once|same day|tomorrow)\b", I)
+# a condition nobody can act on today: the whole sentence waits. "Ask her cardiologist if Eliquis can be held" is a question to somebody, no condition.
+WHETHER = re.compile(r"\b((?:ask|check (?:with|on)|find out|confirm|clarify|verify|see|speak (?:to|with)|discuss with) [^,;]{0,45}?)\b(?:if|whether)\b", I)
+IF = re.compile(r"\b(?:if|unless|in case|in the event|assuming|provided|as long as|should (?:it|she|he|they|the|this|her|his|there|any|symptoms?|pain|vision)|sooner|earlier (?:if|for)|only (?:if|when)|when(?:ever)? (?:it|she|he|they|the|ready))\b", I)
+STAFF_IF = re.compile(r"\b(?:if|unless)\b[^,;]*\b(?:(?:cannot|can'?t|can not|unable to) (?:be (?:done|seen|scheduled)|get (?:it|in|the|an?)|do|come|make|reach|wait)|(?:has|have) (?:not|never) (?:had|seen|done)|not (?:already )?(?:done|available|had)|no (?:appointment|slot|opening)\w*)\b", I)
+ONCE = re.compile(r"^\W*(?:and |then )?(?:once|when(?:ever)?|after|until|not before|before|as soon as)\b", I)
+# what only another person does, or how things are: a remark, unless it also says that something is needed
+FINITE = re.compile(r"\b(?:is|are|was|were|am|has|had|have(?! (?:her|him|them|the|staff|patient|someone))|does|did|can|cannot|can't|follow(?:s|ed)|following|manag(?:es|ed|ing)|checks|checked|sees|seeing|seen in|saw|goes|went|came|comes|gets|got|looks?|feels?|seems?|means?|shows?|showed|says?|said|asked|told|met|moved|lives|likes|knows|"
+                    r"thinks|takes|took|drove|drives|called|brought|brings|helps|helped|works|worked|healed|healing|doing|happened|belongs?|disagree[sd]?|agree[sd]?|understands|worri(?:es|ed)|stopped|started|continues|remains?|depends|causes?|explains|answered|spent|noticed|reports|denies|states|uses|used|wears|discharged|under the care of|"
+                    r"in good position|well|nicely|quiet|intact|patent|functioning|improving|resolv(?:ed|ing)|dissolves?|gave|covers|meets|fits|awaiting|waiting (?:for|on)|there(?=\W*$)|speeds?|to (?:follow|continue)(?!.*\b(?:today|now|urgent\w*)\b)|will (?:take|help|heal|resolve|go away|improve|come out|drain|clear|likely|not))\b", I)
+NEEDY = re.compile(r"\b(?:needs?|should|must|has to|have to|is to|are to|to (?:be|see|get|have|go|start|clear|give|evaluate|check|call|review)|will (?:need|get|have|be (?:sent|referred|scheduled|called)|schedule|order|send|call|refer|see|arrange|request|obtain|contact|fax|ask)|due for|overdue|"
+                   r"(?:is|are) (?:needed|due|required|recommended|indicated|overdue)|would (?:like|benefit)|wants? to (?:proceed|go ahead|have|schedule|book)|elects?|agrees? to (?:proceed|have)|could we|can we|can (?:you|someone|staff)|proceed|ready for surgery)\b", I)
+# told to the patient, or a habit: "Take breaks from the screen", "Keep the A1c under seven"
+PATIENT = re.compile(r"^\W*(?:(?:please|patient|pt|to|and|then|may|can|should|try to|okay to|ok to|fine to|mom to|also|the patient|she|he|told)\W+)*(?:take(?! (?:out|her|him|them|the patient|patient|pt|to|down|off|photos?|pictures?|cultures?|a (?:culture|biops\w+|photo\w*)|over)\b)|use|using|wear|keep|stop|finish|rest|wash|drink|eat|sleep(?! (?:study|test|lab|apnea|medicine))|turn|look(?! (?:up|for|into))|"
+                     r"protect|limit|bring|practice|quit|shake|continue|maintain|resume|hold|taper|increase|decrease|reduce|switch(?! (?:the |her |his )?pharmac)|change(?! (?:the |her |his )?pharmac)|apply(?! for)|instill|put|wait|try|enjoy|drive|driving|told|less|more|store|shower|lose|sees|only|scan(?= to\w*)|head(?! (?:ct|mri|and neck))|goal|target|aim|watch|observe|monitor|expect|report(?! to)|update(?! (?:\w+ ){0,2}(?:tetanus|allerg\w+|medication list|chart))|get (?:enough|plenty|some|more)|follow(?! up)|"
+                     r"leave|elevate|massage|patch|discard|discontinue|add(?! (?:(?:her|him|them|the patient|patient|to|on)\b|\w+ allerg))|importance|importantly|same(?! (?:day|for)\b)|no more|yearly|annual)\b", I)
+# what the patient or the family does
+THEIRS = re.compile(r"^\W*(?:(?:also|and|then|please)\W+)*(?:(?:(?:she|he|they|patient|the patient|mom|dad|(?:her|his|patient's) \w+) )(?:sees|will (?:follow|ask|drive|bring|use|call|talk|think|check|continue|let|see))|remind\w* (?:her|him|patient|them) to (?:use|take|wear|bring|put)|"
+                    r"ask (?:her|his|the|your) (?:daughter|son|husband|wife|mom|mother|dad|father|family|pharmacist))\b", I)
+# the operation as a point in time or a topic, no work: "Shower after surgery", "Hold aspirin before the injection"
+ANCHOR = re.compile(r"\b(?:after|before|until|since|following|prior to|about|of|post|status post|s/p)\W+(?:the |her |his |their |your |next |each |every |eye |lid |cataract |retina |the eye )*(?:surgery|laser|procedure|operation|injections?|test|scan|slt|yag|prp)\b", I)
+# the clinic's own tests, done at the return visit they are named with
+CLINIC = re.compile(r"\b(?:oct\w*|fields?|perimetry|photo\w*|topograph\w+|biometry|refraction|pachy\w*|gonio\w*|dilat\w*|specular\w*|a-?scan|b-?scan|fa|icg|faf|autofluorescence|angiogra\w+|prisms?|orthoptic\w*|schirmer|measurements?|consent|suture removal|remov\w+|exam|pentacam|tomograph\w+|calculations?|tests?|testing|pressures?|imaging)\b", I)
+# said to one of the staff by name ("Have Maria call her with dates"), or something booked that must not take place
+NAMED = re.compile(r"\W*(?:[Pp]lease )?(?:[Hh]ave|[Aa]sk) (?:(?:the |my |our )?(?:staff|techs?|technicians?|front desk|office|nurse|scribe)|(?!Mom|Dad|Dr|Her|His|The|Patient)[A-Z][a-z]+) (?!is\b|was\b|to help\b)[a-z]")
+CANCEL = re.compile(r"\W*(?:(?:please|we will|will|also)\W+)*(?:cancel|reschedule|postpone|move up) (?:the |her |his |their )?(?:\w+ ){0,2}(?:surger\w+|laser|procedure|appointments?|visits?|injections?|operation|biopsy|mri|ct)\b", I)
+WARNING = re.compile(r"\b(?:for|with)\W+(?:(?:any|new|a|an|the|sudden|severe|worsening|increasing|signs? of|symptoms? of|sudden onset of?)\W+)*(?:trouble|difficulty|shortness|loss of|vision loss|losing|weakness|numbness|stroke|chest pain|pain|fever|bleeding|worse\w*|flash\w*|floater\w*|curtain|headache|confusion|slurred|droop\w*|double vision|change in|decrease\w*|swelling|redness|black)\b", I)
+GONE = re.compile(r"\b(?:last (?:night|week|month|year|time)|yesterday|\w+ (?:days?|weeks?|months?|years?) ago|went|seen in|sent from|came from|discharged|was (?:sent from|seen|admitted)|were|had been|has been|goes to|times a (?:week|month)|every \w+ (?:days?|weeks?)|dialysis|her infusions|his infusions|in (?:19|20)\d\d)\b", I)
+SECTION = re.compile(r"\W*(?:(?:left|right|both) eyes?\W+)?(?:assessment(?! and plan)|impression|billing|exam|slit lamp exam|chief complaint|history|(?:past|current|family|social) \w+(?: history)?|allergies|medications|objective|subjective|findings)\b(?:\s*:|\W*$)|\W*(?:(?:my|second|first|end of|problem|slit lamp) )+(?:assessment|impression|dictation|exam|problem|one|two|three|\d)\b", I)
 # what is said about the eye itself, also behind the plan ("Also note, lens OD trace NS."): the exam checks ask about findings, refraction.py about glasses numbers
 EXAM = re.compile(r"\b(?:lids?|lash(?:es)?|conj\w*|sclera|cornea|ac|a/c|anterior chamber|iris|lens(?! (?:re)?fit)|vitreous|macula|fovea|disc|nerve|vessels|periphery|pupils?|motility|exam|fundus|note|vision|iop|pressures?)\b", I)
-POWER = re.compile(r"(?<![\w-])[+-] ?\d|\b(?:minus|plus) (?:\d|one|two|three|four|five|six|zero)|\baxis\b|\b20/\d+", I)
+POWER = re.compile(r"(?<![\w-])[+-] ?\d|\b(?:minus|plus) (?:\d|one|two|three|four|five|six|zero)|\baxis\b|\b20/\d+|^\W*pressure\b.*\d", I)
 TIME = re.compile(r"\b(?:in|within|for|every|after|over|at|on|by|q)?\s*(?:about |the next |the |a |an )?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|couple|few|several|next|this|a|an|each|per)(?:\s*(?:-|to|or)\s*(?:\d+|\w+))?(?: of)?[ -]?(?:hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|visits?|times?)\b", I)
 
 # Every word that may stand in advice, reasons and small talk. A part without any word of WORK is silent only if all its words are here, in the names of the eye
@@ -99,9 +140,11 @@ degrees degree clock quadrant quadrants rows row around spots spot applied disp 
 avoid avoids avoiding avoided rub rubs rubbing touch touching pool pools hot tub tubs makeup mascara allergen allergens allergy allergies allergic pets pet dust pollen gloves hands hand wash washing towel towels contagious school works days sick isolation share sharing pillow pillowcases
 full full-time part-time time wearing hours while awake asleep bring brings old copy card list number numbers
 nothing everything something anything else further additional intervention change necessary reason reasons cause causes caused left alone needed no-one longer lasts below above finish finished end ended flying travel altitude nose blow blowing decongestants outdoor outdoors tight signs finding findings visually significant sorry actually scratch hmm oops whoops pardon nope correction typo mistake edit strike fix that's reverse age ages years-old tylenol acetaminophen ibuprofen advil soreness extend extended
+benign lesion cosmetic polycarbonate protective eyewear sports mediterranean closely diary migraine result results op slow happy supportive care moisture sunscreen rust ring made numbness observation elects siblings examined okay thank you thanks everyone
+d c bp bs sx tx pred obs cpm wk wks mo mos yr yrs hyg ed patient's
 """.lower()))
 _FILL = set("a an the and or of to in on at for from by with as per is are be it this that then also please her his their our my your she he they we i will plan plus both right left od os ou eye eyes side now today tonight tomorrow stat asap urgent urgently soon next first week month year day visit within about "
-            "send sent get obtain order schedule arrange book set up need needs do have check repeat test tests testing study evaluation new again before after if not".split())
+            "send sent get obtain order schedule arrange book set up need needs do have check repeat test tests testing study evaluation new again before after if not room department".split())
 
 
 @lru_cache(1)
@@ -111,71 +154,138 @@ def _diseases() -> frozenset:
     return frozenset(w for w in re.findall(r"[a-z]{4,}", path.read_text(encoding="utf-8").lower()))
 
 
+# ---------- does an order, a code or another question stand for this part? ----------
 def _stem(w: str) -> str:
-    w = {"er": "emergency", "ed": "emergency", "hospital": "emergency", "labs": "blood", "xray": "ray", "x-ray": "ray"}.get(w, w)
+    w = {"er": "emergency", "ed": "emergency", "hospital": "emergency", "labs": "blood", "admission": "admit", "iv": "intravenous", "bp": "pressure", "immediate": "now", "fitting": "fit"}.get(w, w)
     return w[:6]
 
 
+# two names of one thing: a draft may call the cross-linking CXL
+_SAME = [(re.compile(rf"\b(?:{p})\b", I), f" {w} ") for w, p in {
+    "crosslink": r"(?:corneal )?(?:collagen )?cross-?link\w*|cxl", "dcrsurgery": r"dacryocystorhinostomy|dcr", "lumbar": r"lumbar puncture|spinal tap|lp", "sltlaser": r"selective laser trabeculoplasty|slt", "physical": r"physical therapy|pt(?= (?:referral|eval\w*))",
+    "pcp": r"(?:primary|family|regular) (?:care )?(?:doctor|physician|provider)|primary care|pcp", "xray": r"x-?ray|x ray|radiograph", "echocard": r"echo(?: of the heart)?|echocardiogra\w+", "genetic": r"genetic\w*|gene", "eyemuscle": r"strabismus|eye muscle",
+    "liftptosis": r"ptosis repair|levator (?:advancement|repair|resection)", "xcatop": r"ce/?iol|cataract (?:surgery|extraction)|phaco\w*", "blood": r"blood (?:work|tests?)|labs?(?: work)?"}.items()]
+
+
 def _key(text: str) -> set[str]:
-    return {_stem(w) for w in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", TIME.sub(" ", text.lower())) if w not in _FILL and (len(w) > 1)}
+    text = TIME.sub(" ", text.lower())
+    for rx, w in _SAME:
+        text = rx.sub(w, text)
+    return {_stem(w) for w in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text) if w not in _FILL and (len(w) > 1)}
 
 
 _SERVICES = next(words for what, _, words, _ in order_details.GROUPS if what == "specialist")
+_BLOOD = re.compile(r"\b(?:blood|cbc|cmp|bmp|esr|crp|sed rate|ace|ana|anca|rpr|fta|vdrl|hla\S*|quantiferon|t-?spot|tsh|tsi|t3|t4|a1c|glucose|creatinine|potassium|platelets?|lysozyme|lipids?|inr|liver|lfts?|titers?|antibod\w+|serolog\w+|white count|levels?|labs?|serum)\b", I)
 
 
-def _names(text: str) -> set[tuple]:
+@lru_cache(2048)
+def _names(text: str) -> frozenset:
     """The tests, operations and services a text names, whatever the wording ("phaco" and "cataract surgery" are one)."""
-    return {(what, n) for what, ctx, words, _ in order_details.GROUPS if what != "drug" and (not ctx or ctx.search(text)) for n in order_details._names(words, text)} | \
-        {("order", n) for n, rx in cov.ORDER_RX if rx.search(text)} | {("procedure", n) for n, rx in L.PROC_RE if rx.search(text)}
+    return frozenset({(what, n) for what, ctx, words, _ in order_details.GROUPS if what != "drug" and (not ctx or ctx.search(text)) for n in order_details._names(words, text)} |
+                     {("order", n) for n, rx in cov.ORDER_RX if rx.search(text)} | {("procedure", n) for n, rx in L.PROC_RE if rx.search(text)})
+
+
+@lru_cache(2048)
+def _admin(text: str) -> frozenset:
+    return frozenset(n for n, rx in ADMIN.items() if rx.search(text))
 
 
 def _holds(entry: str, part: str) -> bool:
     """Does this order, code or line of the question stand for this part of the plan?"""
-    a, b = _names(part), _names(entry)
-    if a and a <= b:
-        return True
+    if _admin(part) - _admin(entry):                                # "Cardiac clearance for cataract surgery" beside "Cataract surgery right eye"
+        return False
+    if SURGERY.search(part) and TEST.search(entry) and not SURGERY.search(entry):      # "Ptosis repair" beside "Ptosis visual field"
+        return False
+    a, b = _names(part), _names(entry) | {("specialist", n) for n in order_details._names(_SERVICES, f"refer to {entry}")}
     want, have = _key(part), _key(entry)
-    return bool(want) and len(want & have) * 2 >= len(want) and not a - b
+    if a and a <= b or want and want <= have:
+        return True
+    if want == {"surger"} and not AT_ONCE.search(part) and SURGERY.search(entry) and sr.sides(part) <= sr.sides(entry):      # "Schedule surgery for the left eye" beside "Cataract surgery left eye"
+        return True
+    return (len(want & have) * 2 >= len(want) if want else " ".join(part.lower().split()) in entry.lower()) and not a - b
 
 
+# ---------- a sentence and its parts ----------
 # where one instruction ends and the next begins: commas, semicolons, "then", and "and" before a verb or between two tests
 _VERB = (r"(?:start|stop|continue|begin|order|schedule|refer|send|get|obtain|call|message|return|follow|recheck|see|check|repeat|arrange|book|admit|transfer|take|use|patch|keep|avoid|observe|monitor|discuss\w*|consider|wear|ask|contact|notify|come|give|"
-         r"add|increase|decrease|taper|set|have|let|fax|request|proceed|do)")
-_SPLIT = re.compile(rf"\s*(?:[,;](?!\s*(?:dr\b|for\b|with\b|because\b|since\b|until\b|by\b|(?:urgent\w*|emergently|sooner|earlier|immediately|only) (?:if|when)\b))|(?<!\bdr)(?<!\bmr)(?<!\bms)(?<!\d)\.(?=\s|$)|\bthen\b|\b(?:and|but|also)\b(?= {_VERB}\b))\s*", I)
+         r"add|increase|decrease|taper|set|have|let|fax|request|proceed|do|tell|switch)")
+_SPLIT = re.compile(rf"\s*(?:[,;](?!\s*(?:dr\b|for\b|with\b|because\b|since\b|until\b|by\b|(?:urgent\w*|emergently|sooner|earlier|immediately) (?:if|when)\b))|(?<!\bdr)(?<!\bmr)(?<!\bms)(?<!\d)\.(?=\s|$)|\bthen\b|\b(?:and|but|also)\b(?= {_VERB}\b))\s*", I)
 _AND = re.compile(r"\s*(?:\band\b|\bplus\b|\+|&)\s*", I)
+LABEL = re.compile(r"\W*(?:labs?|tests?|blood ?work|imaging|orders?|referrals?|meds?|medications?|surgery|follow-?up)\s*:", I)
+# what only says which eye, when or how belongs to the part before it: "Pars plana vitrectomy, left eye, next month"
+_TAIL = re.compile(r"\W*(?:(?:the|in|on|at|within|by|and|for|this|next|first|both|right|left|upper|lower|od|os|ou|eyes?|lids?|side|sides|please|now|today|tonight|stat|asap|urgent(?:ly)?|routine|soon|tomorrow|later|days?|weeks?|wks?|months?|mos?|mornings?|afternoon|\d+|one|two|three|four|six|"
+                   r"(?:mon|tues|wednes|thurs|fri)day|(?:with|without|no|non) (?:iv )?contrast|not before (?:\w+ ?){1,3})\b\W*)+", I)
+# an instruction to the staff, by its first word
+STAFF = re.compile(r"\W*(?:(?:we|i|i'?ll|we'?ll|will|would|please|also|and|then|so|to|staff|office|front desk|have (?:the )?(?:staff|office|front desk|technician)|let'?s|need to|she|he|they|needs? to|should|must|can (?:we|you)|could (?:we|you))\W+)*(?:recommend|refer|send|order|schedule|obtain|get|call|arrange|book|request|fax|contact(?! lens)|"
+                   r"notify|inform|message|admit|transfer|set up|ask|page|phone|discuss with|talk to|speak (?:to|with)|repeat|find out|confirm|verify|coordinate|proceed|go|(?:biopsy|culture)(?= (?:the|her|his|left|right|if|today|now|and|od|os)\b)|draw|submit|file|dispense|enroll|remind|give|fit|clear)\b", I)
+HEAD = re.compile(r"\W*(?:(?:and|so|my|the|our) )*(?:(?:assessment (?:and|&) )?plan|a/?p|recommendations?|next steps?|p(?=\s*:))\b\s*(?:is(?: to)?\b|[:,.])?\s*", I)
+_START = re.compile(r"\W*(?:(?:and|so|my|the|our) )*(?:(?:assessment (?:and|&) )?plan|a/?p|recommendations?|next steps?|p(?=\s*:))\b\s*(?:is\b|[:,.])", I)
 
 
-LABEL = re.compile(r"^\W*(?:labs?|tests?|blood ?work|imaging|orders?|referrals?|meds?|medications?|surgery|follow-?up)\s*:", I)
-
-
-def _split(sentence: str) -> list[str]:
-    out = []
-    for p in _SPLIT.split(sentence):
-        two = [x for x in _AND.split(p) if x.strip()]
-        out += two if len(two) > 1 and all(TEST.search(x) or SURGERY.search(x) or CARE.search(x) for x in two) else [p]
-    return [q for p in out if (q := LABEL.sub("", p).strip(" .:-"))]
-
-
-HEAD = re.compile(r"\W*(?:(?:and|so|my|the|our) )*(?:plan|a/?p|recommendations?)\b\s*(?:is(?: to)?\b|[:,.])?\s*", I)
+def _strip_head(s: str) -> str:
+    m = HEAD.match(s)                                               # only at the start: "Handicap placard" keeps its letters
+    return s[m.end():].strip() if m else s.strip()
 
 
 def _sentences(text: str) -> list[str]:
     text = re.sub(r"\b(Dr|Mr|Mrs|Ms)\.", r"\1", text)
-    return [HEAD.sub("", " ".join(text[a:b].split()), count=1).strip() for a, b in sr.sentences(text)]
+    return [_strip_head(" ".join(text[a:b].split())) for a, b in sr.sentences(text)]
+
+
+def _parts(s: str) -> list[tuple[int, int, str]]:
+    """(start, end, what stands before it) of each part of a sentence."""
+    raw, at, sep = [], 0, ""
+    for m in _SPLIT.finditer(s):
+        raw.append((at, m.start(), sep))
+        at, sep = m.end(), m[0].strip().lower()
+    raw.append((at, len(s), sep))
+    out: list[tuple[int, int, str]] = []
+    for a, b, sep in raw:
+        if m := LABEL.match(s, a, b):
+            a = m.end()
+        pieces, x = [], a
+        for m in _AND.finditer(s, a, b):
+            pieces.append((x, m.start()))
+            x = m.end()
+        pieces.append((x, b))
+        words = s[a:b]
+        two = len(pieces) > 1 and all(TEST.search(s[x:y]) or SURGERY.search(s[x:y]) or CARE.search(s[x:y]) for x, y in pieces) \
+            and not re.search(r"\b(?:refer\w*|consult\w*|send|fax|request|call|clearance)\b.*\b(?:for|and)\b", words, I)      # "Refer to oculoplastics for ptosis repair and blepharoplasty" is one errand
+        for k, (x, y) in enumerate(pieces if two else [(a, b)]):
+            while x < y and s[x] in " .:-":
+                x += 1
+            while y > x and s[y - 1] in " .:-":
+                y -= 1
+            if x == y:
+                continue
+            if out and sep in (",", ";", "") and k == 0 and _TAIL.fullmatch(s[x:y]):
+                out[-1] = (out[-1][0], y, out[-1][2])
+            else:
+                out.append((x, y, sep if k == 0 else "and"))
+    return out
 
 
 @lru_cache(64)
 def spoken_plan(text: str) -> tuple[str, ...]:
-    """The physician's sentences behind the spoken heading, and those before it that send the patient to a hospital."""
-    spans = [text[a:b] for a, b in sr.sentences(text)]
-    at = next((k for k, s in enumerate(spans) if re.match(r"\W*(?:(?:and|so|my|the|our) )*(?:plan|a/?p)\b\s*(?:is\b|[:,.])", s, I)), len(spans))
-    early = [s for s in spans[:at] if (m := HOSPITAL.search(s)) and re.match(r"\W*(?:(?:we|i|please|will|need to|must|and|so|now)\W+)*(?:send|sending|transfer|admit|call)\b", s, I)]
-    return tuple(HEAD.sub("", " ".join(s.split()), count=1).strip() for s in (*early, *spans[at:]))
+    """The physician's sentences behind the spoken heading, and those before it that send the patient to a hospital. Without any heading: what is ordered behind the assessment."""
+    spans = [" ".join(text[a:b].split()) for a, b in sr.sentences(text)]
+    at = next((k for k, s in enumerate(spans) if _START.match(s)), len(spans))
+    seen = next((k for k, s in enumerate(spans[:at]) if re.match(r"\W*(?:assessment|impression|diagnos[ie]s)\b", s, I)), at)
+    early = [s for k, s in enumerate(spans[:at]) if order_details.SENDS.search(s) and not GONE.search(s) and not IF.search(s) and (k > seen or AT_ONCE.search(s) or STAFF.match(s)) or k > seen and at == len(spans) and STAFF.match(s)]
+    return tuple(_strip_head(s) for s in (*early, *spans[at:]))
+
+
+@lru_cache(256)
+def _letters(text: str) -> tuple:
+    from . import letters      # reads the database elsewhere, so not at the top
+    return tuple(a["said"].lower() for a in letters.asked(text) or () if not a["off"])
+
+
+_LETTER = re.compile(r"\b(?:letters?|ltr|notes?|message|copy|let|know|update|cc|fax|send|write|report|notify|inform|tell|share|informed|email|e-mail)\b", I)
 
 
 def _letter(part: str, sentence: str) -> bool:
-    from . import letters      # reads the database elsewhere, so not at the top
-    return any(not a["off"] for a in letters.asked(part) or ()) or any(not a["off"] and part.lower() in a["said"].lower() for a in letters.asked(sentence) if re.search(r"\b(?:letter|note|message|copy|let|know|update|cc|fax)\b", part, I))
+    return bool(_LETTER.search(part)) and (bool(_letters(part)) or any(part.lower() in said for said in _letters(sentence)))
 
 
 def _known(part: str) -> bool:
@@ -183,58 +293,146 @@ def _known(part: str) -> bool:
     return all(w in KNOWN or w.rstrip("s") in KNOWN or w in _diseases() or all(x in KNOWN or x in _diseases() for x in w.split("-")) for w in words)
 
 
+# words of drug names that are ordinary words ("Contact lens fitting", "Serum ACE", "Cardiology to clear her")
+_NO_DRUG = frozenset("lubricating sodium optic contact lens lenses clear patch patches shield bandage implant serum plugs dilation injection triple white green mineral hygiene pressure surgery tears light heavy cleanser solution saline baby water balance relief vision ocular gentle advanced extra care".split())
+
+
 @lru_cache(1)
 def _drug_names() -> frozenset:
     rows = [" ".join(line.split("|")[:2]) for line in f"{drug_labels.DRUGS}\n{drug_labels.COMBINED}".splitlines()]
-    return frozenset(w for w in re.findall(r"[a-z]{5,}", " ".join([*rows, drug_labels.OTHER, drug_labels.NOT_COMPARED]).lower()) if w not in ("lubricating", "sodium", "optic"))
+    return frozenset(re.findall(r"[a-z]{5,}", " ".join([*rows, drug_labels.OTHER, drug_labels.NOT_COMPARED]).lower())) - _NO_DRUG
 
 
 def _drug(part: str) -> bool:
     return bool(L.ANY_MED.search(part) or FORMAT.search(part) or sr.FREQ.search(part) or set(re.findall(r"[a-z]{5,}", part.lower())) & _drug_names())
 
 
-def _nobody(part: str, sentence: str, entries: tuple, asked: tuple, resulted: bool) -> bool:
-    """Is this part of the plan work, or words nobody can be sure about, that stands nowhere?"""
-    bare = IF_POSSIBLE.sub(" ", PLAIN_NOT.sub(" ", part))
-    cond = IF.search(bare)
-    if cond:                                                                       # "emergency room if trouble breathing": advice; "CT now if possible": not
-        if not (AT_ONCE.search(bare[:cond.start()]) and any(rx.search(bare[:cond.start()]) for rx in WORK)) and not (TEST.search(bare[:cond.start()]) and not CONTACT.search(bare[:cond.start()])):
-            return False
-        bare = bare[:cond.start()]
-    work = next((m for rx in WORK if (m := rx.search(bare)) and not (rx is CONTACT and SELF.search(bare[m.start():]))), None)
-    if SELF.search(bare) and not (work and work.re in (TEST, SURGERY, HOSPITAL)):
+def _work(bare: str):
+    """The word that makes this part work for somebody. "Shower after surgery": the surgery is only a point in time."""
+    bare = ANCHOR.sub(lambda m: " " * len(m[0]), bare)
+    return next((m for rx in WORK if (m := rx.search(bare)) and not (rx is CONTACT and SELF.match(bare, m.start()))), None)
+
+
+def _is_work(p: str, s: str) -> bool:
+    """Is this part of the sentence something somebody has to do? When unsure: yes. What makes it a "no" are whole known ways to say it."""
+    if NAMED.match(p) or CANCEL.match(p):
+        return True
+    bare = PLAIN_NOT.sub(" ", IF_POSSIBLE.sub(" ", re.sub(r"\bon[- ]call\b", " ", p, flags=I)))
+    if m := WHETHER.search(bare):                                   # "Ask her cardiologist if Eliquis can be held"
+        if not re.match(r"see|check on", m[1], I) or DESK.search(bare[m.end():]) or CARE.search(bare[m.end():]):
+            return not SELF.match(bare, m.start()) and not NOT_FIRST.match(bare)
         return False
     send = HOSPITAL.search(bare)
-    if work:
-        if resulted and re.search(r"\b(?:result|patholog\w+|cultures?|biops\w+)\b", bare, I) and not re.search(r"\b(?:repeat|another|schedule|refer)\b", bare, I):
+    if send and not re.match(r"\W*\w+ (?:records?|notes?|reports?|summary)\b", bare[send.start():], I):
+        warning = WARNING.search(bare, send.end() - 1) and not AT_ONCE.search(bare) and not re.search(r"\b(?:send|transfer|admit)\b", bare, I)
+        return not (warning or GONE.search(bare) or NOT_FIRST.match(bare) or IF.search(bare) and not (AT_ONCE.search(bare[:IF.search(bare).start()]) or STAFF_IF.search(bare)))
+    if cond := IF.search(bare):                                     # "Inject if fluid returns": not yet. "Do it at the hospital if she cannot come": somebody has to know
+        if STAFF_IF.search(bare):
+            return bool(_work(bare))
+        bare = bare[:cond.start()]
+        if not AT_ONCE.search(bare):
             return False
-        wanted = work.re in (SURGERY, TEST) and WANTS.search(sentence)               # "Discussed SLT, she wants to go ahead"
-        if NOT.search(bare[:work.start()]) or TALK.match(bare) and not wanted:
-            return False
-        if DONE.search(bare) and not AHEAD.search(bare) and not (wanted and re.search(r"\bdiscuss|explain|review", bare, I)) or RESULTS.search(bare):
-            return False
-        if PLANNED_TEST.search(bare[:work.start()]) and not NOW.search(bare):
-            return False
-    if not send:
-        if cov.RETURN.search(bare) and not (work and work.re is TEST and _BODY.search(bare)) and not CONTACT.search(bare):
-            return False
-        if returns.named_visits(bare) or returns.next_day_return(bare, cov.dt.date(2000, 1, 1)) or _letter(part, sentence):
-            return False
-        if _drug(bare) and not CONTACT.search(bare) and not (work and work.re is DESK and re.search(r"auth|approv|insur|form|records?|assist", bare, I)):
-            return False
-    if re.match(r"\W*(?:keep|goal|target|aim)\b", bare, I) and work and work.re in (TEST, DESK, CARE):      # "Keep the A1c under seven": a goal
+    work, staff = _work(bare), STAFF.match(bare)
+    if NOT_FIRST.match(bare) or NOT_AFTER.search(bare) or work and NOT.search(bare[:work.start()]):
         return False
-    whom = re.split(r"\b(?:for|regarding|about|to (?:discuss|evaluate|rule))\b", bare, maxsplit=1)[0] if cov.REFERRAL.search(bare) or re.match(r"\W*(?:please )?(?:refer|consult)", bare, I) else ""
-    to = order_details._names(_SERVICES, whom)
-    if to and any(to <= order_details._names(_SERVICES, e) for e in entries):                  # "Refer to oculoplastics for biopsy": the referral is on the list
+    me = SELF.search(bare)
+    if me and me.start() < 40 and not (work and work.re is not DESK and work.start() < me.start()) or re.search(r"\byour\b", bare, I):
         return False
-    if any(_holds(e, bare) for e in entries) or any(_holds(q, bare) for q in asked):
+    if THEIRS.match(bare):
+        return False
+    if work and re.match(r"\W*(?:i |we )?recommend(?:ed)? (?!against)", bare, I) and work.re is not DESK and not UNWANTED.search(s):
+        return True
+    if TALK.match(bare):
+        return bool(work and work.re in (SURGERY, TEST) and WANTS.search(s) and not UNWANTED.search(s))      # "Discussed SLT, she wants to go ahead"
+    if PATIENT.match(bare) and not (work and (work.re is CONTACT or AT_ONCE.search(bare) and work.re in (TEST, SURGERY))):
+        return False
+    needy = NEEDY.search(bare)
+    if not staff and not needy and (FINITE.search(bare) or RESULTS.search(bare)) or RESULTS.search(bare) and not staff:
+        return False
+    if work and DONE.search(bare) and not staff and not AHEAD.search(bare):
+        return False
+    if work and work.re in (SURGERY, TEST) and staff is None and (m := re.search(r"\bwith possible\b", bare, I)) and work.end() <= m.start():
+        return True                                                 # "Exam under anesthesia left eye with possible enucleation"
+    if (m := MAYBE.search(bare)) and not NOW.search(bare) and not (staff and m.start() > 12 and re.search(r"\bpossible|\bif\b", m[0], I)):
+        return bool(re.search(r"\bfor possible\b", bare, I) and work and CARE.search(bare[:m.start()] or bare))
+    if cov.RETURN.search(bare) and not (work and (work.re is CONTACT or work.re is TEST and re.search(rf"{_BODY.pattern}|\b(?:fa|icg|\w*angiogra\\w+)\\b", bare, I) or work.re is DESK and _OFFICE.search(bare))) and not (work and work.re is CARE and not staff and re.search(r"today|tomorrow|this|with", bare, I)):
+        return False
+    if returns.named_visits(bare) or returns.next_day_return(bare, cov.dt.date(2000, 1, 1)) and not re.search(r"\bcurve\b", bare, I) or _letter(p, s):
+        return False
+    if work and work.re is CARE and _drug(bare) and re.search(r"\bfrom (?:her|his)\b", bare, I):      # "Aspirin 81 mg from her cardiologist"
+        return False
+    if _drug(bare) and not (work and work.re in (CONTACT, TEST, CARE, DESK)):      # the drug checks ask about drugs
         return False
     if POWER.search(bare) and not (work and work.re not in (TEST, SURGERY)) and not re.search(r"\b(?:order|send|call|fit|dispense)\b", bare, I):
         return False
-    if not work:                                                                    # nothing in it is work we know of
-        return bool(re.search(r"[a-z]{3}", bare, I)) and not (_known(bare) or EXAM.search(bare) or REMARK.search(bare) or DONE.search(bare) or NOT.search(bare) or PLANNED_TEST.search(bare))
-    return True
+    if work:
+        return True
+    # nothing in it is work we know of: asked about if it is a short name of something we do not know ("Handicap tag"), no sentence about something
+    words = re.findall(r"[a-z][a-z'-]*", bare.lower())
+    return bool(staff and not _known(bare)) or 1 <= len(words) <= 4 and any(len(w) > 3 for w in words) and not (_known(bare) or EXAM.search(bare) or DONE.search(bare) or NOT.search(bare) or re.match(r"\w+(?:ing|ly)\b", words[0]))
+
+
+def _list_end(parts: list, s: str, k: int) -> int:
+    """The last part of the list that part k begins: "No MRI, CT or lumbar puncture", "Discussed risks including bleeding, infection and more surgery"."""
+    for j in range(k + 1, min(k + 9, len(parts))):
+        a, b, sep = parts[j]
+        p = s[a:b]
+        if STAFF.match(p) or AT_ONCE.search(p) or len(p) > 60:
+            return k
+        if sep in ("and", "or", "but") or re.search(r"\b(?:and|or|nor)\b", p, I):
+            return j if sep != "but" else j - 1
+    return k
+
+
+@lru_cache(512)
+def _wanted(s: str) -> tuple[tuple[int, int], ...]:
+    """The parts of one sentence of the plan that somebody has to do, whatever stands on the lists already."""
+    if cov.QUESTION.search(s) or SECTION.match(s):
+        return ()
+    parts, out, k = _parts(s), [], 0
+    while k < len(parts):
+        a, b, _ = parts[k]
+        p, last = s[a:b], k == len(parts) - 1
+        if not last and (m := re.match(r"\W*(?:but |and |or )?(?:only )?(?:if|unless|in case|assuming|provided|should)\b", s[parts[k + 1][0]:], I)) and k + 1 == len(parts) - 1:
+            x, y, _ = parts[k + 1]                                  # "Trabeculectomy left eye, if the drops fail"
+            if STAFF_IF.search(s[x:y]) and _is_work(p, s):
+                out.append((a, y))
+            elif IF_POSSIBLE.search(s[x:y]) or AT_ONCE.search(p):
+                out += [(a, b)] if _is_work(p, s) else []
+            k += 2
+            continue
+        if re.match(r"\W*(?:if|unless|in case|in the event|assuming|provided|should (?:she|he|they|it|the|there|any))\b", p, I) and not last:
+            whole = STAFF_IF.search(p) and any(_work(s[x:y]) for x, y, _ in parts[k + 1:])      # "If imaging cannot be done today, send her to the ER"
+            j = k + 1
+            while j + 1 < len(parts) and parts[j + 1][2] not in (",", ";", ""):                  # "..., switch to tobramycin and call her"
+                j += 1
+            out += [(a, parts[j][1])] if whole else []
+            k = j + 1
+            continue
+        if ONCE.match(p) and not last and not _work(p[:0] + p.split(",")[0]) or ONCE.match(p) and not last and not STAFF.match(p):
+            x, y, _ = parts[k + 1]                                  # "Once the infection clears, dacryocystorhinostomy left side": with its condition, or it would say "do it"
+            if (w := _work(s[x:y])) and w.re in (TEST, SURGERY, CARE) and _is_work(s[x:y], s):
+                out.append((a, y))
+            k += 2
+            continue
+        if NOT_FIRST.match(p) or TALK.match(p) or PATIENT.match(p) or HOSPITAL.search(p) and not _is_work(p, s):
+            j = _list_end(parts, s, k)
+            if j > k:
+                k = j + 1
+                continue
+        if _is_work(p, s):
+            out.append((a, b))
+        elif cov.RETURN.search(p) and not CONTACT.search(p):
+            while k + 1 < len(parts):                               # "Return in 6 months with OCT and visual field": done at that visit
+                x, y, sep = parts[k + 1]
+                q = s[x:y]
+                if re.match(r"(?:again )?in (?:\w+ ){1,3}(?:days?|weeks?|months?|years?)\b", q, I) or CLINIC.search(q) and not (_BODY.search(q) and not re.search(r"\boct|imaging", q, I) or AT_ONCE.search(q) or HOSPITAL.search(q) or CONTACT.search(q) or CARE.search(q)
+                                                                                                                                or re.match(rf"\W*(?:order|schedule|refer|send|obtain|call|book)\b", q, I)):
+                    k += 1
+                else:
+                    break
+        k += 1
+    return tuple(out)
 
 
 def _asked(items) -> tuple[str, ...]:
@@ -245,47 +443,56 @@ def _asked(items) -> tuple[str, ...]:
         quote = " ".join(re.findall(r'"([^"]+)"', message))
         if field in (FIELD, None) or not name:
             continue
+        pieces = [q[a:b] for q in [_strip_head(quote)] for a, b, _ in _parts(q)]
         if name == "referral":
-            out += [p for p in _split(quote) if cov.REFERRAL.search(p) or re.search(r"\brefer|\bconsult", p, I)] or [quote]
+            out += [p for p in pieces if cov.REFERRAL.search(p) or re.search(r"\brefer|\bconsult", p, I)] or [quote]
+        elif name == "blood tests":
+            out += [p for p in pieces if _BLOOD.search(p)] or [name]
         elif name == "treatment" or field.startswith("orders[") and not any(n == name for n, _ in cov.ORDER_RX):
             out.append(name if name != "treatment" else quote)
         else:
             rx = next((r for n, r in [*cov.ORDER_RX, *L.PROC_RE] if n == name), None)
-            out += [p for p in _split(quote) if rx and rx.search(p)] or [name]
+            out += [p for p in pieces if rx and rx.search(p)] or [name]
     return tuple(out)
+
+
+def _stands(p: str, entries: tuple, asked: tuple, resulted: tuple) -> bool:
+    """Is this part on the list of orders, among the codes, or asked about by another question already?"""
+    if resulted and re.match(r"\W*(?:\w+ )?(?:swab|cultur|biops)", p, I) and re.search(r"\b(?:swabbed|cultured|biopsied|plated|sent|taken)\b", p, I) and not CONTACT.search(p):
+        return True                                                  # the taking itself, told in words the order does not repeat
+    if resulted and re.search(r"\b(?:result|patholog\w+|lab)\b", p, I) and not CONTACT.search(p) and any(re.search(r"patholog|biops", p, I) and "biops" in r or not re.search(r"patholog|biops", p, I) for r in resulted):
+        return True                                                  # "Sent to pathology" beside "Result of the biopsy"
+    whom = re.split(r"\b(?:for|regarding|about|to (?:discuss|evaluate|rule))\b", p, maxsplit=1)[0] if cov.REFERRAL.search(p) or re.match(r"\W*(?:please )?(?:refer|consult)", p, I) else ""
+    to = order_details._names(_SERVICES, whom)
+    if to and any(to <= order_details._names(_SERVICES, e) for e in entries):                  # "Refer to oculoplastics for biopsy": the referral is on the list
+        return True
+    plain = " ".join(p.lower().split())
+    return any(_holds(e, p) or plain in " ".join(e.lower().split()) for e in (*entries, *asked))
 
 
 def lines(text: str, draft_plan: str | None, plan: str | None, orders, billing, items=()) -> list[str]:
     """The parts of the plan that are nobody's, word for word. text: the physician's words; plan: the submitted one; items: what the other checks ask about."""
     if not (plan or text):
         return []
-    entries = tuple([o.title for o in orders] + [c.description for c in (*billing.procedures, *billing.diagnostics)])
-    resulted = any(RESULT.match(o.title) or re.search(r"\bresults?\b", o.title, I) for o in orders)
+    entries = tuple(dict.fromkeys([o.title for o in orders] + [c.description for c in (*billing.procedures, *billing.diagnostics)]))
+    resulted = tuple(o.title.lower() for o in orders if re.search(r"\bresults?\b", o.title, I))
     asked = _asked(items)
     mine = _sentences(plan or "")
     had = _key(draft_plan or "")
     said = [s for s in spoken_plan(text) if (k := _key(s)) and len(k & had) * 2 < len(k) and s not in mine]      # what the draft's plan lost; what the physician took out of the plan is out
     out: list[str] = []
     for s in dict.fromkeys(mine + said):
-        if cov.QUESTION.search(s) or SECTION.match(s):
-            continue
-        joined = None
-        parts = _split(s)
-        for k, p in enumerate(parts):
-            if k and re.match(r"(?:if|unless|should)\b", parts[k - 1], I) and not NOW.search(p):
-                joined = None                                                       # "If fluid recurs, inject.": not yet
-                continue
-            if k and cov.RETURN.search(parts[k - 1]) and re.match(r"(?:again )?in (?:\w+ ){1,3}(?:days?|weeks?|months?|years?)\b", p, I):
-                continue                                                            # "Return in 3 weeks for a pressure check, then in 4 months with OCT"
-            if not _nobody(p, s, entries, asked, resulted):
-                joined = None
-                continue
-            at = s.find(p)
-            if joined is not None and not re.match(rf"\W*{_VERB}\b", p, I) and (a := s.find(out[-1])) >= 0 and len(s[a:at + len(p)]) <= 160 and _kind(p)[0] == _kind(out[-1])[0] != "referral":
-                out[-1] = s[a:at + len(p)]                                          # "ESR, CRP and platelets stat" is one line
+        before = None                                               # the last part taken: (start, end)
+        for a, b in _wanted(s):
+            p = s[a:b]
+            if _stands(p, entries, asked, resulted):
+                before = None
+            elif before and s[before[1]:a].strip(" ,&").lower() in ("", "and", "plus") and not re.match(rf"\W*{_VERB}\b", p, I) and b - before[0] <= 160 and _kind(p)[0] == _kind(out[-1])[0] != "referral" and not sr.sides(s[before[0]:before[1]]):
+                before = (before[0], b)                             # "ESR, CRP and platelets stat" is one line
+                out[-1] = s[before[0]:b]
             else:
                 out.append(p)
-            joined = True
+                before = (a, b)
     return [x for x in dict.fromkeys(x.replace('"', "'") for x in out)]
 
 
@@ -294,11 +501,14 @@ def questions(text: str, draft_plan: str | None, plan: str | None, orders, billi
     return [("uncertain", FIELD, "Plan: nobody is told about " + " and ".join(f'"{x}"' for x in found))] if found else []
 
 
+_OFFICE = re.compile(r"\b(?:records?|authori[sz]ation|prior auth\w*|approval|insurance|clearance|forms?|paperwork|transfer\w*|copy of|report from|operative report|interpreter|transport\w*|wheelchair|isolation room|assistance program)\b", I)
+
+
 def _kind(words: str) -> tuple[str, str]:
     """(kind of order, who does it): signing gives referrals to the front desk and everything else to the technician."""
-    if HOSPITAL.search(words) or CONTACT.search(words):
+    if HOSPITAL.search(words) or CONTACT.search(words) or _OFFICE.search(words) and not re.match(r"\W*(?:\w+ )?photo", words, I) or re.match(r"\W*(?:please |we will |i will )*(?:refer|consult)", words, I):
         return "referral", "front desk"
-    if SURGERY.search(words) and not re.search(r"\bbiops\w+|\bpatholog", words, I):
+    if SURGERY.search(ANCHOR.sub(" ", words)) and not re.search(r"\bbiops\w+|\bpatholog", words, I):
         return "procedure", "technician"
     if TEST.search(words):
         return ("imaging" if _BODY.search(words) else "test"), "technician"
@@ -315,37 +525,53 @@ def tasks(message: str) -> list[dict]:
     return out
 
 
+def no_eye(title: str) -> bool:
+    """Paperwork, a call, a hospital: no eye belongs to it, whatever the rest of its sentence was about."""
+    return bool(errand(title) and not (SURGERY.search(title) or TEST.search(title)) or _OFFICE.search(title) or HOSPITAL.search(title) or re.match(r"\W*(?:sign )?(?:consent|\w+ anesthesia|specimen)", title, I))
+
+
 def errand(title: str) -> bool:
-    """Is this "referral" a call, records to fetch or a visit to book? Then no report comes back: signing makes it a plain task of the front desk."""
-    return not re.search(r"\brefer|\bletter|\bconsult|\bevaluat|\btherap|\brehab|\bopinion\b|\bclinic\b", title, I) and not HOSPITAL.search(title) \
-        and bool(CONTACT.search(title) or DESK.search(title) or cov.RETURN.search(title) or re.search(r"\bvisits?\b", title, I))
+    """Is this "referral" a call, records to fetch or a visit here to book? Then no report comes back: signing makes it a plain task of the front desk. Anything that may be a visit with another doctor is none."""
+    if re.search(r"\brefer|\bletter|\bconsult|\bevaluat|\btherap|\brehab|\bopinion\b|\bclinic\b", title, I) or order_details.SENDS.search(title) or re.match(r"\W*(?:to )?(?:the )?(?:er|ed|emergency)\b", title, I):
+        return False
+    office = re.search(r"\b(?:records?|authori[sz]ation|prior auth\w*|approval|insurance|paperwork|forms?)\b", title, I)
+    visit = cov.RETURN.search(title) or re.search(r"\b(?:visits?|appointments?|schedul\w+|book|arrange|set up|get (?:her|him|them)|seen|see)\b", title, I)
+    if visit and not office:
+        return not (CARE.search(title) or order_details._names(_SERVICES, f"refer to {title}"))
+    return bool(office or CONTACT.search(title) and not re.match(r"\W*contact \w+ for\b", title, I))
 
 
 # ---------- something taken and sent away ----------
-_SPECIMEN = re.compile(r"\b(?:(?P<of>corneal|conjunctival|lid|eyelid|temporal artery|orbital|vitreous|aqueous|viral|fungal|bacterial) )?(?:(?:shave|punch|incisional|excisional|corneal|scraping) (?:and )?)?(?P<what>biops(?:y|ies)|cultures?)\b", I)
-_TAKEN = re.compile(r"\b(?:done|taken|performed|sent|obtained|collected|plated|submitted|completed)\b", I)
-_NOT_TAKEN = re.compile(r"\b(?:no|not|never|will|to be|refer\w*|schedule\w*|plan(?:ned|s)?|need(?:s|ed)?|consider\w*|if|declin\w+|defer\w*|recommend\w*|discuss\w*|negative|positive|grew|growth|showed|shows|came back|result\w* (?:is|was|were|showed)|benign|reviewed|yesterday|"
-                        r"outside|elsewhere|(?:at|in|by) (?:the |an |her |his )?(?:er|emergency|hospital|urgent care|dr|other|outside)|was told|mother|father|sister|brother|before|previous\w*|prior|ago|last)\b", I)
+_SPECIMEN = re.compile(r"\b(?:(?P<of>corneal|conjunctival|lid|eyelid|temporal artery|orbital|vitreous|aqueous|conjunctival|viral|fungal|bacterial) )?(?:(?:shave|punch|incisional|excisional|corneal|scraping) (?:and )?)?(?P<what>biops(?:y|ies|ied)|cultures?|cultured|patholog(?:y|ist)|path(?=\W*$)|histolog\w+|specimens?|swab(?:s|bed)?|pcr)\b", I)
+_TAKEN = re.compile(r"\b(?:done|taken|took|performed|sent|obtained|collected|plated|submitted|completed|biopsied|cultured|swabbed|plated)\b", I)
+_HERE = re.compile(r"\b(?:today|od|os|ou|eyes?|eyelids?|lids?|cornea|corneal|conjunctiva\w*|orbit\w*|lash(?:es)?|canthus|brow|nodule|lesion|ulcer|infiltrate|chalazion|papilloma|shave|punch|temporal artery|scraping\w*|vitreous|aqueous|(?:ac|vitreous) tap|contact lens)\b", I)
+# not taken, not today, or not by us. When unsure nothing is written down.
+_NOT_TAKEN = re.compile(r"\b(?:not|never|will|would|can|could|may|might|should|must|be|refer\w*|schedule\w*|plan(?:ned|s)?|need(?:s|ed)?|consider\w*|if|declin\w+|defer\w*|recommend\w*|discuss\w*|negative|positive|grew|grows|growth|show(?:ed|s)|came back|confirmed|result\w*|benign|reviewed|yesterday|next|tomorrow|"
+                        r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|consent\w*|forms?|tray|photos?|slides?|orders? sent|paperwork|healing|healed|site|outside|elsewhere|(?:at|in|by|from) (?:the |an |her |his |a )?(?:er|ed|emergency|hospital\w*|urgent care|dr|other|outside|mayo|dermatolog\w+|pulmonolog\w+|pediatrician|"
+                        r"oculoplastic\w*|oncolog\w+|surgeon|doctor|(?:19|20)\d\d|january|february|march|april|june|july|august|september|october|november|december)|was told|she had|he had|had an?|mother|father|sister|brother|previous\w*|prior|ago|last|first visit|"
+                        r"breast|lung|liver|skin|muscle|blood|throat|urine|nasal|bone|kidney|thyroid|colon|prostate|visual)\b|\bno (?:biops\w+|cultures?|growth|patholog\w+|specimen)", I)
 
 
 def taken(text: str) -> list[tuple[str, str]]:
-    """(title, eye) for each biopsy or culture the physician says was taken today."""
+    """(title, eye) for each biopsy or culture the physician says was taken here today."""
     out: dict[str, str] = {}
     for a, b in sr.sentences(text):
-        s = HEAD.sub("", text[a:b], count=1)
-        for p in re.split(r"[;,](?=\s)|\b(?:but|then)\b", s):
+        s = _strip_head(" ".join(text[a:b].split()))
+        if cov.QUESTION.search(s) or not _SPECIMEN.search(s):
+            continue
+        for p in re.split(r"[;](?=\s)|,(?! (?:and )?(?:sent|submitted|tolerated))(?=\s)|\b(?:but|then)\b", s):
             m = _SPECIMEN.search(p)
-            if not m or not _TAKEN.search(p) or _NOT_TAKEN.search(p) or cov.PAST.search(p) or cov.QUESTION.search(s):
+            if not m or not _TAKEN.search(p) or not (_HERE.search(p) or len(p.split()) <= 4) or _NOT_TAKEN.search(p) or cov.PAST.search(p) or re.match(r"\W*(?:send|sent) (?:to|the)", p, I) or re.match(r"specimen", m["what"], I) and not re.search(r"\blab|\bpatholog", p, I):
                 continue
-            what = "biopsy" if m["what"].lower().startswith("biops") else "culture"
+            what = "culture" if m["what"].lower().startswith("cultur") else "swab" if re.match(r"swab", m["what"], I) else "pcr test" if m["what"].lower() == "pcr" else "biopsy" if re.search(r"\bbiops", p, I) else "pathology"
             eyes = sr.sides(p) or sr.sides(s)
-            out.setdefault(f"Result of the {(m['of'] or '').lower()} {what}".replace("  ", " "), "OU" if len(eyes) == 2 else next(iter(eyes), "NA"))
+            out.setdefault(f"Result of the {(m['of'] or '').lower()} {what}".replace("  ", " ").replace("pcr", "PCR"), "OU" if len(eyes) == 2 else next(iter(eyes), "NA"))
     return list(out.items())
 
 
 def fill(result, text: str, order) -> None:
     """After any provider: the result of what was taken today is on the list of orders, where the physician sees it and can take it off."""
     for title, eye in taken(cov.physician_words(text)):
-        what = title.split()[-1]
-        if not any(re.search(rf"\bresults?\b.*\b{what}|\b{what}\w*\b.*\bresults?\b|\bpathology\b", o.title, I) for o in result.orders):
+        what = title.removesuffix(" test").split()[-1].lower()
+        if not any(re.search(rf"\bresults?\b.*\b{what}|\b{what}\w*\b.*\bresults?\b" + ("" if what in ("culture", "swab", "pcr") else r"|\bpatholog|\bhistolog|\bhistopath"), o.title, I) for o in result.orders):
             result.orders.append(order(kind="test", title=title, eye=eye))
