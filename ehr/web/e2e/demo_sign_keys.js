@@ -26,7 +26,7 @@ async function run(browser, [W, H]) {
   await page.waitForSelector('[data-testid=workspace]');
   const id = page.url().split('id=')[1];
   await page.fill('textarea', 'Lids OU normal. Cornea OU clear. Assessment: dry eye syndrome OU. Plan: start artificial tears OU qid. Return 3 months.');
-  await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review-title]');
+  await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review-title]', { timeout: 30000 });
   for (let i = 0; i < 12 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').count(); i++) {
     await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').first().click({ timeout: 3000 }).catch(() => {}); await sleep(400);
   }
