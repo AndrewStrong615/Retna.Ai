@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import audit, auth, db
-from .main import FRONT, app, conn_for
+from .main import FRONT, LAST_DAY, app, conn_for
 
 USUAL = {"days": [None, *[["09:00", "17:00"]] * 5, None], "lunch": None, "minutes": {}}     # nobody has entered the hours yet
 MINUTES = 20
@@ -145,7 +145,7 @@ def unknown(conn) -> tuple[dict, set]:
 
 def to_move(conn) -> list[dict]:
     hit, _ = unknown(conn)
-    rows = conn.execute("SELECT a.*, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, u.full_name AS provider FROM appointments a "
+    rows = conn.execute(f"SELECT a.*, {LAST_DAY} AS late_after, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, u.full_name AS provider FROM appointments a "
                         "JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id WHERE appointment_id = ANY(%s) "
                         "ORDER BY starts_at", (list(hit),)).fetchall() if hit else []
     return [{**r, "why_keys": hit[r["appointment_id"]][0], "why": hit[r["appointment_id"]][1]} for r in rows]

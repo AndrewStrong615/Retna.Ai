@@ -28,6 +28,10 @@ export const closedDay = (h: Hours, day: string, provider: string, worked = fals
   const clinic = clinicClosed(h, day), open = (h.hours ?? USUAL).days[weekday(day)];
   return [clinic, doctorAway(h, day, provider), !clinic && !open && (h.hours ? `The clinic is closed on ${DAYS[weekday(day)]}s.` : !worked && GUESS)].filter(Boolean).join(" ");
 };
+/** A US holiday on which nobody has said whether the clinic is open; "" on any other day. */
+export const holiday = (h: Hours, day: string) => (h.holidays ?? []).filter((x) => x.day === day).map((x) => `This is ${x.name}, and the clinic is not marked as closed.`).join(" ");
+/** Why this day is never filled in by itself; "" when it can be. A person can still choose it. */
+export const notFilled = (h: Hours, day: string, provider: string, worked = false) => [closedDay(h, day, provider, worked), holiday(h, day)].filter(Boolean).join(" ");
 /** What is unusual about this time; "" when nothing is. A warning, never a refusal. */
 export const oddTime = (h: Hours, at: string, provider: string) => {
   const day = at.slice(0, 10), t = at.slice(11, 16), e = h.hours ?? USUAL, span = e.days[weekday(day)], end = mins(t) + visitMinutes(h, provider), clinic = clinicClosed(h, day);
@@ -35,14 +39,14 @@ export const oddTime = (h: Hours, at: string, provider: string) => {
     : t < span[0] || t >= span[1] ? (h.hours ? `The clinic is open ${clock(span[0])} to ${clock(span[1])} that day.` : GUESS)
     : e.lunch && t < e.lunch[1] && end > mins(e.lunch[0]) ? `Lunch is ${clock(e.lunch[0])} to ${clock(e.lunch[1])}.`
     : h.hours && end > mins(span[1]) ? `The visit would end after the clinic closes at ${clock(span[1])}.` : "";
-  return [clinic, doctorAway(h, day, provider), ...(clinic ? [] : [...(h.holidays ?? []).filter((x) => x.day === day).map((x) => `This is ${x.name}, and the clinic is not marked as closed.`), why])].filter(Boolean).join(" ");
+  return [clinic, doctorAway(h, day, provider), ...(clinic ? [] : [holiday(h, day), why])].filter(Boolean).join(" ");
 };
 /** When the clinic opens that day: where a form starts when there is nothing better. */
 export const opening = (h: Hours, day: string) => (h.hours ?? USUAL).days[weekday(day)]?.[0] ?? "09:00";
-/** The places of that day, one after the other, the lunch break left out; none on a closed day unless `anyway` (somebody works there all the same). */
+/** The places of that day, one after the other, the lunch break left out; none on a closed day or an unmarked holiday unless `anyway` (somebody works there all the same). */
 export const places = (h: Hours, day: string, provider: string, anyway = false): string[] => {
   const e = h.hours ?? USUAL, span = e.days[weekday(day)] ?? (anyway ? open : null), step = visitMinutes(h, provider), out: string[] = [];
-  if (!span || (!anyway && closedDay(h, day, provider))) return out;
+  if (!span || (!anyway && notFilled(h, day, provider))) return out;
   const lunch = e.lunch && [mins(e.lunch[0]), mins(e.lunch[1])];
   for (let m = mins(span[0]); m + step <= mins(span[1]); m += step) {
     if (lunch && m < lunch[1] && m + step > lunch[0]) { m = lunch[1] - step; continue; }
@@ -52,16 +56,42 @@ export const places = (h: Hours, day: string, provider: string, anyway = false):
 };
 /** The next day after this one on which the doctor sees patients. weekends: also a weekend while no hours are entered (somebody may be booked on it). */
 export const nextOpen = (h: Hours, day: string, provider: string, weekends = false) => {
-  for (let n = 1; n <= 1100; n++) { const d = plusDays(day, n); if (!closedDay(h, d, provider, weekends) && places(h, d, provider, weekends).length) return d; }
+  for (let n = 1; n <= 1100; n++) { const d = plusDays(day, n); if (!notFilled(h, d, provider, weekends) && places(h, d, provider, weekends).length) return d; }
   return plusDays(day, 1);
 };
+export const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 /** The day for a return visit that is due, never before `first`: that day, else the nearest open one, as long as the doctor can wait that long (`limit`: the last
  *  day, at a week's return two days late). Before it: at most as many days early as it may be late, or three (a long weekend). When nothing fits it is late, and the form says so. */
 export const returnDay = (h: Hours, due: string, first: string, provider: string, limit?: string | null) => {
-  const day = due > first ? due : first, days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
-  const soon = !!limit && (!!h.hours || !!clinicClosed(h, day) || !!doctorAway(h, day, provider));      // a weekend of a clinic without hours: the Friday before, as ever
+  const day = due > first ? due : first;
+  const soon = !!limit && (!!h.hours || !!clinicClosed(h, day) || !!doctorAway(h, day, provider) || !!holiday(h, day));      // a weekend of a clinic without hours: the Friday before, as ever
   const most = Math.max(3, limit ? days(due, limit) : 0), after = nextOpen(h, day, provider);
   for (let n = 0; n <= most && plusDays(day, -n) >= first; n++)
     if (places(h, plusDays(day, -n), provider).length) return soon && after <= limit && days(day, after) < n ? after : plusDays(day, -n);
   return after;
+};
+
+export type Offer = { day: string; provider: string };
+/** The doctor has no day before the visit is too late (`limit`), but there is an earlier one: a holiday if the clinic is open then, another doctor, and last the
+ *  first day with this one. A person chooses; nothing is filled in. [] when there is nothing to choose. */
+export const offers = (h: Hours, due: string, first: string, provider: string, providers: string[], limit?: string | null): Offer[] => {
+  const own = returnDay(h, due, first, provider, limit);
+  if (!limit || own <= limit) return [];
+  const rank = (x: Offer) => (x.day <= limit ? Math.abs(days(due, x.day)) : 1e4 + days(due, x.day));      // in time and nearest to the day that was wanted, else the earliest
+  const best = (known: Hours, who: string[], before: string) => who.map((p) => ({ provider: p, day: returnDay(known, due, first, p, limit) })).filter((x) => x.day < before).sort((a, b) => rank(a) - rank(b))[0];
+  const other = best(h, providers.filter((p) => p !== provider), own);
+  const maybe = other && other.day <= limit ? undefined : best({ ...h, holidays: [] }, [provider, ...providers.filter((p) => p !== provider)], other?.day ?? own);
+  return other || maybe ? [maybe, other, { provider, day: own }].filter((x) => !!x) : [];
+};
+
+const date = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+/** For the physician who is about to sign, while the patient is still there: this return visit cannot be in time with them, why, and who is here when. "" when it can. */
+export const cannotBe = (h: Hours, due: string, limit: string, today: string, me: string, doctors: { user_id: string; full_name: string }[]) => {
+  const first = plusDays(today, 1), day = due > first ? due : first, own = returnDay(h, due, first, me, limit);
+  if (own <= limit || own <= first) return "";
+  const clinic = shut(h, day).find((x) => !x.provider_id), away = !!doctorAway(h, day, me), name = (h.holidays ?? []).find((x) => x.day === day)?.name;
+  const why = [clinic && `the clinic is closed${clinic.label ? ` (${clinic.label})` : ""}`, !clinic && name && `it is ${name}`,
+    !clinic && !(h.hours ?? USUAL).days[weekday(day)] && (h.hours ? `the clinic is closed on ${DAYS[weekday(day)]}s` : `it is a ${DAYS[weekday(day)]}`), away && "you are away"].filter(Boolean).join(" and ");
+  const other = offers(h, due, first, me, doctors.map((d) => d.user_id), limit).find((x) => x.provider !== me && !holiday(h, x.day));
+  return `${day === first ? "Tomorrow" : date(day)}: ${why || "you see nobody"}. You are next here on ${date(own)}${other ? `, ${doctors.find((d) => d.user_id === other.provider)!.full_name} on ${date(other.day)}` : ""}.`;
 };

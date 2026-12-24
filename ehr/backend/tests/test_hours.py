@@ -322,6 +322,41 @@ def test_a_follow_up_booked_on_a_closed_day_says_so(env, h, clinic):
     assert listed(c, h) == {}
 
 
+def test_a_follow_up_knows_how_long_it_can_wait(env, h, clinic):
+    """The last day the doctor's return visit can wait goes with it: into the signing window, onto the day's list and onto "call and move"."""
+    c, doc = clinic, doctor(env)
+    eid, pid, _, body = new_visit(c, h, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return tomorrow for pressure check, then return 4 weeks.")
+    asked = c.post(f"/encounters/{eid}/medication-list", headers=h["provider"], json={"medications": [], "plan_text": body["findings"]["plan_text"], "follow_up": body["follow_up"]}).json()
+    assert sign(c, h, eid, body).status_code == 200
+    mine = [r for r in c.get("/recalls", headers=h["frontdesk"]).json() if r["encounter_id"] == eid]
+    assert len(mine) == 2 and asked["returns"] == [{k: r[k] for k in ("due_on", "late_after")} for r in mine]      # the window says what signing then does
+    soon = mine[0]
+    at = lambda n: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=n)).strftime("%Y-%m-%dT10:00:00Z")
+    a = c.post(f"/recalls/{soon['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": at(1)}).json()
+    other = book(c, h, patient(c, h, "Plain"), doc, at(1)[:10], "11:00")
+    day = {x["appointment_id"]: x["late_after"] for x in c.get(f"/appointments?day={at(1)[:10]}", headers=h["frontdesk"]).json()}
+    assert day[a["appointment_id"]] == soon["late_after"] and day[other["appointment_id"]] is None      # nobody ordered that one
+    close(c, h, {"from_day": at(1)[:10], "label": "Water damage"})
+    row = listed(c, h)
+    assert row[a["appointment_id"]]["late_after"] == soon["late_after"] and row[other["appointment_id"]]["late_after"] is None
+
+
+@pytest.mark.parametrize("closed,said", [
+    (lambda doc, d: {"from_day": d(0), "to_day": d(9), "provider_id": doc}, True),
+    (lambda doc, d: {"from_day": d(5), "to_day": d(9), "provider_id": doc}, False),      # leaves later: still here to decide
+    (lambda doc, d: {"from_day": d(0), "to_day": d(2), "label": "Water damage"}, False)])  # the clinic, not the doctor
+def test_a_late_booking_says_when_its_doctor_is_away(env, h, clinic, closed, said):
+    c, doc = clinic, doctor(env)
+    d = lambda n: dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=n)
+    eid, pid, _, body = new_visit(c, h, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return tomorrow for pressure check.")
+    assert sign(c, h, eid, body).status_code == 200
+    [r] = [r for r in c.get("/recalls", headers=h["frontdesk"]).json() if r["encounter_id"] == eid]
+    assert close(c, h, closed(doc, d)).status_code in (200, 201)
+    assert c.post(f"/recalls/{r['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": f"{d(3)}T10:00:00Z"}).json()["late"]
+    [t] = [t for t in c.get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid]
+    assert t["urgent"] and (f"is away {d(0)} to {d(9)}: a doctor who is here must decide." in t["detail"]) == said and ("is away" in t["detail"]) == said
+
+
 @pytest.mark.parametrize("zone,utc", [("America/Chicago", "03:00"), ("Pacific/Kiritimati", "23:00")])
 def test_the_clinics_own_clock_counts(env, h, clinic, zone, utc):
     """Tuesday 3:00 UTC is Monday evening in Chicago, and Monday 23:00 UTC is Tuesday in Kiritimati."""
