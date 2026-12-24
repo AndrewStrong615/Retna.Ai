@@ -24,7 +24,7 @@ from . import redness, scribe_review as sr
 
 I = re.I
 CODE = "order_detail"
-_NOW = re.compile(r"(?<!not )(?<!not an )(?<!non[- ])\b(?:urgent(?:ly)?|emergen(?:t|tly|cy)|stat|asap|as soon as possible|immediate(?:ly)?|(?:right )?now(?! that\b)|right away|"
+_NOW = re.compile(r"(?<!not )(?<!not an )(?<!non[- ])\b(?:urgent(?:ly)?|emergen(?:t|tly|cy(?! contact))|stat|asap|as soon as possible|immediate(?:ly)?|(?:right )?now(?! that\b)|right away|"
                   r"at once|promptly|without delay|straight away|as soon as you can|same[- ]day|today|tonight|this (?:morning|afternoon|evening)|end of (?:the )?day|first thing|(?:next|first|soonest) available|within the hour|(?:sen[dt]|go) to (?:the )?(?:ed|er)|(?:cannot|can't|do not|don't) wait)\b", re.IGNORECASE)
 _ALONE = r"(?:urgent(?:ly)?|stat|asap|as soon as possible|same[- ]day|today|immediately|emergency)"
 _SOON = re.compile(r"\b(?:((?:a )?(?:couple(?: of)?|few))|(\w{1,9}?)(?: ?(?:-|–|to|or) ?\w{1,9}?)?)[ -]?(?:business )?(h|hrs?|hours?|days?)\b", re.IGNORECASE)
@@ -35,14 +35,14 @@ _GENERIC = re.compile(r"refer\w*|order\w*|repeat|schedule|obtain|please|evaluat\
 
 RESULT = sr.SPECIMEN_RESULT
 _EMERGENCY = r"(?:the )?(?:nearest |local |closest )?(?:e\.?r\.?|e\.?d\.?|emergency(?: (?:room|department|dept|ward|service))?|(?:trauma|stroke) cent(?:er|re))"
-_PLACE = rf"(?:{_EMERGENCY}|(?:the )?(?:nearest |local )?(?:hospital|operating room|o\.?r\.?(?= (?:now|today|tonight|tomorrow|for)|\W*$)|theat(?:er|re)|inpatient|ward))\b"
-_GO = r"(?:send|sent|sending|transfer\w*|direct|go|going|goes|went|take|taken|proceed\w*|present|report|head|straight|directly|immediately|over)"
+_PLACE = rf"(?:{_EMERGENCY}|(?:the )?(?:nearest |local )?(?:hospital|operating room|o\.?r\.?(?= (?:now|today|tonight|tomorrow|for|this|next|on|in the morning)|\W*$)|theat(?:er|re)|inpatient|ward))\b"
+_GO = r"(?:send|sent|sending|transfer\w*|direct|go|going|goes|went|take|taken|bring|walk|get|way|off|proceed\w*|present|report|head|straight|directly|immediately|over)"
 _WHOM = r"(?: (?:her|him|them|the patient|patient|pt|directly|straight|over|back|right|now|today|tonight|immediately|urgently|emergently|by \w+))*"
 # somebody has to bring the patient to a hospital (plan_lines.py)
-HOSPITAL = re.compile(rf"\b{_GO}\b{_WHOM} (?:to|over to) (?:(?!the\b|her\b|his\b)\w+ ){{0,2}}?{_PLACE}|\btransfer\w* to\b|\b(?:admit(?!s)|admission (?:to|for)|hospitali[sz]e|ambulance|911)\b|^\W*(?:to )?{_PLACE}|\bcall ahead\b|\b{_EMERGENCY}\b(?= (?:now|today|tonight|immediately|at once|right away)\b)|\b(?:in|at) {_EMERGENCY}(?=\W*$)", re.IGNORECASE)
+HOSPITAL = re.compile(rf"\b{_GO}\b{_WHOM} (?:to|over to) (?:(?!the\b|her\b|his\b)\w+ ){{0,2}}?{_PLACE}|\btransfer\w* to\b|\b(?:admit(?!s)|admission (?:to|for)|hospitali[sz]e|ambulance|911|ems|stroke (?:team|alert|code)|code stroke)\b|\b(?:needs?|requires?|will|must|should|to|gets?) (?:be |get )?(?:\w+ )?(?:admitted|admission)\b|\b(?:be|seen|needs?|wants?) (?:seen |evaluated )?(?:in |at |to )?{_EMERGENCY}|\bbe (?:at|in) (?:the )?hospital\b|\b(?:off|over|transfer|sen[dt]|send her|send him) to (?:the )?(?:county|university|children\W?s|memorial)\b|\bin the (?:o\.?r\.?|operating room) (?:now|today|tonight|tomorrow|this|next|on)\b|^\W*(?:to )?{_PLACE}|\bcall ahead\b|\b{_EMERGENCY}\b(?= (?:now|today|tonight|immediately|at once|right away)\b)|\b(?:in|at) {_EMERGENCY}(?=\W*$)", re.IGNORECASE)
 # ... and it is an emergency also without the word "now". A hospital's eye clinic, its records and a planned operation are none.
-SENDS = re.compile(rf"\b{_GO}\b{_WHOM} (?:to|over to) (?:(?!the\b|her\b|his\b)\w+ ){{0,2}}?{_EMERGENCY}\b(?! (?:records?|notes?|doctor|physician))|\b(?:send|sending|transfer|go|going|take|straight|directly){_WHOM} to (?:(?:the|a|an) )?(?:(?!eye\b)\w+ )?hospital\b(?! (?:\w+ )?(?:clinic|lab|dentist|records?))"
-                   rf"|\b(?:admit(?!s)|hospitali[sz]e|ambulance|911)\b|^\W*(?:to )?{_EMERGENCY}(?=\W*$| (?:now|today|tonight|tomorrow|immediately|at once|asap|for|transfer|evaluation)\b)", re.IGNORECASE)
+SENDS = re.compile(rf"\b{_GO}\b{_WHOM} (?:to|over to) (?:(?!the\b|her\b|his\b)\w+ ){{0,2}}?{_EMERGENCY}\b(?! (?:records?|notes?|doctor|physician))|\b(?:send|sending|transfer|go|going|take|bring|straight|directly){_WHOM} to (?:(?:the|a|an) )?(?:(?!eye\b)\w+ )?hospital\b(?! (?:\w+ )?(?:clinic|lab|dentist|records?))"
+                   rf"|\b(?:admit(?!s)|hospitali[sz]e|ambulance|911|ems|stroke (?:team|alert|code)|code stroke)\b|\b(?:needs?|requires?|will|must|should) (?:be |to be )?(?:hospital |direct )?(?:admitted|admission)\b|\bdirect admission\b|\b(?:be seen in|needs) {_EMERGENCY}\b|\bbe at the hospital\b|^\W*(?:to )?{_EMERGENCY}(?=\W*$| (?:now|today|tonight|tomorrow|immediately|at once|asap|for|transfer|evaluation)\b)", re.IGNORECASE)
 _NO_HURRY = re.compile(r"\b(?:if|unless|when|sent|went|goes|last|yesterday|ago|january|february|march|april|june|july|august|september|october|november|december|(?:for|with) (?:(?:any|sudden|new|severe) )?(?:trouble|difficulty|loss|vision loss|weakness|signs|symptoms|worse\w*|chest pain|severe pain))\b", re.IGNORECASE)
 
 

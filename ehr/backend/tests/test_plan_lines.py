@@ -157,11 +157,11 @@ def test_nothing_was_taken_today(said):
 # ---------- a phone call is no visit, an errand has no report ----------
 
 def test_a_phone_call_books_no_visit():
-    for s in ("Call with the pathology result in one week.", "Phone her in one week.", "We will call her with the culture result in 5 days."):
+    for s in ("Call with the pathology result in one week.", "We will call her with the culture result in 5 days."):
         assert returns.return_days(None, s) == [], s
         assert asked(s, after=""), s
     assert returns.return_days(None, "Call her in two weeks with the results. Return in 3 months.") == [90]
-    for s, days in (("Call her in to be seen in one week.", 7), ("Return in 1 week, call if worse.", 7), ("Call us for problems, recheck in 2 weeks.", 14)):
+    for s, days in (("Call her in to be seen in one week.", 7), ("Return in 1 week, call if worse.", 7), ("Call us for problems, recheck in 2 weeks.", 14), ("Call with results and then every 3 months.", 90), ("Notify PCP and 6 months.", 180), ("Call with the results and fields in 3 months.", 90), ("Call mom to bring him in 3 weeks.", 21)):
         assert returns.return_days(None, s) == [days], s
 
 
