@@ -218,7 +218,7 @@ def _against(conn, t: dict) -> str | None:
     lists = {n: conn.execute(f"SELECT * FROM {n} WHERE patient_id = %s AND {on}", (t["patient_id"],)).fetchall()      # not an opened chart: the technician reads one sentence, in a list that is logged
              for n, on in (("allergies", "removed_at IS NULL"), ("problems", "status = 'active'"), ("medications", "status = 'active'"))}
     known = {_reason(x) for a in conn.execute("SELECT w.refills FROM call_answers w JOIN patient_calls c USING (call_id, clinic_id) WHERE c.patient_id = %s AND w.answered_at >= %s", (t["patient_id"], t["created_at"])).fetchall()
-             for r in a["refills"] if r["med_id"] == str(t["refill_of"]) for x in r["despite"]}
+             for r in a["refills"] if r["med_id"] == str(t["refill_of"]) or r["line"] == med_list.refilled(t) for x in r["despite"]}
     return " ".join(a["message"] for a in (_alerts(lists, m, m["dob"], db.today(conn), "") if m else []) if a["severity"] == "stop" and _reason(a["message"]) not in known) or None
 
 
@@ -504,7 +504,8 @@ def separated(conn, user, j: dict):
                           "WHERE c.patient_id IN (%(k)s, %(o)s) AND w.answer <> 'mistake' AND (l.answered_at > %(at)s OR EXISTS (SELECT 1 FROM tasks t WHERE t.call_id = c.call_id AND (t.created_at > %(at)s OR t.done_at > %(at)s)))",
                           {"k": j["kept"], "o": j["other"], "at": j["joined_at"], "was": list(WAS)}).fetchall():
         why = f"Two charts had been joined by mistake when this was answered ({c['doctor']}: {WAS[c['answer']]}). The other person may have been told, or the refill may have been the other one's: answer again."
-        med_list.refills_over(conn, user, conn.execute("SELECT * FROM tasks WHERE call_id = %s AND kind = 'rx' AND starts_with(title, 'Refill') AND refill_off IS NULL AND status IN ('open', 'done') FOR UPDATE", (c["call_id"],)).fetchall(),
+        med_list.refills_over(conn, user, conn.execute("SELECT * FROM tasks WHERE call_id = %s AND kind = 'rx' AND starts_with(title, 'Refill') AND refill_off IS NULL AND (status = 'open' OR status = 'done' AND greatest(created_at, done_at) > %s) FOR UPDATE",
+                                                      (c["call_id"], j["joined_at"])).fetchall(),      # called in before they were joined: surely this patient's
                               "two charts had been joined by mistake", "two charts had been joined by mistake")
         reopen(conn, user, c["call_id"], why)
     for pid in (j["kept"], j["other"]):      # one task may have spoken of the refills of both

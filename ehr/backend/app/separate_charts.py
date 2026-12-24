@@ -209,11 +209,12 @@ def _goes_on(conn, m: dict, whose, user, here: str) -> str:
             return f"since then their own visit of {_day(n['date_of_service'])} has prescribed {', '.join(now)}, so it is not put back on {here}."
     said = [f"{_day(n['date_of_service'])}: \u201c{' '.join(s)}\u201d" for n in own if (s := [x for x in letters._sentences(n["content"]["findings"].get("plan_text") or "") if med_list.drugs(x) & drug])]
     if not conn.execute("SELECT 1 FROM medications WHERE patient_id = %s AND status = 'active' AND (lower(name), eye, lower(sig)) IS NOT DISTINCT FROM (lower(%s), %s, lower(%s))", (m["patient_id"], m["name"], m["eye"], m["sig"])).fetchone():
-        conn.execute("INSERT INTO medications (clinic_id, patient_id, encounter_id, name, eye, sig, erx_status, source) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s)",
-                     (m["patient_id"], m["encounter_id"], m["name"], m["eye"], m["sig"], m["erx_status"], m["source"]))
+        new = conn.execute("INSERT INTO medications (clinic_id, patient_id, encounter_id, name, eye, sig, erx_status, source) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s) RETURNING med_id",
+                           (m["patient_id"], m["encounter_id"], m["name"], m["eye"], m["sig"], m["erx_status"], m["source"])).fetchone()["med_id"]
+        med_list.wanted_again(conn, m["med_id"], new)      # calls.separated then says so to the desk and the technician
     if said:
         return f"it is on {here} again, but their own later note speaks of it ({'; '.join(said)}): ask the physician whether it goes on."
-    if m["source"] != "signed visit":
+    if m["source"] != "signed visit" and not conn.execute("SELECT 1 FROM tasks WHERE refill_of = %s AND status = 'done'", (m["med_id"],)).fetchone():      # nor a refill by phone that was cancelled at the pharmacy since
         return f"it is on {here} again."
     wanted = conn.execute("UPDATE tasks SET status = 'open', done_at = NULL, done_by = NULL, resolution = NULL, detail = concat_ws(E'\n', detail, concat(current_date, ' WANTED AFTER ALL: it was stopped for another person, whose chart had been joined with this one by mistake.')) "
                           "WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND title = ANY(%s) AND (status = 'open' OR status = 'cancelled' AND done_at = %s AND resolution LIKE 'not needed any more: %%') RETURNING 1",
