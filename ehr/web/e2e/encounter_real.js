@@ -329,7 +329,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await pg.setViewportSize({ width: 1440, height: 900 });
   check(/^was due /.test(await pg.innerText('[data-testid=context] .late >> nth=0')), 'a follow-up nobody booked and that has passed says "was due"');
   check(/\+4 from 17/.test(await pg.innerText('[data-testid=strip]')) && /Compared with Jun 1/.test(await pg.innerText('[data-testid=facts]')), 'numbers are compared with the visit just before');
-  await pg.click('[data-testid=context] summary:has-text("Earlier visits")'); check(/Mar 2/.test(await pg.innerText('[data-testid=context] details')), 'the visits before the last one open from the same place');
+  await pg.click('[data-testid=context] summary:has-text("Earlier visits")'); check(/Mar 2/.test(await pg.innerText('[data-testid=context] details:has(summary:has-text("Earlier visits"))')), 'the visits before the last one open from the same place');
   await shot(pg, '7c_long_values');
   await pg.click('[data-testid=structure]'); await pg.waitForSelector('[data-testid=review]');
   check(await pg.locator('.recalls .late').count() >= 1 && /^was due /.test(await pg.innerText('.recalls .late >> nth=0')), 'with the note the missed follow-up still says "was due", beside its tick box');
