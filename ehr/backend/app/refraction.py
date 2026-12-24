@@ -15,6 +15,7 @@ import re
 from itertools import accumulate
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 
 from . import audit, coverage, logsafe, said_findings
 from . import scribe_review as sr
@@ -238,6 +239,9 @@ def _eyes(t: str) -> frozenset:
     return frozenset(s)
 
 
+_eye = lru_cache(256)(_eyes)            # for the eye words themselves ("right eye"), the same few in every dictation; never whole sentences
+
+
 class _Bad(Exception):
     pass
 
@@ -283,7 +287,7 @@ def _read(toks: list, open_end: bool = False) -> tuple[dict, str | None, list]:
         if kind in ("comma", "stop"):
             k += 1
         elif kind == "eye":
-            items.append(("E", _eyes(m[0]), m.span())); k += 1
+            items.append(("E", _eye(m[0]), m.span())); k += 1
         elif kind in ("va", "near", "prism"):
             items.append(({"va": "V", "near": "N", "prism": "P"}[kind], _va(m[0]) if kind == "va" else m[0].upper().replace(" ", "") if kind == "near" else _prism(m[0]), m.span())); k += 1
         elif kind == "sph" and at(k + 1) in ("num", "plano") and at(k - 1) in (None, "eye", "comma"):      # "sphere minus 2.25, cylinder minus 0.50"
@@ -647,6 +651,7 @@ def _said(text: str, a: int, b: int) -> str:
     return " ".join(text[a:b].split())
 
 
+@lru_cache(1)                    # one review reads the same dictation three times; nobody changes what comes back
 def regions(text: str) -> list[Region]:
     """Every place where powers of a lens are said."""
     if not re.search(r"\d|plano|\b(?:minus|plus|refract\w*|mrx|add|prisms?)\b", text, I):
@@ -732,9 +737,9 @@ def _missing(own: str, sentence: str, following: str, whole: str) -> frozenset:
     eyes = set()
     own, following = NO_GLASSES.sub(" ", own), NO_GLASSES.sub(" ", following)
     for m in EYE.finditer(own):
-        eyes |= _eyes(m[0])
+        eyes |= _eye(m[0])
     for m in NOW_EYE.finditer(sentence):
-        eyes |= _eyes(m[1])
+        eyes |= _eye(m[1])
     for m in SAME_THERE.finditer(whole):                                  # "The other eye is the same.", "Left eye the same refraction."
         eyes |= _eyes(m[0]) or {"OD", "OS"}
     if following and re.match(r"\W*(?:and |the )*same (?:on|in|for|with) (?:the )?(?:left|right|o[ds]|other|fellow)\b", following, I):
