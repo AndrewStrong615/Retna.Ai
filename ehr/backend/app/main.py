@@ -5,6 +5,7 @@ uses db.scoped(), so Postgres RLS limits it to the caller's clinic, writes are a
 by triggers, and reads are audited by audit.read().
 """
 import datetime as dt
+import json
 import logging
 import pathlib
 import time
@@ -25,10 +26,10 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
-from .textcheck import required_text
+from .textcheck import required_text, trim
 
 
 @asynccontextmanager
@@ -376,6 +377,9 @@ def providers(conn=conn_for):
 
 # ---------- patients ----------
 
+Trimmed = Annotated[str, AfterValidator(trim)]
+
+
 class Demographics(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sex: Literal["M", "F", "U"] | None = None
@@ -388,12 +392,29 @@ class Demographics(BaseModel):
     emergency_contact: str | None = Field(None, max_length=200)
     language: required_text(1, 60) | None = None   # preferred language; None = not asked
     needs_interpreter: bool | None = None
-    insurance_payer_id: str | None = None
-    insurance_member_id: str | None = None
+    insurance_payer_id: Trimmed | None = None
+    insurance_member_id: Trimmed | None = None
+    insurance_holder: insured.Holder | None = None              # None: the plan is the patient's own
+    second_payer_id: Trimmed | None = Field(None, max_length=80)
+    second_member_id: Trimmed | None = Field(None, max_length=80)
+    second_holder: insured.Holder | None = None
     primary_care_name: required_text(2, 200) | None = None       # who letters go to (letters.py); contact = a mailing address or fax number
     primary_care_contact: required_text(2, 300) | None = None
     referring_name: required_text(2, 200) | None = None
     referring_contact: required_text(2, 300) | None = None
+
+
+def _insurance(data: dict, chart: dict, today: dt.date) -> dict:
+    """data as it can be stored; 422 if the two plans on the chart would not make sense together."""
+    data |= {f"{k}_holder": None for k in ("insurance", "second") if f"{k}_payer_id" in data and not insured.key(data[f"{k}_payer_id"]) and not data.get(f"{k}_holder")}      # who held a plan goes with the plan
+    data = {k: Jsonb(v, lambda x: json.dumps(x, ensure_ascii=False)) if k in ("insurance_holder", "second_holder") and v else v for k, v in data.items()}      # as it is, so that what cannot be stored is a 422 (_unusable)
+    if data.keys() & set(insured.FIELDS) and (wrong := insured.problem({k: v.obj if isinstance(v := data.get(k, chart.get(k)), Jsonb) else v for k in insured.FIELDS}, today)):
+        raise HTTPException(422, wrong)
+    return data
+
+
+class DetailsIn(Demographics):
+    insurance_was: dict | None = None      # the insurance (insured.FIELDS) the change was typed over: first and second may have been swapped since
 
 
 class PatientIn(Demographics):
@@ -412,22 +433,30 @@ def create_patient(body: PatientIn, confirm_new: bool = False, conn=conn_for):
     same = patients_mod.questions(conn, body.model_dump(), confirm_new, body.seen)
     if same:
         raise HTTPException(409, {"possible_duplicates": patients_mod.as_json(same)})
-    data = body.model_dump(exclude_none=True, exclude={"seen"})
+    data = _insurance({**body.model_dump(exclude_none=True, exclude={"seen"}), **body.model_dump(mode="json", exclude_none=True, include={"insurance_holder", "second_holder"})}, {}, db.today(conn))
     cols = [sql.Identifier(k) for k in data]
     return patients_mod.shown(conn.execute(sql.SQL("INSERT INTO patients (clinic_id, {c}) VALUES (current_clinic(), {v}) RETURNING *").format(
         c=sql.SQL(", ").join(cols), v=sql.SQL(", ").join(sql.Placeholder(k) for k in data)), data).fetchone())
 
 
 @app.patch("/patients/{patient_id}", dependencies=[Depends(auth.require_role(*FRONT))])
-def update_patient(patient_id: UUID, body: Demographics, conn=conn_for):
-    data = body.model_dump(exclude_unset=True)
+def update_patient(patient_id: UUID, body: DetailsIn, conn=conn_for):
+    data = body.model_dump(exclude_unset=True, exclude={"insurance_was"})
     if not data:
         raise HTTPException(422, "no fields")
+    if data.keys() & {"insurance_payer_id", "second_payer_id"}:      # second.entered() may write claims: those are locked before the patient, as everywhere
+        conn.execute("SELECT 1 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s ORDER BY b.created_at FOR UPDATE OF b", (patient_id,))
+    chart = conn.execute("SELECT * FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,)).fetchone()
+    if not chart:
+        raise HTTPException(404, "patient not found")
+    same = lambda a, b: (trim(a) if isinstance(a, str) else a or "") == (trim(b) if isinstance(b, str) else b or "")      # noqa: E731   (old charts have spaces at the end of a number)
+    if body.insurance_was is not None and any(not same(body.insurance_was.get(k), chart[k]) for k in insured.FIELDS):
+        raise HTTPException(409, "somebody has changed this patient's insurance meanwhile: look at what is on file now, then enter your change again")
+    data = _insurance({**data, **body.model_dump(mode="json", exclude_unset=True, include={"insurance_holder", "second_holder"})}, chart, db.today(conn))
     p = conn.execute(sql.SQL("UPDATE patients SET {s} WHERE patient_id = %(pid)s RETURNING *").format(
         s=sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in data)),
         {**data, "pid": patient_id}).fetchone()
-    if not p:
-        raise HTTPException(404, "patient not found")
+    second.entered(conn, patient_id, chart)
     return patients_mod.shown(p)
 
 
@@ -1943,7 +1972,7 @@ CLAIM_ATTENTION = f"(b.closed_at IS NULL AND (b.clearinghouse_status IN ('review
 @app.get("/claims/count", dependencies=[Depends(auth.require_role("biller", "admin"))])
 def claims_count(conn=conn_for):
     """The sidebar's number, asked for every 20 s: no patient data, so not one audited read per claim."""
-    return conn.execute(f"SELECT count(*) AS attention FROM billing_claims b WHERE superseded_at IS NULL AND {CLAIM_ATTENTION}").fetchone()
+    return conn.execute(f"SELECT (SELECT count(*) FROM billing_claims b WHERE superseded_at IS NULL AND {CLAIM_ATTENTION}) + (SELECT count(*) FROM second_claims s WHERE {second.ATTENTION}) AS attention").fetchone()
 
 
 @app.get("/claims", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
@@ -1958,7 +1987,7 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, b.to_do, b.drugs_unbilled, "
-                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, CASE WHEN b.self_pay_amount IS NOT NULL AND self_pay_stands(b) THEN b.self_pay_amount END AS self_pay_amount, "
+                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, (SELECT s.status FROM second_claims s WHERE s.claim_id = b.claim_id AND s.superseded_at IS NULL) AS second_status, CASE WHEN b.self_pay_amount IS NOT NULL AND self_pay_stands(b) THEN b.self_pay_amount END AS self_pay_amount, "
                         f"claim_overdue(b) AND b.closed_at IS NULL AS overdue, claim_late(b) AS late, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
                         "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
                         "p.first_name, p.last_name, payer_key(p.insurance_payer_id) IS NULL AS no_insurer FROM billing_claims b "
@@ -2086,7 +2115,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
     rows = conn.execute(
         f"SELECT a.*, {RETURN_OF}, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
         "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, (SELECT full_name FROM users u WHERE u.user_id = a.provider_id) AS provider, "
-        "el.active AS insurance_active, el.copay, "
+        "el.active AS insurance_active, el.copay, payer_key(p.second_payer_id) AS second_payer, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
@@ -2451,8 +2480,9 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
     copay = conn.execute("SELECT copay FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 1",
                          (c["patient_id"],)).fetchone()
     try:
+        next_ = insured.other(insured.chart(conn, c["patient_id"]), c["payer_id"], c["member_id"])
         r = clearinghouse.get().remit({**c, "authorized_cpts": {a["cpt_code"] for a in auths},
-                                       "copay": copay and copay["copay"]})
+                                       "copay": copay and copay["copay"], "second": next_[0] if next_[1] else None})
     except NotImplementedError as exc:
         raise HTTPException(501, str(exc))
     out = conn.execute(
@@ -2491,9 +2521,10 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
     elif r.status == "denied":
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Claim denied {r.denial_code or ''}".strip(),
               "NA", "biller", detail=f"{r.detail} Fix the cause (e.g. get the prior auth), then correct the claim on the Claims page.")
+    second.first_answered(conn, {**c, **out}, r)
     if claims_mod._taken_back({**c, **out}):
-        b = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (c["patient_id"],)).fetchone()
-        if b["balance"] < 0:
+        b = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s AND balance + waiting < 0", (c["patient_id"],)).fetchone()      # not while a second insurer may leave it to them
+        if b:
             _task(conn, c["patient_id"], c["encounter_id"], "claim-review", "Patient may be due money back", None, "biller",
                   detail=f"The payer took the claim back. The patient has now paid {-b['balance']} more than they owe.")
     return out
@@ -2528,7 +2559,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     if not c:
         raise HTTPException(409, "only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one, or one whose earlier version the payer has answered")
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'claim resubmitted' "
-                 "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open' AND title <> %s", (user["sub"], c["encounter_id"], claims_mod.LATE_ANSWER[-1]))
+                 "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open' AND title <> ALL(%s)", (user["sub"], c["encounter_id"], [claims_mod.LATE_ANSWER[-1], *claims_mod.SECOND_TASKS]))
     audit.event(conn, "APPROVE", "billing_claims", claim_id, {"resubmitted": True, "last_ack_277ca": c["ack_277ca"]})
     background.add_task(worker.enqueue, user["clinic"], claim_id)
     return c
@@ -2551,6 +2582,7 @@ from . import spoken_words  # noqa: E402   # Dictated words that are in no note 
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
+from . import second_claims as second  # noqa: E402   # The second insurer's part of a visit (migration 053): /second-claims
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
 from . import staff  # noqa: E402,F401   # Staff accounts, one-time codes, own password (migration 042): /users, /auth/setup, /auth/password, /auth/confirm
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1

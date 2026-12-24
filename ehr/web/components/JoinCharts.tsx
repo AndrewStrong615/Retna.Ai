@@ -4,9 +4,11 @@ import { useRef, useState } from "react";
 import { api, DEMO, errText, link, role } from "@/lib/api";
 import { born } from "@/lib/people";
 import { dateWords } from "@/lib/time";
+import { SHOWN, words } from "./Insurance";
 import { CONTACT } from "./PatientDetails";
 import { EYE, Msg } from "./Shell";
 
+const ALL = [...CONTACT, ...SHOWN];
 export const mayJoin = () => !DEMO && ["frontdesk", "admin"].includes(role() ?? "");
 /** One fact in two columns: "Vietnamese, interpreter needed". */
 export const speaks = (c: any): string => (c.language || c.needs_interpreter ? `${c.language ?? "language not asked"}, ${c.needs_interpreter ? "interpreter needed" : c.needs_interpreter === false ? "no interpreter" : "interpreter not asked"}` : "");
@@ -60,7 +62,7 @@ export function Joined({ p, reload }: { p: any; reload: () => void }) {
   }
   if (!rows.length && !p.said_apart?.length && !msg) return null;
   return <div data-testid="joined" className="muted sm" style={{ margin: "0 0 12px" }}>
-    {rows.map((j) => { const said = [...((j.sex ?? "U") !== "U" && !same(j.sex, p.sex ?? "U") ? [`sex ${SEX[j.sex]}`] : []), ...CONTACT.filter(([k]) => j.details[k] && !same(j.details[k], p[k])).map(([k, l]) => `${l.toLowerCase()} ${j.details[k]}`)], was = CONTACT.filter(([k]) => j.filled[k]?.[0] && !same(j.filled[k][0], p[k])).map(([k, l]) => `${l.toLowerCase()} ${j.filled[k][0]}`);
+    {rows.map((j) => { const said = [...((j.sex ?? "U") !== "U" && !same(j.sex, p.sex ?? "U") ? [`sex ${SEX[j.sex]}`] : []), ...ALL.filter(([k]) => j.details[k] && !same(words(j.details[k]), words(p[k]))).map(([k, l]) => `${l.toLowerCase()} ${words(j.details[k])}`)], was = ALL.filter(([k]) => j.filled[k]?.[0] && !same(words(j.filled[k][0]), words(p[k]))).map(([k, l]) => `${l.toLowerCase()} ${words(j.filled[k][0])}`);
       if (j.details.language && (!same(j.details.language, p.language) || (j.details.needs_interpreter ?? null) !== (p.needs_interpreter ?? null))) said.push(speaks(j.details));
       if (j.filled.language?.[0] && !same(j.filled.language[0], p.language)) was.push(speaks({ language: j.filled.language[0], needs_interpreter: j.filled.needs_interpreter?.[0] }));
       return <div key={j.join_id}>Joined on {dateWords(j.joined_at)} with the chart of {j.first_name} {j.last_name}, born {born(j.dob)} <span>({j.reason}; by {j.joined_by_name})</span>.{said.length > 0 && ` That chart said: ${said.join(", ")}.`}{was.length > 0 && ` Before that, this one said: ${was.join(", ")}.`}

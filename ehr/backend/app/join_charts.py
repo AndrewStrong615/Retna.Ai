@@ -21,7 +21,7 @@ DESK = ("frontdesk", "admin")
 DESK_ONLY = ("frontdesk",)                              # sees no diseases
 BUSY = "Somebody is working on one of these charts at this moment. Nothing was changed: try again in a minute."
 # What belongs together is taken over together, never the street of one chart with the city of the other.
-GROUPS = (("sex",), ("phone",), ("email",), ("address_line", "city", "state", "zip"), ("emergency_contact",), ("insurance_payer_id", "insurance_member_id"), ("language", "needs_interpreter"),
+GROUPS = (("sex",), ("phone",), ("email",), ("address_line", "city", "state", "zip"), ("emergency_contact",), ("insurance_payer_id", "insurance_member_id", "insurance_holder", "second_payer_id", "second_member_id", "second_holder"), ("language", "needs_interpreter"),
           ("primary_care_name", "primary_care_contact"), ("referring_name", "referring_contact"))
 INSURER, LANGUAGE = GROUPS[5], GROUPS[6]
 MIXED = "Two people were mixed up on this chart: go through the lists with the patient"
@@ -140,7 +140,14 @@ def _blank(v) -> bool:
 
 
 def _same(a, b) -> bool:
+    if isinstance(a, dict) and isinstance(b, dict):      # the person who holds a plan
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
     return a == b or isinstance(a, str) and isinstance(b, str) and " ".join(a.lower().split()) == " ".join(b.lower().split())
+
+
+def _whose(a: dict, b: dict) -> bool:
+    """One chart names a holder of a plan, the other one, complete too, says it is the patient's own: a contradiction, not a gap."""
+    return any(not any(_blank(x[f"{p}_{k}"]) for x in (a, b) for k in ("payer_id", "member_id")) and _blank(a[f"{p}_holder"]) != _blank(b[f"{p}_holder"]) for p in ("insurance", "second"))
 
 
 def _filled(kept: dict, other: dict, insurer: str | None) -> dict:
@@ -149,6 +156,8 @@ def _filled(kept: dict, other: dict, insurer: str | None) -> dict:
     for group in GROUPS:
         a, b = ({k: None if _blank(x[k]) or k == "sex" and x[k] == "U" else x[k] for k in group} for x in (kept, other))
         fits = all(v is None or _same(v, b[k]) for k, v in a.items())
+        if group == INSURER and _whose(kept, other):
+            fits = False
         if group == INSURER and insurer == "other" or (b["needs_interpreter"] and not a["needs_interpreter"] if group == LANGUAGE and not fits else fits):       # an interpreter that is needed is never lost
             new = {k: [kept[k], b[k]] for k in group if not (a[k] is not None and _same(a[k], b[k])) and (b[k] is not None or a[k] is not None)}
             out |= new and {k: new.get(k, [kept[k], kept[k]]) for k in group}       # the whole group, so that the whole group goes back (chart_separate)
@@ -156,7 +165,8 @@ def _filled(kept: dict, other: dict, insurer: str | None) -> dict:
 
 
 def _two_insurers(kept: dict, other: dict) -> bool:
-    return not _blank(kept[INSURER[0]]) and not _blank(other[INSURER[0]]) and any(not _blank(other[k]) and not _same(kept[k], other[k]) for k in INSURER) and not _filled(kept, other, None).keys() & set(INSURER)
+    return not _blank(kept[INSURER[0]]) and not _blank(other[INSURER[0]]) and (any(not _blank(other[k]) and not _same(kept[k], other[k]) for k in INSURER) and not _filled(kept, other, None).keys() & set(INSURER)
+        or _whose(kept, other))
 
 
 def _side(conn, p: dict, role: str) -> dict:
@@ -236,7 +246,7 @@ def _locked(conn, a: UUID, b: UUID):
 def _unsent(conn, *charts) -> dict:
     """Claims that have not been sent and will take the insurer from the chart: {claim_id: (that insurer, as words)}."""
     return {r["claim_id"]: r for r in conn.execute(
-        "SELECT b.claim_id, b.encounter_id, b.clearinghouse_status, b.last_attempt_at, e.date_of_service, e.patient_id, payer_key(p.insurance_payer_id) AS payer, payer_key(p.insurance_member_id) AS member "
+        "SELECT b.claim_id, b.encounter_id, b.clearinghouse_status, b.last_attempt_at, e.date_of_service, e.patient_id, payer_key(p.insurance_payer_id) AS payer, payer_key(p.insurance_member_id) AS member, p.insurance_holder AS holder "
         "FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p ON p.patient_id = e.patient_id WHERE e.patient_id = ANY(%s) AND b.superseded_at IS NULL AND b.closed_at IS NULL "
         "AND b.clearinghouse_status IN ('review', 'pending', 'queued', 'submitting') FOR UPDATE OF b", (list(charts),)).fetchall()}
 
@@ -246,11 +256,11 @@ def _hold(conn, before: dict, why: str, *charts):
     now = _unsent(conn, *charts)
     for i, was in before.items():
         c = now[i]
-        if not was["payer"] or (was["payer"], was["member"]) == (c["payer"], c["member"]):
+        if not was["payer"] or all(was[k] == c[k] for k in ("payer", "member", "holder")):
             continue
         if c["clearinghouse_status"] == "submitting":
             raise HTTPException(409, BUSY)
-        words = lambda x: " ".join(v for v in (x["payer"], x["member"]) if v) or "no insurer"      # noqa: E731
+        words = lambda x: " ".join(v for v in (x["payer"], x["member"], x["holder"] and f"through {x['holder']['first_name']} {x['holder']['last_name']}") if v) or "no insurer"      # noqa: E731
         text = f"{why} This visit's chart named {words(was)}, now it names {words(c)}. Check which one the visit belongs to before it is sent."
         conn.execute("UPDATE billing_claims SET clearinghouse_status = CASE WHEN clearinghouse_status = 'review' OR last_attempt_at IS NULL THEN 'review' ELSE 'error' END, status_detail = %s WHERE claim_id = %s", (text, i))
         conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role, detail) VALUES (current_clinic(), %s, %s, 'claim-rejected', 'Check the insurer of this claim', 'biller', %s)",
@@ -321,6 +331,7 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
         filled = _filled(now["kept"], now["other"], body.insurer if now["two_insurers"] else None)
         join_id = conn.execute("SELECT chart_join(%s, %s, %s, %s::jsonb) AS id", (patient_id, body.other, body.reason, json.dumps(filled))).fetchone()["id"]
         _hold(conn, claims, "Two charts of this patient were joined.", patient_id)
+        second_claims.entered(conn, patient_id, now["kept"], now["other"])
     except psycopg.errors.LockNotAvailable:
         raise HTTPException(409, BUSY)
     if two := [f"{eye} {targets[0][eye] or 'taken away'} and {targets[1][eye] or 'taken away'}" for eye in ("OD", "OS") if eye in targets[0] and eye in targets[1] and targets[0][eye] != targets[1][eye]]:
@@ -334,4 +345,4 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
 
 
 # ... and two again: /chart-joins/{id}/separate
-from . import separate_charts  # noqa: E402,F401
+from . import second_claims, separate_charts  # noqa: E402,F401

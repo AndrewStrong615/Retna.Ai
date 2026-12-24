@@ -451,6 +451,7 @@ def _make_safe(conn, made_at, lost_images):
                      "(%s, %s, %s, 'claim-rejected', 'Claim held after a restore: was it sent?', 'biller', %s)", (clinic, patient, encounter, HELD))
         conn.execute("INSERT INTO audit_logs (clinic_id, action, table_name, record_id, detail) VALUES (%s, 'CLAIM', 'billing_claims', %s, %s)",
                      (clinic, str(claim), Jsonb({"to": "error", "failure": "restored"})))
+    conn.execute("UPDATE second_claims SET status = 'error', lease_until = NULL, sent_at = now(), status_detail = %s WHERE status IN ('pending', 'submitting')", (HELD,))      # on the Claims page
     # A visit signed after the copy was made is open again here, and signing it again would send its claim a second time.
     conn.execute("UPDATE clinics SET auto_submit_clean_claims = false")
     # interchange control numbers used since the copy must not be used again: clearinghouses refuse repeats

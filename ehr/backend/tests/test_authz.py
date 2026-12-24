@@ -125,6 +125,11 @@ POLICY = {
     ("POST", "/claims/{claim_id}/still-waiting"): {"biller", "admin"},
     ("POST", "/claims/{claim_id}/close"): {"biller", "admin"},
     ("POST", "/claims/{claim_id}/void"): {"biller", "admin"},
+    ("GET", "/second-claims"): {"biller", "admin"},                  # these five: test_second_insurer
+    ("POST", "/claims/{claim_id}/second"): {"biller", "admin"},
+    ("POST", "/second-claims/{second_id}/send"): {"biller", "admin"},
+    ("POST", "/second-claims/{second_id}/remit"): {"biller", "admin"},
+    ("POST", "/second-claims/{second_id}/close"): {"biller", "admin"},
     ("GET", "/balances"): {"frontdesk", "biller", "admin"},          # tested in test_patient_payments
     ("GET", "/patients/{patient_id}/access"): {"admin"},
     ("GET", "/patients/{patient_id}/account"): {"frontdesk", "biller", "admin"},
@@ -172,7 +177,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id")})
 
 
 @pytest.fixture(scope="module")
@@ -241,7 +246,10 @@ def other(env, heads):
     twice = [c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Twice", "last_name": "Registered", "dob": "1950-01-01"}).json()["patient_id"] for _ in range(2)]
     shown = c.get(f"/patients/{twice[0]}/join/{twice[1]}", headers=h["frontdesk"]).json()["shown"]
     join = c.post(f"/patients/{twice[0]}/join", headers=h["frontdesk"], json={"other": twice[1], "reason": "registered twice", "shown": shown}).json()
-    return {"patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    with psycopg.connect(env["owner"]) as conn:
+        second = str(conn.execute("INSERT INTO second_claims (clinic_id, encounter_id, claim_id, payer_id, status) SELECT clinic_id, encounter_id, claim_id, 'PLAN-B', 'review' FROM billing_claims WHERE claim_id = %s RETURNING second_id",
+                                  (s.json()["claim"]["claim_id"],)).fetchone()[0])
+    return {"second_id": second, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -323,6 +331,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/recalls/{recall_id}/schedule"): {"starts_at": when},
         ("POST", "/claims/{claim_id}/still-waiting"): {"note": "in process", "check_on": str(dt.date.today() + dt.timedelta(days=5))},
         ("POST", "/claims/{claim_id}/close"): {"reason": "denial is right"},
+        ("POST", "/second-claims/{second_id}/close"): {"reason": "not covered"},
         ("POST", "/claims/{claim_id}/drug"): {"drug": ["00000000-0000-4000-8000-000000000001"], "not_billed": "a sample"},
         ("POST", "/claims/{claim_id}/void"): {"reason": "wrong patient"},
         ("POST", "/claims/{claim_id}/answer"): {"supported": True, "codes": ["67028-RT"], "text": "yes"},
@@ -373,11 +382,11 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     assert tried > 60
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"),
-                       ("biller", "/claims"), ("biller", "/patients/search"), ("biller", "/balances")):
+                       ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances")):
         r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])
         assert r.status_code == 200, path
         text = r.text
-        assert not any(str(other[k]) in text for k in ("patient_id", "encounter_id", "claim_id", "appointment_id",
+        assert not any(str(other[k]) in text for k in ("patient_id", "encounter_id", "claim_id", "second_id", "appointment_id",
                                                        "recall_id")), path
     # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED
     log = c.get("/audit?limit=1000", headers=heads["admin@demo"]).json()

@@ -94,7 +94,7 @@ export default function Schedule() {
       const r = await api(`/appointments/${a.appointment_id}/check-in${was === undefined ? "" : `?seen=${was}`}`, { method: "POST" });
       const e = r.eligibility, to = r.joined ? `The visit was already ${r.encounter.status === "signed" || r.encounter.status === "billed" ? "seen and signed" : "open"}; this appointment now belongs to it.` : "Sent to the technician.";
       setMsg(!e ? { text: `${a.last_name} checked in, but the insurance could not be checked: it is on the task list. ${to}`, cls: "warn" }
-        : e.active ? { text: `${a.last_name} checked in. Insurance active (${e.plan_name}), copay $${Number(e.copay ?? 0).toFixed(2)}. ${to}`, cls: "ok" }
+        : e.active ? { text: `${a.last_name} checked in. Insurance active (${e.plan_name}), ${a.second_payer ? `no copay now: ${a.second_payer} is asked for it first` : `copay $${Number(e.copay ?? 0).toFixed(2)}`}. ${to}`, cls: "ok" }
         : { text: `${a.last_name} checked in, but insurance is NOT active: ${e.detail}. ${to} Collect payment details.`, cls: "warn" });
       load();
     } catch (x: any) { if (x.detail?.seen_by) { setMsg(null); setSeen({ a, by: x.detail.seen_by }); } else { if (x.detail?.doctor_left) move(a); setMsg({ text: errText(x), cls: "bad" }); } }
@@ -154,7 +154,7 @@ export default function Schedule() {
               <td><a className="nmlink" href={link(`/patient?id=${a.patient_id}`)}>{a.last_name}, {a.first_name}</a> <LanguageChip p={a} /></td>
               {several && <td className="muted">{a.provider}</td>}
               <td className="muted">{a.reason}</td>
-              <td>{a.insurance_active == null ? <span className="pill">checked at check-in</span> : a.insurance_active ? <span className="pill ok">active{Number(a.copay) > 0 && `, copay ${usd(a.copay)}`}</span> : <span className="pill bad">not active</span>}
+              <td>{a.insurance_active == null ? <span className="pill">checked at check-in</span> : a.insurance_active ? <span className="pill ok">active{a.second_payer ? `, then ${a.second_payer}` : Number(a.copay) > 0 && `, copay ${usd(a.copay)}`}</span> : <span className="pill bad">not active</span>}
                 {Number(a.balance) > 0 && <> <a className="pill warn" href={link(`/patient?id=${a.patient_id}`)}>owes {usd(a.balance)}</a></>}</td>
               <td>{seenBy(a) ? <span className="pill ok">seen, ready for checkout</span> : <span className={"pill " + (ST[a.status] ?? "warn")}>{a.status}</span>}</td>
               {/* someone who comes on another day is moved to today first, then checked in */}

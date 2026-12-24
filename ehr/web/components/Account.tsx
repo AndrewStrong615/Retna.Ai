@@ -20,7 +20,7 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
   const start = (kind: string, visit?: any) => {
     saveId.current = crypto.randomUUID(); setErr(""); setVoiding(null);
     const today = a.payments.some((p: any) => day(p.taken_at) === day(new Date().toISOString()));   // today's copay may be in it
-    const due = Number(a.balance) > 0 ? a.balance : !Number(a.balance) && !today && copay ? copay : "";
+    const due = Number(a.balance) > 0 ? a.balance : !Number(a.balance) && !Number(a.waiting) && !today && copay ? copay : "";
     if (kind === "writeoff") api("/clinic/billing-rules").then((r) => setLimit(r.writeoff_limit)).catch(() => {});   // only the hint: the server decides
     setF({ kind, amount: kind === "payment" && due ? Number(due).toFixed(2) : "", method: "card", note: "", ...(visit && { claim: visit.claim_id, amount: Math.min(Number(a.balance), left(visit)).toFixed(2) }) });
   };
@@ -41,13 +41,17 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
     else setErr(errText(failed));
     setBusy(false);
   };
+  const toSecond = async (v: any) => { setBusy(true); setErr(""); await api(`/claims/${v.claim_id}/second`, { method: "POST" }).catch((x) => setErr(errText(x))); await load(); setBusy(false); };
   const cancel = () => { setF(null); setVoiding(null); setA(null); setErr(""); load(); };   // after a lost answer the old balance may be wrong
   const biller = ["biller", "admin"].includes(role() ?? "");
   if (!a) return err ? <p className="alert bad" role="alert">{err}</p> : <p className="muted">Loading...</p>;
   return (
     <div data-testid="account">
       <h3>Account <span className={"pill r " + (Number(a.balance) > 0 ? "warn" : "")} data-testid="balance">{owes(a.balance)}</span></h3>
-      {a.visits.map((v: any) => <div key={v.claim_id} className="kv2"><span>Visit {v.date_of_service}</span><span>{v.self_pay ? "billed to the patient" : <>patient&apos;s share</>} {usd(v.share)}
+      {Number(a.waiting) > 0 && <p className="muted sm" style={{ margin: "0 0 8px" }} data-testid="waiting">{usd(a.waiting)} is waiting for a second insurer: do not ask the patient for it{Number(a.balance) < 0 && ", and do not refund yet"}.</p>}
+      {a.visits.map((v: any) => <div key={v.claim_id} className="kv2"><span>Visit {v.date_of_service}</span><span>{v.self_pay ? "billed to the patient" : Number(v.waiting) > 0 ? `waiting for ${v.second_payer},` : <>patient&apos;s share</>} {usd(Number(v.waiting) || v.share)}
+        {v.second_status === "paid" && <span className="muted sm" style={{ display: "block" }}>{v.second_payer} paid {usd(v.second_paid)}</span>}
+        {biller && v.could_go_to && <button className="mini" style={{ display: "block" }} disabled={busy || !!f || !!voiding} onClick={() => toSecond(v)}>Send it to {v.could_go_to}</button>}
         {biller && Number(a.balance) > 0 && left(v) > 0 && <button className="mini" style={{ display: "block" }} disabled={busy || !!f || !!voiding} onClick={() => start("writeoff", v)}>Write off</button>}</span></div>)}
       {a.payments.map((p: any) => (
         <div key={p.payment_id} className="kv2"><span>{day(p.taken_at)}</span>

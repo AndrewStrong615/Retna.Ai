@@ -10,6 +10,8 @@ import os
 import pathlib
 from dataclasses import dataclass, field
 
+from .x12 import medicare
+
 
 class NotSent(Exception):
     """The submission certainly did not reach the clearinghouse (e.g. connection refused, HTTP 503 before upload).
@@ -44,6 +46,7 @@ class Remittance:             # one claim's line in an 835: paid, or denied with
     denial_code: str | None = None
     payer_claim_number: str | None = None   # CLP07: how the payer knows this claim (a correction must name it)
     detail: str = ""
+    forwarded_to: str | None = None   # the payer passed the claim on to this insurer itself (CLP02 = 19, remark MA18 or N89): sending it again would be a duplicate
 
 
 class StubClearinghouse:
@@ -79,9 +82,15 @@ class StubClearinghouse:
 
     def remit(self, claim: dict) -> Remittance:
         """Pretend 835: injections (67028) without an approved prior auth are denied CO-197
-        (precertification absent); everything else pays 80% of charges minus the copay."""
+        (precertification absent); everything else pays 80% of charges minus the copay. Medicare forwards to the second
+        insurer (`second`), as it does in real life. A second insurer (`share` = what the first one left) pays 80% of that; a member ID with X is not covered."""
         codes = {c["code"] for c in claim["cpt_codes"]}
         number = f"STUB-PCN-{str(claim['claim_id'])[:8].upper()}"
+        if "share" in claim:
+            if (claim["member_id"] or "").upper().startswith("X"):
+                return Remittance("denied", denial_code="CO-27", payer_claim_number=number, detail="stub 835: no coverage on that day")
+            paid = round(float(claim["share"]) * 0.8, 2)
+            return Remittance("paid", paid, round(float(claim["share"]) - paid, 2), payer_claim_number=number, detail="stub 835: not a real payment")
         if claim["frequency_code"] == "8":   # everything it paid is taken back, and the patient owes nothing for the visit
             return Remittance("paid", payer_claim_number=number, detail="stub 835: claim taken back, the earlier payment is reversed")
         if "67028" in codes and "67028" not in claim["authorized_cpts"]:
@@ -91,7 +100,7 @@ class StubClearinghouse:
         pr = min(float(claim.get("copay") or 0), total)
         paid = round(total * 0.8 - pr, 2) if total * 0.8 > pr else 0.0
         return Remittance("paid", paid, pr, round(total - paid - pr, 2), payer_claim_number=number,
-                          detail="stub 835: not a real payment")
+                          detail="stub 835: not a real payment", forwarded_to=claim["second"]["payer"] if claim.get("second") and medicare(claim["member_id"]) else None)
 
 
 class WaystarClient:
