@@ -442,7 +442,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             heard("orders[referral]", (not have or bool(eye)) and "referral" not in asked, f"a referral {eye}".strip(), f"{sent} {after}" if next_too else sent)
         # --- procedures, done today or planned
         for k, clause in enumerate(live):
-            c = redness.within(clause, main)
+            c = coverage_more.VACCINE.sub(" ", redness.within(clause, main))
             no = REFUSED.search(coverage_more.smooth(clause, main))
             if no:                                        # "that's fine, we won't inject today" takes the earlier plan back
                 for n, rx in L.PROC_RE:

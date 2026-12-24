@@ -36,7 +36,9 @@ export function carry(transcript: string, made: string, now: string): string {
   if (!now.trim() && changedSince(transcript, made)) return "";
   return now.trim() ? now.trimEnd() + "\n" + more : more;
 }
-export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; test?: { code: string; description: string } };
+/** A line of the plan that nobody is told about (backend/app/plan_lines.py), and the order one press makes of it: the staff get it as a task at signing. */
+export type PlanTask = { words: string; kind: string; who: string; eye: string };
+export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; test?: { code: string; description: string }; tasks?: PlanTask[] };
 /** Per quoted sentence of a "not in the draft" item (backend/app/own_words.py): its own part of the sentence, the eye that stands in that part, and advice of the
  *  same sentence nobody else asks about ("warm compresses twice a day"), which goes into the plan with it. */
 export type Own = { words: string; eye: string; also?: string };
@@ -134,6 +136,10 @@ export const NOT_IN_DRAFT = "not_in_draft";
 export const TESTS = "test_results";      // what tests measured, in the physician's own words, one text for both eyes (backend/app/test_results.py)
 export const TEST_DONE = "test_done";     // a test done today that is not on the claim
 /** One press puts that test on the claim. */
+export const PLAN_LINE = "plan_line";
+/** The lines that are not on the list of orders yet, and the note with some of them added. */
+export const planTasks = (n: Note, i: Item): PlanTask[] => (i.code === PLAN_LINE ? i.tasks ?? [] : []).filter((t) => !n.orders.some((o) => o.title === t.words));
+export const giveTasks = (n: Note, ts: PlanTask[]): Note => ({ ...n, orders: [...n.orders, ...ts.filter((t) => !n.orders.some((o) => o.title === t.words)).map((t) => ({ kind: t.kind, title: t.words, eye: t.eye }))] });
 export const billTest = (n: Note, t: { code: string; description: string }): Note => n.billing.diagnostics.some((d) => d.code === t.code) ? n
   : { ...n, billing: { ...n.billing, diagnostics: [...n.billing.diagnostics, { ...t, modifiers: [] }] } };
 const EYE_WORDS: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes" };

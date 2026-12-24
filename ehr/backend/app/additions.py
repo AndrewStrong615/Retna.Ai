@@ -20,7 +20,7 @@ from fastapi import Depends
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, test_results, treatments
+from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, plan_lines, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, test_results, treatments
 from .ambient import lexicon as L
 from .main import _not_closed, _own_open_encounter, all_written, app, conn_for, draft_out, run_scribe, scribe_input
 
@@ -457,6 +457,8 @@ def question(st: Steps, unclear: list[tuple[str, bool]], review: list[scribe.Rev
     for s, changes in unclear:
         if not re.search(r"[,;]|\band\b", s, I) and any("stopped_in_dictation" in (i.code or "") and s in i.message and i.message not in asked and stands(i.kind, i.field) for i in review):
             continue                                 # "Stop latanoprost.": the line it stops asks already, in these words
+        if not changes and any(i.code == plan_lines.CODE and all(any(scribe._norm(s[a:b]) in scribe._norm(t["words"]) for t in plan_lines.tasks(i.message)) for a, b, _ in plan_lines._parts(s)) for i in review):
+            continue                                 # "CT orbits now.": the question about the plan shows it, with a button
         ask(review, "uncertain", f"added_words[{sr.item_key(s, taken)}]", f"Check the note: “{s}” " + ("may change what stands in the note" if changes else NO_PLACE))
     return picks
 

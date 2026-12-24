@@ -705,11 +705,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       task(db, pid, p[1], "clinical", "Medication list: which medication does the plan stop?", null, "technician", null, `The plan: ${x.unclear.map((s: string) => `“${s}”`).join(" ")} No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; if one is stopped, press Stop on the chart. Close with the answer.`);
     for (const [kind, title, eye, to, detail] of x.tasks) task(db, pid, p[1], kind, title, eye, to, null, detail);   // prescriptions to send, and what the pharmacy must hear
     for (const o of x.orders) {
-      const kind = o.kind === "referral" ? "referral" : "order", plain = (s: string) => s.toLowerCase().replace(/[ .]+$/, ""), soon = o.due;
+      const kind = o.kind !== "referral" ? "order" : o.errand ? "clinical" : "referral", plain = (s: string) => s.toLowerCase().replace(/[ .]+$/, ""), soon = o.due;
       // ordered again while the first one is still open: that task stays; a title that names a time can be a second, later order (as in the API)
       const old = o.names_a_time ? [] : db.tasks.filter((t) => t.status === "open" && t.patient_id === pid && t.kind === kind && t.eye === o.eye && plain(t.title) === plain(o.title) && t.encounter_id !== p[1]);
       for (const t of old) Object.assign(t, { detail: [t.detail, `Ordered again on ${today()}.`].filter(Boolean).join("\n"), urgent: t.urgent || !!soon, due_on: t.due_on ? [t.due_on, soon ?? today()].sort()[0] : soon });
-      if (!old.length) task(db, pid, p[1], kind, o.title, o.eye, kind === "referral" ? "frontdesk" : "technician", soon, null, !!soon);
+      if (!old.length) task(db, pid, p[1], kind, o.title, o.eye, o.kind === "referral" ? "frontdesk" : "technician", soon, null, !!soon);
     }
     const due = x.returns[0] ?? null;
     if (due) for (const day of x.returns)   // "in 1 week for pressure, then in 6 months": each is a visit of its own
