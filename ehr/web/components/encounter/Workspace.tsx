@@ -67,6 +67,7 @@ function Inner({ id }: { id: string }) {
   const [recSecs, setRecSecs] = useState(0);
   const [form, setForm] = useState<{ draft: number | null; v: Writing } | null>(null);      // a prescription being written (WriteRx.tsx), asked for in the review or in the signing window
   const made = w.note?.draft_version ?? null, writing = w.note && w.editable && form?.draft === made ? form.v : null, setWriting = (v: Writing | null) => setForm(v && { draft: made, v });      // a newer note may say another eye: its own words are laid out again
+  useEffect(() => { if (form && form.draft !== made) { setForm(null); w.setNotice("The prescription you were writing was closed, because the note has changed. Its words are asked about again."); } }, [made]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { w.setExternal([...amb.blockers, ...(dict.pending && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: live ? "You are dictating. Stop, then sign." : "Your last words are still being written down." }] : []),
     ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "You are writing a prescription. Prescribe it or cancel it, then sign." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing]);   // eslint-disable-line react-hooks/exhaustive-deps
   const mid = useMedia("(min-width: 1100px)");

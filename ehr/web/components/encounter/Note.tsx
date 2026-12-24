@@ -248,7 +248,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
       if (!/^[1-3]$/.test(e.key) || shortcutBlocked(e)) return;   // not while typing, in a dialog or while signing
       if (e.repeat || e.timeStamp - last < 300) return;           // a key hit twice by mistake would answer the next card as well
       last = e.timeStamp;
-      const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts button')[Number(e.key) - 1];
+      const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts:not(.writerx .acts) button')[Number(e.key) - 1];
       if (b && !b.disabled) { e.preventDefault(); b.click(); }
     };
     addEventListener("keydown", key); return () => removeEventListener("keydown", key);

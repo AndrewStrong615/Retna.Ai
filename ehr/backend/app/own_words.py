@@ -764,26 +764,29 @@ def _around(sent: str, text: str) -> str:
 
 
 # Why a drug that is named is nothing to prescribe: what stands in front of it (in its own part of the sentence) or right behind it
-_NOT_IT = re.compile(r"\b(?:no|not|never|avoid\w*|without|refus\w+|declin\w+|offered|discuss\w*|reviewed|side effects?|options?|history of|used to|previously|prior|stop(?:ped|ping)?|discontinu\w+|d/c|hold(?:ing)?|held|quit|"
-                     r"come off|off|allerg\w+|reaction|intoleran\w+|failed|consider\w*|might|may|could|whether|(?:instead|in place|in lieu|because|out) of|rather than|from|inject\w*)\b|n't\b", I)
+_NOT_IT = re.compile(r"\b(?:no|not|never|avoid\w*|without|refus\w+|declin\w+|denied|defer\w*|offered|discuss\w*|reviewed|side effects?|options?|history of|used to|previously|prior|stop(?:ped|ping)?|discontinu\w+|d/c|hold(?:ing)?|held|quit|"
+                     r"come off|off|allerg\w+|reaction|intoleran\w+|failed|consider\w*|might|may|could|cannot|dilated|whether|(?:instead|in place|in lieu|because|out) of|rather than|from|inject\w*|"
+                     r"(?:mother|father|sister|brother|husband|wife|son|daughter)(?:'s|\W+(?:uses|takes|is on|was on)))\b|n't\b", I)
+_NOT_ABOUT_IT = re.compile(r"\bno (?:asthma|copd|allergies|known \w+ ?\w*|heart \w+)\b|\bfrom (?:today|now on|tonight|tomorrow)\b|\bafter (?:a |the )?(?:long )?discussion\b", I)
+_ADVICE = re.compile(r"\b(?:return|call|come back|come in|sooner|let me know|let us know|back)\b[^,;:]*\bif\b[^,;:]*[,;:]", I)      # "call me if vision drops, continue ...": the "if" is not about the drug
 _STATE = re.compile(r"\b(?:on|to|tolerat\w+|despite|after|of|under|by|since|taking|using)\W*(?:(?:the|her|his|their)\W+)?$", I)      # "not improving on moxifloxacin", "reacted to timolol"
-_ENDED = re.compile(r"^[^,;:]*?\b(?:stop(?:ped|s)?|discontinued|contraindicated|refused|declined|failed|allergy|not (?:an option|needed|tolerated|covered|working)|did(?: not|n't) (?:work|help))\b", I)
+_ENDED = re.compile(r"^\W*stop\b|^[^,;:]*?\b(?:(?:can|should|will|may|must|to|now) stop|stopped|stops|discontinued|contraindicated|refused|declined|failed|completed|finished|avoided|allergy|too expensive|"
+                    r"not (?:an option|needed|tolerated|covered|working)|did(?: not|n't) (?:work|help))\b", I)
+_WHY = re.compile(r"\b(?:because|given|due to|after|since|then|until|and|even|as|where|now that)\b", I)      # behind these words "stop", "allergy", "failed" belong to a later step or to another drug
 _SWAPPED = re.compile(r"\b(?:chang|replac|swap|exchang|convert|switch|substitut|trad(?:e|ing)\b)\w*\b[^,;:]*$", I)
 _NEEDLED = re.compile(r"\b(?:eylea|aflibercept|avastin|bevacizumab|lucentis|ranibizumab|vabysmo|faricimab|beovu|brolucizumab|syfovre|pegcetacoplan|izervay|ozurdex|iluvien|yutiq|triesence)\b", I)
+_UNSAID = re.compile(r"\b(?:oops|wrong|backwards|misspoke|my mistake|strike that|hang on|other way|rather|in fact|instead)\b", I)      # corrections that sr.CORRECTION does not know
+_GOES_ON = re.compile(rf"^\W*(?:then|and then|after that|taper|stop after|(?:decrease|reduce|cut|increase)\b(?! \w+ {_EYE})|for \w+ (?:days?|weeks?|months?)|until|no more than|up to|only|after (?:a|an|one|two|three|four|five|\d+) (?:day|week|month)s?|(?:once|twice|\w+ times) (?:a|per) day|every|{_EYE}\W+(?=.*\w))", I)
 
 
-def _to_use(n: str, own: str) -> bool:
-    """Does the plan want the patient to use this drug? Yes, unless a known wording says why not: it is stopped, refused, replaced, talked about, for a case that has not come, or an injection."""
-    k = _which(n, own)
-    if k is None or _NEEDLED.search(own):
-        return False
-    drugs = _drugs(own)
+def _used(k: int, own: str, drugs) -> bool:
+    """Is this mention of a drug one the patient is to use? Yes, unless a known wording says why not: stopped, refused, replaced, talked about, for a case that has not come."""
     a, b, _ = drugs[k]
-    lead, behind = own[:a], own[b:drugs[k + 1][0] if k + 1 < len(drugs) else len(own)]
-    lead = re.sub(r"\b(?:do not|don't|never|must not|should not|shouldn't) (?:stop|miss|skip|discontinue)\b", "continue", lead, flags=I)
+    lead, behind = _ADVICE.sub(" ", own[:a]), own[b:drugs[k + 1][0] if k + 1 < len(drugs) else len(own)]
+    lead = re.sub(r"\b(?:do not|don't|never|must not|should not|shouldn't) (?:stop|miss|skip|discontinue)\b", "continue", _NOT_ABOUT_IT.sub(" ", lead), flags=I)
     verb = _VERB.search(lead)
     if re.search(r"\b(?:if|unless|in case|should (?:she|he|they|it|the))\b", re.split(r"\b(?:so|therefore)\b", lead, flags=I)[-1], I) \
-            or _ENDED.search(behind) and not re.search(r"\b(?:restart|resume)\b", lead, I):
+            or _ENDED.search(_WHY.split(behind)[0]) and not re.search(r"\b(?:restart|resume)\b", lead, I):
         return False
     if re.search(r"\bsubstitut\w*\b[^,;:]*$", lead, I) and re.search(r"\bfor\b", lead + behind, I):
         return not re.search(r"\bfor\W*$", lead, I)      # "substitute Lumigan for latanoprost": the first one is the new one, unlike "exchange ... for"
@@ -793,19 +796,33 @@ def _to_use(n: str, own: str) -> bool:
         return True                              # ... and this is the new one, with or without directions
     near = re.split(r"[,;:]|\b(?:and|then|but|so|because|with)\b", lead, flags=I)[-1]
     if verb:
-        return not re.search(r"\b(?:hold(?:ing)?|stop(?:ping)?|instead of|in place of|avoid\w*|off)\b", near[near.rfind(verb[0]) + 1:], I) and not re.search(r"(?:\b(?:not|never|declin\w+|refus\w+)|n't)\W+(?:(?:to|want|need|yet|be|going|ready|able|willing|her|him|them)\W+){0,3}$", lead[:verb.start()], I)
+        return not re.search(r"\b(?:hold(?:ing)?|stop(?:ping)?|instead of|in place of|avoid\w*|off)\b", near[near.rfind(verb[0]) + 1:], I) \
+            and not re.search(r"(?:\b(?:not|never|cannot|declin\w+|refus\w+|discuss\w*|offered|versus|vs|or|defer\w*|consider\w*)|n't)\W+(?:(?:to|want|need|yet|be|going|ready|able|willing|her|him|them)\W+){0,3}$", lead[:verb.start()], I)
     return not _NOT_IT.search(near) and (not _STATE.search(near) or _schedule(behind))
 
 
 def _which(n: str, own: str) -> int | None:
+    """Which drug of these words is meant: of several mentions the one the patient is to use."""
     drugs = _drugs(own)
-    return next((k for k, d in enumerate(drugs) if d[2] == n), next((k for k, d in enumerate(drugs) if names(n, own[d[0]:d[1]])), None))
+    ks = [k for k, d in enumerate(drugs) if d[2] == n] or [k for k, d in enumerate(drugs) if names(n, own[d[0]:d[1]])]
+    return next((k for k in ks if _used(k, own, drugs)), ks[0] if ks else None)
+
+
+def _to_use(n: str, own: str) -> bool:
+    k = _which(n, own)
+    return k is not None and not _NEEDLED.search(own) and _used(k, own, _drugs(own))
 
 
 def _one_eye(words: str) -> str:
     """The only eye these words name, "NA" for none or for several."""
     said = [frozenset(sr.sides(m[0] if m[0].lower() != "right" else "the right")) for m in sr.SIDE.finditer(words)]
     return "NA" if len(set(said)) != 1 else "OU" if len(said[0]) == 2 else next(iter(said[0]), "NA")
+
+
+def _only_when(lead: str) -> bool:
+    """Do these words in front of a drug say when to take it and nothing else ("every hour", "at bedtime in the left eye")? Else they belong to something before it ("Lodine twice a day, prednisolone")."""
+    rest = re.sub(r"^\W*(?:(?:the )?plan\W+)?(?:(?:and|then|also|start)\W+)?", "", _EYE_WORDS.sub(" ", lead), flags=I)
+    return _schedule(rest) and all(w in _DIR or w.isdigit() for w in re.findall(r"[a-z0-9./]*[a-z0-9]", rest.lower()))
 
 
 def as_said(n: str, own: str, said: str = "") -> dict:
@@ -819,10 +836,10 @@ def as_said(n: str, own: str, said: str = "") -> dict:
     start, end, name = _product(n, own, *drugs[k][:2])
     if d := _DROPS.match(own, end):
         end = d.end()
-    lead, behind = own[drugs[k - 1][1] if k else 0:start], own[end:]
-    if k and (tail := re.split(r"[,;:]|\b(?:and|then|plus|with|to|for)\b", lead, flags=I)[-1]) != lead or k and _schedule(lead):
-        lead = "" if _schedule(tail) else tail   # what stands before belongs to the drug before
-    if k + 1 < len(drugs):                       # up to the next drug, back to where its own part begins; "until acetazolamide is approved" stays whole
+    lead, behind, more = own[drugs[k - 1][1] if k else 0:start], own[end:], k + 1 < len(drugs)
+    if k:                                        # what stands before belongs to the drug before
+        lead = "" if re.search(r"\bthen\b.*\d|\bthen\b.*\b(?:a|per) day\b|\btaper", lead, I) and not _VERB.search(lead) else parts[-1] if len(parts := re.split(r"[,;:]|\b(?:and|then|plus|with|to|for)\b", lead, flags=I)) > 1 or _VERB.search(lead) else ""
+    if more:                                     # up to the next drug, back to where its own part begins; "until acetazolamide is approved" stays whole
         cut = behind[:drugs[k + 1][0] - end]
         stops = list(re.finditer(r"[,;:]|\b(?:and|then|plus|with)\b", cut, I))
         whole = [m for m in stops if _schedule(cut[:m.start()])]
@@ -832,22 +849,29 @@ def as_said(n: str, own: str, said: str = "") -> dict:
             rest = own[drugs[-1][1]:]
             between = "".join(own[a:b] for a, b in zip([d[1] for d in drugs[k:-1]], [d[0] for d in drugs[k + 1:]]))
             behind = rest if re.fullmatch(rf"(?:\W|\b(?:and|plus|{_STRENGTH}|{_EYE})\b)*", between, I) else ""
-    wrong = bool(sr.CORRECTION.search(said[said.find(own):] if own in said else said) or sr.CORRECTION.search(own))
+    # the sentence it was said in, and what was said after it
+    spans = [" ".join(said[a:b].split()) for a, b in sr.sentences(said)]
+    at = next((i for i, x in enumerate(spans) if own.lower() in x.lower()), None)
+    sent, later = (own, []) if at is None else (spans[at], spans[at + 1:])
+    if later and not more and _GOES_ON.match(later[0]) and _schedule(later[0]) and not _drugs(later[0]) or later and not more and re.match(r"\W*(?:then |and )?(?:taper|stop after)\b", later[0], I) and not _drugs(later[0]):
+        behind = f"{behind}. {later[0].strip(' .')}"      # "Then four times a day after three days.", "Left eye twice a day."
     verb = _VERB.search(lead)
-    if not _schedule(behind) and _schedule(re.sub(_STRENGTH, " ", lead, flags=I)) and not verb and not wrong:
+    ahead, eyes = _only_when(lead), {*filter(sr.sides, re.findall(_EYE, lead, I))} and (_only_when(lead) or bool(verb) or bool(_EYE_FIRST.fullmatch(lead.rstrip(" ,:"))))
+    eye = _one_eye(f"{lead if eyes else ''} ; {behind}")
+    if _one_eye(sent) == "NA" or any(sr.sides(x) and _one_eye(x) != eye and {n, *(d[2] for d in _drugs(x))} == {n} or _UNSAID.search(x) for x in later) or _UNSAID.search(own) or sr.CORRECTION.search(" ".join([sent, *later])):
+        eye = "NA"                               # two eyes in the sentence, or another one named afterwards ("Oops, the left."): the physician says which
+    if ahead and more or sum(d[2] == drugs[k][2] and _used(i, own, drugs) for i, d in enumerate(drugs)) > 1 or not ahead and _schedule(re.sub(_STRENGTH, " ", lead, flags=I)) and not verb and not _schedule(behind):
+        behind = lead = ""                       # whose directions are these?
+    elif ahead and not verb:
         behind = f"{lead} {behind}"              # "every hour moxifloxacin"
     elif verb and _CHANGES.match(verb["verb"]):
         behind = f"{verb['verb'].lower()} {behind.lstrip(' ,:;')}"
-    eye = "NA" if wrong else _one_eye(f"{lead} ; {behind}")
-    sent = next((x for a, b in sr.sentences(said) if own in (x := " ".join(said[a:b].split()))), own)
-    if sr.sides(sent) and _one_eye(sent) == "NA":
-        # two eyes in one sentence: only an eye in the drug's own few words ("For the left eye prednisolone and atropine twice a day, right eye observe")
-        near = f"{re.split('[,;:]', lead)[-1]} ; {re.split('[,;:]', behind)[0]}"
-        eye = eye if eye == _one_eye(near) else "NA"
     if eye != "NA":
         behind = _EYE_WORDS.sub(" ", behind, count=1)
+    elif more:
+        behind = re.sub(rf"(?:[,;]|\band\b)\W*(?:and )?(?:(?:in|for) )?{_EYE}\W*$", "", behind, flags=I)      # "... twice a day and left eye, latanoprost": the next drug's eye
     edge = r"(?:(?:the )?plan|and|then|also|in|for|of|the|with|start|begin|use|we|will|to)\b"
-    sig = re.sub(rf"^(?:\W*{edge})*[\s,.;:]*|(?:[\s,.;:]+{edge})*[\s,.;:]*$", "", " ".join(behind.split()), flags=I)
+    sig = re.sub(rf"^(?:\W*{edge})*[\s,.;:]*|(?:[\s,.;:]+(?:and|then|also)\b)*[\s,.;:]*$", "", " ".join(behind.split()), flags=I)
     return {**out, "name": _written(name), "eye": eye, "sig": re.sub(r"\s+(?=[,.;])", "", sig), "oral": eye == "NA" and _oral(f"{name} {re.split('[,;]', behind.lstrip(' ,;'))[0]}")}
 
 
@@ -857,24 +881,25 @@ def not_prescribed(plan: str | None, meds, active) -> list[dict]:
     from . import coverage as cov, med_list
     out: list[dict] = []
     one = lambda eye: {"OU": {"OD", "OS"}, "NA": set()}.get(eye, {eye})  # noqa: E731
-    same = lambda x, line: (med_list.drugs(x) - _LOOKS) & (med_list.drugs(line["name"]) - _LOOKS)  # noqa: E731
     for s, e in sr.sentences(plan or ""):
         sent = " ".join(plan[s:e].split())
-        for _, _, n in () if cov.QUESTION.search(sent) else _drugs(sent):
+        for n in () if cov.QUESTION.search(sent) else dict.fromkeys(d[2] for d in _drugs(sent)):
             own = own_part(f"medications[{n}]", sent)
             if not _to_use(n, own):
                 continue
             line = {**as_said(n, own, _around(sent, plan)), "also": ""}
             eyes = sr.sides(own)
+            same = lambda x: (med_list.drugs(x) - _LOOKS) & (med_list.drugs(line["name"]) - _LOOKS) or any(d[2] == n for d in _drugs(x))  # noqa: B023, E731
             # filed, or listed above already, for every eye these words name (none named: for any)
-            holds = lambda rows: bool(rows) and (not eyes or any(r == "NA" for r in rows) or eyes <= set().union(*map(one, rows)))  # noqa: E731
-            if holds([m.eye for m in meds if same(m.name, line)]) or any(same(x["name"], line) and x["words"] == line["words"] for x in out):
+            holds = lambda rows: bool(rows) and (not eyes or any(r == "NA" for r in rows) or eyes <= set().union(*map(one, rows)))  # noqa: B023, E731
+            if holds([m.eye for m in meds if same(m.name)]) or any(same(x["name"]) and x["words"] == line["words"] for x in out):
                 continue
-            listed = [r for r in active if same(r["name"], line)]
+            listed = [r for r in active if same(r["name"])]
             verb = _VERB.search(own)
+            brand = lambda r: SimpleNamespace(**{**line, "name": r["name"] if not re.search(r"\d", line["name"]) and any(d[2] == n for d in _drugs(r["name"])) else line["name"]})  # noqa: B023, E731    "Alphagan three times a day" with brimonidine listed
             if holds([r["eye"] for r in listed]) and (verb and _STAYS.match(verb["verb"]) and not re.search(r"\b(?:now|only|just|but|from now)\b", own, I)
                                                       or not _schedule(own) and not re.search(r"\b(?:increas|decreas|reduc|cut|taper|move|switch|chang|only|just|now)\w*\b", own, I)
-                                                      or any(med_list._nothing_new(r, SimpleNamespace(**line)) for r in listed)):
+                                                      or any(med_list._nothing_new(r, brand(r)) for r in listed)):
                 continue
             out.append(line)
     return out
