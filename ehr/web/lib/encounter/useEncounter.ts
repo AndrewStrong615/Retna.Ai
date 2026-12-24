@@ -18,6 +18,7 @@ import * as srv from "./adapter";
 import * as dr from "./drafts";
 import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type ExamLine, type Own, type Rx, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
+import { givenToday, warnedAbout } from "./treatments";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
 export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "unknown" | "signed"; problems?: string[]; message?: string; claim?: string; code?: string };
@@ -93,16 +94,17 @@ export function useEncounter(id: string) {
     // Item ids are opaque (several distinct alerts may concern one medication): the server's own category + field say what an item is about.
     const m = reviewRef.current?.items.find((i) => i.item_id === itemId);
     if (m) {
-      if (m.category === "medication" || m.category === "alert") return JSON.stringify(n.medications);
+      if (m.category === "alert") return warnedAbout(n, itemId);
+      if (m.category === "medication") return JSON.stringify(n.medications);
       if (m.category === "order") return JSON.stringify(n.orders);
       if (m.category === "procedure") return JSON.stringify([n.billing.procedures, n.billing.diagnostics]);
       if (m.category === "follow_up") return n.follow_up ?? "";
       if (m.category === "finding" && m.field) return String(n.findings[m.field] ?? "");
     }
     // Without the physician-draft API (old server, the browser demo) there is no server item to look up: a decision-support
-    // alert ("cds:allergy:...") is about the medication list, exactly as decide() records it. Before, its confirmation
+    // alert ("cds:allergy:...") is about the medication list (or the drugs given today), exactly as decide() records it. Before, its confirmation
     // never matched again and kept reopening.
-    if (itemId.startsWith("cds:")) return JSON.stringify(n.medications);
+    if (itemId.startsWith("cds:")) return warnedAbout(n, itemId);
     const field = itemId.split(":").slice(1).join(":");
     if (field in n.findings || FINDING_FIELD.test(field)) return String(n.findings[field] ?? "");
     if (field === "medications") return JSON.stringify(n.medications);
@@ -379,11 +381,11 @@ export function useEncounter(id: string) {
   const setText = (t: string, manual = true) => { if (manual) tm.current.manual++; setTranscript(t); };
   const flush = () => { if (modeRef.current === "on" && seqRef.current !== savedSeqRef.current) saveNow(); };   // leaving a field saves now
 
-  // medication drafts changed: the same allergy / drug-disease checks the server applies at Sign
-  const medKey = JSON.stringify(note?.medications ?? null), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
+  // prescriptions or the drugs given today changed: the same allergy / drug-disease checks the server applies at Sign
+  const medKey = JSON.stringify(note && [note.medications, givenToday(note)]), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
   useEffect(() => {
     if (!note || !open) return;
-    const t = setTimeout(() => srv.checkMeds(id, note.medications)
+    const t = setTimeout(() => srv.checkMeds(id, note)
       .then((stop) => alive.current && setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
     return () => clearTimeout(t);
   }, [medKey, chartKey, note?.draft_version]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -450,7 +452,7 @@ export function useEncounter(id: string) {
       else return;
     }
     const n = noteRef.current!;
-    const d: Decision = { item_id: r.id, decision: kind, fingerprint: r.fingerprint ?? "", scope: kind === "remove" ? "" : r.kind === "alert" ? JSON.stringify(n.medications) : scopeOf(n, r.id) };
+    const d: Decision = { item_id: r.id, decision: kind, fingerprint: r.fingerprint ?? "", scope: kind === "remove" ? "" : r.kind === "alert" ? warnedAbout(n, r.id) : scopeOf(n, r.id) };
     const ds = [...decRef.current.filter((x) => x.item_id !== r.id), d]; decRef.current = ds; setDecisions(ds); touch();
     if (mode === "on") setTimeout(() => saveNow(), 0);
   };

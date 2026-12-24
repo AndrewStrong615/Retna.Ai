@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { pressSign } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -195,5 +196,24 @@ async function confirmAll(p) {
   await doc.goto(`${WEB}/visit?id=${E3}`); await doc.waitForSelector('[data-testid=workspace]'); await doc.waitForSelector('[data-testid=ctx-treatments]');
   check(await doc.locator('[data-testid=done-today]').count() === 0, 'a planned injection is not shown as done');
   await t.goto(`${WEB}/patient?id=${P}`); await box.waitFor(); await shot(t, 'treatments_chart');
+
+  // ---- a drug this patient must not have (backend/app/drug_check.py): said the moment it is pressed, before the signature; another drug clears it, keeping it takes a yes
+  const Q = (await api('/patients?confirm_new=true', { token: prov, body: { first_name: 'Olga', last_name: 'Aller' + crypto.randomBytes(3).toString('hex'), dob: '1950-03-03' } })).patient_id;
+  await api(`/patients/${Q}/allergies`, { token: tech, body: { substance: 'Eylea', reaction: 'swelling' } });
+  const E8 = (await api('/encounters', { token: prov, body: { patient_id: Q } })).encounter_id;
+  await api(`/encounters/${E8}/process`, { token: prov, body: { transcript: 'Macula subretinal fluid OD. Assessment: wet AMD OD. Was on Vabysmo. Injected Eylea OD today. Plan: return in 6 weeks.' } });
+  await doc.goto(`${WEB}/visit?id=${E8}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc);
+  const blocked = dialog.locator('[data-testid=dialog-blocked]'), warning = doc.locator('[data-testid=review-item][data-kind=alert]');
+  check(await warning.count() === 0, 'a drug that was only named in the dictation warns about nothing: nobody said yet that it was given');
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await doc.waitForTimeout(800);
+  await ask.locator('button', { hasText: 'aflibercept' }).first().click();
+  await blocked.locator('text=documented allergy to Eylea (swelling)').waitFor(); await shot(doc, 'treatments_drug_warning');
+  check(/Drug warning\. aflibercept \(Eylea\) given today, right eye: documented allergy to Eylea \(swelling\)/.test(await blocked.innerText()) && await doc.isDisabled('[data-testid=confirm-sign]'), 'the signing window says which drug and why, and Sign waits');
+  await ask.locator('button', { hasText: 'faricimab' }).first().click(); await blocked.waitFor({ state: 'detached' });
+  await doc.locator('[data-testid=confirm-sign]:not([disabled])').waitFor(); check(await blocked.count() === 0, 'another drug clears it');
+  await ask.locator('button', { hasText: 'aflibercept' }).first().click(); await blocked.waitFor(); await doc.click('[data-testid=sign-back]');
+  await warning.waitFor(); await shot(doc, 'treatments_drug_warning_note');
+  await warning.locator('[data-testid=confirm-item]:not([disabled])').click(); await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
+  check(/aflibercept/.test((await api(`/patients/${Q}`, { token: prov })).treatments[0].drug), 'the physician may keep it: one press on the note, then it is signed');
   await browser.close(); console.log(`ALL OK (${count} checks)`);
 })().catch((e) => { console.error(e); process.exit(1); });

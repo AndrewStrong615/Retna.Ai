@@ -39,9 +39,21 @@ DISEASES = {
     "narrow angle": (("H40.03", "H40.06", "H40.2"), r"narrow[- ]angles?|narrow (?:\w+ )?angles?|angles?,? (?:(?!not|open|no|never)\w+ ){0,3}(?:narrow|closed|occludable)|gonio\w*\W+(?:\w+ )?narrow|angle[- ]closure|closed[- ]angle|"
                      r"(?<!non)(?<!non )(?<!non-)(?<!not )occludable", "NAG|ACG|AACG|CACG|PACG|PACS", True),
     "narrow angle, eased": ((), "", "", True),
+    # in or around the eye, inside or out; lid margin disease (blepharitis), a chalazion and allergy are none
+    "infected eye": (("H44.00", "H44.01", "H44.02", "H44.12", "H05.01", "L03.213", "H00.0", "H04.32", "H10.01", "H10.02", "H10.22", "H10.3", "B30", "A54.3", "A74.0", "H59.4"),
+                     rf"(?<!sterile )(?:pan|end)ophthalmitis|(?:pre-?septal|orbital|peri-?orbital|(?:eye)?lid) cellulitis|hordeol\w+|styes?|(?:lid|eyelid|lacrimal|corneal|orbital) abscess|(?<!chronic )dacryocystitis|canaliculitis|blebitis|infected bleb|"
+                     rf"(?:bacterial|viral|adenovir\w+|infectious|purulent|mucopurulent|gonococcal|chlamydial|herpetic|epidemic|acute) (?:kerato-?)?conjunctivitis|ekc|pink ?eye|(?:eye|ocular|intra-?ocular|eyelid|periocular) infection|infection (?:of|in) the (?:\w+ )?eye(?:lid)?|"
+                     rf"acute retinal necrosis|(?:cmv|cytomegalovirus|viral|toxoplasm\w+) (?:chorio)?retinitis", "ARN", True),
+    "infected eye, eased": ((), "", "", True),
+    "inflamed eye": (("H20.0", "H20.1", "H20.2", "H20.81", "H20.9", "H30", "H44.11", "H44.13"),
+                     r"(?:pan)?uveitis|iritis|iridocyclitis|vitritis|sterile endophthalmitis|(?:multifocal )?choroiditis|chorioretinitis|retinal vasculitis|(?:intra-?ocular|anterior chamber) inflammation|sympathetic ophthalmia|hypopyon", "", True),
+    "inflamed eye, eased": ((), "", "", True),
+    "glaucoma": (("H40.1", "H40.2", "H40.3", "H40.4", "H40.5", "H40.6", "H40.8", "H40.9", "H42", "Q15.0"), r"(?<!pre)(?<!pre-)glaucoma(?! suspect)", "POAG|PACG|NTG|NVG|PXG|PDG|COAG", True),
+    "torn capsule": (("H27.0",), r"(?:torn|ruptured|broken|absent) posterior (?:lens )?capsule|posterior (?:lens )?capsul(?:e|ar) (?:is |was )?(?:torn|ruptur\w+|tear|broken|absent)|(?<!pseudo)(?<!pseudo-)aphak\w+", "", True),
     "iritis": (("H20.0", "H20.1", "H20.2", "H20.81", "H20.9", "H30.2", "H44.11"), r"iritis|uveitis|iridocyclitis", "", True),
 }
 LUNG = "lung"
+INTO_THE_EYE = frozenset({"infected eye", "infected eye, eased", "inflamed eye", "inflamed eye, eased", "glaucoma", "torn capsule"})      # these matter only for a drug put into the eye
 _FIND = {g: [re.compile(rf"(?<!\w)(?:{w})(?!\w)", flag) for w, flag in ((words, re.I), (short, 0)) if w] for g, (_, words, short, _) in DISEASES.items()}
 
 _FIRST_BEFORE = re.compile(r"(?:first|1st|1)[- ](?:degree|deg)\W+(?:\w+\W+)?$", re.I)
@@ -51,7 +63,8 @@ _N = r"([1-5]|iv|v|i{1,3}|one|two|three|four|five)[ab]?\b"
 _STAGE_AFTER = re.compile(rf"\W{{0,3}}(?:with )?(?:stage|grade|g)?\W{{0,2}}{_N}", re.I)
 _STAGE_LATER = re.compile(rf"\bstage {_N}", re.I)
 _STAGE_BEFORE = re.compile(rf"(?:stage|grade)\W{{0,2}}{_N} (?:of )?(?:chronic )?$", re.I)
-_OLD = re.compile(r"(?<!not )(?<!never )\b(?:history|hx|h/o|s/p|status post|remote|old|prior|previous|past|resolved|healed|inactive|quiescent|scar\w*|stromal|disciform|interstitial|endothel\w+|immune)\b(?!\W+(?:\w+\W+)?(?:zoster|shingles|trauma))", re.I)
+_OLD = re.compile(r"(?<!not )(?<!never )\b(?:history|hx|h/o|s/p|status post|remote|(?<!year )(?<!year-)(?<!years )(?<!yr )(?<!y/)old|prior|previous|past|resolved|healed|inactive|quiescent|scar\w*|stromal|disciform|interstitial|endothel\w+|immune)\b(?!\W+(?:\w+\W+)?(?:zoster|shingles|trauma))", re.I)
+_QUIET = re.compile(r"(?<!not )(?<!not well )(?<!poorly )\b(?:quiet|(?:well )?controlled|burn(?:ed|t)[- ]out|in remission)\b", re.I)      # an infection or inflammation of the past, beside the words of _OLD
 _LIVE = re.compile(r"(?<!no )(?<!in)\b(?:active|recurr\w+|acute|epithelial|new)\b(?! (?:years|months))", re.I)
 _SHINGLES = re.compile(r"\b(?:zoster|vzv|hzo|shingles)\b", re.I)
 _OPENED = re.compile(r"\b(?:iridotom\w+|iridectom\w+|lpis?|pi|pseudophak\w+|aphak\w+|[ap]?ciol|ceiol|ce/ ?(?:pc)?iol|lensectom\w+|phaco\w*|cataract (?:surgery|extraction))\b", re.I)
@@ -81,6 +94,11 @@ def opened(words: str, told: bool = False) -> frozenset | None:
     return done
 
 
+def body(words: str) -> list[tuple[str, int, int]]:
+    """named(), without what only matters for a drug put into the eye."""
+    return [x for x in named(words) if x[0] not in INTO_THE_EYE]
+
+
 def named(words: str, told: bool = False) -> list[tuple[str, int, int]]:
     """[(group, start, end)] for every disease these words name, denied or not."""
     out, old = [], bool(_OLD.search(words)) and not _LIVE.search(words)
@@ -104,6 +122,10 @@ def named(words: str, told: bool = False) -> list[tuple[str, int, int]]:
                 continue                                                      # shingles of the eye is treated with steroid drops
             if g == "infected cornea" and old and re.search(r"herpe|hsv|hsk|dendr", m[0], re.I):
                 here = "infected cornea, eased"
+            if g in ("infected eye", "inflamed eye"):                         # its own part of the sentence: "right eye quiet, left eye endophthalmitis"
+                own = re.split(r"[,;]", words[:a])[-1] + m[0] + re.split(r"[,;]", words[b:])[0]
+                if (_OLD.search(own) or _QUIET.search(own)) and not _LIVE.search(own):
+                    here = g + ", eased"
             if g == "narrow angle" and lpi is not None and (not lpi or eyes_named <= lpi):
                 here = "narrow angle, eased"
             out.append((here, a, b))
@@ -130,7 +152,7 @@ def _groups(code: str, words: str) -> frozenset:
                 continue
             exact.add(g)
     # the words may say it more exactly than the code: "Anatomical narrow angle, LPI done", "History of herpes keratitis"
-    for g in ("infected cornea", "narrow angle"):
+    for g in ("infected cornea", "narrow angle", "infected eye", "inflamed eye"):
         if g in found and g + ", eased" in exact and g not in exact:
             found.discard(g)
     if len(found | exact) > 1:

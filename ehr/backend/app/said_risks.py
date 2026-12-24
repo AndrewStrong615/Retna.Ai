@@ -118,11 +118,12 @@ def _denied(before: str, after: str, cue: str = "") -> bool:
 
 
 def _statements(text: str):
-    """(sentence, what it answers). A question alone states nothing; with "yes" after it, it does."""
+    """(sentence, what it answers, whose relative was just spoken of: see _relative). A question alone states nothing; with "yes" after it, it does."""
     spans = [text[a:b].strip() for a, b in sr.sentences(text)]
+    patient = [bool(re.match(r"\s*(?:patient|pt)\s*:", text[text.rfind("\n", 0, a + 1) + 1:a + 40], I)) for a, _ in sr.sentences(text)]
     for i, ((a0, _), x) in enumerate(zip(sr.sentences(text), spans)):
         kin = KIN_SPEAKS.match(x)
-        if kin and any(not re.search(r"\b(?:has|have|had|is|was|he|she|i|we|gets?|uses)\b", x[kin.end():a], I) for _, a, _ in dx.named(x)):
+        if kin and any(not re.search(r"\b(?:has|have|had|is|was|he|she|i|we|gets?|uses)\b", x[kin.end():a], I) for _, a, _ in dx.body(x)):
             spans[i] = "Mother has " + x[kin.end():].replace(",", " and")     # "Mother: asthma, glaucoma." is the family history, not somebody speaking
             continue
         if KIN_SPEAKS.match(text[text.rfind("\n", 0, a0 + 1) + 1:a0 + 40].lstrip()):      # a relative speaks, up to the end of the line: "I" is not the patient
@@ -130,18 +131,39 @@ def _statements(text: str):
         spans[i] = _TAG.sub(lambda m: "?" if m[0].endswith("?") else "", SPEAKER.sub("", x))
     spans = [x.strip() for x in spans]
     for i, sent in enumerate(spans):
+        ctx = (patient[i], " ".join(spans[max(0, i - 4):i]))
         if not sent.endswith("?"):
             asked = [q for q in spans[max(0, i - 3):i] if q.endswith("?")]    # "Any allergies to medication?" "Yes." "Which one?" "Penicillin."
             if len(asked) == 2 and asked[1] == spans[i - 1] and re.match(r"(?:which|what|to what)\b", asked[1], I) and _yes(spans[i - 2]):
-                yield sent, asked[0]
+                yield sent, asked[0], ctx
             else:
-                yield sent, spans[i - 1] if i and spans[i - 1].endswith("?") else spans[i - 2] if i > 1 and spans[i - 2].endswith("?") and len(spans[i - 1]) < 25 and _yes(spans[i - 1]) else ""
+                yield sent, spans[i - 1] if i and spans[i - 1].endswith("?") else spans[i - 2] if i > 1 and spans[i - 2].endswith("?") and len(spans[i - 1]) < 25 and _yes(spans[i - 1]) else "", ctx
             continue
         answer = spans[i + 1] if i + 1 < len(spans) else ""
         # "How is your asthma?" says they have it, unless the answer is no; "Are your angles narrow?" says nothing yet
-        theirs = any(re.search(r"\byour (?:\w+ )?$", sent[:a], I) and not re.search(r"\b(?:slow|low|narrow|closed|failing)\b", sent[a:b], I) for _, a, b in dx.named(sent))
+        theirs = any(re.search(r"\byour (?:\w+ )?$", sent[:a], I) and not re.search(r"\b(?:slow|low|narrow|closed|failing)\b", sent[a:b], I) for _, a, b in dx.body(sent))
         if theirs and not re.match(r"\W*(?:no\b|i (?:don'?t|do not|never|didn'?t)\b)", answer, I) or _yes(answer) and not NOT.search(sent) and not KIN.search(sent):
-            yield sent, ""
+            yield sent, "", ctx
+
+
+_WHO = re.compile(r"\b(?:(he|his|him)|(she|her|hers)|(i|my|me|we|you|your|patient|pt))\b", I)
+_THEIR_KIN = re.compile(r"\b(?:my|your) (?:\w+ )?(?:(husband|father|dad|brother|son|uncle|grandfather|grandpa|grandson|boyfriend)|(wife|mother|mom|mum|sister|daughter|aunt|grandmother|grandma|granddaughter|girlfriend)|(partner|spouse|cousin|friend|child|twin|roommate|neighbou?r))\b", I)
+_HIS_WIFE = re.compile(r"\bhis (?:\w+ )?(?:wife|mother|mom|sister|daughter|aunt|grandmother|girlfriend)\b", I)
+_HER_HUSBAND = re.compile(r"\bher (?:\w+ )?(?:husband|father|dad|brother|son|uncle|grandfather|boyfriend)\b", I)
+
+
+def _relative(sent: str, at: int, ctx: tuple[bool, str]) -> bool:
+    """Is what stands at sent[at] said of "he" or "she", and is that probably a relative? "How is your husband?" "He's back in hospital with his heart
+    failure." "His wife has glaucoma too. She has asthma." Nobody can be sure (a daughter may be answering for her mother), so it is never dropped:
+    it becomes a quiet line instead of a stop."""
+    speaks, before = ctx
+    who = [m for m in _WHO.finditer(sent[:at]) if not _HIS_WIFE.match(sent, m.start()) and not _HER_HUSBAND.match(sent, m.start())]
+    if not who or who[-1][3]:
+        return False
+    he, words = bool(who[-1][1]), f"{before} {sent[:who[-1].start()]}"
+    if speaks:                                            # the patient says "I" of themselves
+        return any(k[3] or bool(k[1]) == he for k in _THEIR_KIN.finditer(words))
+    return bool((_HER_HUSBAND if he else _HIS_WIFE).search(words))
 
 
 def _quote(words: str) -> str:
@@ -151,13 +173,15 @@ def _quote(words: str) -> str:
 
 def allergies(text: str) -> list[dict]:
     """[{substance, quote}], each substance once, in the order said."""
-    out: dict[str, str] = {}
+    out: dict[str, tuple[str, bool]] = {}
 
     def heard(names, words):
         for n in names:
-            out.setdefault(n, _quote(words))
+            kin = _relative(sent, (re.search(rf"\b{re.escape(n)}", sent, I) or re.search("$", sent)).start(), ctx)
+            if n not in out or out[n][1] and not kin:
+                out[n] = (_quote(words), kin)
 
-    for sent, question in _statements(re.sub(r"-(?=allergic\b)", " ", text, flags=I)):          # "sulfa-allergic"
+    for sent, question, ctx in _statements(re.sub(r"-(?=allergic\b)", " ", text, flags=I)):          # "sulfa-allergic"
         if question and ALLERGY.search(question) and not KIN.search(question) and not TREATED.search(question):        # "Any allergies?" "Yeah, sulfa."
             heard(_walk(sent, _YES, True), f"{question} {sent}")
         for m in ALLERGY.finditer(sent):
@@ -198,7 +222,7 @@ def allergies(text: str) -> list[dict]:
                 name = _names(words, len(words) - 1)[0] if words else ""
                 if name and not _denied(sent[max(0, m.start() - 400):m.start()], "") and not KIN.search(sent[m.end():m.end() + 30]):
                     heard([name], sent[max(0, m.start() - 60):])
-    return [{"substance": n, "quote": q} for n, q in out.items()]
+    return [{"substance": n, "quote": q, **({"kin": True} if kin else {})} for n, (q, kin) in out.items()]
 
 
 # The diseases that count when they are said, how a reminder names them, and why the technician should record them. No reminder ("") for
@@ -213,7 +237,12 @@ SPOKEN = {
     "myasthenia": ("myasthenia gravis", "it matters for beta blocker drops and some antibiotic tablets"),
     "salts": ("low sodium or potassium", ""), "pregnancy": ("pregnancy", ""),
     "infected cornea": ("herpes, fungal or similar infection of the cornea", ""), "narrow angle": ("narrow angle", ""), "narrow angle, eased": ("narrow angle, opened", ""),
+    "infected eye": ("an infection in or around the eye", ""), "inflamed eye": ("inflammation inside the eye", ""),
 }
+# Before every injection somebody talks about infection: "risk of endophthalmitis", "call for any sign of infection". Only a sentence that says none of this counts.
+_CONSENT = re.compile(r"\b(?:risks?|consent\w*|precautions?|warn\w*|signs?|symptoms?|return|call\w*|watch\w*|prevent\w*|prophyla\w+|avoid\w*|discuss\w*|explain\w*|review\w*|complications?|such as|including|includ\w+|rare|chance|possib\w+|"
+                      r"could|can|may|might|would|if|unless|in case|worr\w+|concern\w*|like|r/o|rule|versus|vs|history|told|ask\w*|understands?|aware|educat\w+|counsel\w*|benefits?|alternatives?|before|after|since|last|ago)\b", I)
+
 # Where a new statement begins inside a sentence: "not on timolol because of asthma", "no pain, history of COPD", "no known allergies past
 # medical history asthma". Before "history of" stands no "no", else it is the denial itself.
 _STARTS = re.compile(rf";|\b(?:due to|because|secondary to|but|except(?: for)?|other than|apart from|besides|since|however|though|although|positive for|diagnosed with|(?:past )?medical history|pmh|it(?:'s| is)|which includes|and (?:has|had|reports?|uses|takes))\b(?! (?:not|no)\b)|\bhistory of\b|"
@@ -252,7 +281,7 @@ def _not_theirs(sent: str, a: int, b: int) -> bool:
     if _AFTER.match(after) or _KIN_HAS_IT.match(after) or _ABOUT_AFTER.match(after):
         return True
     rest = _LIST_AFTER.match(after)                                           # "Asthma, COPD, heart block: no"
-    if rest and all(dx.named(x) or not x.strip() for x in re.split(r",|/|\band\b|\bor\b", rest[1])):
+    if rest and all(dx.body(x) or not x.strip() for x in re.split(r",|/|\band\b|\bor\b", rest[1])):
         return True
     before = _WITH_THEM.sub(" ", re.sub(r",\s*(?=who\b)", " ", before))
     start = _begins(before)
@@ -277,7 +306,7 @@ def _not_theirs(sent: str, a: int, b: int) -> bool:
         no = _DENIES.search(parts[n])
         if no:
             ended = re.search(r"\b(?:or|nor)\b", ",".join(parts[n:-1])[no.end():], I)
-            return no[0].lower() != "without" and not (ended and not more) and bool(more or dx.named(parts[n]) or no[0].lower().startswith(("den", "neg")))
+            return no[0].lower() != "without" and not (ended and not more) and bool(more or dx.body(parts[n]) or no[0].lower().startswith(("den", "neg")))
     return False
 
 
@@ -289,11 +318,12 @@ def lungs(text: str) -> str:
 _PREGNANCY_NOW = re.compile(r"^\W*(?:now |at |of |is )?(?:about )?(?:\d|(?:week|in week|first|second|third|confirmed|positive|1st|2nd|3rd)\b)", I)
 
 
-def diseases(text: str) -> dict[str, tuple[str, str | None]]:
-    """{group: (the words, the one eye they name or None)}: diseases of diseases.DISEASES the patient is said to have."""
+def diseases(text: str, kin: dict | None = None) -> dict[str, tuple[str, str | None]]:
+    """{group: (the words, the one eye they name or None)}: diseases of diseases.DISEASES the patient is said to have.
+    `kin` receives {group: the words} for those that are probably a relative's (_relative)."""
     out: dict[str, tuple[str, str | None]] = {}
     last = ""
-    for sent, _ in _statements(text):
+    for sent, _, ctx in _statements(text):
         everywhere = dx.sides(sent)
         # "My mother has glaucoma. She also has asthma.", "My dad passed last month. He had heart failure."
         hers = bool(re.match(r"(?:she|he) also\b", sent, I) and _KIN.search(last) or re.match(r"(?:she|he)\b", sent, I) and re.match(rf"(?:\w+, )?my (?:\w+ )?{dx.KIN}\b", last, I))
@@ -307,7 +337,11 @@ def diseases(text: str) -> dict[str, tuple[str, str | None]]:
                 continue                                                      # "do not get pregnant on this", "been pregnant twice", "during her pregnancy"
             if group == "narrow angle" and re.match(r"\W+(?:risk|symptoms?|(?:warning )?signs?|precautions?)\b", sent[b:], I) or group == "kidney" and re.search(r"\boff\W+$", before, I):
                 continue
-            if hers or _not_theirs(sent, a, b):
+            if hers or _not_theirs(sent, a, b) or group in dx.INTO_THE_EYE and _CONSENT.search(sent):
+                continue
+            if _relative(sent, a, ctx):
+                if kin is not None:
+                    kin.setdefault(group, _quote(sent[max(0, a - 60):]))
                 continue
             eye = None
             if dx.DISEASES[group][3]:
@@ -362,14 +396,15 @@ def _holds(p: dict, group: str, eye: str | None, words: str = "") -> bool:
 
 def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
     """(allergies, problems) said today and not covered by the chart, shaped like its records for cds.alerts."""
-    new = [{"allergy_id": "said" + a["substance"].replace(" ", ""), "reaction": None, "severity": None, "said": a["quote"], "substance": a["substance"]}
+    new = [{"allergy_id": "said" + a["substance"].replace(" ", ""), "reaction": None, "severity": None, "said": a["quote"], "substance": a["substance"], "kin": a.get("kin")}
            for a in allergies(text) if not _covered(a["substance"], lists["allergies"], a["quote"])]
-    found = []
-    for group, (words, eye) in diseases(text).items():
+    found, kin = [], {}
+    own = diseases(text, kin)
+    for group, (words, eye) in [*own.items(), *((g, (w, None)) for g, w in kin.items() if g in SPOKEN and g not in own and g not in dx.INTO_THE_EYE)]:
         if not any(_holds(p, group, eye, words) for p in lists["problems"]):
             name, why = SPOKEN[group]
             found.append({"problem_id": "saidlungs" if group == "lung" else "said" + re.sub(r"\W", "", group), "code": None, "group": group, "description": name, "eye": eye,
-                          "status": "active", "said": words, "why": "" if _UNSURE.search(words) else why})
+                          "status": "active", "said": words, "why": "" if _UNSURE.search(words) or group not in own else why, "kin": group not in own})
     return new, found
 
 
@@ -378,7 +413,7 @@ ALLERGY_TASK, DISEASE_TASK = "Allergy mentioned, not on the chart: ", "Mentioned
 
 def reminders(new_allergies: list[dict], new_problems: list[dict]) -> list[tuple[str, str, str]]:
     """[(title, the words, what the technician should do)] for what not_on_chart found."""
-    return [*((ALLERGY_TASK + a["substance"], a["said"], "record it on the chart (with the reaction)") for a in new_allergies),
+    return [*((ALLERGY_TASK + a["substance"], a["said"], "record it on the chart (with the reaction)") for a in new_allergies if not a.get("kin")),
             *((DISEASE_TASK + p["description"], p["said"], f"add it to the problem list ({p['why']})") for p in new_problems if p["why"])]
 
 

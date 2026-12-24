@@ -38,13 +38,13 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, charges, config, deid, said_risks, scribe, treatments
+from . import audit, auth, charges, config, deid, drug_check, scribe, treatments
 from .ambient import extractors
 from .ambient.contracts import INPUT_SCHEMA_VERSIONS, Actor, EncounterContext, IdentityResolution, Segment
 from .ambient.privacy import AmbientError, ConsentError
 from .ambient.session import AmbientSession
 from .ambient.transcript import utterances
-from .main import app, chart_lists, conn_for
+from .main import _plan_words, app, chart_lists, conn_for
 
 API_VERSION = "1.0"
 LIVE = ("recording", "paused", "stopped")
@@ -566,7 +566,7 @@ def finalize(session_id: UUID, body: FinalizeBody, response: Response, user=Depe
     said = deid.mask(_render(s), e["first_name"], e["last_name"], e["dob"])
     out = {**result.model_dump(), "problems": scribe.check(result.billing, e["date_of_service"]) + treatments.billed_twice(result.billing.procedures),
            "drugs_heard": treatments.heard(said), "drug_quotes": treatments.drug_quotes(said),
-           "alerts": said_risks.alerts(lists, said, [m.model_dump() for m in result.medications]),
+           "alerts": drug_check.visit(lists, said, result.medications, result.billing.procedures, None, result.billing.icd10_codes, _plan_words(result.findings), e["dob"], e["date_of_service"]),
            "total_charges": scribe.total_charges(result.billing, charges.prices(conn, e["date_of_service"])),
            "model": s.extractor.model, "served_by": s.extractor.name, "simulated": s.extractor.simulated,
            "prompt_version": s.extractor.prompt_version, "structuring_ms": ms, "source": "ambient",
