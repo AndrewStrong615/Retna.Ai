@@ -207,7 +207,7 @@ function visitOf(db: Db, e: Row, user: string) {
   const names = (k: string) => [...new Set([pt[k], ...before.map((c: Row) => c[k])])].join("\n");
   const notes = db.notes.filter((x) => x.encounter_id === e.encounter_id), draft = notes.filter((x) => x.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
   return { today: today(), user, encounter: { ...e, first_name: names("first_name"), last_name: names("last_name"), dob: pt.dob }, patient: { first_name: pt.first_name, last_name: pt.last_name, dob: pt.dob }, corrections: before,
-    findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: of(db.tasks, "open"),
+    findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: of(db.tasks, "open"),
     ai_draft: draft ?? null, last_version: Math.max(0, ...notes.map((x) => x.version)), working: db.drafts?.find((x) => x.encounter_id === e.encounter_id) ?? null };
 }
 
@@ -309,12 +309,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const ask = async (name: string, data: unknown, eid?: string, about: Row = {}) => {
     const r = await engine(name, eid ? visitOf(db, enc(eid), me.sub) : { today: today(), user: me.sub, ...about }, data);
     db = load();
+    const at_once = now();   // one answer, one time: rows a moment apart would change places in a list
     if (r.status) fail(detailText(r.detail), r.status, r.detail);
     for (const [table, row] of r.rows ?? []) {
       if (eid) openEnc(eid);
       if (!["notes", "physician_drafts"].includes(table)) {   // the medication list and its prescriptions, as /sign changed them
         const t = table as "medications" | "tasks", id = t === "tasks" ? "task_id" : "med_id", at = db[t].findIndex((x) => x[id] === row[id]);
-        const full = { ...db[t][at], ...row, ...(row.stopped_by ? { stopped_by_name: "Dr. Demo Provider" } : {}), recorded_at: row.recorded_at ?? now() };
+        const full = { ...db[t][at], ...row, ...(row.stopped_by ? { stopped_by_name: "Dr. Demo Provider" } : {}), recorded_at: row.recorded_at ?? at_once };
         if (at < 0) db[t].push(full); else db[t][at] = full;
         continue;
       }
@@ -443,13 +444,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (p[2] === "fill") {
       if (!said(body.drug) && !said(body.lot)) fail("nothing to add", 422);
       if ((said(body.drug) && t.drug) || (said(body.lot) && t.lot)) fail("already recorded: if it is wrong, take the treatment off with a reason and enter it again", 409);
-      const full = { ...t, drug: t.drug ?? said(body.drug), lot: t.lot ?? said(body.lot), filled_at: now() };
+      const drug = said(body.drug), lot = said(body.lot);
       // nobody could compare it before the signature: the physician hears of a clash with the chart now
-      const wrong: string[] = said(body.drug) ? await ask("filled", full, undefined, visitOf(db, { ...t }, me.sub)) : [];
-      const at = db.treatments!.findIndex((x) => x.treatment_id === t.treatment_id && !x.removed_at && x.drug === t.drug && x.lot === t.lot);   // while the check ran, another window may have been quicker
-      if (at < 0) fail("already recorded: if it is wrong, take the treatment off with a reason and enter it again", 409);
-      db.treatments![at] = full;
-      if (said(body.drug)) answered(`recorded on the chart: ${full.drug}`);
+      const wrong: string[] = drug ? await ask("filled", { ...t, drug }, undefined, visitOf(db, { ...t }, me.sub)) : [];
+      const full = db.treatments!.find((x) => x.treatment_id === t.treatment_id && !x.removed_at && !(drug && x.drug) && !(lot && x.lot));   // read again: while the check ran, another window may have been quicker
+      if (!full) return fail("already recorded: if it is wrong, take the treatment off with a reason and enter it again", 409);
+      Object.assign(full, { drug: full.drug ?? drug, lot: full.lot ?? lot, filled_at: now() });
+      if (drug) answered(`recorded on the chart: ${full.drug}`);
       if (wrong.length) task(db, t.patient_id, t.encounter_id, "clinical", `Drug warning after the injection: ${full.drug}`, t.eye !== "NA" ? t.eye : null, "provider", null, `The drug was recorded after the visit was signed. ${wrong.join(". ")}.`.slice(0, 2000), true);
       return done(full);
     }
@@ -567,7 +568,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const el = [...db.eligibility].reverse().find((x) => x.patient_id === pid) ?? null;
     if (role === "provider" && ["queued", "in-progress"].includes(e.status)) warm();
     // The chart's own warnings, by the server's code. While that is still loading the page opens without them, says so, and reads the chart again when they are there.
-    const about = visitOf(db, e, me.sub), key = JSON.stringify([about.today, about.allergies, about.medications, about.problems, about.recalls]);
+    const about = visitOf(db, e, me.sub), key = JSON.stringify([about.today, e.date_of_service, about.patient.dob, about.allergies, about.medications, about.problems, about.recalls]);
     const known = db.checked?.[pid]?.key === key ? db.checked[pid].found : null;
     if (!known && !checking.has(key) && !failed.has(key)) {
       checking.add(key);

@@ -4,6 +4,7 @@ backend/app, run in the visitor's browser through web/demo_engine/bridge.py. Her
 asks the database something new: add it to its class Db. web/e2e/demo_visits.js then holds the page in a real browser against backend/app.
 
 What the demo leaves out on purpose stands in LEFT_OUT (web/components/Demo.tsx); LEFT_OUT here lists the same parts of an answer."""
+import datetime as dt
 import json
 import os
 import pathlib
@@ -325,6 +326,36 @@ def test_a_drug_given_today_the_patient_is_allergic_to(both):
         assert not any("overridden" in t for t in before["tasks"]) and "On the medication list: " in json.dumps(then), before      # it is in the eye: nothing to hold back; brimonidine beside an MAO inhibitor
         return note, warned, done, [{**x, "tasks": [t for t in x["tasks"] if "laim" not in t]} for x in (before, then)]
     same(both, "given", story)
+
+
+def test_a_corrected_birthday_is_checked_again(both):
+    """brimonidine is ruled out under two years of age: the warnings on the chart must follow the birthday, not an answer kept from before."""
+    def story(a):
+        pid, _ = new_visit(a, {"medications": [("brimonidine 0.2%", "OU", "bid")]})
+        first = next_visit(a, pid)
+        p = ok(a("frontdesk", "GET", f"/patients/{pid}"))
+        was, born = {**{k: p[k] for k in ("first_name", "last_name", "dob")}, "sex": p.get("sex") or "U"}, str(dt.date.today() - dt.timedelta(days=300))
+        ok(a("frontdesk", "POST", f"/patients/{pid}/correct", {**was, "dob": born, "was": was, "reason": "typed the wrong year", "confirm": True}))
+        then = next_visit(a, pid)
+        assert "under 2 years" not in json.dumps(first) and "under 2 years" in json.dumps(then)
+        return first, then
+    same(both, "birthday", story)
+
+
+def test_two_allergies_to_one_drug_and_a_lot_number_typed_at_the_same_moment(both):
+    real, demo = both
+
+    def story(a):
+        pid, eid = new_visit(a, {"allergies": ["Avastin", "bevacizumab"]})
+        _, body = draft(a, eid, "Macula OD subretinal fluid. Intravitreal injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks.", [WET])
+        body["billing"]["icd10_codes"] = [WET]
+        assert sign(a, eid, body)[-1][0] == 200
+        t = ok(a("provider", "GET", f"/patients/{pid}"))["treatments"][0]["treatment_id"]
+        fills = [("technician", "POST", f"/treatments/{t}/fill", b) for b in ({"drug": "Avastin 1.25 mg"}, {"lot": "A1"})]
+        both_saved = demo.together(*fills) if a is demo else [a(*f) for f in fills]
+        assert [s for s, _ in both_saved] == [200, 200], both_saved
+        return chart(a, pid)
+    same(both, "two allergies", story)
 
 
 def test_what_the_front_desk_and_billing_see_of_a_chart(both):
