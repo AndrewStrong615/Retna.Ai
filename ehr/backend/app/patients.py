@@ -1,6 +1,6 @@
 """One chart per person: finding a patient, the question before a second chart is made, and correcting a wrong name, birthday or sex (migration 040).
 
-Two charts for one person are wrong care: the allergy stands on the one nobody opens. Two charts that already exist cannot be joined yet."""
+Two charts for one person are wrong care: the allergy stands on the one nobody opens. Two charts that already exist are joined in join_charts.py."""
 import datetime as dt
 import re
 import unicodedata
@@ -18,7 +18,7 @@ Name = required_text(1, 100)
 
 # What the front desk needs to tell two people apart, and the patient's own doctor (the last one who saw them, else the last one booked) for the next booking.
 ROW = ("p.patient_id, p.clinic_id, p.first_name, p.last_name, p.dob, p.sex, p.phone, p.language, p.needs_interpreter, "
-       "ARRAY(SELECT DISTINCT c.first_name || ' ' || c.last_name FROM patient_corrections c WHERE c.patient_id = p.patient_id "
+       "ARRAY(SELECT DISTINCT c.first_name || ' ' || c.last_name FROM former_identities c WHERE c.patient_id = p.patient_id "
        "  AND (c.first_name, c.last_name) <> (p.first_name, p.last_name)) AS former_names, "
        "(SELECT user_id FROM users u WHERE u.role = 'provider' AND u.disabled_at IS NULL AND u.user_id = coalesce("
        "  (SELECT provider_id FROM encounters e WHERE e.patient_id = p.patient_id AND e.status <> 'cancelled' ORDER BY date_of_service DESC, created_at DESC LIMIT 1), "
@@ -151,7 +151,7 @@ def _search(conn, want, words, limit, wide=False):
     for n, w in enumerate(words):
         args[f"b{n}"] = [like(w) + "%", "% " + like(w) + "%"]
         args[f"w{n}"] = [f"%{like(w)}%", *(x + g + "%" for group in NICKNAMES if wide and w in group for g in group for x in ("", "% "))]      # "al" for Albert begins a name, it is not a part of every Alvarez
-        where.append(f"(p.name_key LIKE ANY(%(w{n})s) OR p.patient_id IN (SELECT c.patient_id FROM patient_corrections c WHERE plain_name(c.first_name) || ' ' || plain_name(c.last_name) LIKE ANY(%(w{n})s))"
+        where.append(f"(p.name_key LIKE ANY(%(w{n})s) OR p.patient_id IN (SELECT c.patient_id FROM former_identities c WHERE plain_name(c.first_name) || ' ' || plain_name(c.last_name) LIKE ANY(%(w{n})s))"
                      + (f" OR replace(p.name_key, ' ', '') LIKE (%(w{n})s::text[])[1] OR split_part(p.name_key, ' ', 2) || split_part(p.name_key, ' ', 1) LIKE (%(w{n})s::text[])[1])" if wide else ")"))      # 王小明
     for n, days in enumerate(want["dates"]):
         args[f"d{n}"] = days
@@ -266,8 +266,14 @@ def alike(a: dict, b: dict) -> tuple[int, str]:
     return first + last + day + 2 * phone, ", ".join(s for s in says if s)
 
 
+def one_person(a: dict, b: dict) -> bool:
+    """Two charts that exist: do they look like one person's? Stricter than alike(): both names, and the birthday (one slip only if the names are the same)."""
+    first, last = max((_name(a["first_name"], b["first_name"]), _name(a["last_name"], b["last_name"])), (_name(a["first_name"], b["last_name"]), _name(a["last_name"], b["first_name"])), key=min)
+    return bool(a["dob"] == b["dob"] and first and last or first == last == 2 and b["dob"] in slips(a["dob"]))
+
+
 def near(conn, who: dict, besides: dict | None = None) -> list[dict]:
-    """The charts that can already be this person, likeliest first; what a chart said before a correction counts too. besides = the chart being corrected: only
+    """The charts that can already be this person, likeliest first; what a chart said before a correction, or a chart that was joined into it, counts too. besides = the chart being corrected: only
     charts that come closer to it are named, the others were a question when it was made."""
     names = {x for n in (who["first_name"], who["last_name"]) for x in (plain(n), "".join(_words(n)[0]))} - {""}
     args = {"besides": besides and besides["patient_id"], "days": [who["dob"], *slips(who["dob"])], "phone": ten(who.get("phone")), "names": list(names)}
@@ -275,7 +281,7 @@ def near(conn, who: dict, besides: dict | None = None) -> list[dict]:
     rows = conn.execute(
         f"SELECT p.patient_id, p.first_name, p.last_name, p.dob, p.phone, false AS before FROM patients p WHERE p.clinic_id = current_clinic() AND p.patient_id IS DISTINCT FROM %(besides)s "
         f"AND (p.dob = ANY(%(days)s) OR {fits} OR split_part(p.name_key, ' ', 1) = ANY(%(names)s) OR split_part(p.name_key, ' ', 2) = ANY(%(names)s)) UNION ALL "
-        f"SELECT p.patient_id, c.first_name, c.last_name, c.dob, p.phone, true FROM patient_corrections c JOIN patients p USING (patient_id, clinic_id) WHERE p.clinic_id = current_clinic() "
+        f"SELECT p.patient_id, c.first_name, c.last_name, c.dob, p.phone, true FROM former_identities c JOIN patients p USING (patient_id, clinic_id) WHERE p.clinic_id = current_clinic() "
         f"AND p.patient_id IS DISTINCT FROM %(besides)s AND (c.dob = ANY(%(days)s) OR {fits} OR plain_name(c.first_name) = ANY(%(names)s) OR plain_name(c.last_name) = ANY(%(names)s))",
         args).fetchall()
     best = {}
@@ -379,7 +385,8 @@ def correct(patient_id: UUID, body: Correction, conn=conn_for):
 
 
 def shown(p: dict) -> dict:
-    p.pop("name_key", None)      # only for comparing
+    for k in ("name_key", "joined_into"):      # only for comparing, and always empty on a chart that can be opened
+        p.pop(k, None)
     return p
 
 
