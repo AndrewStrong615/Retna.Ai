@@ -564,6 +564,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await shot(D, '13_desk_tasks');
 
   // P13
+  {
+
   const rosa = await patient('Rosa', 'Vega'), c13 = await call(rosa, 'eye pain since this morning');
   await api(`/calls/${c13}/answer`, { token: T.doc2, body: { answer: 'today' } });
   await D.goto(`${WEB}/tasks`);
@@ -612,6 +614,34 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await why.fill('annual exam'); await bookIt.click(); await odd.waitFor();
   check(true, 'P13 the check does not answer: it asks');
   await D.unroute('**/calls/check');
+  // the same words of another patient, picked before the page asked again
+  const ann = await patient('Ann', 'Birch'), ben = await patient('Ben', 'Croft');
+  await api(`/patients/${ann}/treatments`, { token: T.tec, body: { name: 'Intravitreal injection', drug: 'aflibercept (Eylea)', eye: 'OD', done_on: ago(1) } });
+  await openForm(ann, 'Birch' + tag);
+  await why.fill('blurry vision'); await D.waitForTimeout(900);
+  check(await odd.count() === 0, 'P13 treated yesterday: "blurry vision" goes to the doctors without a question');
+  await D.getByRole('button', { name: 'Back', exact: true }).click();
+  await D.locator('.picker input').first().fill('Croft' + tag); await D.locator('.picker .li', { hasText: 'Croft' + tag }).click();
+  await why.fill('blurry vision'); await odd.waitFor();
+  check(true, 'P13 the next patient with the same words is asked about');
+  // a call that opens slowly does not take the place of what the desk has begun
+  const cal = await patient('Cal', 'Drew'), c14 = await call(cal, 'eye pain');
+  await api(`/calls/${c14}/answer`, { token: T.doc2, body: { answer: 'today' } });
+  await D.goto(`${WEB}/tasks`);
+  await D.route('**/api/calls?brief=true&call_id=*', async (r) => { await new Promise((ok) => setTimeout(ok, 2500)); await r.continue(); });
+  await D.getByRole('button', { name: `Book Drew${tag}, Cal` }).click();
+  await D.click('button:has-text("+ Book appointment")');
+  await D.locator('.picker input').first().fill('Hale' + tag); await D.locator('.picker .li', { hasText: 'Hale' + tag }).click();
+  await why.fill('glaucoma follow-up');
+  await D.getByText('was slow to open, and you have started something else').waitFor();
+  check(await D.getByRole('heading', { name: `Hale${tag}, Sol` }).isVisible() && await why.inputValue() === 'glaucoma follow-up', 'P13 a slow call leaves the form that is open alone');
+  await D.unroute('**/api/calls?brief=true&call_id=*');
+  // worse news typed into the form of a call: the page says what the server did
+  await D.goto(`${WEB}/tasks`);
+  await D.getByRole('button', { name: `Book Drew${tag}, Cal` }).click(); await why.waitFor();
+  await why.fill('half of it is gone now'); await odd.click();
+  await D.locator('.msg', { hasText: 'The doctors see it now' }).waitFor();
+  check((await api('/calls', { token: T.doc })).some((c) => c.patient_id === cal && c.said === 'half of it is gone now'), 'P13 worse news typed into the form of a call stands on the doctors\' list');
   // she is here: a visit, no longer a call; the patient who phoned stands above everybody with a booking today
   const nell = await patient('Nell', 'Nash'), seen13 = await who13();
   await call(nell, 'eye pain');
@@ -621,6 +651,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.goto(`${WEB}/tasks`); await card('Nash').waitFor();
   check(await card('Hale').count() === 0, 'P13 checked in: off the list of calls');
   await shot(P, '16_doctor_list');
+  }
 
   check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
   await browser.close();

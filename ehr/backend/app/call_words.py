@@ -115,18 +115,33 @@ _WORSE = re.compile(r"\b(?:sudden\w*|new|now|today|yesterday|since|wors\w*|sever
 
 
 # The reasons nobody has to be asked about: an errand of the clinic, with nothing beside it but whose eye, which known disease and when. One unknown word, and the desk is asked. So a word that a patient
-# could use to complain does not belong here ("not", "after", "since", "still", "vision", "see", "drops", "change"): it costs a question that takes no press more than "Book" does.
-_ERRAND = (r"follow(?: |-)?ups?|f/?u|(?:re-?|annual |routine )?check(?: |-)?(?:ups?)?|rechecks?|(?:eye )?exams?|examination|eval|evaluation|consult|consultation|annual|yearly|recall|injections?|inj|eylea|avastin|vabysmo|lucentis|refraction|"
-           r"(?:contacts?|contact lens(?:es)?|cl) (?:fitting|exam|check)|screening|pre(?: |-)?op|post(?: |-)?op(?:erative)?|oct|vf|hvf|a-?scan|photos?|dfe|yag|slt|lpi|prp|cataracts?|glaucoma|plaquenil|amblyopia|strabismus|chalazion|pterygium|keratoconus|dry eyes?|new glasses|blepharoplasty|botox|(?:lesion|suture|stitch) removal|punctal plugs|(?:medication|med) (?:check|review)|dmv")
-_BESIDE = (r"eyes?|left|right|both|o[dsu]|new|patients?|pt|for|and|with|of|the|a|visit|routine|first|second|1st|2nd|next|suspect|surgery|laser|measurements?|treatment|dilated|diabetic|diabetes|dm|dry|wet|amd|macular|degeneration|(?:n?p)?dr|retinopathy|pressure|iop|cornea|corneal|"
-           r"retina|retinal|uveitis|iritis|keratitis|ulcer|abrasion|pvd|erm|epiretinal|membrane|optic|neuritis|stye|fuchs|lids?|ptosis|blepharitis|thyroid|steroid|intravitreal|visual fields?|child|glasses|(?:24|10|30)-2|(?:\d{1,2}|one|two|three|four|six)(?: ?-? ?(?:\d{1,2}))?[ -]?(?:d|days?|wks?|w|weeks?|mos?|m|months?|yrs?|y|years?)")
-_ORDINARY = re.compile(rf"(?=.*\b(?:{_ERRAND})\b)(?:(?:{_ERRAND}|{_BESIDE})(?:\s*[,.;:/&+-]\s*|\s+|$))+", re.I)
+# could use to complain does not belong here ("not", "after", "since", "still", "vision" alone, "see", "drops", "change"): it costs a question that takes no press more than "Book" does.
+_BACK = (r"follow(?: |-)?ups?|f/?u|re-?checks?|annual|yearly|routine|recall|return visit|screening|baseline|monitoring|post(?: |-)?op(?:erative)?(?: day)?|pod ?\d|pre(?: |-)?op(?:erative)?|"
+         r"\d+(?: ?- ?\d+)?[ -]?(?:weeks?|wks?|months?|mos?|years?|yrs?) (?:po|check|visit|exam)|(?:injection|iop|pressure) (?:visit|only)")      # surely nothing new
+_ERRAND = (_BACK + r"|(?:comprehensive|complete|full|dilated|medical|medicare|school|pediatric|kids?|kindergarten|sports|pilot) (?:eye )?(?:exam|check)|(?:eye|vision) exams?|dfe|dilation|new (?:patients?|pts?|glasses|rx|contacts|contact lens(?:es)?)(?: exam| visit)?|np|(?:tech|nurse) visit|"
+           r"injections?|inj|eylea|avastin|vabysmo|lucentis|botox|refraction|(?:contacts?|contact lens(?:es)?|cl|scleral lens) (?:fitting|exam|check|training)|(?:glasses|prescription) (?:check|prescription|recheck)|(?:pick ?up|adjust) (?:glasses|contacts)|"
+           r"oct(?:/vf)?|vf(?:/oct)?|hvf|rnfl|a[ -]?scan|iol ?master|biometry|pachymetry|topography|gonio(?:scopy)?|erg|icg|fa/icg|fluorescein angiogram|specular microscopy|(?:fundus |nevus )?photos?|yag|slt|lpi|prp|capsulotomy|iop checks?|pressure checks?|"
+           r"cataracts?|glaucoma(?: suspect)?|plaquenil|hcq|hydroxychloroquine|amblyopia|strabismus|pterygium|keratoconus|dry (?:eyes?|amd)|macular degeneration|macular pucker|epiretinal membrane|erm|nevus|fuchs(?: dystrophy)?|diabetic(?: eye)? (?:exam|check|retinopathy)|(?:n?p)?dr|dm exam|thyroid eye disease|"
+           r"chalazion (?:removal|excision|i&d)|(?:lid )?(?:lesion|suture|stitch) (?:removal|biopsy)|bleph(?:aroplasty)?|lasik|prk|icl|cross-?linking|lipiflow|punctal plugs?|low vision|(?:refractive |cataract )?(?:surgery|laser) consult|drop teaching|ocular prosthesis|(?:medication|med) (?:check|review)|"
+           r"(?:dmv|driver'?s? license|disability|school|insurance)(?: vision)?(?: form)?|form completion|second opinion|2nd opinion|transfer of care|establish care|re-?scheduled?|(?:discuss|review) (?:cataract surgery|surgery|oct|test results|results)")
+_BESIDE = (r"(?:referr(?:al|ed) )?(?:per|with|from|by|for) (?:optometrist|pcp|dr\.? (?-i:[A-Z][a-z]+))|checks?|exams?|examination|eval|evaluation|consult|consultation|eyes?|left|right|both|o[dsu]|patients?|pt|for|and|with|of|the|a|visit|first|second|1st|2nd|next|surgery|laser|session|insertion|measurements?|treatment|dilated|diabetic|diabetes|dm|dry|wet|amd|macular|macula|retinopathy|"
+           r"pressure|iop|cornea|corneal|graft|retina|retinal|membrane|optic|nerve|disc|fuchs|lids?|steroid|intravitreal|visual fields?|child|glasses|phaco|suspect|choroidal|b?crvo|brvo|csr|ulcer|abrasion|uveitis|iritis|keratitis|neuritis|pvd|stye|chalazion|ptosis|blepharitis|thyroid|"
+           r"cl|contact lens(?:es)?|only|today|in|needs|wants|test results|(?:day|week|wk|month|mo) ?\d+|q ?\d+ ?w|#\d+|(?:24|10|30)-2|(?:\d{1,2}|one|two|three|four|six)(?: ?-? ?\d{1,2})?[ -]?(?:d|days?|wks?|w|weeks?|mos?|m|months?|yrs?|y|years?)|\d")
+_KNOWN = re.compile(rf"(?<!\w)(?:{_ERRAND}|{_BESIDE})(?!\w)", re.I)
+_BACK, _ERRAND = (re.compile(rf"(?<!\w)(?:{x})(?!\w)", re.I) for x in (_BACK, _ERRAND))
+# something that has begun: not an errand unless they come back for it
+_FRESH = re.compile(r"\b(?:ulcer|abrasion|uveitis|iritis|keratitis|neuritis|pvd|stye|ptosis|wet(?! amd))\b|\b(?:\d+|one|two|three|four|six)(?: ?- ?\d+)?[ -]?(?:d|days?)\b|\bday ?\d|\b(?:1|one)[ -]?(?:wk|w|week)\b", re.I)
+_NEW = re.compile(r"\bnew\b(?! (?:patients?|pts?|glasses|rx|contacts?)\b)", re.I)
 
 
-def ordinary(reason: str | None) -> bool:
-    """The reason of a booking is surely an errand ("glaucoma follow-up, 6 months", "Eylea injection OD"), or there is none."""
+def ordinary(reason: str | None, treated: bool = False) -> bool:
+    """The reason of a booking is surely an errand ("glaucoma follow-up, 6 months", "Eylea injection OD"), or there is none. "Check right eye" is none. treated: lately, so only what says that they come back for it."""
     text = " ".join((reason or "").split())
-    return len(text) < 3 or bool(_ORDINARY.fullmatch(text))
+    if len(text) < 3:
+        return True
+    if re.search(r"[^\W_]", _KNOWN.sub(" ", text)) or _NEW.search(text):
+        return False
+    return bool(_BACK.search(text) or not treated and _ERRAND.search(text) and not _FRESH.search(text))
 
 
 def _found(text: str) -> dict[str, bool]:

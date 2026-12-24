@@ -23,9 +23,10 @@ export default function Schedule() {
   const [doctor, setDoctor] = useState("");   // whose day is shown; "" = everybody's
   const [booking, setBooking] = useState<Slot & { p: Patient; reason: string; move?: string; call?: { task: string; said: string; today: boolean } } | null>(null);   // move: the appointment that gets another time; call: from the task "Call the patient: come today", which the booking ends
   const [second, setSecond] = useState<any[] | null>(null);   // the patient's other bookings that day: asked before a second one
-  const [asking, setAsking] = useState<{ of: string; ask: boolean }>({ of: "", ask: false });   // may this reason (of) be a complaint nobody has a word for? The desk says so with one press
+  const [asking, setAsking] = useState<{ of: string; ask: boolean }>({ of: "", ask: false });   // may this reason of this patient (of) be a complaint nobody has a word for? The desk says so with one press
   const eye = useRef(false);   // what was pressed there
   const [adding, setAdding] = useState(false);
+  const begun = useRef(false); begun.current = adding;   // a form is open: a call that loads slowly does not take its place
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [seen, setSeen] = useState<{ a: any; by: string } | null>(null);   // the doctor signed a visit today before this check-in: which visit is it?
@@ -48,28 +49,29 @@ export default function Schedule() {
     if (!id || !task) return;
     history.replaceState(null, "", link("/schedule"));   // reloaded later, the form of a call that is booked must not open again
     api<any[]>(`/calls?brief=true&call_id=${id}`).then(([c]) => {
+      if (begun.current) return setMsg({ text: `The call of ${c?.last_name}, ${c?.first_name} was slow to open, and you have started something else. Press Book on the task again.`, cls: "bad" });
       if (!["today", "week"].includes(c?.answer)) return setMsg({ text: "The doctor's answer to this call has changed. Look at the tasks again.", cls: "bad" });
       const said = c.said.slice(0, 200).trim();
       setAdding(true);
       start({ ...c, provider_id: c.doctor_id ?? c.answered_by }, { reason: said, call: { task, said, today: c.answer === "today" } });
     }).catch((x) => setMsg({ text: `Could not open the call: ${errText(x)}`, cls: "bad" }));
   }, []);
-  const reason = booking?.reason.trim() ?? "", plain = !booking || !!booking.move || DEMO || role() === "provider" || reason.length < 3 || reason === booking.call?.said;   // nothing to ask about
+  const reason = booking?.reason.trim() ?? "", of = `${booking?.p.patient_id}|${reason}`, plain = !booking || !!booking.move || DEMO || role() === "provider" || reason.length < 3 || reason === booking.call?.said;   // nothing to ask about
   const check = () => api<{ ask: boolean }>(`/patients/${booking!.p.patient_id}/calls/check`, { body: { said: reason, booked: true }, background: true })
-    .then((r) => r.ask, () => true).then((ask) => { setAsking({ of: reason, ask }); return ask; });   // no answer: ask
-  useEffect(() => { if (plain || asking.of === reason) return; const t = setTimeout(() => void check(), 300); return () => clearTimeout(t); }, [reason, plain]);
-  const ask = !plain && asking.of === reason && asking.ask;
+    .then((r) => r.ask, () => true).then((ask) => { setAsking({ of, ask }); return ask; });   // no answer: ask
+  useEffect(() => { if (plain || asking.of === of) return; const t = setTimeout(() => void check(), 300); return () => clearTimeout(t); }, [of, plain]);
+  const ask = !plain && asking.of === of && asking.ask;
 
   async function book(anyway = false, pressed?: boolean) {   // pressed: "Eye problem" or "Can wait"
     if (busy || !canBook(booking!)) return;
     if (pressed !== undefined) eye.current = pressed;
-    else if (!anyway) { eye.current = false; if (!plain && asking.of !== reason) { setBusy(true); const a = await check(); setBusy(false); if (a) return; } }
+    else if (!anyway) { eye.current = false; if (!plain && asking.of !== of) { setBusy(true); const a = await check(); setBusy(false); if (a) return; } }
     const b = booking!, starts_at = new Date(b.at).toISOString(), provider_id = b.provider;
     setBusy(true);
     try {
       const r: any = b.move ? await api(`/appointments/${b.move}/move`, { body: { starts_at, provider_id } })
         : await api("/appointments" + (anyway ? "?confirm_second=true" : ""), { body: { patient_id: b.p.patient_id, provider_id, starts_at, reason: b.reason || undefined, ...(eye.current && { eye_problem: true }), ...(b.call && { call_task: b.call.task }) } });
-      setMsg({ text: `${b.move ? "Moved" : "Booked"} ${b.p.last_name}, ${b.p.first_name}: ${dayWords(b.at)} ${clock(starts_at)}${providers.length > 1 ? ` with ${providers.find((x) => x.user_id === provider_id)?.full_name}` : ""}.${eye.current && !b.move ? " The doctors see it now: tell one yourself as well if nobody answers within a few minutes." : ""}${b.call ? " The task to call them is closed." : ""}${r.late ? TOLD : ""}${alsoThen(r)}`, cls: r.also_then?.length || r.unusual ? "warn" : "ok" });
+      setMsg({ text: `${b.move ? "Moved" : "Booked"} ${b.p.last_name}, ${b.p.first_name}: ${dayWords(b.at)} ${clock(starts_at)}${providers.length > 1 ? ` with ${providers.find((x) => x.user_id === provider_id)?.full_name}` : ""}.${r.called ? " The doctors see it now: tell one yourself as well if nobody answers within a few minutes." : eye.current && !b.move ? " The doctors have these words already." : ""}${b.call ? " The task to call them is closed." : ""}${r.late ? TOLD : ""}${alsoThen(r)}`, cls: r.also_then?.length || r.unusual ? "warn" : "ok" });
       if (doctor && doctor !== provider_id) setDoctor(provider_id);   // the row just made is never hidden
       close(); setDate(b.at.slice(0, 10)); load();
     } catch (x: any) {
@@ -137,7 +139,7 @@ export default function Schedule() {
               {second && <div className="callout" role="alert" style={{ marginTop: 14 }}><b>Already booked that day:</b>
                 {second.map((s) => <div key={s.appointment_id}>{clock(s.starts_at)} with {s.provider}{s.reason ? `, ${s.reason}` : ""}</div>)}
                 <button className="mini" style={{ marginTop: 10 }} disabled={busy} onClick={() => book(true)}>Book a second appointment</button></div>}
-              {ask ? <p>Is something wrong with the eye? Then the doctors see it now.</p> : <p />}<div className="row">{ask ? <><button className="primary" disabled={!canBook(booking)} onClick={() => book(false, true)}>Eye problem: put it first</button><button disabled={!canBook(booking)} onClick={() => book(false, false)}>Can wait (refill, booking, papers)</button></>
+              {ask ? <p>Is something wrong with the eye? Then the doctors see it now. If not, it is only booked.</p> : <p />}<div className="row">{ask ? <><button className="primary" disabled={!canBook(booking)} onClick={() => book(false, true)}>Eye problem: put it first</button><button disabled={!canBook(booking)} onClick={() => book(false, false)}>Can wait (refill, booking, papers)</button></>
                 : <button className="primary" onClick={() => book()} disabled={!canBook(booking)}>{booking.move ? "Move" : "Book"}</button>}<button onClick={() => (booking.move ? close() : change(null))}>{booking.move ? "Cancel" : "Back"}</button></div>
             </fieldset>
           )}

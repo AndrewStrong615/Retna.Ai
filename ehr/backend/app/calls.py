@@ -59,7 +59,7 @@ def check_call(patient_id: UUID, body: Said, user=Depends(auth.require_role(*DES
     _patient_exists(conn, patient_id)
     lately = _treated(conn, patient_id)
     first = worrying(body.said, booked=body.booked, treated=bool(lately))
-    return {"first": first, "treated": lately, **({"ask": not first and not ordinary(body.said)} if body.booked else {})}
+    return {"first": first, "treated": lately, **({"ask": not first and not ordinary(body.said, bool(lately))} if body.booked else {})}
 
 
 class CallIn(BaseModel):
@@ -88,28 +88,29 @@ def take_call(patient_id: UUID, body: CallIn, user=Depends(auth.require_role(*DE
 
 _NO_NEWS = {"after an operation or injection", "sudden or getting worse", "something is wrong"}      # beside a complaint that is on the doctors' lists at this moment
 # seen since the call: signed for good, whatever was booked for it
-_SEEN = "EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = c.patient_id AND e.created_at > c.taken_at AND e.status IN ('signed', 'billed'))"
+_SEEN = "EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = c.patient_id AND e.created_at > c.taken_at AND e.status <> 'cancelled')"
 
 
-def from_booking(conn, user, a: dict, eye: bool = False, task_id=None):
+def from_booking(conn, user, a: dict, eye: bool = False, task_id=None) -> bool:
     """The reason typed into a new booking says something worrying, or the desk pressed "Eye problem" (eye): the doctors see it now, not on the day. Not when a doctor books, and not when they have
-    this already: these are the words of the call they answered (task_id: booked()), or a call of the last week waits and says the same, or was answered with "come" and the patient has not been
-    seen since."""
+    this already: these are the words of the call they answered (task_id: booked()), or a call of the last week stands on their lists and says the same, or was answered with "come" and the patient
+    has not come in since. True: a call was made."""
     lately = _treated(conn, a["patient_id"])
     words, eyes = worrying(a["reason"], booked=True, treated=bool(lately)), scribe_review.sides(a["reason"] or "")
     if not (words or eye) or user["role"] == "provider" or len(trim(a["reason"] or "")) < 3:
-        return
+        return False
     if task_id and conn.execute("SELECT 1 FROM tasks t JOIN patient_calls c USING (call_id, clinic_id) WHERE t.task_id = %s AND starts_with(c.said, %s)", (task_id, trim(a["reason"]))).fetchone():
-        return
-    for c in conn.execute(f"SELECT c.said, c.urgent, c.words, w.answer, {_UNANSWERED} AND NOT EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = a.encounter_id AND e.status IN ('signed', 'billed')) AS waits, {_SEEN} AS seen, %s::timestamptz::date = current_date AS soon FROM patient_calls c LEFT JOIN appointments a ON a.appointment_id = c.appointment_id {_NEWEST} WHERE c.patient_id = %s AND c.taken_at > now() - interval '7 days'", (a["starts_at"], a["patient_id"])).fetchall():
+        return False
+    for c in conn.execute(f"SELECT c.said, c.urgent, c.words, w.answer, {_WAITS} AS waits, {_SEEN} AS seen, %s::timestamptz::date = current_date AS soon FROM patient_calls c LEFT JOIN appointments a ON a.appointment_id = c.appointment_id {_NEWEST} WHERE c.patient_id = %s AND c.taken_at > now() - interval '7 days'", (a["starts_at"], a["patient_id"])).fetchall():
         news, had = set(words) - _NO_NEWS, set(c["words"])
         known = set(words) <= had if words else c["said"].lower() == trim(a["reason"]).lower()      # no word to compare: only the same sentence is no news
         if not c["urgent"] or (theirs := scribe_review.sides(c["said"])) and eyes - theirs:      # the other eye is news
             continue
-        if c["waits"] and (news and news <= had or known) or not c["seen"] and (c["answer"] == "today" and c["soon"] or c["answer"] in ("today", "week") and known):
-            return
+        if c["waits"] and (news and news <= had or known) or not c["seen"] and (c["answer"] == "today" and c["soon"] and not eye and news <= had or c["answer"] in ("today", "week") and known):
+            return False
     conn.execute("INSERT INTO patient_calls (call_id, patient_id, said, urgent, words, appointment_id, taken_by) VALUES (%s, %s, %s, true, %s, %s, %s)",
                  (uuid.uuid4(), a["patient_id"], trim(a["reason"])[:500], [*words, *([lately] if lately else [])], a["appointment_id"], user["sub"]))
+    return True
 
 
 # ---------- the lists ----------
@@ -120,12 +121,13 @@ _NEWEST = ("LEFT JOIN LATERAL (SELECT w.answer_id, w.answer, w.words AS answer_w
 _DOCTOR = ("(SELECT user_id FROM users WHERE disabled_at IS NULL AND role = 'provider' AND user_id = coalesce(a.provider_id, "
            "(SELECT e.provider_id FROM encounters e WHERE e.patient_id = c.patient_id AND e.status IN ('signed', 'billed') ORDER BY e.date_of_service DESC, e.signed_at DESC LIMIT 1), "
            "(SELECT n.provider_id FROM appointments n WHERE n.patient_id = c.patient_id AND n.status IN ('scheduled', 'checked-in') ORDER BY n.starts_at LIMIT 1)))")
-_UNANSWERED = "(w.answer IS NULL OR w.answer IN ('callback', 'again'))"
 # The words of a booking are seen with its visit: from check-in on the patient stands on the lists of visits, and once it is signed nobody has to answer them any more. Looked up, never written down:
-# "left" or a cancelled visit, and the call is back by itself. What is asked anew after that (a refill could not be told, say) is not covered by the visit
-_AT_VISIT = ("EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = a.encounter_id AND (a.status = 'checked-in' OR e.status IN ('signed', 'billed')) "
-             "AND NOT coalesce(w.answer = 'again' AND w.answered_at > CASE WHEN e.status IN ('signed', 'billed') THEN e.signed_at ELSE e.created_at END, false))")
-_WAITS = f"{_UNANSWERED} AND NOT {_AT_VISIT}"
+# "left" or a cancelled visit, and the call is back by itself. So it is when nobody has begun with them after an hour, or the day is over: they may have gone home, and nobody pressed "Left".
+# What is asked anew after they came (a refill could not be told, say) is not covered by the visit: it waits for its own answer
+_AT_VISIT = ("(EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = a.encounter_id AND (e.status IN ('signed', 'billed') OR a.status = 'checked-in' AND e.date_of_service = current_date "
+             f"AND (e.status = 'in-progress' OR e.created_at > now() - interval '{AGAIN_AFTER.seconds // 60} minutes')) "
+             "AND NOT EXISTS (SELECT 1 FROM call_answers x WHERE x.call_id = c.call_id AND x.answer = 'again' AND x.answered_at > e.created_at)))")
+_WAITS = f"(w.answer IS NULL OR w.answer IN ('callback', 'again')) AND NOT {_AT_VISIT}"
 _ROWS = (f"SELECT c.*, w.*, a.starts_at, a.status AS booking, p.first_name, p.last_name, p.dob, coalesce(c.phone, p.phone) AS call_back, p.language, p.needs_interpreter, "
          f"t.full_name AS taken_by_name, {_DOCTOR} AS doctor_id, "
          # what comes after somebody on the phone: the patient has come in since, or is booked for today with these words

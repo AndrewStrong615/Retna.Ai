@@ -2034,8 +2034,8 @@ def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=D
         "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
         (body.patient_id, provider, body.starts_at, body.reason, said["closed_ok"])).fetchone()
     late = bool(body.call_task) and calls.booked(conn, user, body.call_task, a)
-    calls.from_booking(conn, user, a, body.eye_problem, body.call_task)   # "sudden loss of vision, Thursday 3 PM": a doctor sees it now
-    return {**a, **said, "late": late, "also_then": patients_mod.also_then(conn, a)}
+    called = calls.from_booking(conn, user, a, body.eye_problem, body.call_task)   # "sudden loss of vision, Thursday 3 PM": a doctor sees it now
+    return {**a, **said, "late": late, "called": called, "also_then": patients_mod.also_then(conn, a)}
 
 
 class MoveIn(BaseModel):
@@ -2136,8 +2136,9 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
         conn.execute("UPDATE recalls SET status = 'due' WHERE recall_id = %s AND status = 'scheduled'", (a["recall_id"],))
         _late_booking_over(conn, user, a["recall_id"])
     elif joined:
-        enc = conn.execute("UPDATE encounters SET chief_complaint = coalesce(chief_complaint, %s) WHERE encounter_id = %s RETURNING *",
-                           (a["reason"], enc["encounter_id"])).fetchone()
+        # both reasons: what the desk was told may be the worse one, and from now on it stands nowhere else (calls._AT_VISIT)
+        enc = conn.execute("UPDATE encounters SET chief_complaint = CASE WHEN position(lower(%(r)s) IN lower(chief_complaint)) > 0 THEN chief_complaint ELSE concat_ws('; booked for: ', chief_complaint, %(r)s) END "
+                           "WHERE encounter_id = %(e)s RETURNING *", {"r": a["reason"], "e": enc["encounter_id"]}).fetchone()
     else:
         by = conn.execute("SELECT full_name, role = 'provider' AND disabled_at IS NULL AS here FROM users WHERE user_id = %s",
                           (a["provider_id"],)).fetchone()
