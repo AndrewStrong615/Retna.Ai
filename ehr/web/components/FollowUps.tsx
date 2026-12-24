@@ -6,6 +6,7 @@ import { api, errText, link } from "@/lib/api";
 import { clock } from "@/lib/time";
 import { Msg } from "@/components/Shell";
 import { LanguageChip } from "@/components/Language";
+import { days } from "@/lib/hours";
 import { alsoThen, BookingTime, canBook, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 
 const when = (s: string) => `${new Date(s).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} ${clock(s)}`;
@@ -18,7 +19,7 @@ export function FollowUps() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [past, setPast] = useState<any[]>([]);
   const [providers, setProviders] = useState<Doctor[]>([]);
-  const [open, setOpen] = useState<Slot & { id: string; how: "book" | "close"; reason: string } | null>(null);
+  const [open, setOpen] = useState<Slot & { id: string; how: "book" | "close"; reason: string; n: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const load = () => Promise.all([api("/recalls"), api("/appointments?unresolved=true")]).then(([r, a]) => { setRows(r); setPast(a); });
@@ -35,8 +36,9 @@ export function FollowUps() {
     setBusy(false);
   };
   const start = (r: any, how: "book" | "close") => {   // from tomorrow on; BookingTime goes to the day it is due, or the nearest open one
+    const now = ymd(new Date()), urgent = r.due_on <= now && r.late_after && (r.late_after === now || days(r.due_on, r.late_after) < 3);   // today is its last day, or it was wanted within days
     const provider = r.provider_id ?? providers[0]?.user_id ?? "";
-    setOpen({ id: r.recall_id, how, at: `${ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking" });
+    setOpen({ id: r.recall_id, how, at: `${urgent ? now : ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking", n: Date.now() });      // n: pressed again, the form begins anew
   };
   const today = ymd(new Date()), who = (r: any) => <a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a>;
   const late = (r: any, at: string) => r.late_after && at.slice(0, 10) > r.late_after;   // later than the plan can wait: the server tells the physicians
@@ -73,8 +75,7 @@ export function FollowUps() {
               ? act(`/recalls/${r.recall_id}/schedule`, { starts_at: new Date(open!.at).toISOString(), provider_id: open!.provider || undefined }, `Booked ${name(r)}, ${when(open!.at)}.`)
               : act(`/recalls/${r.recall_id}/close`, { reason: open!.reason }, `${name(r)}: follow-up closed.` + (r.encounter_id ? " The physicians were told." : "")); }}>
               {open!.how === "book" ? <>
-                <BookingTime autoFocus due={r.due_on} limit={r.late_after} slot={open!} set={(x) => setOpen((o) => o && { ...o, ...x })} providers={providers} />
-                {late(r, open!.at) && <p className="sm warn" role="status" style={{ flexBasis: "100%", margin: 0 }}>The doctor wanted this visit by {r.due_on}. If no earlier day is possible, book it: the physicians will be told.</p>}
+                <BookingTime key={open!.n} autoFocus due={r.due_on} limit={r.late_after} slot={open!} set={(x) => setOpen((o) => o && { ...o, ...x })} providers={providers} />
                 <button className="primary mini" disabled={busy || !canBook(open!)}>Book it</button></> : <>
                 <label style={{ flex: 1 }}>Why is no visit needed?<input autoFocus required minLength={3} maxLength={300} value={open!.reason} placeholder="e.g. moved away, declined" onChange={(e) => setOpen({ ...open!, reason: e.target.value })} /></label>
                 <button className="primary mini" disabled={busy}>Close follow-up</button></>}

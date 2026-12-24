@@ -133,7 +133,7 @@ export default function Schedule() {
             <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               <h2>{booking.move && "Move: "}{booking.p.last_name}, {booking.p.first_name} <LanguageChip p={booking.p} ask /></h2>
               <div className="grid">
-                <BookingTime key={booking.p.patient_id + (booking.move ?? "")} slot={booking} set={edit} providers={providers} besides={booking.move} roll={!booking.call?.today} autoFocus />
+                <BookingTime key={booking.p.patient_id + (booking.move ?? "")} slot={booking} set={edit} providers={providers} besides={booking.move} due={booking.move ? booking.p.due_on : undefined} limit={booking.move ? booking.p.late_after : undefined} roll={!booking.call?.today} autoFocus />
                 <label>Reason<input value={booking.reason} disabled={!!booking.move} onChange={(e) => edit({ reason: e.target.value })} placeholder="e.g. glaucoma follow-up" /></label>
               </div>
               {second && <div className="callout" role="alert" style={{ marginTop: 14 }}><b>Already booked that day:</b>

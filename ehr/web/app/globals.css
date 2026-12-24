@@ -269,6 +269,8 @@ h3 { font-size: 11px; letter-spacing: .05em; }
 .pav.sm { width: 28px; height: 28px; font-size: 11px; }
 .picker > .row input { max-width: 520px; }
 .grid .when { grid-column: span 2; } .grid .booked-then { grid-column: 1 / -1; order: 1; }   /* the time is never cut off; who has it stands below the row */
+.offers { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; } .offers p { flex-basis: 100%; margin: 0; } .grid .offers { grid-column: 1 / -1; order: 1; }
+.offers button { text-align: left; white-space: normal; min-height: 40px; } .offers button[aria-pressed=true] { background: var(--ink); color: #fff; } .offers button[aria-pressed=true] .muted { color: #d5d9e0; }
 .chartlay { display: flex; gap: 30px; align-items: flex-start; } .chartlay > div:first-child { flex: 1; }
 .chartside { width: 300px; flex: none; display: flex; flex-direction: column; gap: 12px; }
 @media (max-width: 1000px) { .chartlay { flex-direction: column; } .chartside { width: 100%; } }
