@@ -126,8 +126,10 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
 
   // the save arrived, its answer did not: the chart is asked, and nothing is left hanging
   await page.click('button:has-text("Edit details")'); await box2.getByLabel('First name').fill(first + 'a'); await box2.getByLabel('Why is this changed?').fill('misspelled');
-  await page.route('**/correct', async (route) => { await route.fetch(); await route.abort(); }, { times: 1 }); await save.click();
-  await page.waitForSelector(`h1:has-text("${first}a")`); check(!(await box2.count()) && !(await page.locator('.bad[role=alert]').count()), 'a correction whose answer was lost is seen to be saved');
+  let saved = 'no request came';   // this step failed twice on GitHub without a word about why: now it says what the server answered and what the page showed
+  await page.route('**/correct', async (route) => { const r = await route.fetch(); saved = `${r.status()} ${await r.text()}`; await route.abort(); }, { times: 1 }); await save.click();
+  await page.waitForSelector(`h1:has-text("${first}a")`).catch(async (e) => { console.log('server:', saved, '| page:', await page.locator('main, body').first().innerText()); throw e; });
+  check(saved.startsWith('200'), 'the correction reached the server'); check(!(await box2.count()) && !(await page.locator('.bad[role=alert]').count()), 'a correction whose answer was lost is seen to be saved');
   // someone else corrects the name while this form is open: both are shown, what was typed stays
   await page.click('button:has-text("Edit details")'); await box2.getByLabel('Last name').fill(married + 'x'); await box2.getByLabel('Why is this changed?').fill('read from the ID');
   const wasNow = { first_name: first + 'a', last_name: married, dob: '1960-01-22', sex: 'F' };
