@@ -25,7 +25,7 @@ const at = (s: string) => `${dateWords(new Date(s).toLocaleDateString("en-CA"))}
 // No answer, or the server stumbled: nobody knows whether it arrived. What is sent again carries the same id, so it is never two.
 const unknown = (x: any) => !x?.status || x.status >= 500;
 async function surely<T>(path: string, body: any): Promise<T> {
-  for (let n = 0; ; n++) try { return await api<T>(path, { body, signal: AbortSignal.timeout(6000) }); } catch (x) { if (n === 1 || !unknown(x)) throw x; await new Promise((r) => setTimeout(r, 1200)); }
+  for (let n = 0; ; n++) try { return await api<T>(path, { body, own: 6000 }); } catch (x) { if (n === 1 || !unknown(x)) throw x; await new Promise((r) => setTimeout(r, 1200)); }
 }
 const Why = ({ c }: { c: { words: string[]; urgent: boolean } }) => <>{c.urgent && !c.words.some((w) => !w.startsWith("treated ")) && <span className="chip bad">eye problem</span>}{c.words.map((w) => <span key={w} className="chip bad">{w}</span>)}</>;
 

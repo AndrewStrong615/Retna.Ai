@@ -117,6 +117,7 @@ export default function Visit() {
   const setMode = (m: "yes" | "no" | "unknown") => { routes.current = m; setModeS(m); };
   const [syncErr, setSyncErr] = useState(""), [retry, setRetry] = useState(0);
   const lock = useRef<Promise<unknown>>(Promise.resolve()), pending = useRef<{ requestId: string; key: string; body: any } | null>(null), idRef = useRef("");
+  const ownSaves = useRef(new Set<string>());   // the request ids of this screen's own saves
   const [rescued, setRescued] = useState<{ field: string; value: string }[]>([]);
   const [busy, setBusy] = useState("");
   const chartSeq = useRef(0), openNow = useRef(false);   // the visit is open and nothing is being sent
@@ -193,9 +194,14 @@ export default function Visit() {
           rev.current = 0;
         }
         const a = pending.current ?? { requestId: dr.uuid(), key, body: { source_draft_version: n.draft_version!, expected_revision: rev.current ?? 0, request_id: "", content: dr.contentOf(n as any, [...(fulfilRef.current ?? [])]), review_decisions: [] } };
-        a.body.request_id = a.requestId; pending.current = a;
-        const saved = await dr.putDraft(myId, a.body);
-        if (idRef.current !== myId) return "off";
+        a.body.request_id = a.requestId; pending.current = a; ownSaves.current.add(a.requestId);
+        const saved = await dr.putDraft(myId, a.body).catch((x) => {
+          const e = dr.toError(x);   // a save of this screen that nobody had heard about is no other window's change: go on from there
+          if (e.code !== "revision_conflict" || !e.working || !ownSaves.current.has(e.working.request_id ?? "")) throw x;
+          pending.current = null; rev.current = e.working.revision; return null;
+        });
+        if (!saved && idRef.current === myId) continue;
+        if (!saved || idRef.current !== myId) return "off";
         pending.current = null; setSyncErr(""); setMode("yes");
         rev.current = saved.working!.revision;   // this screen wrote it, so this screen knows it
         setSrv({ items: saved.review?.items ?? [], assessmentMissing: !!saved.review?.assessment_missing, key: a.key });
@@ -275,7 +281,7 @@ export default function Visit() {
   // Background structuring while the physician talks: a provisional preview, never stored and never signable.
   useEffect(() => {
     if (!open || me !== "provider" || note || transcript.trim().length < 25 || whisper.asks(transcript).length) return;   // not with an open question about the words
-    const t = setTimeout(() => api<Note>(`/encounters/${id}/process?provisional=true`, { body: { transcript } })
+    const t = setTimeout(() => api<Note>(`/encounters/${id}/process?provisional=true`, { body: { transcript }, own: 60000 })
       .then((n) => setProv(n.provisional ? n : null)).catch(() => {}), 1500);
     return () => clearTimeout(t);
   }, [transcript, note, open, me]);

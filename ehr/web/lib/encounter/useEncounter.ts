@@ -12,7 +12,7 @@
 // blocked. A confirmation is bound to the value it was made about: change the value and it no longer counts.
 // Nothing clinical is written to browser storage.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { claim, errText, leaveTo, role, type Role } from "@/lib/api";
+import { claim, errText, leaveTo, noteArrived, role, type Role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
@@ -65,6 +65,8 @@ export function useEncounter(id: string) {
   const [notice, setNotice] = useState("");
   const [external, setExternal] = useState<Req[]>([]);   // ambient blockers (identity hold, live recording), fed by the workspace
   const alive = useRef(true), genSeq = useRef(0), signing = useRef(false);
+  const ownSaves = useRef(new Set<string>());   // the request ids of this window's own saves: what stands on the server under one of them is no other window's change
+  const lostMade = useRef(""), makeRef = useRef<(text: string) => Promise<void>>(async () => {});     // the text whose note was asked for without an answer
   const lostAdd = useRef(0), loadRef = useRef<() => Promise<void>>(async () => {});      // the draft whose added words were sent without an answer
   const making = useRef(false); making.current = gen.status === "processing";
   const noteRef = useRef(note); noteRef.current = note;
@@ -125,8 +127,8 @@ export function useEncounter(id: string) {
 
   // ---- server working draft: save (serialized) ---------------------------------------------------------------------------------
   const sendable = (n: Note) => decRef.current.filter((d) => valid(d, n)).map(({ item_id, decision, fingerprint }) => ({ item_id, decision, fingerprint }));
-  const saveNow = useCallback((): Promise<boolean> => {
-    if (saving.current) return saving.current.then(() => (seqRef.current === savedSeqRef.current && !pending.current && !conflictRef.current) || saveNow());
+  const saveNow = useCallback((background = false): Promise<boolean> => {   // background: the page sends a lost save again by itself, nobody pressed anything
+    if (saving.current) return saving.current.then(() => (seqRef.current === savedSeqRef.current && !pending.current && !conflictRef.current) || saveNow(background));
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     const run = async (): Promise<boolean> => {
       for (let guard = 0; guard < 20; guard++) {
@@ -136,10 +138,10 @@ export function useEncounter(id: string) {
         // A save whose outcome is unknown is sent AGAIN exactly as it was (same request id); newer edits go in the next round.
         const attempt = pending.current ?? { requestId: dr.uuid(), seq: seqRef.current, body: { source_draft_version: n.draft_version!, expected_revision: revisionRef.current,
           request_id: "", content: dr.contentOf(n, [...(fulfilRef.current ?? [])]), review_decisions: sendable(n) } };
-        attempt.body.request_id = attempt.requestId;
+        attempt.body.request_id = attempt.requestId; ownSaves.current.add(attempt.requestId);
         setStatus("saving"); setSyncError(null);
         try {
-          const r = await dr.putDraft(id, attempt.body);
+          const r = await dr.putDraft(id, attempt.body, background);
           if (!alive.current) return false;
           pending.current = null; retries.current = 0;
           revisionRef.current = r.working!.revision; savedSeqRef.current = Math.max(savedSeqRef.current, attempt.seq);
@@ -149,9 +151,9 @@ export function useEncounter(id: string) {
         } catch (x) {
           if (!alive.current) return false;
           const e = dr.toError(x);
-          if (e.retryable) {   // outcome unknown: keep the attempt, say so, try once more shortly, then wait for the physician
+          if (e.retryable) {   // outcome unknown: keep the attempt, say so, try twice more shortly, then with every look at the server (the poll below)
             pending.current = attempt; setStatus("failed"); setSyncError({ message: e.message, retryable: true });
-            if (retries.current++ < 2) timer.current = setTimeout(() => { saveNow(); }, 4000 * retries.current);
+            if (retries.current++ < 2) timer.current = setTimeout(() => { saveNow(true); }, 4000 * retries.current);
             return false;
           }
           pending.current = null;
@@ -161,6 +163,7 @@ export function useEncounter(id: string) {
             const keep = named.length ? decRef.current.filter((d) => !named.includes(d)) : [];
             decRef.current = keep; setDecisions(keep); seqRef.current++; setSeq(seqRef.current);
             setNotice("The server did not accept some confirmations for the current text. Please confirm those items again."); continue; }
+          if (e.code === "revision_conflict" && e.working && ownSaves.current.has(e.working.request_id ?? "")) { revisionRef.current = e.working.revision; continue; }   // a save of this window that nobody had heard about
           if (e.code === "revision_conflict") { setConflict({ kind: "revision", working: e.working, current: e.current_revision }); setStatus("conflict"); return false; }
           if (e.code === "source_draft_changed") { setConflict({ kind: "source", working: e.working, latestSource: e.latest_source_draft_version }); setStatus("conflict"); return false; }
           if (e.code === "already_signed" && unsure.current) { signedNow(srv.signedText(sent.current, screen())); return false; }   // by this window's own lost signature
@@ -262,12 +265,20 @@ export function useEncounter(id: string) {
     const t = setInterval(async () => {
       const g = genSeq.current;
       if (making.current || saving.current || signing.current || conflictRef.current || document.visibilityState !== "visible") return;
+      // A save of this window has no answer yet: it is sent again (it is stored once), and that answer says how things stand. Without this, the page's own save looked like another window's.
+      if (pending.current) { void saveNow(true); return; }
       try {
         const b = await dr.getDraft(id, true);
-        if (!alive.current || saving.current || signing.current || conflictRef.current || g !== genSeq.current) return;   // g: this window made or added to the note meanwhile
+        if (!alive.current || pending.current || saving.current || signing.current || conflictRef.current || g !== genSeq.current) return;   // g: this window made or added to the note meanwhile
         if (unsure.current && ["signed", "billed"].includes(b.encounter_status)) signedNow(srv.signedText(sent.current, screen()));
         else if (["signed", "billed", "cancelled"].includes(b.encounter_status)) setConflict({ kind: "signed" });
         // the answer to this window's own words got lost, but they arrived: load that note, unless something was typed since (then it is a conflict like any other)
+        // the same for a note this window asked for: the server says whether the newer one is that note
+        else if (lostMade.current && b.latest_source_draft_version != null && b.latest_source_draft_version > (noteRef.current?.draft_version ?? 0) && seqRef.current === savedSeqRef.current) {
+          const text = lostMade.current, ours = await noteArrived(id);
+          if (!alive.current || making.current || lostMade.current !== text) return;
+          if (ours && seqRef.current === savedSeqRef.current) await makeRef.current(text); else lostMade.current = "";   // "": the next look treats it like any other newer note
+        }
         else if (lostAdd.current && b.working && b.latest_source_draft_version === lostAdd.current + 1 && noteRef.current?.draft_version === lostAdd.current && seqRef.current === savedSeqRef.current && b.working.source_draft_version === b.latest_source_draft_version) {
           making.current = true; setGen({ status: "processing" }); setAdding(true);       // nothing can be typed into the note that is about to be replaced
           const from = lostAdd.current; await loadRef.current();
@@ -276,6 +287,7 @@ export function useEncounter(id: string) {
           if (noteRef.current?.draft_version === from + 1) { lostAdd.current = 0; setRescued([]); setFailed({ why: "", said: "" }); setNotice("The words were added; only the answer had got lost."); } }   // else: could not be read, the next look tries again
 
         else if (b.latest_source_draft_version != null && noteRef.current?.draft_version != null && b.latest_source_draft_version > noteRef.current.draft_version) { setConflict({ kind: "source", working: b.working, latestSource: b.latest_source_draft_version }); setStatus("conflict"); }
+        else if (b.working && b.working.revision > revisionRef.current && ownSaves.current.has(b.working.request_id ?? "")) revisionRef.current = b.working.revision;
         else if (b.working && b.working.revision > revisionRef.current) { setConflict({ kind: "remote", working: b.working, current: b.working.revision }); setStatus("conflict"); }
       } catch { /* a poll that fails says nothing */ }
     }, POLL_MS);
@@ -314,7 +326,7 @@ export function useEncounter(id: string) {
     setGen({ status: "processing" });
     const t0 = performance.now();
     try {
-      const there = first ? await srv.getEncounter(id) : null;   // signed or cancelled elsewhere: the server refuses below, and the page says so with the words kept
+      const there = first && !lostMade.current ? await srv.getEncounter(id) : null;   // signed or cancelled elsewhere: the server refuses below, and the page says so with the words kept
       if (there && ["queued", "in-progress"].includes(there.status) && there.notes?.some((x: any) => x.kind === "ai_draft")) {
         if (!alive.current || mine !== genSeq.current) return;
         await load();
@@ -322,7 +334,8 @@ export function useEncounter(id: string) {
         setGen({ status: "idle" }); return setNotice("A note was already made in another window; it is shown here.");
       }
       if (!producer) await words.flush(3000);   // kept as they stand now: should this page end before the answer comes, no older wording comes back beside the note
-      const n = await (producer ? producer() : srv.structure(id, text));
+      const n = await (producer ? producer() : srv.structure(id, text).catch((x) => { lostMade.current = dr.unknown(x) ? text : ""; throw x; }));
+      lostMade.current = "";
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
       if (producer) {
@@ -340,6 +353,7 @@ export function useEncounter(id: string) {
       if (producer) throw x;
     }
   }, [id, transcript, made, base, gen.status, sign.status, saveNow, load]);
+  makeRef.current = structure;
 
   // ---- words said after the note was made: added to it, nothing else changes (backend/app/additions.py) -----------------------------
   // Everything on screen is saved first, so the server adds to exactly this note. What fails leaves the note and the words where they are.

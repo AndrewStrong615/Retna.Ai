@@ -335,6 +335,12 @@ def purge_spoken_words(url=None) -> int:
         return conn.execute("SELECT spoken_words_purge() AS n").fetchone()["n"]
 
 
+def purge_saves(url=None) -> int:
+    """Erase the repeated answers of saves older than an hour (definer function, worker role only; migration 055)."""
+    with db.connect(url or _db()) as conn, conn.transaction():
+        return conn.execute("SELECT saves_purge() AS n").fetchone()["n"]
+
+
 def run():
     _db()   # refuse to start without the worker's own database role
     r = redis_client()
@@ -357,6 +363,10 @@ def run():
                 print("spoken words purge: erased", purge_spoken_words(), "dictations that got into no note within a day")
             except Exception as exc:
                 print("spoken words purge failed, will retry:", type(exc).__name__)
+            try:
+                print("saves purge: erased", purge_saves(), "answers older than an hour")
+            except Exception as exc:
+                print("saves purge failed, will retry:", type(exc).__name__)
         try:
             done = run_once()
             files = imaging_cleanup.run_due(_db())   # removed images' files still to delete from storage (migration 014)

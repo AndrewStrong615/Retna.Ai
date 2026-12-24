@@ -428,6 +428,9 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 /* it must not lie over the box that is typed in next: moving on with Tab scrolls that box clear of it; on a phone it is two lines */
 html:has(.urgnow) { scroll-padding-bottom: 260px; }
 @media (max-width: 600px) { .urgnow { padding: 8px 12px; } .urgnow .more { display: none; } .urgnow .row { margin-top: 4px !important; } }
+/* what became of a save without an answer (components/SaveNotice.tsx): above everything, in nobody's way */
+.savenote { position: fixed; z-index: 60; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 9px 16px; border-radius: 12px; border: 1px solid #ecd9ac; background: #fdf6e6; color: #6f4c05; box-shadow: 0 8px 28px rgba(20, 28, 45, .18); font-size: 14px; pointer-events: none; }
+.savenote[data-s=saved] { background: #eef8f1; border-color: #c5e3cf; color: #1c5c34; }
 /* public demo: the dictations that are ready to try */
 .ready { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 0; }
 

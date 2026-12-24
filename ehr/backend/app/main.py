@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -41,6 +41,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Aetheris EHR", version="0.2.0", lifespan=lifespan)
+app.router.route_class = saves.Route   # a save that is sent twice is carried out once
 app.add_middleware(logsafe.NoStore)
 logsafe.install()
 CLINICAL = ("provider", "technician", "admin")
@@ -58,12 +59,15 @@ def _conn(request: Request, user=Depends(auth.current_user)):
     try:
         with db.scoped(user["clinic"], user["sub"]) as conn:
             audit.track(conn, tracked)
+            saves.begin(conn, request, user)   # first: a save that was carried out before a chart was joined is not done again on the other one
             join_charts.leads_on(conn, request.path_params.get("patient_id"))   # a chart joined into another one answers with that one
             conn._after = None   # pooled connection: never carry the last request's callback
             try:
                 yield conn
             finally:
                 audit.track(conn, None)
+    except saves.Told:      # nothing was read or changed now: the first request's rows stand in the access log
+        raise
     except Exception as exc:
         audit.failed(user, request, exc, tracked)
         raise
@@ -74,6 +78,11 @@ def _conn(request: Request, user=Depends(auth.current_user)):
 
 
 conn_for = Depends(_conn, scope="function")
+
+
+@app.exception_handler(saves.Told)
+def _told(_request, exc):
+    return Response(exc.answer, status_code=exc.status, media_type="application/json")
 
 
 @app.exception_handler(psycopg.errors.CheckViolation)
@@ -109,6 +118,11 @@ def _invalid(request, exc):
     """As FastAPI answers, but on the sign-in routes without what was sent: that is a password or a code."""
     hide = {"input", "ctx"} if request.url.path.startswith("/auth/") else set()
     return JSONResponse({"detail": jsonable_encoder([{k: v for k, v in e.items() if k not in hide} for e in exc.errors()])}, status_code=422)
+
+
+@app.post("/saves/{number}/settle")
+def settle_save(number: str, conn=conn_for):
+    return saves.settle(conn, number)
 
 
 # ---------- auth ----------

@@ -155,11 +155,10 @@ export function detailText(d: any): string {
 // background: a request the page makes on its own (a poll). The server does not count it as the person working, so a
 // screen left open does not keep the session alive past the idle timeout.
 // raw: a file sent as the request body as it is (imaging uploads), with its Content-Type `type`.
-type Opts = { method?: string; body?: unknown; auth?: string; background?: boolean; raw?: Blob; type?: string; headers?: Record<string, string>; signal?: AbortSignal; once?: boolean };   // once: the caller asks again by itself
+type Opts = { method?: string; body?: unknown; auth?: string; background?: boolean; raw?: Blob; type?: string; headers?: Record<string, string>; signal?: AbortSignal; once?: boolean; own?: number };   // once: the caller asks again by itself; own: a save with its own rule for a lost answer (own id, own look at the server), given up after so many ms
 
 // Weak wireless. A READ that got no answer, or a server fault (5xx), is asked again by itself, twice within a few seconds; one that stays silent
-// is given up instead of hanging. 401, 403, 404, 409 ... are answers: asked once. A SAVE is never sent twice from here, whatever happens: it may
-// have arrived, and the pages that save have their own rules for a lost answer (afterLostAnswer). Everything that is not surely a read is a save.
+// is given up instead of hanging. 401, 403, 404, 409 ... are answers: asked once. Everything that is not surely a read is a save: see save() below.
 // These POST routes only look something up; backend/tests/test_asked_again.py proves for each that it changes nothing but the access log.
 const LOOKS_UP = /^\/(patients\/search|diagnosis-codes|imaging\/instances\/[^/]+\/links|patients\/[^/]+\/calls\/check|encounters\/[^/]+\/(check-meds|medication-list|urgent-check))$/;
 const AGAIN_MS = [600, 1800];     // the waits before the second and the third try
@@ -175,11 +174,11 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
     if (e.message === "not signed in" && location.pathname !== BASE + "/") go("/");
     throw e;
   });
-  if (!isRead(path, opts)) return ask<T>(path, opts);
+  if (!isRead(path, opts)) return save<T>(path, opts);
   // every try of one read carries the same number: in the access log they are one look at the chart (audit.py)
-  const start = Date.now(), number = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const start = Date.now(), read = hex(8);
   for (let n = 0; ; n++) {
-    try { return await ask<T>(path, opts, { number, silence: n || opts.once || opts.background ? SILENCE_MS[1] : SILENCE_MS[0] }); }
+    try { return await ask<T>(path, opts, { read, silence: n || opts.once || opts.background ? SILENCE_MS[1] : SILENCE_MS[0] }); }
     catch (x: any) {
       const lost = !x?.status || x.status >= 500;
       if (!lost || x.signIn || opts.once || opts.signal?.aborted || n === AGAIN_MS.length || Date.now() - start > LAST_START_MS) throw x;
@@ -189,8 +188,80 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
   }
 }
 
-/** Fetches a read and its whole answer, giving up after `silence` ms without a sign of life. */
-async function fetchRead(url: string, init: RequestInit, silence: number): Promise<{ res: Response; data: any }> {
+const hex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// A SAVE without an answer may have arrived. So every save has a number of its own, and is sent again with the same number: the server carries one number out
+// once, and answers a second time what it answered the first (backend/app/saves.py). That is how the page finds out by itself whether it was saved. When it
+// cannot find out it says so, and the number is kept: the same thing pressed again is the same save, however long that takes.
+// Not for the paths below (one-time codes, recorded conversations, files, transactions of their own: the server's list is the same) nor for `own` saves.
+const NO_NUMBER = /^\/(auth|users|ambient|saves|imaging\/(instances|storage))\/|^\/users$|\/(instances|report|record-copies)$/;
+const SAVE_AGAIN_MS = [800, 2500, 5000], SAVE_START_MS = 20000;   // the waits before the next try; no new one after about 20 s (but always a second)
+const STILL_MS = 120000;                                          // the server says that it is still at work on it (a note made by the AI): waited for
+export const SAVING = "aetheris:saving";                          // "checking" | "saved" | "": shown in one place (components/SaveNotice.tsx)
+const NOT_KNOWN = "No answer from the server, so it is not known yet whether this was saved. Press again if it is not there: it is never saved twice.";
+const LOOK_FIRST = "No answer from the server, so it is not known whether this was saved. Look before you press again.";
+const ARRIVED = "What you saved just before did arrive after all; only its answer was lost. Look at what stands there now, then save your change if it is still needed.";
+const NOT_SENT = "No answer from the server, so nothing new was sent. Press again.";
+type Unsure = { number: string; route: string; lost: boolean };
+const unsure = new Map<string, Unsure>();    // by route and content: saves of this page that are under way, or that nobody knows the outcome of
+const moved = (n: string) => n.slice(16) + n.slice(0, 16);   // the number of the same save once more, for the chart that stayed when two were joined (ask)
+/** Was this save carried out? If not, it never will be, however late it arrives. */
+async function settle(u: Unsure): Promise<boolean> {
+  const was = await Promise.all([u.number, moved(u.number)].map((n) => ask<{ saved: boolean }>(`/saves/${n}/settle`, { method: "POST" }, { silence: SILENCE_MS[1] })));
+  return was.some((x) => x.saved);
+}
+/** A note whose answer got lost: is it there? true: send the same request again, it brings that note. false: it was never made, and never will be. Throws when nobody knows. */
+export async function noteArrived(id: string): Promise<boolean> {
+  const route = `POST /encounters/${id}/process`;
+  for (const [key, u] of unsure) if (u.route === route && u.lost) { if (await settle(u)) return true; unsure.delete(key); }
+  return false;
+}
+let checking = 0;
+const tell = (what: string) => dispatchEvent(new CustomEvent(SAVING, { detail: what }));
+
+async function save<T>(path: string, opts: Opts): Promise<T> {
+  const plain = path.split("?")[0];
+  if (opts.own) return ask<T>(path, opts, { silence: opts.own });
+  if (opts.raw || NO_NUMBER.test(plain)) {
+    try { return await ask<T>(path, opts, opts.raw ? undefined : { silence: plain.startsWith("/ambient/") ? 120000 : 30000 }); }
+    catch (x: any) { throw x?.status || x?.name === "AbortError" || plain.startsWith("/auth/") ? x : new Error(LOOK_FIRST); }
+  }
+  const route = `${methodOf(opts)} ${plain}`, key = `${methodOf(opts)} ${path}\n${JSON.stringify(opts.body ?? null)}`;
+  if (!unsure.has(key)) for (const [old, u] of unsure) if (u.route === route && u.lost) {
+    // Something else is saved in place of one nobody heard about. First that one is settled: it was saved, or it never will be, however late it arrives.
+    const saved = await settle(u).catch((x) => { throw x?.status && x.status < 500 ? x : new Error(NOT_SENT); });
+    unsure.delete(old);
+    // A new entry beside it would be the same thing twice. A change (PUT, PATCH) or a note made anew simply takes its place.
+    if (saved && methodOf(opts) === "POST" && !plain.endsWith("/process")) throw Object.assign(new Error(ARRIVED), { status: 409 });
+  }
+  const mine = unsure.get(key) ?? { number: hex(16), route, lost: false }, start = Date.now(), over = () => { if (unsure.get(key) === mine) unsure.delete(key); };
+  unsure.set(key, mine);
+  let said = false, ok = false;
+  try {
+    for (let n = 0; ;) {
+      try {
+        const r = await ask<T>(path, opts, { save: mine.number, silence: plain.endsWith("/process") ? 45000 : n ? 15000 : SILENCE_MS[0] });
+        over(); ok = true; return r;
+      } catch (x: any) {
+        const still = x?.detail?.code === "still_saving";
+        // an answer (refused, or an AI service that failed: nothing was saved), or a sign-in that could not be renewed (never sent on)
+        if (x?.status && x.status < 500 || x?.detail?.scribe_error) { over(); throw x; }
+        if (x?.signIn) throw x;
+        mine.lost = true;
+        if (opts.signal?.aborted) throw x;
+        if (!said) { said = true; checking++; tell("checking"); }
+        const gone = Date.now() - start;
+        if (still ? gone > STILL_MS : n === SAVE_AGAIN_MS.length || n > 0 && gone > SAVE_START_MS)
+          throw x.status && x.detail && !still ? x : Object.assign(new Error(NOT_KNOWN), { status: x.status });   // detail: our own server said what is wrong
+        await new Promise((r) => setTimeout(r, SAVE_AGAIN_MS[Math.min(n, SAVE_AGAIN_MS.length - 1)] * (0.75 + Math.random() / 2)));
+        if (!still) n++;
+      }
+    }
+  } finally { if (said) { checking--; tell(checking ? "checking" : ok ? "saved" : ""); } }
+}
+
+/** Fetches something and its whole answer, giving up after `silence` ms without a sign of life. */
+async function fetchWithin(url: string, init: RequestInit, silence: number): Promise<{ res: Response; data: any }> {
   const stop = new AbortController(), theirs = init.signal, leave = () => stop.abort(theirs!.reason);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const alive = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), silence); };
@@ -214,25 +285,25 @@ async function fetchRead(url: string, init: RequestInit, silence: number): Promi
   } finally { clearTimeout(timer); theirs?.removeEventListener("abort", leave); }
 }
 
-// One request (and once more after a refreshed sign-in). look: it is a read, see api().
-async function ask<T>(path: string, opts: Opts, look?: { number: string; silence: number }, retried = false): Promise<T> {
+// One request (and once more after a refreshed sign-in). by: how long to wait, and the number of a read (api) or of a save (save). Without it: a file, however long it takes.
+async function ask<T>(path: string, opts: Opts, by?: { silence: number; read?: string; save?: string }, retried = false): Promise<T> {
   const bearer = opts.auth ?? token(), url = "/api" + path;
   const init: RequestInit = {
     method: methodOf(opts),
     headers: { "Content-Type": opts.raw ? opts.type ?? "application/octet-stream" : "application/json", "X-Requested-With": "aetheris",
-      ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(look ? { "X-Aetheris-Read": look.number } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(opts.headers ?? {}) },
+      ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(by?.read ? { "X-Aetheris-Read": by.read } : {}), ...(by?.save ? { "X-Aetheris-Save": by.save } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(opts.headers ?? {}) },
     body: opts.raw ?? (opts.body ? JSON.stringify(opts.body) : undefined), signal: opts.signal,
   };
-  const read = look ? await fetchRead(url, init, look.silence) : null, res = read?.res ?? await fetch(url, init);
+  const got = by ? await fetchWithin(url, init, by.silence) : null, res = got?.res ?? await fetch(url, init);
   if (res.status === 401 && opts.auth === undefined && typeof window !== "undefined" && !onLogin()) {
     // refused with an older token than the one this tab holds by now (this answer came after a refresh): just ask again
     const newer = !!token() && token() !== bearer;
     const fresh = retried ? false : newer || await refreshSession();
-    if (fresh) return ask<T>(path, opts, look, !newer);   // one retry after a refresh; asking again with a newer token does not use it up
+    if (fresh) return ask<T>(path, opts, by, !newer);   // one retry after a refresh; asking again with a newer token does not use it up
     if (fresh === null) throw Object.assign(new Error("The server could not be reached. Try again shortly."), { status: 503, signIn: true });   // the refresh has its own waiting time and rules: asked again by a person only
     return sessionEnded();
   }
-  const data = read ? read.data : await res.json().catch(() => null);
+  const data = got ? got.data : await res.json().catch(() => null);
   if (!res.ok) {
     const d = data?.detail;
     // Two charts of one person were joined while this page was open: what is being saved goes to the one that stayed, instead of being lost, and what the page reads after that
@@ -241,10 +312,11 @@ async function ask<T>(path: string, opts: Opts, look?: { number: string; silence
     const how = methodOf(opts);
     if (d?.code === "joined" && !opts.raw && !/\/(join|apart|correct)\b/.test(path) && (how === "POST" || how === "GET" && path.startsWith(`/patients/${d.was}/`))) {
       const there = (x: string) => x.replaceAll(d.was, d.joined_into), again = opts.body ? there(JSON.stringify(opts.body)) : undefined;
-      if (there(path) !== path || again !== JSON.stringify(opts.body)) return ask<T>(there(path), { ...opts, body: again ? JSON.parse(again) : undefined }, look);
+      // another request, so another number, but the same one whenever this save is sent again
+      if (there(path) !== path || again !== JSON.stringify(opts.body)) return ask<T>(there(path), { ...opts, body: again ? JSON.parse(again) : undefined }, by?.save ? { ...by, save: moved(by.save) } : by);
     }
     const said = detailText(d ?? res.statusText);
-    throw Object.assign(new Error(look && res.status >= 500 && /^(internal server error|bad gateway|service unavailable|gateway time-?out)?$/i.test(said) ? FAULT : said),
+    throw Object.assign(new Error(by && res.status >= 500 && /^(internal server error|bad gateway|service unavailable|gateway time-?out)?$/i.test(said) ? FAULT : said),
       { status: res.status, detail: d });
   }
   return data as T;

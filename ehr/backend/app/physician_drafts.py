@@ -60,7 +60,8 @@ def _err(status, code, message, **extra):
 def _public(row) -> dict:
     return {"revision": row["revision"], "source_draft_version": row["source_draft_version"],
             "content": row["content"], "review_decisions": row["review_decisions"],
-            "updated_at": row["created_at"], "updated_by": row["created_by"]}
+            "updated_at": row["created_at"], "updated_by": row["created_by"],
+            "request_id": row["request_id"]}   # so that a window recognises its own save when the answer got lost
 
 
 def _lock(conn, encounter_id, user, lock):
