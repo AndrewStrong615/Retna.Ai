@@ -82,6 +82,12 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
     const blind = fd.getByTestId('follow-ups').locator('.qlist').last().locator('.li', { hasText: carl.last_name }); await blind.getByRole('button', { name: 'Book', exact: true }).click();
     await fd.waitForSelector('[data-testid=booked-then]:has-text("Could not check who already has this time")'); check((await when.inputValue()).startsWith(plus(mon, 2)), `the day's list does not load: still the day the follow-up is due (${await when.inputValue()})`);
     await fd.unroute('**/api/appointments?day=*'); await fd.unroute('**/api/clinic/hours');
+    // "Move" while a request fails: never back onto the closed day by itself
+    const again = async () => { await fd.goto(WEB + '/schedule'); await list.waitFor(); };
+    await again(); await fd.route('**/api/appointments?day=*', (x) => x.abort()); await row(anna).getByRole('button', { name: 'Move' }).click(); await fd.waitForSelector('[data-testid=booked-then]:has-text("Could not check who already has this time")');
+    check((await when.inputValue()) === `${plus(mon, 1)}T09:00`, `Move without the list of the day: the next open day all the same (${await when.inputValue()})`); await fd.unroute('**/api/appointments?day=*');
+    await again(); await fd.route('**/api/clinic/hours', (x) => x.abort()); await row(anna).getByRole('button', { name: 'Move' }).click(); await fd.waitForSelector('[data-testid=booked-then]:has-text("Could not check the opening hours")');
+    check((await when.inputValue()) === '' && await fd.locator('.card button.primary:text-is("Move")').isDisabled(), 'Move without the opening hours: no time is filled in, a person chooses'); await fd.unroute('**/api/clinic/hours');
     // a doctor full for weeks, one closed day in between: the search gives up on an open day, not on a weekend
     await fd.route('**/api/appointments?day=*', (x) => { const d = new URL(x.request().url()).searchParams.get('day'), wd = new Date(`${d}T12:00Z`).getUTCDay(); return x.fulfill({ json: wd % 6 ? Array.from({ length: 24 }, (_, i) => ({ appointment_id: `${d}${i}`, provider_id: B, status: 'scheduled', first_name: 'Full', last_name: 'Day', starts_at: new Date(Date.parse(`${d}T09:00:00Z`) + i * 12e5).toISOString() })) : [] }); });
     await fd.goto(WEB + '/schedule'); await pick(anna, plus(mon, 4), B); await fd.waitForFunction(() => document.querySelector('input[type=datetime-local]') && !document.body.innerText.includes('Looking for the first'), null, { timeout: 30000 });

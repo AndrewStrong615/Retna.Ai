@@ -49,7 +49,7 @@ export function ClinicHours() {
     if (await change("/clinic/closures", [{ from_day: off.from, to_day: off.to || off.from, provider_id: off.who || null, label: off.who ? null : off.label || null }], (x) => `Added.${booked(x.booked)}`)) setOff({ ...NONE, who: off.who });
   };
   const close = async () => { if (await change("/clinic/closures", chosen.map((d) => ({ from_day: d.day, label: d.name })), (x) => `Closed on ${chosen.length} holiday${chosen.length === 1 ? "" : "s"}.${booked(x.booked)}`)) setTicked([]); };
-  const now = new Date(), today = ymd(now), at = (timeZone?: string) => now.toLocaleString("en-US", { timeZone }), zone = h?.time_zone && at(h.time_zone) !== at() && h.time_zone;
+  const today = ymd(new Date()), at = (timeZone?: string) => [1, 7].map((m) => new Date(Date.UTC(new Date().getFullYear(), m, 1)).toLocaleString("en-US", { timeZone })).join(), zone = h?.time_zone && at(h.time_zone) !== at() && h.time_zone;   // February and August: summer time differs
   return (
     <section className="box" data-testid="clinic-hours" style={{ marginTop: 24, maxWidth: 560 }}>
       <h2>Opening hours</h2>

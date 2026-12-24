@@ -193,6 +193,12 @@ def test_only_what_was_said_counts_as_told(env, h, clinic):
     r = listed(c, h)[a["appointment_id"]]
     assert "open 9:00 AM" not in r["why"]
     assert c.post(f"/appointments/{a['appointment_id']}/keep", headers=h["frontdesk"], json=keeps(r)).status_code == 200 and listed(c, h) == {}
+    # told when booking, kept through a closed day, opened again: nothing new
+    b = book(c, h, patient(c, h, "Eight"), doc, day + dt.timedelta(days=1), "08:00")
+    i = next(x["closure_id"] for x in close(c, h, {"from_day": day + dt.timedelta(days=1)}).json()["closures"] if x["from_day"] == str(day + dt.timedelta(days=1)))
+    assert c.post(f"/appointments/{b['appointment_id']}/keep", headers=h["frontdesk"], json=keeps(listed(c, h)[b["appointment_id"]])).status_code == 200
+    remove(i)
+    assert listed(c, h) == {}
 
 
 def test_keep_means_the_time_that_stood_on_the_screen(env, h, clinic):
@@ -337,7 +343,7 @@ def test_two_administrators_at_once(env, h, clinic):
     assert sorted(got) == [201] + [409] * 5
 
 
-@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("seed", range(6))
 def test_nobody_is_forgotten_whatever_the_order(env, h, clinic, seed):
     """Random clinics: after every step the list is compared with a second, separate account of who was told what."""
     c, rnd, doc, first = clinic, random.Random(seed), doctor(env), monday()
@@ -362,7 +368,7 @@ def test_nobody_is_forgotten_whatever_the_order(env, h, clinic, seed):
             if do == "book":
                 a = book(c, h, pid, who, day, t)
                 mine[a["appointment_id"]] = [day, t, who, reasons(day, t, who)]
-                assert bool(a["unusual"]) >= bool(mine[a["appointment_id"]][3]) and ("open" in (a["unusual"] or "")) == any(isinstance(x, tuple) for x in mine[a["appointment_id"]][3])
+                assert bool(a["unusual"]) >= bool(mine[a["appointment_id"]][3]) and ("is open" in (a["unusual"] or "")) == any(isinstance(x, tuple) for x in mine[a["appointment_id"]][3])
             elif do == "move" and mine:
                 i = rnd.choice(list(mine))
                 assert c.post(f"/appointments/{i}/move?confirm_second=true", headers=h["frontdesk"], json={"starts_at": f"{day}T{t}:00Z", "provider_id": who}).status_code == 200
@@ -370,7 +376,7 @@ def test_nobody_is_forgotten_whatever_the_order(env, h, clinic, seed):
             elif do == "keep" and (rows := listed(c, h)):
                 i = rnd.choice(list(rows))
                 assert c.post(f"/appointments/{i}/keep", headers=h["frontdesk"], json=keeps(rows[i])).status_code == 200
-                mine[i][3] = reasons(*mine[i][:3])
+                mine[i][3] |= reasons(*mine[i][:3])
             elif do == "close":
                 last, d = day + dt.timedelta(days=rnd.randrange(3)), rnd.choice([None, doc, two])
                 r = close(c, h, {"from_day": day, "to_day": last, "provider_id": d})

@@ -59,8 +59,9 @@ export const nextOpen = (h: Hours, day: string, provider: string, weekends = fal
  *  day, at a week's return two days late). Before it: at most as many days early as it may be late, or three (a long weekend). When nothing fits it is late, and the form says so. */
 export const returnDay = (h: Hours, due: string, first: string, provider: string, limit?: string | null) => {
   const day = due > first ? due : first, days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+  const soon = !!limit && (!!h.hours || !!clinicClosed(h, day) || !!doctorAway(h, day, provider));      // a weekend of a clinic without hours: the Friday before, as ever
   const most = Math.max(3, limit ? days(due, limit) : 0), after = nextOpen(h, day, provider);
   for (let n = 0; n <= most && plusDays(day, -n) >= first; n++)
-    if (places(h, plusDays(day, -n), provider).length) return limit && after <= limit && days(day, after) < n ? after : plusDays(day, -n);
+    if (places(h, plusDays(day, -n), provider).length) return soon && after <= limit && days(day, after) < n ? after : plusDays(day, -n);
   return after;
 };

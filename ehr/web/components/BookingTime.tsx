@@ -41,7 +41,11 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
     if (slot.auto !== "looking" || !h || !slot.provider) return;
     const best = due ? returnDay(h, due, from, slot.provider, limit) : date;
     if (best !== date) return set({ at: `${best}T${opening(h, best)}` });
-    if (failed) return set({ auto: undefined });   // the form works without the list of the day, and says so
+    if (h.failed && besides) return set({ at: "", auto: undefined });   // moved because of a closed day, and nobody knows which days are open: a person chooses
+    if (failed) {      // the form works without the list of the day, and says so; never on a closed day all the same
+      if (!roll || !closedDay(h, date, slot.provider, true) || asked >= 25) return set({ auto: undefined });
+      const to = nextOpen(h, date, slot.provider); setAsked(asked + 1); return set({ at: `${to}T${opening(h, to)}` });
+    }
     if (!known) return;
     const worked = !h.hours && rows.some((a) => a.provider_id === slot.provider), closed = !!closedDay(h, date, slot.provider, worked);
     const free = closed && roll ? undefined : places(h, date, slot.provider, closed || worked).find((t) => new Date(t).getTime() > Date.now() && !taken(h, rows, t, slot.provider).length);
@@ -57,7 +61,7 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
     <label>Provider<select value={slot.provider} required onChange={(e) => { setAsked(0); set({ provider: e.target.value, ...(slot.auto && { at: `${from}T09:00`, auto: "looking" }) }); }}>
       {!providers.some((p) => p.user_id === slot.provider) && <option value="">Choose a doctor</option>}
       {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}</select></label>
-    {slot.provider && !isNaN(d.getTime()) && <p className={"sm booked-then " + (same.length || over || failed || odd || h?.failed ? "warn" : "muted")} role="status" data-testid="booked-then" style={{ flexBasis: "100%", margin: 0 }}>
+    {slot.provider && (h?.failed || !isNaN(d.getTime())) && <p className={"sm booked-then " + (same.length || over || failed || odd || h?.failed ? "warn" : "muted")} role="status" data-testid="booked-then" style={{ flexBasis: "100%", margin: 0 }}>
       {slot.auto === "looking" ? "Looking for the first free time…" : <>
         {slot.auto === "ours" && h && date !== start && (due ? `${dayWords(`${start}T12:00`)}: ${closedDay(h, start, slot.provider)} ` : `First free time after ${dayWords(`${from}T12:00`)}${closedDay(h, from, slot.provider) ? `. ${closedDay(h, from, slot.provider)}` : " (no free time)."} `)}
         {known && `${d.toLocaleDateString([], { weekday: "long" })}, ${n === 0 ? "nothing else booked" : `${n} already booked`} with this provider.`}

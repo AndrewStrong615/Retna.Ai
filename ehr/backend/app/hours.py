@@ -245,10 +245,10 @@ def appointments_to_move(conn=conn_for):
 
 @app.post("/appointments/{appointment_id}/keep", dependencies=[Depends(auth.require_role(*FRONT))])
 def keep_appointment(appointment_id: UUID, body: KeepIn, conn=conn_for):
-    """The patient comes all the same. Off the list for the reasons that were shown; a new one brings it back."""
+    """The patient comes all the same. Off the list for the reasons that were shown, beside those that whoever booked was told; a new one brings it back."""
     a = conn.execute("SELECT * FROM appointments WHERE appointment_id = %s AND status = 'scheduled' FOR UPDATE", (appointment_id,)).fetchone()
     if not a:
         raise HTTPException(404, "not an open appointment")
     if (a["starts_at"], a["provider_id"]) != (body.starts_at, body.provider_id):      # the patient was asked about another time than the one that stands
         raise HTTPException(409, f"this appointment was moved meanwhile to {local(conn, a['starts_at']):%b %-d, %-I:%M %p}: nothing was changed")
-    return conn.execute("UPDATE appointments SET closed_ok = %s WHERE appointment_id = %s RETURNING *", (body.keys, appointment_id)).fetchone()
+    return conn.execute("UPDATE appointments SET closed_ok = ARRAY(SELECT DISTINCT unnest(closed_ok || %s)) WHERE appointment_id = %s RETURNING *", (body.keys, appointment_id)).fetchone()
