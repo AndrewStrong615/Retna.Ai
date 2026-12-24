@@ -851,3 +851,19 @@ def test_a_medicine_typed_in_again_after_the_note_that_stopped_it_stays(env, h):
     add(env, h, a, "medications", **TIMOLOL)
     assert separate(env, h, j).status_code == 200
     assert active(env, a) == ["twice a day"]
+
+
+def test_the_corneal_thickness_follows_the_visit_it_was_measured_at(env, h):
+    """Read from the signed visits of the chart (test_results.of_the_eye), beside the target pressure."""
+    a, b = two(env, h)
+    eid, _, _, body = new_visit(env["client"], h, "Cornea clear both eyes. Pachymetry 510 right, 515 left. Assessment: glaucoma both eyes. Plan: return in 6 months.", pid=b)
+    body["billing"]["icd10_codes"] = [{"code": "H40.9", "description": "Unspecified glaucoma", "eye": "OU"}]
+    body["findings"]["test_results"] = "Pachymetry 510 right, 515 left."
+    r = sign_confirming(env["client"], h["provider"], eid, body)
+    assert r.status_code == 200, r.text
+    tests = lambda pid: [t["said"] for t in (chart(env, h, pid)["pressure"] or {}).get("tests", [])]  # noqa: E731
+    assert (tests(a), tests(b)) == ([], ["Pachymetry 510 right, 515 left."])
+    j = joined(env, h, a, b)
+    assert tests(a) == ["Pachymetry 510 right, 515 left."]
+    assert separate(env, h, j).status_code == 200
+    assert (tests(a), tests(b)) == ([], ["Pachymetry 510 right, 515 left."])

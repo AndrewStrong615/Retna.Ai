@@ -471,7 +471,7 @@ def _scribe_result(B: Builder, utts):
     for f in B.facts:
         if f.category == "exam_finding" and IN_NOTE(f) and f.temporality == "current" and (f.eye or f.field == "eom"):
             for t in _exam_targets(f):
-                if t in B.blocked or t in refraction.FIELDS.values():      # lens powers are never taken from a model: scribe.review asks about them
+                if t in B.blocked or t in refraction.FIELDS.values() or t == "test_results":      # lens powers and results of tests are never taken from a model: scribe.review asks about them
                     continue
                 exam[t] = B.combined.get(t, f.value)
                 evidence.append(scribe.Evidence(field=t, quote=f.text))

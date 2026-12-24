@@ -104,7 +104,7 @@ export function Measurements({ enc, chart, edit }: { enc: any; chart?: boolean; 
               treatments={given(key).filter((t) => t.done_on >= line.first.date).reverse().map((t) => `${what(t)} (${dateWords(t.done_on)})`)} />; })}</div>
         {goals && <PressureGoal goals={goals} v={f["iop_" + eye.toLowerCase()]} eye={eye as "OD" | "OS"} before={!chart && ["signed", "billed"].includes(enc.status)} edit={edit} />}</div>)}
     </section>
-    {!!goals?.words.length && <TargetWords goals={goals} />}
+    {goals && <TargetWords goals={goals} />}
     <p className="facts" data-testid="facts">
       {chart && <b data-testid="as-of">Measured {dateWords(enc.date_of_service)}{enc.notes.length > 0 && ", note amended later"}</b>}
       {base && <span>Compared with {dateWords(base)}</span>}

@@ -66,7 +66,7 @@ MAYBE = re.compile(rf"\b(?:look|check|watch|positive|negative)\w* for\b|{sr.HEDG
 NOT_NOW = re.compile(rf"{cov.CONDITION.pattern}|{cov.PAST.pattern}|{sr.HIST.pattern}|{sr.PLANNED.pattern}", I)
 INJECTED = re.compile(r"(?:\d\+?|trace|mild(?:ly)?|moderate(?:ly)?|severe(?:ly)?|sectoral|diffuse(?:ly)?|limbal|nasal|temporal|is|are|looks|quite|very|right|left|od|os|eye) inject(?:ion|ed)\b(?! (?:with|of|given|today))|\binject(?:ed|ion) (?:superior|inferior|nasal|temporal|limbal|sectoral|diffuse)\w*|\binjection,? \d\+|\b(?:(?:\d ?\+?|plus|trace|mild|moderate|severe|diffuse|sectoral|limbal|perilimbal|conjunctival)|^\W*(?:a|is|has)|(?:conj|conjunctiva)(?: (?:right|left|both|eyes?|od|os|ou|is|has|a|with|diffuse|mild)){0,4}) flush\b(?! (?:with|until|out|the|it|and|for|to|once|twice|two|three|four|five|repeated\w*|times|daily|again|\d+)\b|,? (?:and )?(?:irrigat|rins|wash))", I)      # redness, not a needle
 # talk about the eye that is no finding of today's exam
-NOW = re.compile(rf"{INJECTED.pattern}|\blimited\b(?= (?:\w*gaze|\w*duction|motility|elevation))|(?<=gaze )limited|(?<=gaze is )limited|(?<=elevation )limited|(?<=duction is )limited|\bI (?:can |do |just |also )*see\b|\bblurr\w*(?= (?:dis[ck] )?margins?)|(?<=margin )blurr\w*|(?<=margins )blurr\w*|(?<=margins are )blurr\w*", I)      # words of ELSE that here belong to the finding
+NOW = re.compile(rf"{INJECTED.pattern}|\blimited\b(?= (?:\w*gaze|\w*duction|motility|elevation))|(?<=gaze )limited|(?<=gaze is )limited|(?<=elevation )limited|(?<=duction is )limited|\bI (?:can |do |just |also )*see\b|\bblurr\w*(?= (?:dis[ck] )?margins?)|(?<=margin )blurr\w*|(?<=margins )blurr\w*|(?<=margins are )blurr\w*|" + "|".join(rf"(?<=vitreous {w})floaters?\b" for w in ("", "right eye ", "left eye ", "both eyes ", "right ", "left ", "od ", "os ", "ou ", "shows ", "has ", "with ")), I)      # words of ELSE that here belong to the finding
 ELSE = re.compile(r"\b(?:surgery|surgeon|specialist|clinic|doctor|contacts?|glasses|drops?|ointment|removed|removal|injected|laser(?:ed)?|performed|completed|told|denies|complain\w*|reports?|noticed|feels?|risks?|benefits?|discuss\w*|precautions?|"
                   r"warnings?|symptoms?|signs|floaters?|flashes|pain\w*|itch\w*|burning|vision|blurr?\w*|since|for (?:the (?:past|last) )?\w+ (?:days?|weeks?|months?|years?)|instilled|optometrist|saw|talked|allerg\w+|started|showed|explain\w*|pathology|anesthetized|excised|incised|drained|epilated|watching|causes?|rarely|refer\w*|inject|limited|tolerated|done|went|dilated (?:with|at)|tropicamide|proparacaine|here for|here with|follow[- ]?up|came|see|smaller on|better on)\b", I)
 BESIDE = re.compile(r"\b(?:vision|surgery|symptoms?|complain\w*|laser\w*|since|denies|flashes|floaters?|pain|explains|limited)\b", I)      # may stand beside a finding: "3+ nuclear sclerosis, she complains of glare"
@@ -1099,7 +1099,8 @@ def _gone(x: Finding, note: dict, found: tuple) -> bool:
 
 def fill(result, transcript: str, evidence) -> None:
     """Puts the plainly dictated findings the provider left out into their empty fields. evidence: the class of its evidence items."""
-    found, f = read(cov.physician_words(transcript)), result.findings
+    from . import test_results      # it imports this module
+    found, f = read(test_results.without(cov.physician_words(transcript))), result.findings
     note = {k: v for k, v in f.model_dump().items() if v and k not in ("assessment_text", "plan_text")}
     by: dict[str, list[Finding]] = {}
     for x in found:
@@ -1116,9 +1117,10 @@ def fill(result, transcript: str, evidence) -> None:
 
 
 def lost(text: str, findings) -> list[str]:
-    """The words of every finding of today's exam that the note does not hold."""
-    note, found = {k: v for k, v in findings.model_dump().items() if v and k not in ("assessment_text", "plan_text")}, read(text, True)
-    return list(dict.fromkeys(x.quote for x in found if _gone(x, note, found)))
+    """The words of every finding of today's exam that the note does not hold (the result of a test is not one: test_results.py)."""
+    from . import test_results      # it imports this module
+    note, found = {k: v for k, v in findings.model_dump().items() if v and k not in ("assessment_text", "plan_text", "test_results")}, read(test_results.without(text), True)
+    return [q for q in dict.fromkeys(x.quote for x in found if _gone(x, note, found)) if not test_results.covers(text, findings, q)]
 
 
 def _fine(x: Finding) -> bool:
@@ -1129,7 +1131,8 @@ def _fine(x: Finding) -> bool:
 def lines(text: str, findings, words: list[str]) -> tuple[list[dict], list[str]]:
     """What one press may file of the findings a question quotes (words), each into its own EMPTY field, exactly as shown:
     {structure, eye: "OD" | "OS" | "OU", words}; eye None = the physician picks one of `eyes`. And the quotes no line stands for."""
-    note, found = {k: v for k, v in findings.model_dump().items() if v and k not in ("assessment_text", "plan_text")}, read(text, True)
+    from . import test_results      # it imports this module
+    note, found = {k: v for k, v in findings.model_dump().items() if v and k not in ("assessment_text", "plan_text", "test_results")}, read(test_results.without(text), True)
     cells: dict[tuple, list] = {}      # (structure, eye) -> the findings said of it
     asks, rest, mixed = [], [], MIXED_UP.search(text)
 

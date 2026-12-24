@@ -8,7 +8,7 @@ import pathlib
 
 import pytest
 
-from app import coverage, diagnoses, med_list, returns, review_protocol, said_risks, scribe
+from app import coverage, diagnoses, med_list, returns, review_protocol, said_risks, scribe, test_results
 from app import scribe_review as sr
 from tests.test_integrity import h, new_visit, sign  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
@@ -17,6 +17,8 @@ VISITS = {x["name"]: x for x in json.loads((pathlib.Path(__file__).parent / "who
 ASKED = {
     "post-op week one": {"medications[prednisolone#1]"},                      # a taper with no eye said: the eye is the physician's to confirm
     "diabetic retinopathy with DME": {"macula_od"},                           # the OCT thickness really is not in the note
+    # what a test measured is never written down by itself (test_results.py): one press puts the words into the note. Before, these four were lost without a question
+    **{k: {"findings[tests]"} for k in ("glaucoma on drops", "dry eye", "glaucoma suspect", "stable keratoconus")},
     "corneal ulcer, contact lens": {"orders[referral]"},                      # a referral "if not better" that nobody would otherwise see
     "self-corrected eye": {"orders[oculoplastics-for-biopsy-left#1]", "diagnoses[d49.2-os#1]"},      # "right, sorry, left lower lid"; a "lesion" may be anything
     "steroid responder": {"medications[prednisolone#1]", "diagnoses[h40.041-od#1]"},      # no eye said with the taper; "steroid response" can be the good kind
@@ -33,11 +35,13 @@ def draft(x) -> scribe.ScribeResult:
             exam[f] = value
             evidence.append(scribe.Evidence(field=f, quote=quote))
     code = lambda c, d, *m: scribe.Code(code=c, description=d, modifiers=list(m))  # noqa: E731
-    return scribe.ScribeResult(
+    d = scribe.ScribeResult(
         findings=scribe.Exam(**exam, assessment_text=x["a"], plan_text=x["p"]), evidence=evidence, follow_up=x["fu"],
         billing=scribe.Billing(visit_code=code(x["visit"], "visit"), procedures=[code(*p) for p in x["proc"]], diagnostics=[code(*p) for p in x["diag"]],
                                icd10_codes=[scribe.Diagnosis(code=c, description=d, eye=e) for c, d, e in x["dx"]], ncci_flags=[]),
         medications=[scribe.MedDraft(name=n, eye=e, sig=s) for n, e, s in x["meds"]], orders=[scribe.Order(kind=k, title=t, eye=e) for k, t, e in x["orders"]])
+    test_results.clear(d)      # as structure() does after every provider: this box is never the provider's
+    return d
 
 
 @pytest.mark.parametrize("name", VISITS)

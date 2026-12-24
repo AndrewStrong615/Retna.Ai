@@ -26,6 +26,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
       <table className="signedexam"><thead><tr><th scope="col"><span className="sr">Structure</span></th><th scope="col">Right · <EyeB eye="OD" /></th><th scope="col">Left · <EyeB eye="OS" /></th></tr></thead>
         <tbody>{[...MEASURED, ...EXAM].map(([k, label]) => (!isEmpty(f[`${k}_od`]) || !isEmpty(f[`${k}_os`])) && <tr key={k}><th scope="row">{label}</th><td>{val(k, "od")}</td><td>{val(k, "os")}</td></tr>)}</tbody></table>
       {f.eom && <p><b>Motility:</b> {f.eom}</p>}
+      {f.test_results && <p data-testid="signed-tests"><b>Tests:</b> {f.test_results}</p>}
       {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}
       {f.plan_text && <p><b>Plan:</b> {f.plan_text}</p>}
       <SignedTreatments list={note?.content?.treatments} rows={enc.context?.treatments} encounterId={enc.encounter_id} />
