@@ -115,6 +115,8 @@ class Signable(Exception):
 class Db:
     def __init__(self, visit: dict):
         self.v, self.writes = visit, []
+        if "medications" in visit:      # a line typed in on the chart belongs to no visit
+            visit["medications"] = [{"encounter_id": None, **m} for m in visit["medications"]]
 
     def execute(self, query, args=()):
         q = " ".join(query.split()) if isinstance(query, str) else ""
@@ -130,7 +132,12 @@ class Db:
                 (r"SELECT status FROM encounters", lambda: [v["encounter"]]),
                 (r"SELECT \* FROM clinical_findings ", lambda: [v["findings"]] if v.get("findings") else []),
                 (r"SELECT (va_sc_od, [\w, ]*) FROM clinical_findings ", lambda: [{k: v["findings"].get(k) for k in q[7:].partition(" FROM")[0].split(", ")}] if v.get("findings") else []),
+                (r"SELECT \* FROM medications .* ORDER BY encounter_id IS NOT NULL", lambda: sorted(v["medications"], key=lambda m: m["encounter_id"] is not None)),
                 (r"SELECT \* FROM (allergies|medications|problems) ", lambda: v[m[1]]),
+                (r"SELECT \* FROM tasks .* call_id IS NOT NULL ", list),      # refills ordered on the phone (calls.py): the demo has no calls
+                (r"SELECT status, due_on, detail FROM tasks ", lambda: [t for t in v["tasks"] if t["kind"] == "rx" and t["encounter_id"] == args[1] and t["title"] in args[2]]),
+                (r"SELECT 1 FROM tasks .* strpos", lambda: [t for t in v["tasks"] if t["kind"] == "rx" and t["title"] == args[1] and args[2] in (t["detail"] or "")
+                                                             and t["created_at"] > dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=90)]),
                 (r"SELECT version, transcript, content, created_at FROM notes .* kind = 'ai_draft'", lambda: [ai] if ai else []),
                 (r"SELECT transcript, content, created_at FROM notes .* kind = 'ai_draft'", lambda: [ai] if ai else []),
                 (r"SELECT coalesce\(max\(version\), 0\) \+ 1 AS v FROM notes", lambda: [{"v": v["last_version"] + 1}]),
@@ -158,19 +165,26 @@ class Db:
         row = {c: next(left) if x == "%s" else fixed[x] for c, x in zip(cols.split(", "), values.split(", "), strict=True)}
         row |= {"created_at": dt.datetime.now(dt.timezone.utc), ids[table]: uuid.uuid4()} | ({"status": "active"} if table == "medications" else {})
         self.writes.append([table, row])
+        if table == "medications":
+            self.v["medications"] = [*self.v["medications"], row]
         return row
 
     def _update(self, q, args):
         """med_list.stop(): a line leaves the list; its prescription nobody has called in is not needed any more, one on hold says so."""
         v = self.v
+        if q.startswith(("UPDATE tasks SET refill_o", "UPDATE tasks SET cancel_at_pharmacy")):      # refills ordered on the phone (calls.py): the demo has no calls
+            return []
         if q.startswith("UPDATE medications SET status = 'stopped'"):
             by, why, visit, new, med = args
-            rows = [{"encounter_id": None, **m} for m in v["medications"] if m["med_id"] == med]
+            rows = [m for m in v["medications"] if m["med_id"] == med]
             v["medications"] = [m for m in v["medications"] if m["med_id"] != med]
             table, change = "medications", {"status": "stopped", "stopped_at": dt.datetime.now(dt.timezone.utc), "stopped_by": by, "stopped_reason": why, "stopped_encounter": visit, "replaced_by": new}
+        elif q.startswith("UPDATE medications SET encounter_id = %s, source = %s, erx_status = %s, name = %s, sig = %s WHERE med_id"):      # the same line listed twice: the other one takes the prescription
+            *new, med = args
+            table, rows, change = "medications", [m for m in v["medications"] if m["med_id"] == med], dict(zip(("encounter_id", "source", "erx_status", "name", "sig"), new))
         elif re.match(r"UPDATE tasks SET (status = 'cancelled'|detail = concat_ws).* WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND status = 'open' AND title = ANY", q):
             *said, _, visit, titles = args
-            rows = [t for t in v["tasks"] if t["kind"] == "rx" and t["encounter_id"] == visit and t["title"] in titles and (len(said) == 1) == bool(t["due_on"])]
+            rows = [t for t in v["tasks"] if t["kind"] == "rx" and t["status"] == "open" and t["encounter_id"] == visit and t["title"] in titles and (len(said) == 1) == bool(t["due_on"])]
             v["tasks"] = [t for t in v["tasks"] if t not in rows]
             table, change = "tasks", None if len(said) == 1 else {"status": "cancelled", "done_at": dt.datetime.now(dt.timezone.utc), "done_by": said[0], "resolution": said[1]}
         else:
@@ -256,7 +270,7 @@ def _stop(conn, visit, body, user):
 
 def _met(conn, lists):
     """main._reminders_met: the open reminders to record something that is on the chart now."""
-    return [t["task_id"] for t in conn.v["tasks"] if t["role"] == "technician" and t["kind"] == "clinical" and said_risks.recorded(t["title"], lists)]
+    return [t["task_id"] for t in conn.v["tasks"] if t["status"] == "open" and t["role"] == "technician" and t["kind"] == "clinical" and said_risks.recorded(t["title"], lists)]
 
 
 def _codes(conn, visit, body, user):

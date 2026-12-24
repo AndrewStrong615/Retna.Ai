@@ -1,0 +1,123 @@
+"""Which words of a phone call put it first on the doctors' lists (app/calls.py).
+
+BEFORE REAL USE AN EYE DOCTOR MUST CONFIRM THIS LIST. It is ours, made from published lists of what an eye clinic must see the same day: the telephone
+screening guideline of the American Academy of Ophthalmology (emergent and urgent: sudden loss of vision, pain, new flashes, floaters or a shadow, double
+vision, injury, chemicals, trouble after an operation, a red eye with contact lenses, light sensitivity), the emergency triage key of the Canadian
+Association of Optometrists, and hospital leaflets on what to watch for after an injection (pain, redness, worse vision).
+
+No list of bad words is ever complete: reviewers wrote 1,000 urgent calls, and about a third say nothing that stands here ("top half of what she sees is not
+there"). So whoever is on the phone says with one press whether something is wrong with the eye or the call can wait. These words can only overrule "can wait",
+never the other way round. (A list of harmless words that made a call ordinary by itself was built, and a reviewer broke it with 92 of 115 sentences: "one is
+still dilated after 3 days", "20/40 last month, 20/400 today". Do not bring it back.)
+The reason of a booking is read by the same words, more strictly: that patient is coming, and "cataract evaluation" is nobody's emergency.
+"""
+import re
+
+# What is shown as the reason -> the words. `quiet`: common in the reason of an ordinary booking ("blurry near vision, new glasses"), where the patient is
+# coming anyway: there it counts only beside a word of haste (_HASTE). In a call it always counts.
+_W = [
+    ("pain", False, r"(?:going|about) to explode|eyes? (?:is |are )?on fire|please hurry|holding (?:his|her|the|their) (?:\w+ )?eyes?|crying|pains?|pian|paim|duele\w*|dolor|killing (?:me|him|her)|[7-9]/10|10/10|knife|bruised|aching|achey|painful\w*|hurt\w*|ach(?:e|es|ed|ing|y)|sore(?:ness)?|throb\w*|stabb\w+|agony|excruciating|tender\w*|discomfort|uncomfortable|pressure (?:\w+ ){0,2}(?:behind|in|around|on) (?:\w+ ){0,2}eyes?"),
+    ("burning", True, r"burn(?:s|ed|ing|t)?|sting(?:s|ing)?|stung"),
+    ("loss of vision", False, r"(?:went|goes) out like|walk\w* into|(?:can ?no|can|could ?n)['\u2019 ]?t (?:recogni[sz]e|tell (?:\w+ ){0,2}(?:colou?rs?|faces?)|count (?:\w+ )?fingers)|cannot (?:recogni[sz]e|tell (?:\w+ ){0,2}colou?rs?|count (?:\w+ )?fingers)|colou?rs? (?:\w+ ){0,3}(?:washed|faded|dull|gone)|nothing but light|only (?:see\w* )?(?:hands?|light|shapes|shadows)|closing one eye|missing the cup|(?:vission|visoin|vison|sight) (?:lost|comes|came)|comes and goes|no (?:puedo |puede )?(?:veo|ve|ver)\b|(?:20/\d+|went|gone) to nothing|va (?:\w+ )?dropp?\w*|(?:vision|sight|va|v\.a\.) (?:is |has )?down|(?:de|re)creased (?:vision|va|sight)|(?:dec|decr|\u2193) ?(?:vision|va)|(?:lo(?:st|ss)|loss) (?:\w+ ){0,3}va|vl o[dsu]|(?:not|isn|n|aint|no)['\u2019 ]?t? work\w*(?= since| today|$)|(?:eyes?|vision|sight|it) (?:went|goes|keeps going|has gone) (?:out|away|blank)|"
+     r"(?:lo(?:st|sing|ses?|ss)|gone|going|no|without|zero) (?:\w+ ){0,4}(?:vision|sight|eyesight)|(?:vision|sight|eyesight) (?:\w+ ){0,3}(?:lo(?:st|ss)|gone|going|out|away|drop\w*|fail\w*)|blind(?:ed|ness)?(?! spots? test)|went (?:black|dark|blank|white|gr[ae]y)|20/[1-9]\d\d|visual fields? (?:\w+ ){0,2}(?:going|gone|low\w*|wors\w*|smaller|down)|"
+     r"black(?:ed)?[ -]?out|(?:every|any)thing (?:is |went |looks )?(?:black|dark|gr[ae]y|white)|dark(?:ness)?|dim(?:mer|med|ming)?|"
+     r"(?:can ?no|can|could|does ?n|do ?n|is ?n|not able to|unable to|cannot|can ?t|cant)['’ ]?t? (?:\w+ ){0,2}(?:see|read)(?:ing)?\b(?!(?: (?:you|him|us|anyone|anybody|the doctor|the dr|a doctor|dr|doctor|until)\b(?!['\u2019]?s\b)))|"
+     r"(?:not|stopped|barely|hardly|trouble|difficulty|problems?|hard time|hard to|struggl\w+) (?:\w+ ){0,2}(?:seeing|see|reading)\b(?!(?: (?:you|the doctor|dr|doctor)\b))|sees? (?:nothing|only|less|poorly|badly)"),
+    ("vision", True, r"under ?water|dirty (?:windshield|window|glass)|wax paper|looking through|smudge|blur\w*|borros\w*|milky|(?:can ?no|can|wo|will no|could ?n|does ?n)['\u2019 ]?t (?:focus|make out)|cannot (?:focus|make out)|out of focus|smudg\w*|vaseline|(?:washed|faded?) out|fad(?:ed|es|ing)|vision change|fogg?y|fogged|cloud(?:y|ed|ing)|haz[ey]\w*|fuzzy|film|smear\w*|(?:vision|sight|eyesight)(?! (?:forms?|insurance|plan|service|benefits?|coverage|care|test|exam|center|works|screening|therapy|source))|see(?:s|ing)? (?:\w+ ){0,3}(?:worse|different\w*)"),
+    ("flashes", False, r"disco lights?|fire ?fl(?:y|ies)|fireworks in|sprinkles|flash(?:es|ing|ed)?|lightning|sparkl\w*|sparks?|strobe\w*|zig ?zags?|shimmer\w*|(?:arcs?|streaks?) of light|lights? (?:streaks?|in (?:my|his|her|the|their))"),
+    ("floaters", False, r"snow ?globe|spiders?|(?:black|dark|gr[ae]y) (?:thing|stuff|goo|clouds?)|swimming (?:in|across)|jelly|float\w*|cob ?webs?|(?:black|dark|gr[ae]y|new|moving|blind|red|big|large|little|small|many|lots of|see\w*) (?:\w+ )?(?:spots?|dots?|specks?|strings?|bugs?|hairs?|flies|lines?|blobs?)|spots? in (?:\w+ )?(?:vision|sight|eyes?)|spots? and strings?|strings?(?= in)|gnats?|moscas|manchas|squiggl\w*|tadpoles?|soot|pepper|smok[ey]\w*"),
+    ("a curtain or shadow", False, r"(?:coming|came|comes) (?:down|up|across) over|(?:is|are|was) ?n?['\u2019 ]?o?t there|half[ -]?moon|drap(?:e|ed|ing)|(?:smudge|spot|blur|blotch) in (?:the |my |his |her )?(?:cent(?:er|re)|middle)|(?:center|centre|middle|side|bottom|top|part) (?:\w+ ){0,5}(?:gone|missing|not there)|through a straw|blank spots?|bump\w* walls?|curtains?|shad(?:ow|e|es|ed)\w*|veil|shutters?|missing (?:\w+ ){0,3}(?:vision|part|area|half)|bump(?:s|ed|ing) into|hole in (?:\w+ ){0,4}(?:vision|sight|middle|center|looking)|missing (?:the )?(?:middle|center|letters)|(?:gr[ae]y|blank|dark|black|blurry|missing) (?:area|patch|part)|sees? (?:only )?half|half (?:is |are )?(?:gone|missing|black|dark)|(?:letters|words|lines) (?:\w+ ){0,3}(?:missing|not there|moving|jumping)|missed the (?:stairs?|steps?|curb)|half (?:of |the |my |his |her )*(?:\w+ )?(?:vision|sight|field)|side vision|tunnel"),
+    ("wavy or distorted", False, r"wavey|(?:print|letters|words|lines) (?:\w+ )?(?:jump\w*|mov\w+|danc\w+)|wav(?:y|es|ing)|distort\w*|crooked|warped|bent|bending|amsler"),
+    ("double vision", False, r"doubl(?:e|ed|ing)(?! check\w*| book\w*| dose\w*)|diplopia|see(?:s|ing)? (?:two|2)\b(?! (?:doctors|drs))|(?:two|2) of every\w*"),
+    ("red or bleeding", False, r"angry looking|looks? angry|(?:eyes?|whites?) (?:\w+ ){0,4}yellow|roj[oa]|red(?:dish|dened|der|ness)?|blood ?shot|bloody|bleed\w*|bled|blood(?! (?:pressure|sugar|test\w*|work|draw|thinners?|glucose|type|lab\w*))|pink ?eyes?|pink|hemorr?h?ag\w*|haemorrhag\w*|hyphema|(?:vit\w* )?hemes?"),
+    ("swelling", False, r"golf ball|(?:eye|lid)\w* (?:is |are |looks? )?huge|blisters?|caved in|hinchad[oa]|stye|sty|bumps? on|sw[eo]ll?\w*|puffy|puffed|bulg\w*|popp(?:ed|ing) out|(?:eye|lid)\w* (?:is |are )?(?:shut|closed|stuck|glued)|(?:(?:can ?no|can|wo|will no|does ?n|do ?n)['’ ]?t|does not|not) (?:\w+ ){0,3}open|came open"),
+    ("discharge or infection", False, r"drain\w*|water(?:s|ing) (?:nonstop|non ?stop|constantly|all day|a lot)|discharg\w*|pus\w*|infect\w*|goop\w*|gunk\w*|gooey|oozing|ooz\w*|mattery|mattering|matted|crust\w*|sticky|leak\w*|ulcers?|abscess\w*|shingles|zoster|herpes|endophthalmitis|keratitis|uveitis|iritis|cellulitis"),
+    ("light hurts", False, r"light (?:kills|is killing)|sunglasses (?:inside|indoors|in the house)|photophob\w*|(?:light|sun|bright)\w* (?:\w+ ){0,3}(?:sensitiv\w*|bother\w*|hurt\w*)|sensitiv\w* (?:\w+ ){0,2}(?:light|sun)\w*|(?:can ?no|can)['’ ]?t (?:stand|bear|take|tolerate) (?:\w+ )?(?:light|sun)\w*"),
+    ("halos", True, r"halos?|haloes|rainbows?|rings? around|glare"),
+    ("an injury or something in the eye", False, r"paint ?balls?|nail (?:\w+ )?flew|flew (?:in|into|up|at)|grinding|hammer\w*|bear spray|mace|nail glue|curling iron|paws?|finger ?nails?|thorns?|cactus|pencil|eclipse|dry ?wall|(?:used|put) (?:\w+ ){0,3}(?:10|ten|whole bottle)|cl (?:came|fell|stuck|lost)|(?:slept|sleeping) in (?:\w+ )?cls?|(?:get|getting) (?:\w+ ){0,3}(?:contacts?|lens|cl) out|contacts? (?:\w+ )?(?:lens )?(?:stuck|lost)|broke\w* (?:\w+ )?(?:in|into) (?:\w+ )?(?:eyes?|lid)|glass(?:es)? (?:\w+ ){0,3}in (?:\w+ )?(?:eyes?|lid)|piece (?:went|flew|got)|golpe\w*|abras\w*|abraison|lacerat\w*|fractur\w*|(?:orbit\w*|facial) fx|swallow\w*|(?:stitch\w*|sutures?) (?:\w+ ){0,3}(?:out|loose|broke|popped|poking|sticking)|drank|(?:child|kid|baby|toddler|son|daughter|grandson|granddaughter) (?:\w+ ){0,4}(?:into|at) (?:the |her |his |my )?(?:\w+ )?(?:drops|bottle|pills)|contacts? (?:\w+ ){0,4}in (?:for|all|since)|rust(?:y)?|fbs?(?= |$)|f/b|irritat\w*|clawed|gouged|jabbed|branch|(?:chem\w*|alkali|acid) burn|wrong drops?|too (?:much|many) (?:\w+ )?(?:drops?|pills?|meds?|medicines?)|(?:ear drops?|cement|concrete|lime|clorox|windex|detergent|chlorine|pepper spray|grease|hair ?spray|hair dye|nail glue|super glue|hot sauce|jalape\u00f1o|jalapeno) (?:\w+ ){0,4}(?:in|into|on) (?:\w+ ){0,3}(?:eyes?|os|od|ou|face)|tripped|slipped|hit|hits|injur\w*|punch\w*|pok(?:e|ed|ing)|scratch\w*|scrap(?:e|ed)|cut|stab(?:bed|bing|s)?|pierc\w*|trauma\w*|accidents?|crash\w*|fell|fall|fallen|falls|struck|kicked|elbow\w*|black eye|foreign bod\w*|"
+     r"(?:something|metal|glass|wood|sand|dirt|dust|splinter|debris|sawdust|sliver|piece|glue|paint|soap|shampoo|bleach|cleaner|perfume|spray\w*|cream|sanitizer|gasoline|oil) (?:\w+ ){0,4}(?:in|into|inside|on|got) (?:\w+ ){0,3}(?:eyes?|there)|"
+     r"(?:feels?|felt|feeling) (?:\w+ ){0,3}(?:something|sand\w*|grit\w*|scratchy|rough|glass|foreign)|gritty|stuck (?:in|on|under|behind)|chemicals?|bleach|acid|ammonia|lye|drain cleaner|super ?glue|splash\w*|fireworks?|weld\w*|laser pointer|airbag|assault\w*|dog bite|bit(?:ten)?|contacts? (?:\w+ ){0,3}(?:stuck|lost|torn|ripped|won'?t come out)|overnight (?:\w+ )?contacts?|(?:slept|sleeping) (?:\w+ )?(?:in|with) (?:\w+ )?contacts?"),
+    ("the pupil or the lid", False, r"eyes? going (?:in|out|cross\w*)|white (?:dot|thing|patch)|looks? white|tube (?:is )?(?:showing|exposed|out)|(?:cloudy|milky) (?:\w+ )?(?:eyes?|spot)|(?:heavy|drooping) (?:eye)?lids?|flap|nystagmus|(?:white|yellow|red) (?:reflex|glow)|leu[ck]ocoria|eye turned|crossed eyes|pupils?|(?:still|one (?:\w+ ){0,3}) ?dilated|droop\w*|ptosis|(?:eye|lid)\w* (?:\w+ ){0,3}(?:bigger|larger|turn\w*|cross\w*|drift\w*)|white spot"),
+    ("headache", True, r"headaches?|migraines?|ha"),
+    ("feels ill", False, r"head hurts|wheez\w*|short(?:ness)? of breath|sob|light ?headed|puking|throat|itchy all over|nause\w*|vomit\w*|threw up|throwing up|sick to|dizz\w*|faint\w*|passed out|numb|numbness|tingl\w*|weak(?:ness)?|slur\w*|stroke|confus\w*|jaw|scalp|fever\w*|chills|rash\w*|hives|chest|(?:can ?no|can)['’ ]?t breathe|breath\w*|heart|"
+     r"(?:allergic|bad|a) reaction|reaction to|allergic to|pass(?:ing)? out"),
+    ("after an operation or injection", True, r"(?:after|since|following|post|had|got|from|ago) (?:\w+ ){0,5}(?:surger\w*|operation|operated|procedure|inject\w*|shots?|laser\w*|cataracts?|transplant|implant|block|stitch\w*|sutures?)|(?:surger\w*|operation|operated|procedure|inject\w*|shots?|laser\w*|stitch\w*) (?:\w+ ){0,5}"
+     r"(?:ago|yesterday|today|last|this (?:morning|week)|on (?:mon|tues|wednes|thurs|fri|satur|sun)\w*)|post ?-?op(?:erative)?(?! (?:visit|appointment|appt|check\w*|day|week|month|follow\w*|exam|drops?|instruct\w*))"),
+    ("an eye emergency by name", False, r"(?-i:RD)|rd o[dsu]|(?:retina\w*|vitreous) (?:tears?|detach\w*|breaks?|holes?)|(?:torn|detached) retina|tears? in (?:\w+ )?retina|detachments?|macular holes?|(?-i:PVD)|gca|giant cell|(?:temporal )?arteritis|angle closure|closed angles?|narrow angle attack|"
+     r"[bc]r[av]o|(?:vein|artery|venous|arterial) occlusion|papill?edema|disc (?:edema|swelling)|optic neuritis|hypopyon|nvg|neovascular glaucoma|(?:open|ruptured) globe|globe rupture|tumou?rs?|melanoma|new (?:onset |dx )?wet (?:amd|macular)|wet (?:amd|macular) (?:\w+ )?new|new cnv|bp (?:is |of )?(?:1[89]|2)\d\d|"
+     r"(?:iop|pressures?|tension) (?:\w+ ){0,4}(?:[3-9]\d)(?!\d|/)|(?<!blood )pressure (?:is |was |too |very |really )*(?:high|up)|high (?:eye )?pressures?|iop (?:high|up)|spikes?"),
+    ("something is wrong", False, r"(?:eyes?|vision|sight) (?:\w+ ){0,3}(?:problems?|trouble|funny|weird|strange|odd|wrong|not right|not good)|(?:problems?|trouble|something) (?:\w+ ){0,3}(?:with|in|w) (?:\w+ ){0,2}eyes?|something(?:['\u2019]?s| is)? (?:wrong|not right|off)|(?:not|n['\u2019]?t) (?:feel |look |seem )?right|problem visit|lens (?:\w+ )?(?:moved|out|off|slipped|shifted|dislocated|fell)"),
+    ("sudden or getting worse", False, r"(?:started|happened|happening|starting) again|feels like when|getting wrose|flar(?:e|es|ed|ing)|acting up|same day|work[ -]?in|walk[ -]?in|(?:can ?no|can)['\u2019 ]?t wait|cannot wait|(?:needs?|wants?|must|has) (?:\w+ ){0,2}(?:seen|doctor|dr|appointment|appt|come in) (?:\w+ ){0,2}(?:today|now|tonight)|wors\w*|not (?:getting |any |much )*better|no better|not improv\w*|not (?:help|work)\w*|(?:do|does|did|are|is) ?n['’ ]?t (?:help|work)\w*|no change|(?:still|is|are) (?:the )?same|came back|(?:is|it['’]?s) back(?! (?:in|to|from)\b)|getting more|(?:can ?no|can)['’ ]?t (?:take|stand|bear) (?:it|this)|call \w+ (?:back )?now|spread\w*|emergenc\w*|urgen\w*|right away|asap|immediately|hospital|\ber\b|911|scared|worried|panick?\w*|sudden\w*|all of a sudden|severe\w*|terrible|horrible|awful|unbearable|bad"),
+]
+_HASTE = re.compile(r"\b(?:sudden\w*|today|yesterday|tonight|overnight|last night|this (?:morning|week|weekend|afternoon)|since|woke|just|now|new|started|acute\w*|quick\w*|rapid\w*|hours?|days?|weeks?|wks?|after|s/p|desde|ayer|hoy|de repente|mon(?:day)?|tues?(?:day)?|wed(?:nesday)?|thur?s?(?:day)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|few|worse\w*|worsen\w*)\b", re.I)
+WORRYING = [(name, quiet, re.compile(rf"(?<![\w'’])(?:{rx})(?!\w)", re.I)) for name, quiet, rx in _W]
+
+# One letter wrong, missing, doubled or swapped in a long word is still that word: the desk types while the patient talks. Only words that no ordinary word is that close to.
+_LONG = {"painful": "pain", "headache": "headache", "floaters": "floaters", "floater": "floaters", "flashes": "flashes", "flashing": "flashes", "curtain": "a curtain or shadow", "shadow": "a curtain or shadow", "blurry": "vision",
+         "blurred": "vision", "swollen": "swelling", "swelling": "swelling", "bleeding": "red or bleeding", "redness": "red or bleeding", "infection": "discharge or infection", "infected": "discharge or infection", "discharge": "discharge or infection",
+         "distorted": "wavy or distorted", "suddenly": "sudden or getting worse", "sudden": "sudden or getting worse", "scratched": "an injury or something in the eye", "chemical": "an injury or something in the eye", "diplopia": "double vision", "detachment": "an eye emergency by name", "emergency": "sudden or getting worse", "vision": "vision", "eyesight": "vision", "lightning": "flashes"}
+_NOT = {"visions", "discharged", "flushes", "flushing", "flasher", "injection", "injected", "swelled", "fashion", "floated", "certain", "certainly", "visit", "version", "mission", "division", "slashing", "bidding", "breeding", "feeding", "reading", "needing", "medium", "visor", "vising", "redress"}
+
+# "No pain", "denies flashes or floaters", "not in pain", "no more floaters": the words are said to be absent. Only these words, and only where the sentence ends behind them or goes on with an
+# errand. No comma list: in "no pain, vision loss" the second half is news. What is left is read like any other call.
+_S = (r"(?:eye )?(?:pain|redness|swelling|discharge|irritation)|flash(?:es|ing(?: lights?)?)|floaters?|(?:loss of vision|vision (?:loss|changes?|problems?)|change in vision|blurr?y vision|vision or \w+ changes?)|headaches?|double vision|light sensitivity|injur(?:y|ies)|"
+      r"curtain|shadows?|bleeding|fever|problems?|issues?|complaints?|symptoms?|concerns?|changes?")
+_ABSENT = re.compile(rf"(?:^|(?<=[.;,]))\s*(?:and |but |the patient |patient |pt |she |he |they )?(?:(?:has |have |having |reports |there is |is |with )?(?:no|denies(?: any)?|denied(?: any)?|not any|not in|not having(?: any)?|without(?: any)?)\s+(?:new |any |more |other )?(?:{_S})"
+                     rf"(?:\s*(?:, ?no|, ?or|/|or|nor|and)\s+(?:new |any |other )?(?:{_S}))*(?: at all| today| right now)?|(?:the |her |his |my )?(?:pain|redness|swelling|headache|floaters?) (?:is|are) (?:all )?gone)"
+                     r"\s*(?=[.;,]|$|(?:needs?|wants?|just|asks?|asking|calling|requests?|refill|please|pls) )", re.I)
+
+# Everyday expressions that only sound like trouble. Each names its harmless thing in full: "can't see on ...", "dr <any word>" and "in the fall" stood here and swallowed real alarms.
+_NT = r"(?:cannot|can(?: ?no)?['\u2019 ]?t)"
+_PLAIN = re.compile(r"\b(?:(?:red|pink|yellow|white|blue|green|orange|purple|gr[ae]y|teal|black) (?:bottle )?(?:caps?|tops?(?= (?:drops?|bottles?|refills?|ones?)))|fell (?:behind|asleep)|fall (?:appt|appointment|visit|recall|schedule)|black friday|blackout dates?|double[ -]?(?:check\w*|book\w*)|"
+                    r"(?:heart|foot|skin|primary|retina|cornea|glaucoma|diabetes) (?:doctor|dr|medicines?|meds?|pills?)|bad (?:connection|weather|traffic)|weather (?:is )?bad|worried about (?:the )?(?:cost|price|bill|copay)|(?:pharmacy|pharmacist) (?:\w+ )?can ?['\u2019]?t read|"
+                    r"(?:(?:does|will) (?:it|(?:the )?(?:surgery|cataract surgery|injection|laser|shot|dilation)) hurt|is (?:the )?(?:surgery|cataract surgery|injection|laser|shot|dilation) painful)(?= ?(?:[?,.;]|$))|emergency contact(?= ?(?:[,.;]|$|info|number|person|name|phone|on file))|how painful (?:is|are)|blood ?(?:work|test)s?(?: results?)?|flu shot|covid (?:shot|vaccine)|"
+                    rf"{_NT} (?:find|open) (?:the |my |his |her |their )?(?:bill|portal|invoice|statement|email)s?|{_NT} see (?:the |my |his |her |their )?(?:bill|invoice|statement)s? on ?(?:line|the portal)|(?:bill|invoice|statement|charged?) (?:from|for) (?:\w+ ){{0,3}}(?:surgery|injections?|laser|visit)|vision (?:insurance|plan|coverage|benefits?)|"
+                    r"(?:portal|password|website|link|card|login|app|fax) (?:\w+ ){0,2}(?:not|n['\u2019]?t) work\w*|(?:computer|blue light|reading) glasses|"
+                    r"(?:order|reorder) contact(?:s| lens(?:es)?)|contact lens(?:es)? (?=rx|orders?|trial|fitting|prescription|supply|exam)|out of (?:town|stock|the office|state)|(?:ran|run|running) out of (?:drops|refills|meds|medicine)|out of (?:drops|refills|meds|medicine)|"
+                    rf"post ?-?op (?:visit|appt|appointment|drops|instructions)|blood pressure (?:pills?|medicines?|meds?)|pressure check|half day|(?:large|small) print forms|{_NT} (?:see|make|come|keep) (?:the |her |his |to )?(?:dr|doctor|appt|appointment)(?!['\u2019]?s\b))\b", re.I)
+
+# In the reason of a booking: what the clinic knows already ("corneal ulcer f/u"), unless it is pain or lost vision, and what a pair of glasses is for.
+_AGAIN = re.compile(r"[^,;.]*?\b(?:follow[ -]?ups?|f/?u|re-?checks?|recalls?)\b", re.I)
+_ROUTINE = re.compile(r"\b(?:(?:(?:trouble|difficulty|hard time|problems?|can ?['\u2019]?t|cannot|hard to) (?:seeing|see|reading|read|driving|drive) (?:far|near|(?:up )?close|distance|(?:the )?board(?: at school)?|at night|small print|signs?|street signs)|(?:trouble|difficulty) (?:reading|driving))(?=[,.;]|$| (?:and )?(?:wants?|needs?|new) )|(?:stitch(?:es)?|sutures?|lesion|tag) removal|"
+                      r"blind spot test|amsler (?:grid )?(?:test|recheck)|pupil(?:lary)? (?:exam|distance|check)|(?:droopy|heavy) (?:eye)?lids?(?=.*consult)(?!.*\b(?:since|sudden\w*|today|yesterday|this|last|new|now|hours?|days?|weeks?|both)\b)|(?:ptosis|blepharoplasty|floaters?(?: laser)?) (?:consult\w*|eval\w*)|dry eyes?,? (?:burning|gritty|sandy(?: feeling)?|stinging|irritat\w*))", re.I)
+_ONE_EYE = re.compile(r"\b(?:o\.?[ds]|(?:left|right|one|l|r) eye)\b", re.I)
+_AFTER = "after an operation or injection"
+
+
+_LATELY = re.compile(r"\b(?:had|got|since)\b.*\b(?:today|yesterday|this morning|last (?:night|week)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:days?|weeks?|wks?) ago)\b", re.I)
+
+
+def _near(word: str, right: str) -> bool:
+    """One slip of the finger apart."""
+    if abs(len(word) - len(right)) > 1:
+        return False
+    i = next((n for n, (a, b) in enumerate(zip(word, right)) if a != b), min(len(word), len(right)))
+    a, b = word[i:], right[i:]
+    return a[1:] == b or a == b[1:] or a[1:] == b[1:] or len(a) > 1 and a[:2] == b[1::-1] and a[2:] == b[2:]
+
+
+def worrying(text: str | None, booked: bool = False, treated: bool = False) -> list[str]:
+    """The reasons, in the order of the list above; [] = nothing in the words. booked: the reason of an appointment that is being made; treated: of a patient who had an injection or an operation
+    a short time ago, so that any complaint counts."""
+    text = _PLAIN.sub(" ", _ABSENT.sub(" ", " ".join((text or "").split())))
+    if booked:
+        text = _ROUTINE.sub(" ", _AGAIN.sub(lambda m: m[0] if {"pain", "loss of vision"} & _found(m[0]).keys() or _WORSE.search(m[0]) else " ", text))
+    found = _found(text)
+    if booked and all(found.values()) and not (len(found) > 1 and _AFTER in found or found.keys() - {_AFTER} and (treated or _HASTE.search(text) or _ONE_EYE.search(text) and found.keys() & {"vision", "burning"})):
+        return []
+    if found.keys() == {_AFTER} and (booked or not _LATELY.search(text)):      # "when can she drive after surgery": whoever is on the phone knows
+        return []
+    return [name for name, *_ in WORRYING if name in found and not (name == "vision" and found.keys() & {"loss of vision", "double vision"})]
+
+
+_WORSE = re.compile(r"\b(?:sudden\w*|new|now|today|yesterday|since|wors\w*|severe\w*|urgent\w*|emergenc\w*)\b", re.I)
+
+
+def _found(text: str) -> dict[str, bool]:
+    found = {name: quiet for name, quiet, rx in WORRYING if rx.search(text)}
+    for w in re.findall(r"[a-z]{5,}", text.lower()):
+        if w not in _NOT:
+            for right, name in _LONG.items():
+                if w != right and _near(w, right):      # the word itself was read above, with what stands around it
+                    found.setdefault(name, name == "vision")
+    return found

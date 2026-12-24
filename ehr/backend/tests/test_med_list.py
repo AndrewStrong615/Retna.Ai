@@ -362,3 +362,91 @@ def test_an_allergy_recorded_after_the_drug_was_started_is_shown(env, h):
     c.post(f"/patients/{pid}/allergies", headers=h["technician"], json={"substance": "sulfa", "reaction": "rash"})
     c.post(f"/patients/{pid}/problems", headers=h["technician"], json={"description": "Asthma", "code": "J45.909"})
     assert [a["severity"] for a in warned()] == ["warn", "warn"] and "On the medication list: Cosopt" in warned()[0]["message"]
+
+
+# ---------- what the pharmacy is told, over several visits (test_calls.py: with refills by phone) ----------
+
+TIM = "timolol 0.5%"
+
+
+def _at(env, h, pid, plan, meds=(), stops=()):
+    """A whole visit. stops: [(start of the line, eye or None)]"""
+    eid, pid, body = visit(env, h, plan, *meds, pid=pid)
+    p = preview(env, h, eid, body)
+    answers = [{"med_id": next(x for x in [*p["questions"], *p["others"]] if x["label"].startswith(start))["med_id"], "stop": True, **({"eye": eye} if eye else {})} for start, eye in stops]
+    signed(env, h, eid, {**body, "medication_list": {"shown": p["shown"], "answers": answers}})
+    return pid
+
+
+def _line_of(name, eye, sig):
+    return {"name": name, "eye": eye, "sig": sig}
+
+
+def _rx(env, h, pid):
+    return [t for t in env["client"].get("/tasks", headers=h["technician"]).json() if t["patient_id"] == pid and t["kind"] == "rx"]
+
+
+def _sent(env, h, pid, outcome="done"):
+    for t in _rx(env, h, pid):
+        assert env["client"].post(f"/tasks/{t['task_id']}/done", headers=h["technician"], json={"outcome": outcome, "resolution": "CVS"}).status_code == 200
+
+
+def _take_off(env, h, pid, start, source=None):
+    m = next(m for m in env["client"].get(f"/patients/{pid}", headers=h["provider"]).json()["medications"]
+             if m["status"] == "active" and ml.label(m).startswith(start) and source in (None, m["source"]))
+    assert env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["technician"], json={"reason": "no longer needed"}).status_code == 200
+
+
+def test_one_eye_stopped_then_the_other_changed(env, h):
+    """The pharmacy has it for both eyes: that the right one is stopped must still be said."""
+    pid = _at(env, h, None, "timolol 0.5% twice a day OU.", [_line_of(TIM, "OU", "twice a day")])
+    _sent(env, h, pid)
+    _at(env, h, pid, "Stop timolol right eye.", stops=[(TIM, "OD")])
+    _at(env, h, pid, "timolol 0.5% once a day OS.", [_line_of(TIM, "OS", "once a day")])
+    first, new = sorted(_rx(env, h, pid), key=lambda t: t["title"], reverse=True)
+    assert first["title"] == "Tell the pharmacy it is stopped: timolol 0.5% OD" and "Stopped: timolol 0.5% OU twice a day." in first["detail"]
+    assert "it replaces: timolol 0.5% OS twice a day. Ask the pharmacy to cancel the old one." in new["detail"]
+
+
+def test_one_step_of_a_taper(env, h):
+    """One step for the left eye is over; the next one goes on, and so do the tasks about the right eye."""
+    P = "prednisolone acetate 1%"
+    pid = _at(env, h, None, f"{P} four times a day OU for 1 week, then {P} twice a day OU for 1 week.", [_line_of(P, "OU", "four times a day for 1 week"), _line_of(P, "OU", "then twice a day for 1 week")])
+    _sent(env, h, pid)
+    _at(env, h, pid, "Stop prednisolone right eye.", stops=[(P + " OU four", "OD"), (P + " OU then", "OD")])
+    _take_off(env, h, pid, P + " OS four")
+    rx = _rx(env, h, pid)
+    assert len([t for t in rx if t["title"].endswith(" OD")]) == 2
+    t, = [t for t in rx if not t["title"].endswith(" OD")]
+    assert "Stopped: prednisolone acetate 1% OS four times a day for 1 week." in t["detail"] and t["detail"].endswith("What is still on the medication list goes on.")
+
+
+@pytest.mark.parametrize("first,second,named", [
+    ("done", "not-done", "twice a day"),      # what the pharmacy has is the one before
+    ("done", None, "twice a day"),
+    (None, None, None),                       # it never had any
+    ("not-done", "not-done", "once a day"),   # not a task without need either, but "not done" is no proof
+])
+def test_changed_and_stopped(env, h, first, second, named):
+    pid = _at(env, h, None, "timolol 0.5% twice a day OU.", [_line_of(TIM, "OU", "twice a day")])
+    if first:
+        _sent(env, h, pid, first)
+    _at(env, h, pid, "timolol 0.5% once a day OU.", [_line_of(TIM, "OU", "once a day")])
+    if second:
+        _sent(env, h, pid, second)
+    _take_off(env, h, pid, TIM)
+    assert (not _rx(env, h, pid)) if named is None else named in _rx(env, h, pid)[0]["detail"]
+
+
+@pytest.mark.parametrize("sent", [False, True])
+@pytest.mark.parametrize("sig", ["twice a day", "BID"])
+def test_a_signed_line_listed_twice(env, h, sent, sig):
+    """The signed one is taken off as doubled: the medicine goes on, and its prescription with it, until the copy goes too."""
+    pid = _at(env, h, None, "timolol 0.5% twice a day OU.", [_line_of(TIM, "OU", "twice a day")])
+    if sent:
+        _sent(env, h, pid)
+    assert env["client"].post(f"/patients/{pid}/medications", headers=h["frontdesk"], json=_line_of(TIM, "OU", sig)).status_code == 201
+    _take_off(env, h, pid, TIM, "signed visit")
+    assert [t["title"] for t in _rx(env, h, pid)] == ([] if sent else ["Prescription not sent electronically: timolol 0.5% OU twice a day"])
+    _take_off(env, h, pid, TIM)
+    assert [t["title"] for t in _rx(env, h, pid)] == (["Tell the pharmacy it is stopped: timolol 0.5%"] if sent else [])

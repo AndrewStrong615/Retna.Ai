@@ -33,6 +33,7 @@ def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=De
     j = conn.execute("SELECT * FROM chart_joins WHERE join_id = %s", (join_id,)).fetchone()
     if not j:
         raise HTTPException(404, "these charts are not joined")
+    from . import calls      # imports what this module helps to build
     both = (j["kept"], j["other"])
     try:
         _locked(conn, *both)
@@ -53,6 +54,7 @@ def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=De
     conn.execute("UPDATE tasks SET status = 'open', done_at = NULL, done_by = NULL, resolution = NULL WHERE patient_id = ANY(%s) AND status = 'done' AND resolution = 'recorded on the chart' AND done_at > %s", (list(both), j["joined_at"]))
     clinical, desk = _sort_out(conn, j, before, user, doubtful)
     clinical += _signed_again(conn, j, user)
+    calls.separated(conn, user, j)
     clinical += _touched(conn, j, clinical)
     desk += _sent_out(conn, j)
     first, last = _on(conn, j["joined_at"]), _day(db.today(conn))
@@ -160,6 +162,9 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         clinical.append(f"Treatment {t['name']}{_eye(t)} of {_day(t['done_on'])}: stands on {{kept}}.")
     for t in since("iop_targets", "target_id"):
         clinical.append(f"Target pressure {t['eye']} {t['mmhg'] or 'taken away'}, set on {_on(conn, t['set_at'])}: stands on {{kept}}. Ask the physician.")
+    for x in since("patient_calls", "call_id"):
+        clinical.append(f"Phone call of {_on(conn, x['taken_at'])} (\u201c{x['said']}\u201d): stands on {{kept}}.")
+        desk.append(clinical[-1])
     for s in since("imaging_studies", "study_id", "encounter_id IS NULL"):
         clinical.append(f"Images ({s['kind']}{_eye(s)}) filed on {_on(conn, s['created_at'])}: stand on {{kept}}.")
     for v in doubtful:
@@ -204,11 +209,12 @@ def _goes_on(conn, m: dict, whose, user, here: str) -> str:
             return f"since then their own visit of {_day(n['date_of_service'])} has prescribed {', '.join(now)}, so it is not put back on {here}."
     said = [f"{_day(n['date_of_service'])}: \u201c{' '.join(s)}\u201d" for n in own if (s := [x for x in letters._sentences(n["content"]["findings"].get("plan_text") or "") if med_list.drugs(x) & drug])]
     if not conn.execute("SELECT 1 FROM medications WHERE patient_id = %s AND status = 'active' AND (lower(name), eye, lower(sig)) IS NOT DISTINCT FROM (lower(%s), %s, lower(%s))", (m["patient_id"], m["name"], m["eye"], m["sig"])).fetchone():
-        conn.execute("INSERT INTO medications (clinic_id, patient_id, encounter_id, name, eye, sig, erx_status, source) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s)",
-                     (m["patient_id"], m["encounter_id"], m["name"], m["eye"], m["sig"], m["erx_status"], m["source"]))
+        new = conn.execute("INSERT INTO medications (clinic_id, patient_id, encounter_id, name, eye, sig, erx_status, source) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s) RETURNING med_id",
+                           (m["patient_id"], m["encounter_id"], m["name"], m["eye"], m["sig"], m["erx_status"], m["source"])).fetchone()["med_id"]
+        med_list.wanted_again(conn, m["med_id"], new)      # calls.separated then says so to the desk and the technician
     if said:
         return f"it is on {here} again, but their own later note speaks of it ({'; '.join(said)}): ask the physician whether it goes on."
-    if m["source"] != "signed visit":
+    if m["source"] != "signed visit" and not conn.execute("SELECT 1 FROM tasks WHERE refill_of = %s AND status = 'done'", (m["med_id"],)).fetchone():      # nor a refill by phone that was cancelled at the pharmacy since
         return f"it is on {here} again."
     wanted = conn.execute("UPDATE tasks SET status = 'open', done_at = NULL, done_by = NULL, resolution = NULL, detail = concat_ws(E'\n', detail, concat(current_date, ' WANTED AFTER ALL: it was stopped for another person, whose chart had been joined with this one by mistake.')) "
                           "WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND title = ANY(%s) AND (status = 'open' OR status = 'cancelled' AND done_at = %s AND resolution LIKE 'not needed any more: %%') RETURNING 1",
@@ -248,7 +254,7 @@ def _signed_again(conn, j: dict, user) -> list[str]:
                 out += [f"The visit of {on} {word} {was}. On {here} stands {med_list.label(m)}: ask whether that is meant." for m in own if med_list.drugs(m["name"]) & med_list.drugs(was)]
         for x in said.get("changed", []):
             for m in (m for m in own if same(med_list.label(m), x["from"])):
-                med_list.stop(conn, user, m["med_id"], "directions changed at a signed visit", eid, next((n["med_id"] for n in mine if med_list.label(n) == x["to"]), None))
+                med_list.stop(conn, user, m["med_id"], "directions changed at a signed visit", eid, next((n["med_id"] for n in mine if med_list.label(n) == x["to"]), None), instead=x["to"])
                 out.append(f"Medicine {x['from']} was changed to {x['to']} at the visit of {on}: changed on {here} too.")
         stopped = [(m, x["eye"]) for x in said.get("stopped", []) for m in own if same(med_list.label(m), x["was"])]
         out += [f"Medicine {med_list.label(m)} was stopped at the visit of {on}: stopped on {here} too." for m, _ in stopped]

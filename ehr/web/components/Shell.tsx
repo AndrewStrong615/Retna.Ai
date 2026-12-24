@@ -8,13 +8,14 @@
 //   timeline (time, name, reason, status dot; the open one dark), J / K jump to the next / previous one.
 import { useEffect, useRef, useState } from "react";
 import { KEY } from "@/lib/demo";
-import { clock } from "@/lib/time";
+import { clock, minsSince, span } from "@/lib/time";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
 import { byPatient } from "@/lib/late";
 import { coverRestored } from "@/lib/cover";
 import { mayLeave, shortcutBlocked } from "@/lib/keys";
 import { born } from "@/lib/people";
-import { nextUrgent, say, VISITS, waitsFirst } from "@/lib/urgent";
+import { nextUrgent, say, VISITS, waitsFirst, whenFree } from "@/lib/urgent";
+import { ANSWER, CALLS, TASKS } from "@/components/Calls";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
@@ -53,6 +54,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
   const [find, setFind] = useState(false);
+  const [calls, setCalls] = useState<any[]>([]);   // patients on the phone: what no doctor has answered yet, and for the desk whom to call now
   const [encs, setEncs] = useState<any[]>([]);
   // "checking": asking the server; "down": the server could not say whether the session is valid (outage, network,
   // timeout): no page content is shown and nobody is signed out; "ok": the server confirmed it.
@@ -85,7 +87,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   });
   useEffect(coverRestored, []);
   useEffect(() => {
-    let t: ReturnType<typeof setInterval> | undefined, back: (() => void) | undefined;
+    let t: ReturnType<typeof setInterval> | undefined, back: (() => void) | undefined, phone: (() => void) | undefined;
     setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
     (async () => {
       const r = await verify();
@@ -105,9 +107,16 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         const n = sent[k] = (sent[k] ?? 0) + 1;
         api<any>(path, { background: true }).then((x) => { if (n === sent[k] && n > (seen[k] ?? 0)) { seen[k] = n; use(x); } }).catch(() => {});
       };
+      // the doctor: calls nobody has answered. The desk: the doctor has said "come today", or answered an urgent call, and the patient does not know it yet
+      const desk = r === "frontdesk" || r === "admin", now = (t: any) => t.title.endsWith("come today");
+      const tell = (x: any[]) => whenFree(() => { dispatchEvent(new CustomEvent(TASKS, { detail: x }));   // the Tasks page shows the same rows
+        if (desk) setCalls(x.filter((t) => t.kind === "call" && t.urgent && !(t.due_on > day)).sort((a, b) => +now(b) - +now(a)).map((t) => ({ ...t, first: true, mine: true, say: t.title.replace(/^Call the patient: /, "") }))); });
+      const ring = () => one("calls", r === "provider" && !DEMO, "/calls?brief=true", (x) => whenFree(() => { setCount((c) => ({ ...c, calls: x.length })); setCalls(x.map((c: any) => ({ ...c, say: c.state === "told" ? `not told yet: ${ANSWER[c.answer]}` : `${c.answer === "again" ? "asked again: " : ""}${c.words.join(", ") || "eye problem"}` }))); }));
+      phone = () => { ring(); one("tasks", true, "/tasks", tell); }; addEventListener(CALLS, phone);
       const load = () => {
         one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); dispatchEvent(new CustomEvent(VISITS, { detail: x })); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });
-        one("tasks", true, "/tasks", (x) => setCount((c) => ({ ...c, "/tasks": x.length })));
+        one("tasks", true, "/tasks", (x) => { setCount((c) => ({ ...c, "/tasks": x.length })); tell(x); });
+        ring();
         // the front desk's follow-ups to book are on its Tasks page too (components/FollowUps.tsx)
         one("recalls", r === "frontdesk" || r === "admin", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
         one("past", r === "frontdesk" || r === "admin", "/appointments?unresolved=true", (x) => setCount((c) => ({ ...c, past: x.length })));
@@ -131,7 +140,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
       else if ((e.key === "j" || e.key === "k") && !shortcutBlocked(e)) { e.preventDefault(); jump.current(e.key === "j" ? 1 : -1); }
     };
     addEventListener("keydown", key);
-    return () => { if (t) clearInterval(t); if (back) { removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); } removeEventListener("keydown", key); };
+    return () => { if (t) clearInterval(t); if (back) { removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); } if (phone) removeEventListener(CALLS, phone); removeEventListener("keydown", key); };
   }, []);
 
   // Today's visits for the sidebar, in check-in order. A technician opens the intake screen of an unsigned visit.
@@ -147,14 +156,17 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
     if (k >= 0 && k < today.length && mayLeave()) go(pathOf(today[k]));
   };
   const time = (s: string) => clock(s);
-  const n = (h: string) => (count[h] ?? 0) + (h === "/tasks" ? (count.recalls ?? 0) + (count.past ?? 0) + (count.unread ?? 0) + (count.overlooked ?? 0) : 0);
+  const n = (h: string) => (count[h] ?? 0) + (h === "/tasks" ? (count.recalls ?? 0) + (count.past ?? 0) + (count.unread ?? 0) + (count.overlooked ?? 0) + (count.calls ?? 0) : 0);
   const dotOf = (e: any) => (["signed", "billed"].includes(e.status) ? "done" : e.intake_done_at ? "ready" : "intake");
   // the red "now" line goes before the first visit checked in after this moment
   const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
   // the patient waiting for THIS role (provider: intake done; technician: intake not done), longest-checked-in first
   // (a physician's own urgent patient goes first, also while the technician still has them; not the one already open)
   const urgent = me === "provider" ? nextUrgent(today.filter((e) => e.encounter_id !== openId), uid) : undefined;
+  const ringing = here === "/tasks" ? undefined : calls.find((c) => c.first && c.mine) ?? calls.find((c) => c.first);
+  const more = calls.filter((c) => c.first).length - 1;
   const next = urgent ?? (me === "provider" || me === "technician" ? today.find(tech ? waiting : (e) => ready(e) && !(waitsFirst(e) && e.encounter_id !== openId)) : undefined);
+  const red = (href: string) => (href === "/worklist" ? !!urgent : href === "/tasks" && calls.some((c) => c.first));
   const mins = (e: any) => { const t = tech ? e.created_at : e.intake_done_at ?? (e === urgent ? e.created_at : null); return t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)) : null; };
   const seen = today.filter((e) => ["signed", "billed"].includes(e.status)).length;
   const stateOf = (e: any) => (["signed", "billed"].includes(e.status) ? "signed" : e.intake_done_at ? "ready for doctor" : "in intake");
@@ -166,9 +178,12 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span className="lg">Search or jump to…</span><span className="nw">Search</span> <kbd>{MOD}K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
-            <Icon d={href} size={16} /> <span>{label}</span>{n(href) || (urgent && href === "/worklist") ? <em className={urgent && href === "/worklist" ? "urg" : ""} aria-label={`${n(href)} waiting${urgent && href === "/worklist" ? ", urgent" : ""}`}>{n(href) || "!"}</em> : null}
+            <Icon d={href} size={16} /> <span>{label}</span>{n(href) || (urgent && href === "/worklist") ? <em className={red(href) ? "urg" : ""} aria-label={`${n(href)} waiting${red(href) ? ", urgent" : ""}`}>{n(href) || "!"}</em> : null}
           </a>
         ))}
+        <div role="status">{ringing && <a className="upnext urg" href={link("/tasks")} data-testid="side-call">
+            <small>{me === "provider" ? "Patient called" : "Call the patient"}{ringing.taken_at && ` · ${span(minsSince(ringing.taken_at))} ago`}</small>
+            <b>{ringing.last_name}, {ringing.first_name}</b><span>{ringing.say}{more > 0 && <><br />and {more} more</>}</span><i aria-hidden="true">Open →</i></a>}</div>
         {next && next.encounter_id !== openId && here !== "/worklist" && (
           <a className={"upnext" + (next === urgent ? " urg" : "")} href={link(pathOf(next))} data-testid="side-next">
             <small>{tech ? "Next for intake" : next === urgent ? "Urgent" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
@@ -207,6 +222,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
       <div className="pane">
         {/* narrow screens have no sidebar card: the urgent patient stands above the page there */}
         {urgent && here !== "/worklist" && <a className="urgbar" href={link(pathOf(urgent))} data-testid="urgent-bar"><b>Urgent: {urgent.last_name}, {urgent.first_name}</b> {say(urgent.urgent)}</a>}
+        {ringing && <a className="urgbar" href={link("/tasks")} data-testid="call-bar"><b>{me === "provider" ? "Patient called" : "Call the patient"}: {ringing.last_name}, {ringing.first_name}</b> {ringing.say}{more > 0 && ` · and ${more} more`}</a>}
         <div className="topbar"><span className="crumb">{crumb ?? <b>{title ?? (me && NAV[me].find(([h]) => h === here)?.[1]) ?? ""}</b>}</span>{right && <span className="tr">{right}</span>}</div>
         <main className={wide ? "wide" : ""}>
           {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (

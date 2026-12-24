@@ -99,6 +99,7 @@ def full(env, h):
     drops = add(env, h, pid, "medications", name="latanoprost", eye="OU", sig="at bedtime")
     assert c.post(f"/medications/{drops['med_id']}/stop", headers=h["technician"], json={"reason": "finished"}).status_code == 200
     assert c.post(f"/patients/{pid}/asked", headers=h["technician"], json={"list": "medications", "shown": []}).status_code in (200, 201)
+    assert c.post(f"/patients/{pid}/calls", headers=h["frontdesk"], json={"call_id": str(uuid.uuid4()), "said": "eye pain"}).status_code == 201
     problem = add(env, h, pid, "problems", description="Dry eye", eye="OU")
     assert c.post(f"/problems/{problem['problem_id']}/end", headers=h["provider"], json={"outcome": "resolved", "reason": "better"}).status_code == 200
     assert c.post(f"/patients/{pid}/iop-target", headers=h["provider"], json={"targets": {"OD": 15}, "was": {}}).status_code == 201

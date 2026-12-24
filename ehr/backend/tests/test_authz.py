@@ -48,6 +48,12 @@ POLICY = {
     ("GET", "/encounters/{encounter_id}/summary"): FRONT,         # the page the patient takes home: test_summary
     ("POST", "/encounters/{encounter_id}/summary/printed"): FRONT,
     ("POST", "/encounters/{encounter_id}/glasses"): {"provider"},    # a correction, only by who signed: test_glasses
+    ("GET", "/calls"): FRONT,                                        # a patient's phone call: test_calls
+    ("POST", "/patients/{patient_id}/calls"): FRONT - {"provider"},
+    ("POST", "/patients/{patient_id}/calls/check"): FRONT - {"provider"},
+    ("POST", "/calls/{call_id}/answer"): {"provider"},
+    ("POST", "/calls/{call_id}/refills/{med_id}/take-back"): {"provider"},
+    ("POST", "/calls/{call_id}/mistake"): FRONT,
     ("GET", "/clinic/details"): FRONT | {"biller"},
     ("PATCH", "/clinic/details"): {"admin"},
     ("GET", "/clinic/hours"): FRONT,                                # opening hours, closed days: test_hours
@@ -166,7 +172,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "closure_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id")})
 
 
 @pytest.fixture(scope="module")
@@ -241,7 +247,8 @@ def other(env, heads):
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
             "session_id": jwt_claims(h["provider"])["sid"], "instance_id": img["instance_id"],
             "payment_id": payment["payment_id"], "closure_id": closure["closure_id"], "other": twice[0], "join_id": join["join_id"], "treatment_id": treatment["treatment_id"],
-            "letter_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"][0]["letter_id"]}
+            "letter_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"][0]["letter_id"],
+            "call_id": c.post(f"/patients/{pid}/calls", headers=h["frontdesk"], json={"call_id": str(uuid.uuid4()), "said": "eye pain"}).json()["call_id"]}
 
 
 def jwt_claims(heads):
@@ -280,6 +287,10 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/treatments/{treatment_id}/fill"): {"drug": "faricimab"},
         ("POST", "/patients/{patient_id}/iop-target"): {"targets": {"OD": 18}, "was": {}},
         ("POST", "/treatments/{treatment_id}/remove"): {"reason": "entered in error"},
+        ("POST", "/patients/{patient_id}/calls"): {"call_id": str(uuid.uuid4()), "said": "eye pain"},
+        ("POST", "/patients/{patient_id}/calls/check"): {"said": "eye pain"},
+        ("POST", "/calls/{call_id}/answer"): {"answer": "today"},
+        ("POST", "/calls/{call_id}/mistake"): {"reason": "wrong chart"},
         ("POST", "/letters/{letter_id}/sent"): {"how": "mailed", "to_name": "Dr. Lee", "to_contact": "1 Main St", "version": "x"},
         ("POST", "/encounters/{encounter_id}/summary/printed"): {"version": "x"},
         ("POST", "/encounters/{encounter_id}/glasses"): {"withdrawn": True, "reason": "x x x", "was": None, "note_version": 1},
@@ -371,7 +382,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED
     log = c.get("/audit?limit=1000", headers=heads["admin@demo"]).json()
     theirs = {str(other[k]) for k in ("patient_id", "encounter_id", "open", "claim_id", "study_id", "task_id",
-                                      "instance_id", "letter_id")}
+                                      "instance_id", "letter_id", "call_id")}
     assert all(l["clinic_id"] != other["clinic"] for l in log)
     assert not [l for l in log if l["action"] == "READ" and l["record_id"] in theirs]
     failed = [l for l in log if l["action"] == "FAILED" and set(map(str, l["detail"]["path_params"].values())) & theirs]

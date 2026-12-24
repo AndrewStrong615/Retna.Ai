@@ -446,7 +446,7 @@ def search_patients(body: Search, conn=conn_for):
 # What each role may see of a chart (minimum necessary). Clinical roles: everything.
 CHART_SECTIONS = {
     "frontdesk": {"encounters", "appointments", "eligibility", "prior_auths", "prescriptions", "recalls", "allergies",
-                  "medications", "asked", "tasks"},
+                  "medications", "asked", "tasks", "calls"},
     "biller": {"encounters", "eligibility", "prior_auths", "claims", "tasks"},
 }
 
@@ -493,6 +493,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "signed_at FROM encounters WHERE patient_id = %s ORDER BY date_of_service DESC"), "encounter_id"),
             **{n: (lambda n=n: chart_list(conn, patient_id, n)) for n in LISTS},
             "asked": lambda: asked(conn, patient_id),
+            "calls": lambda: calls.of_patient(conn, patient_id),   # what the patient said on the phone, and the answers
             "pressure": lambda: pressure.goals(conn, patient_id),   # target and highest per eye (glaucoma only)
             "treatments": lambda: treatments_mod.history(conn, patient_id, removed=True),
             "appointments": lambda: audit.read(conn, "appointments", q(
@@ -1614,11 +1615,13 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
         has.append("dictated words")
     if set(has) - set(body.seen):
         raise HTTPException(409, {"code": "has_content", "has": has, "message": f"This visit already has {', '.join(has)}."})
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (e["patient_id"],))      # a doctor may be answering this patient's call at this moment
     conn.execute("UPDATE encounters SET status = 'cancelled', cancelled_at = now(), cancelled_by = %s, cancel_reason = %s "
                  "WHERE encounter_id = %s", (user["sub"], body.reason, encounter_id))
     # The booking it came from is open again: the front desk checks the patient in anew, or says what became of it.
     back = conn.execute("UPDATE appointments SET status = 'scheduled', encounter_id = NULL WHERE encounter_id = %s "
                         "AND status = 'checked-in' RETURNING appointment_id", (encounter_id,)).fetchall()
+    calls.booking_over(conn, user, {"patient_id": e["patient_id"], "appointment_id": None, "starts_at": e["date_of_service"]}, f"The visit of {e['date_of_service']:%b} {e['date_of_service'].day} was cancelled: {body.reason}")
     background.add_task(summary.look, user["clinic"], user["sub"], e["patient_id"])
     return {"status": "cancelled", "appointment_reopened": bool(back)}
 
@@ -1661,6 +1664,7 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
                         "WHERE t.role = %s AND t.status = %s ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
+    calls.wait(conn, rows)
     return audit.read(conn, "tasks", rows, "task_id")
 
 
@@ -1675,7 +1679,7 @@ _UNIT_DAYS = {"day": 1, "week": 7, "wk": 7, "month": 30, "mo": 30, "year": 365, 
 def overlooked_after(t: dict) -> int:
     """Days after the due date (without one: after signing) from which silence about a task is news. 14 unless the task says otherwise,
     so an unclear title is asked about early, never late. Guesses to be tuned with a clinic. lib/demo.ts has the same rules."""
-    if t["urgent"]:
+    if t["urgent"] or t["kind"] == "call":   # the doctor answered a call: the patient hears it the same day
         return 0
     if t["kind"] in ("rx", "clinical"):   # drops not called in; an allergy to confirm before dispensing
         return 2
@@ -1713,7 +1717,7 @@ def overlooked(conn=conn_for):
     rows = [t for t in conn.execute(
         "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
         f"coalesce(t.due_on, t.created_at::date) AS since, CASE WHEN t.kind = 'order' AND NOT t.urgent AND t.due_on IS NULL THEN {VISIT_AHEAD} END AS visit_ahead FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
-        "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical', 'letter') AND coalesce(t.due_on, t.created_at::date) < current_date "
+        "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical', 'letter', 'call') AND coalesce(t.due_on, t.created_at::date) < current_date "
         "ORDER BY t.urgent DESC, since, t.created_at").fetchall() if (today - t["since"]).days > overlooked_after(t)
         and not (t.pop("visit_ahead") and scan_orders.at_next_visit(t["title"]))]
     # An appointment the patient has for something else does not count, but the physician sees its date.
@@ -1767,6 +1771,8 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     key = (task_id, user["role"], user["role"])
     # the study before the task, as removing a page does: a report cannot disappear while its referral is being closed
     conn.execute("SELECT 1 FROM imaging_studies WHERE study_id = (SELECT report_study_id FROM tasks WHERE task_id = %s) FOR SHARE", (task_id,))
+    # a call or its refill: the chart first, as a doctor's answer, a cancelled booking and /sign do
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM tasks WHERE task_id = %s AND call_id IS NOT NULL) FOR NO KEY UPDATE", (task_id,))
     if body.outcome == "waiting":
         t = conn.execute("UPDATE tasks SET due_on = %s, detail = concat_ws(E'\n', detail, concat(current_date, ' ', (SELECT "
                          "full_name FROM users WHERE user_id = %s), ': ', %s::text)) " + mine,
@@ -1774,17 +1780,28 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     else:
         t = conn.execute("UPDATE tasks SET status = %s, done_at = now(), done_by = %s, resolution = %s " + mine,
                          ("done" if body.outcome == "done" else "cancelled", user["sub"], said, *key)).fetchone()
+    if not t and body.outcome == "done" and (late := calls.sent_after_all(conn, user, task_id, said)):
+        return late
     if not t:
-        raise HTTPException(409, "task not found, not yours, or already done")
+        raise HTTPException(409, calls.changed(conn, task_id) or "task not found, not yours, or already done")
     if body.outcome == "done" and treatments_mod.drug_unknown(conn, t):
         raise HTTPException(409, "add the drug on the patient's chart, under Treatments: that closes this task")
     if body.outcome == "done" and t["kind"] == "letter":
         raise HTTPException(409, "open the letter, print it and say how it went: that closes this task")
+    if body.outcome == "done":
+        calls.told(conn, user, t)
+        t = calls.called_in(conn, t)
+    if body.outcome != "waiting":
+        med_list.pharmacy_heard(conn, t)
+    if body.outcome == "not-done":
+        calls.not_reached(conn, user, t, said)      # the doctors see the call again
     if not body.result_to_read and t["kind"] != "order":
         raise HTTPException(422, "result_to_read is for orders")   # rolls the closing back
     waiting = body.outcome == "waiting"
     if waiting and t["urgent"] and (body.check_on - db.today(conn)).days > URGENT_WAIT_DAYS:
         raise HTTPException(422, f"this is urgent: look again within {URGENT_WAIT_DAYS} days")   # rolls the update back
+    if waiting:
+        calls.held(conn, t, body.check_on)
     # an earlier "Still waiting" is out of date now: only the latest news stays in the physicians' queue
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE status = 'open' AND role = 'provider' "
                  "AND kind = 'clinical' AND title = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s AND eye IS NOT DISTINCT FROM %s",
@@ -2012,6 +2029,7 @@ def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=D
         "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, closed_ok) "
         "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
         (body.patient_id, provider, body.starts_at, body.reason, said["closed_ok"])).fetchone()
+    calls.from_booking(conn, user, a)   # "sudden loss of vision, Thursday 3 PM": a doctor sees it now
     return {**a, **said, "also_then": patients_mod.also_then(conn, a)}
 
 
@@ -2025,7 +2043,8 @@ class MoveIn(BaseModel):
 def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Another time for the same booking: its reason and the follow-up it was booked from stay with it. (Cancelling and
     booking again typed both a second time and left the follow-up on the to-book list.)"""
-    a = conn.execute("SELECT status, provider_id, starts_at::date < current_date AS past, %s::timestamptz::date < current_date AS to_past, "
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM appointments WHERE appointment_id = %s) FOR NO KEY UPDATE", (appointment_id,))   # a doctor may be answering "the booking is fine"
+    a = conn.execute("SELECT status, patient_id, appointment_id, starts_at, provider_id, starts_at::date < current_date AS past, %s::timestamptz::date < current_date AS to_past, "
                      "%s::timestamptz::date <> starts_at::date AS other_day FROM appointments WHERE appointment_id = %s FOR UPDATE",
                      (body.starts_at, body.starts_at, appointment_id)).fetchone()
     if not a:
@@ -2042,6 +2061,8 @@ def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.requi
                      (body.starts_at, provider, said["closed_ok"], appointment_id)).fetchone()
     if a["other_day"] and m["recall_id"]:   # what the doctors were asked about the old day is over; is the new one too late?
         _late_booking_over(conn, user, m["recall_id"])
+    if a["other_day"] and m["starts_at"] > a["starts_at"]:
+        calls.booking_over(conn, user, a, f"The booking was moved from {calls._day(conn, a['starts_at'])} to {calls._day(conn, m['starts_at'])}. Is that soon enough?")
     return {**m, **said, "late": bool(a["other_day"]) and _booked_late(conn, user, m), "also_then": patients_mod.also_then(conn, m)}
 
 
@@ -2154,11 +2175,13 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
         if conn.execute("SELECT 1 FROM notes n JOIN appointments a USING (encounter_id) WHERE a.appointment_id = %s LIMIT 1",
                         (appointment_id,)).fetchone():
             raise HTTPException(409, "the doctor has started this visit's note: it has to be finished and signed")
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM appointments WHERE appointment_id = %s) FOR NO KEY UPDATE", (appointment_id,))   # a doctor may be answering "the booking is fine"
     a = conn.execute("UPDATE appointments SET status = %s WHERE appointment_id = %s AND status = %s RETURNING *",
                      (body.status, appointment_id, "checked-in" if body.status == "left" else "scheduled")).fetchone()
     if not a:
         raise HTTPException(409, "only a scheduled appointment can be marked no-show or cancelled, and only a "
                                  "checked-in one 'left without being seen'")
+    calls.booking_over(conn, user, a, {"no-show": "The patient did not come to the appointment of ", "cancelled": "Cancelled: the appointment of ", "left": "The patient left without being seen: the appointment of "}[body.status] + calls._day(conn, a["starts_at"]) + ".")
     r = a["recall_id"] and conn.execute("SELECT status FROM recalls WHERE recall_id = %s FOR UPDATE",
                                         (a["recall_id"],)).fetchone()
     if r and r["status"] in ("due", "scheduled"):
@@ -2499,6 +2522,7 @@ from . import patients as patients_mod  # noqa: E402   # Finding a patient, near
 from . import join_charts  # noqa: E402   # Two charts of one person become one, and back (migration 048): /patients/{id}/join, /chart-doubles; and two again (separate_charts.py)
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import glasses_routes  # noqa: E402,F401   # A corrected or withdrawn glasses prescription (migration 047): POST /encounters/{id}/glasses
+from . import calls  # noqa: E402   # Patients' phone calls and the doctors' answers (migration 051): /patients/{id}/calls, /calls
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import hours  # noqa: E402   # Opening hours, closed days, doctors' days away (migration 052): /clinic/hours, /clinic/closures, /appointments/to-move
