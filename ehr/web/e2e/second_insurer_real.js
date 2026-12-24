@@ -106,7 +106,9 @@ async function apiLogin(email) {
     if (claim.clearinghouse_status === 'review') await api(`/claims/${claim.claim_id}/approve`, { method: 'POST', token: bill });
     work();
     const b = await signedIn('biller@demo.example', '/claims');
+    const all = () => b.locator('[role=tab]', { hasText: /^All/ }).click();   // it opens on "Needs review" while any claim waits there
     const row = b.locator('table').last().locator('tr', { hasText: last });
+    await all();
     await row.locator('button:has-text("Post 835")').click();
     const second = b.getByTestId('second-claims'), line = second.locator('tr', { hasText: last });
     await line.locator('text=goes out by itself').waitFor();
