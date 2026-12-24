@@ -96,8 +96,9 @@ async function signIn(browser, seeded) {
   // ---- on paper, for another doctor
   await f.getByLabel('Who asked for it').selectOption('doctor');
   check(await f.getByRole('button', { name: 'Print', exact: true }).isDisabled(), 'a doctor has a name');
-  await f.getByLabel('Their name').fill('Dr. Alvarez'); await f.getByRole('button', { name: 'Print', exact: true }).click();
-  await f.waitForFunction(() => window.printed === 1); await f.getByText('Sent to the printer.').waitFor();
+  await f.getByLabel('Their name').fill('Dr. Alvarez'); await f.getByLabel('Their name').press('Enter'); await f.waitForTimeout(500);
+  check(await f.getByTestId('copy').count() === 1, 'Enter behind a name makes no copy'); await f.getByRole('button', { name: 'Print', exact: true }).click();
+  await f.waitForFunction(() => window.printed === 1); await f.getByText('The print window was opened.').waitFor();
   check(!secret.test(await screen()), 'still nothing medical on the screen');
   await f.emulateMedia({ media: 'print' });
   const paper = f.locator('.recordpaper');
@@ -112,6 +113,23 @@ async function signIn(browser, seeded) {
   await f.getByLabel('From a day on', { exact: true }).check(); check(await f.getByRole('button', { name: 'Save as a file' }).isDisabled(), 'a day has to be chosen');
   await f.getByLabel('Who asked for it').selectOption('patient'); await f.getByLabel('From this day on').fill('2025-01-01');
   await Promise.all([f.waitForEvent('download'), f.getByRole('button', { name: 'Save as a file' }).click()]); await f.getByText('from January 1, 2025 on').waitFor(); check(true, 'visits from a day on');
+
+  // ---- a name that was typed for one copy stays while another one is made
+  await f.getByLabel('Given to').fill('Granddaughter Paola'); await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.waitForFunction(() => window.printed === 2);
+  await f.getByText('The print window was opened.').waitFor();
+  check(await f.getByTestId('copy').count() === 4 && await f.getByTestId('copy').nth(1).getByLabel('Given to').inputValue() === 'Granddaughter Paola', 'a typed name is not lost, and stays with its copy');
+
+  // ---- an answer that ends in the middle is no copy
+  await f.route('**/record-copies', async (r) => { if (r.request().method() !== 'POST') return r.continue(); const a = await r.fetch(); await r.fulfill({ response: a, body: (await a.body()).subarray(0, 2000) }); });
+  await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.getByText('did not arrive whole').waitFor();
+  check(await f.evaluate(() => window.printed) === 2 && await paper.evaluate((x) => x.childElementCount) === 0, 'a copy that was cut off on the way is not printed'); await f.unroute('**/record-copies');
+
+  // ---- a chart that was joined into another one: its address leads to the one that stayed, and the copy is made from there
+  const other = (await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Hanna', last_name: last, dob: '1948-02-11' } })).patient_id;
+  const seen = await api(`/patients/${P}/join/${other}`, { token: desk });
+  await api(`/patients/${P}/join`, { token: desk, body: { other, reason: 'registered twice', shown: seen.shown, confirmed: seen.questions.map((q) => q.code) } });
+  await f.goto(`${WEB}/record?id=${other}`); await f.getByRole('heading', { name: `Copy of the record of Hanna ${last}` }).waitFor();
+  await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.getByText('The print window was opened.').waitFor(); check(true, 'a copy from the address of a chart that was joined');
 
   // ---- the biller has no such button, and the administrator finds who made it
   const b = await signIn(browser, 'biller@demo.example'); await b.goto(`${WEB}/patient?id=${P}`); await b.getByText(last).first().waitFor();

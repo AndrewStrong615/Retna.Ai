@@ -9,7 +9,7 @@ CREATE TABLE record_copies (
   asked_by   text NOT NULL CHECK (asked_by IN ('patient', 'representative', 'doctor', 'other')),
   asked_name text CHECK (imaging_text_ok(asked_name, 2, 200)),
   contents   jsonb NOT NULL,                                     -- how many visits, pictures, letters; how many pictures could not be read
-  sha256     text NOT NULL,                                      -- of the file or page that was handed out
+  sha256     text NOT NULL,                                      -- of what was handed out: the page, or in a file the pictures and the page (all in front of the file's own list of them)
   made_by    uuid NOT NULL DEFAULT current_app_user() REFERENCES users,
   made_at    timestamptz NOT NULL DEFAULT clock_timestamp(),
   given_to   text CHECK (imaging_text_ok(given_to, 2, 200)),
@@ -29,6 +29,9 @@ BEGIN
   IF OLD.given_at IS NOT NULL THEN
     RAISE EXCEPTION 'this copy has already been recorded as given' USING ERRCODE = 'check_violation';
   END IF;
+  IF current_app_user() IS NOT NULL AND NEW.given_at IS NOT NULL THEN      -- whoever writes it down, now: nobody else's name and no other day
+    NEW.given_by := current_app_user(); NEW.given_at := clock_timestamp();
+  END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER "00_chart_joined" BEFORE INSERT OR UPDATE ON record_copies FOR EACH ROW EXECUTE FUNCTION chart_joined();
@@ -36,4 +39,5 @@ CREATE TRIGGER given_is_final BEFORE UPDATE ON record_copies FOR EACH ROW EXECUT
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON record_copies FOR EACH ROW EXECUTE FUNCTION audit_write('copy_id');
 ALTER TABLE record_copies ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant ON record_copies USING (clinic_id = current_clinic()) WITH CHECK (clinic_id = current_clinic());
-GRANT SELECT, INSERT, UPDATE (given_to, given_how, given_by, given_at) ON record_copies TO ehr_app;
+-- made_by and made_at cannot be written: they are the caller and the moment
+GRANT SELECT, INSERT (patient_id, form, since, asked_by, asked_name, contents, sha256), UPDATE (given_to, given_how, given_by, given_at) ON record_copies TO ehr_app;
