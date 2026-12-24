@@ -38,8 +38,8 @@ export default function Worklist() {
   const [, tick] = useState(0);
   const [loads, setLoads] = useState(0);   // bumped by every list refresh: the Next card re-fetches its details with it
   useEffect(() => {
-    setMe(role());
-    api<{ user_id: string; full_name?: string | null }>("/auth/me", { background: true }).then((r) => { setName(r.full_name ?? ""); setUid(r.user_id); }).catch(() => {});   // for the greeting, and whose urgent patient it is
+    const known = role(); setMe(known);
+    api<{ user_id: string; full_name?: string | null }>("/auth/me", { background: true }).then((r) => { if (!known) { setMe(role()); load(true); } /* a new tab: the role is known only now */ setName(r.full_name ?? ""); setUid(r.user_id); }).catch(() => {});   // for the greeting, and whose urgent patient it is
     // Latest request wins (PR 83 review round 4): the timer, focus and the first load can overlap, and an OLDER answer that
     // arrives last (data or error) would put back a stale day, e.g. a signed patient as "next" for N to open. Each request
     // is numbered; an answer is used only if no newer request has been sent since.

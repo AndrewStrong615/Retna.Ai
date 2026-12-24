@@ -199,7 +199,7 @@ export function useEncounter(id: string) {
       if (!alive.current) return;
       if (e.encounter_id !== id) throw new Error("The server answered for a different encounter. Nothing was shown.");
       tm.current.contextMs ??= Math.round(performance.now() - tm.current.openedAt);
-      chartSeq.current++; setEnc(e); setLoadError("");
+      chartSeq.current++; setEnc(e); setLoadError(""); setMe(role());   // again: a new browser tab knows its role only after the first answer
       const isOpen = ["queued", "in-progress"].includes(e.status);
       openRef.current = isOpen && !signedHereRef.current;
       const dflt: string[] = (e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id);   // the appointment's own default
