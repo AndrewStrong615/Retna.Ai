@@ -16,7 +16,7 @@ def url(eid):
 
 
 def content(body):
-    return {k: body[k] for k in ("findings", "billing", "orders", "medications", "follow_up")}
+    return {k: body[k] for k in ("findings", "billing", "orders", "medications", "follow_up", "treatments") if k in body or k != "treatments"}
 
 
 def save(c, h, eid, body, expected=0, src=None, decisions=(), req=None, edit=None, who="provider"):

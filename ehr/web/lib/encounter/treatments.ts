@@ -31,6 +31,12 @@ export function editProcedure<T extends Src>(n: T, i: number, modifiers: string[
 }
 export const details = (rows: Done[]): Detail[] => rows.map(({ code, eye, drug, lot }) => ({ code, eye, drug: drug || null, lot: lot || null }));
 
+// What the drug check needs of a note besides its prescriptions (backend/app/drug_check.py), and what the confirmation of a warning was about: that
+// drug and its eye, not the lot number and not what else was given. Warnings about drugs given today are named "cds:...:given:<drug>#1:...". The server compares the rest.
+export const givenToday = (n: Src) => ({ procedures: n.billing.procedures, treatments: details(doneToday(n)), diagnoses: n.billing.icd10_codes });
+export const warnsOf = (id: string, drug: string | null) => !!drug && id.includes(`:given:${drug.toLowerCase().trim().slice(0, 40)}#`);
+export const warnedAbout = (n: Note, id: string) => JSON.stringify(id.includes(":given:") ? doneToday(n).filter((r) => warnsOf(id, r.drug)).map((r) => [r.code, r.eye, r.drug]) : n.medications);
+
 // Which procedures (by position) still need their drug, and the answers to offer: every drug the dictation named, then the one this eye got last time.
 // Offered only, never chosen: "she was given Avastin before" names a drug that was not given today.
 // What counts as naming a drug (the server's rule, backend/app/treatments.py _said): "unknown" or "not sure" is no answer.

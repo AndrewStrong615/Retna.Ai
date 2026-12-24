@@ -174,7 +174,7 @@ _DASH = {0x2212: "-", 0x2013: "-", 0x2014: "-", 0x2019: "'", 0x00a0: " "}
 # What stands around it is only shown beside the numbers: it never decides anything.
 AGAINST = re.compile(sr.CORRECTION.pattern + r"|\b(?:old|older|previous\w*|prior|last|past|earlier|before|years?|months?|ago|yesterday|records?|outside|optometr\w*|optician|brought|copied|from|per|states?|says?|said|reports?|claims?|mother|father|mom|dad|parents?|husband|wife"
                      r"|spouse|sons?|daughters?|brothers?|sisters?|sibling|friend|twin|wearing|wears|wore|contacts?|auto\w*|not|never|no longer|instead|wrong|mistake\w*|incorrect|swap\w*|switch\w*|revers\w*|flip\w*|other|opposite|vice versa|should|oops|oh|pardon|my bad"
-                     r"|repeat\w*|redo\w*|unreliable|inaccurate|unable|could not|couldn'?t|if|ignore|disregard|delete|undo|these|those|this|that|that'?s|same|chang\w*|transpos\w*|dr|doctor|hypothetical\w*|example|scratch|make|guess\w*|no|tolerat\w*|through|numbers?|above|powers?|cross\w*|patient|half|quarter)\b", I)
+                     r"|repeat\w*|redo\w*|unreliable|inaccurate|unable|could not|couldn'?t|if|ignore|disregard|delete|undo|these|those|this|that|that'?s|same|chang\w*|transpos\w*|dr|doctor|hypothetical\w*|example|scratch|make|guess\w*|no (?:good|use)|tolerat\w*|through|numbers?|above|powers?|cross\w*|patient|half|quarter)\b", I)
 TOPIC = re.compile(r"\b(?:iop|pressures?|tension|visions?|acuity|pupils?|r?apd|perrla?|motility|eomi?|eoms|fields?|cvf|confrontation|slit lamp|sle|dfe|external|dilated|exam|cataracts?|dry eyes?|glaucoma|myopia|hyperopia|astigmatism|presbyopia|refractive error|drops?|lids?|lash\w*|margins?"
                    r"|assessment|impression|diagnosis|plan|return|recheck|follow[- ]?up|start|continue|refer|oct|photos?|ta|t-?max|tonopen|applanation|gonio\w*|cct|pachymetry|tropicamide|phenylephrine|proparacaine|normal|unremarkable)\b", I)
 _SUBJECT = re.compile(TOPIC.pattern + "|" + said_findings.STRUCTURE.pattern, I)
@@ -182,14 +182,20 @@ ABOUT = re.compile(r"\b(?:refraction|refracted|refracts|mrx|crx|manifest|axis|ax
 SIGNED = re.compile(r"\b(?:plus|minus)\b|(?<![\w-])[+-] ?\.?\d", I)
 EYE = re.compile(r"\b(?:right|left|both|o[dsu]|each eye)\b", I)
 VALUE = re.compile(rf"\d|\b{_NW}\b", I)
-FIXES = re.compile(sr.CORRECTION.pattern + r"|\b(?:swap\w*|revers\w*|flip\w*|mixed|other way|opposite|vice versa|wrong|mistake\w*|delete|undo|oops|pardon|transpos\w*|I meant|scratch|my bad|backwards?|crossed|switch\w*|should (?:be|have|read)(?=\W+(?:\d|plus|minus|axis|one|two|three)))\b", I)
+FIXES = re.compile(sr.CORRECTION.pattern + r"|\b(?:mixed|other way|opposite|vice versa|wrong|mistake\w*|delete|undo|oops|pardon|transpos\w*|I meant|scratch|my bad|should (?:be|have|read)(?=\W+(?:\d|plus|minus|axis|one|two|three)))\b", I)
+THESE = re.compile(r"\W*(?:and |but |so |oh |no |also )*(?:that|this|these|those|it|(?:make|change) (?:it|that|this))\b(?! (?:eye|patient|visit)\b)", I)
+NUMBERS = re.compile(r"\b(?:these|those|the|that|this) (?:\w+ )?(?:numbers?|powers?|values?)\b|\b(?:unreliable|inaccurate)\b", I)
+SLASHED = re.compile(r"\b(?:refraction|mrx|rx|glasses)\b\W+(?:is |was )?\d{1,2}\.\d\d ?/ ?\d{1,2}\.\d\d", I)
+POWER_LIKE = re.compile(r"(?<![\d./])\d{1,2}\.(?:00|25|50|75)\b(?! ?(?:%|percent|mg|mm|ml|mcg|cc|/))", I)
 AT_ONCE = re.compile(FIXES.pattern + r"|\bno\b(?=\W*[,.;]|\W+(?:wait|sorry|it|that|the (?:axis|add|cyl|other)|axis|\d|minus|plus|make))|\bshould (?:be|have|read)\b|\binstead\b", I)      # right behind the numbers, or among them
-SWAP = re.compile(r"\b(?:swap\w*|switch\w*|revers\w*|flip\w*|crossed|backwards?|other way|mixed up|transpos\w*)\b", I)
+_THEM = r"(?=\W*(?:$|[.,;]|(?:those|them|these|around|up|eyes|sides|numbers|that|it|(?:the )?(?:two|both|eyes|sides|numbers|lines|values))\b))"      # not "swap timolol for brimonidine"
+SWAP = re.compile(rf"\b(?:(?:swap|switch|revers|flip|transpos|exchang)\w*{_THEM}|crossed|backwards?|other way|wrong way|mixed up|confus\w+ the (?:eyes|sides|numbers)|trade\w* places|(?:left|right)(?: eye)? is (?:actually |really )?(?:the )?(?:left|right)\b)", I)
 CHANGE = re.compile(r"\b(?:chang\w*|increas\w*|decreas\w*|shift\w*|progress\w*|differ\w*|additional|another|extra|more|less|stronger|weaker)\b[^.;\n\d]{0,30}$", I)      # "a change of minus 0.50" is no power
 LEFT = re.compile(r"\W*(?:\w+\W+){0,3}?(?<!no )(?<!without )(?<!any )(?:cyl\w*|axis|prism|astigmatism)\b", I)      # "minus 2.50 with the same cylinder at 85"
 EYE_LAST = re.compile(r"\b(?:right|left|both|o[dsu]|each)(?: eyes?)?\W*$", I)
 NO_GLASSES = re.compile(r"\b(?:right|left|o[ds])\b(?: eye)?\W*(?:is |has |a |was )*(?:prosthe\w*|enucleat\w*|eviscerat\w*|phthis\w*|nlp|lp|hm|cf|blind|no (?:improvement|light perception)|counting fingers|hand motions?)\b", I)      # an eye nobody makes a lens for
 AN_ADD = re.compile(rf"\badd(?:ition)?\b(?=(?:\W+(?:power|of|is|was|should|be|now|to|both|each|eyes?|for|the|right|left|plus|o[dsu]))*\W*(?:\d|(?:one|two|three)\b)(?!\w*\W*(?:%|percent|drops?|mg|gtts?|times|hours?|tabs?|weeks?|days?)))", I)
+SAME_THERE = re.compile(r"\b(?:other|fellow|contralateral) eye\W*(?:is |has |the |was )*(?:same|identical)\b|\b(?:right|left|o[ds])\b(?: eye)?\W*(?:is |has |the |was )*(?:same |identical )?(?:refraction|mrx|glasses)\b(?=\W*(?:is |was )?(?:$|[.\n]|the same|\d|[+-]|plus|minus))", I)
 NOW_EYE = re.compile(r"\b(right|left|o[ds])\b(?: eye| lens)?\W*(?:is |was |the |has )*(?:same\b|plano\b|balance|(?:[+-]|minus |plus )\d*\.\d\d)", I)
 IN_GLASSES = re.compile(r"(?i)(?=.*\bprisms?\b)(?=.*\b(?:glasses|fresnel|spectacles?|ground[ -]in)\b)(?=.*\d)(?!.*\b(?:diopters?|pd|\w*tropia|\w*phoria|[ex]t|deviation|cover)\b)")      # "10 prism diopters of esotropia with glasses" is a squint
 MOTILITY = re.compile(r"\b(?:motility|ductions?|versions?|\w*duct(?:ion|s)|(?:under|over)action|gaze|muscles?|oblique|rectus)\b", I)
@@ -531,7 +537,7 @@ def _runs(toks: list) -> list[_Run]:
                 cut(m)
                 fresh = False
                 continue
-            cur.unread = cur.unread or cur.head_at is not None and bool(SIGN.search(m[0]))
+            cur.unread = cur.unread or cur.head_at is not None and bool(SIGN.search(m[0]) or re.match(r"\d{1,2}\.\d\d(?!\d)", m[0]))
             if cur.head_at is not None and not cur.numbers and cur.odd < CLOSE_BY and not re.search(r"\d", m[0]):
                 cur.odd += 1
             else:
@@ -573,6 +579,8 @@ def _region(text: str, run: _Run) -> Region | None:
     if not run.named and not any(k in ("axis", "add") for k, _ in t) and SURGERY.search(here):      # "with a plus 21.5 lens": the implant
         return None
     if not run.named and not any(k in ("axis", "add", "sph", "cyl") for k, _ in t) and (NO_LENS.search(text[max(0, t[0][1].start() - 40):t[0][1].start()]) or MOTILITY.search(here)):
+        return None
+    if not run.named and not any(k in ("sph", "cyl", "add") or k == "num" and m["sign"] for k, m in t) and re.search(r"\d ?mm\b", here):      # "Pterygium 2 mm at axis 180."
         return None
     # from its name, else from the eye before its first power; to the last number (and the eye behind it, when nothing else follows)
     named = run.head_at
@@ -651,12 +659,15 @@ def regions(text: str) -> list[Region]:
         if r:
             out.append(r)
     if not any(r.kind == "head" for r in out):
-        out = [r for r in out if not r.lone]
+        lone = [r for r in out if r.lone]                                  # "With minus 2.25 the right eye sees 20/20, with minus 1.75 the left ...": two of them are no change
+        two = {id(r) for a, b in zip(lone, lone[1:]) if b.start - a.end < 100 and EYE.search(text[a.start:b.end + 40]) for r in (a, b)}
+        out = [r for r in out if not r.lone or id(r) in two]
     cuts = [(a + m.start(), a + m.end()) for a, b in sr.sentences(text) for m in re.finditer(r"[^\n]+", text[a:b]) if m[0].strip()]      # a typed note has lines, not full stops
     starts = [a for a, _ in cuts]
     for a, b in cuts if "prism" in text.lower() else ():
         if IN_GLASSES.match(text[a:b][:LONG]) and not any(r.start < b and r.end > a for r in out):
             out.append(Region(a, b, "head", {}, why="the prism was not understood"))
+    out += [Region(m.start(), m.end(), "head", {}, why="plus or minus was not said") for m in SLASHED.finditer(text) if not any(r.start < m.end() and r.end > m.start() for r in out)]
     out.sort(key=lambda r: r.start)
     if not out:
         return []
@@ -668,14 +679,14 @@ def regions(text: str) -> list[Region]:
         prev = _said(text, *cuts[n0 - 1]) if n0 else ""
         if prev and not _subject(prev):                                   # "Costco numbers.": shown beside the numbers
             r.words = f"{prev[-LONG // 2:]} {r.words}"
-        r.clash = any(FIXES.search(w) and (not TOPIC.search(w) or SWAP.search(w)) for w in (_said(text, *c) for c in cuts[n1 + 1:n1 + 3]))
+        r.clash = any(SWAP.search(w) or FIXES.search(w) and not TOPIC.search(w) for w in (_said(text, *c) for c in cuts[n1 + 1:n1 + 3]))
         end = max(cuts[n1][1], r.end)
         after = text[r.end:min(end, r.end + LONG)]
         if m := _SUBJECT.search(after):                                   # what is said about the cornea corrects no glasses, and "OS cornea clear" names no eye of theirs
             after = EYE_LAST.sub("", after[:m.start()])
-        r.clash = r.clash or bool(AT_ONCE.search(text[r.start:r.end] + after[:80]))
+        r.clash = r.clash or any(x.search(text[r.start:r.end] + after[:80]) for x in (AT_ONCE, SWAP))
         if r.kind != "other":
-            r.missing = _missing(text[r.start:r.end] + after, text[max(cuts[n0][0], r.start - LONG):min(end, r.end + LONG)], _said(text, *cuts[n1 + 1]) if n1 + 1 < len(cuts) else "")
+            r.missing = _missing(text[r.start:r.end] + after, text[max(cuts[n0][0], r.start - LONG):min(end, r.end + LONG)], _said(text, *cuts[n1 + 1]) if n1 + 1 < len(cuts) else "", text if r is out[0] else "")
     # two readings of one eye are nobody's to choose here
     today = [r for r in out if r.kind != "other"]
     seen: dict[str, Lens] = {}
@@ -697,20 +708,23 @@ def regions(text: str) -> list[Region]:
     for n, (a, b) in enumerate(cuts):
         if n not in own:
             if _may_speak(w := _said(text, a, min(b, a + LONG))) and w not in shown:
-                said.append((not (FIXES.search(w) or ABOUT.search(w)), a, w[:LONG // 2]))
+                said.append((not (FIXES.search(w) or SWAP.search(w) or ABOUT.search(w) or THESE.match(w)), a, w[:LONG // 2]))
             continue
-        for m in [*FIXES.finditer(text, a, b), *(m for m in ABOUT.finditer(text, a, b) if AGAINST.search(text[max(a, m.start() - 40):m.end() + 40]))]:      # speech without full stops
+        for m in [*FIXES.finditer(text, a, b), *SWAP.finditer(text, a, b), *(m for m in ABOUT.finditer(text, a, b) if AGAINST.search(text[max(a, m.start() - 40):m.end() + 40]))]:      # speech without full stops
             k = bisect_right(begins, m.start() + LONG // 2)                # the regions whose quoted words reach this far
             if (not k or m.start() > ends[k - 1] + LONG // 2 - 20) and not any(abs(m.start() - x) < 60 for _, x, _ in said[-12:]):
                 said.append((False, m.start(), _said(text, max(a, m.start() - 40), min(b, m.end() + 60))))
-    also = [w for _, _, w in sorted(sorted(said)[:6], key=lambda x: x[1])]
+    def far(x):                                                           # the ones that matter most and stand nearest
+        k = bisect_right(begins, x[1])
+        return x[0], min(abs(x[1] - y) for y in [*begins[k:k + 1], *ends[max(0, k - 1):k]])
+    also = [w for _, _, w in sorted(sorted(said, key=far)[:6], key=lambda x: x[1])]
     for r in today:
         r.clash, r.also = clash or r.clash, also
         r.why = r.why or (None if not r.lenses else "two different numbers were said for one eye" if differ else "two different adds were said" if two_adds else "something was taken back or corrected beside them" if back else None)
     return out
 
 
-def _missing(own: str, sentence: str, following: str) -> frozenset:
+def _missing(own: str, sentence: str, following: str, whole: str) -> frozenset:
     """The eyes (and the add) that these words name beside the numbers: "left eye the same" must not get lost behind the line for the right eye."""
     eyes = set()
     own, following = NO_GLASSES.sub(" ", own), NO_GLASSES.sub(" ", following)
@@ -718,6 +732,10 @@ def _missing(own: str, sentence: str, following: str) -> frozenset:
         eyes |= _eyes(m[0])
     for m in NOW_EYE.finditer(sentence):
         eyes |= _eyes(m[1])
+    for m in SAME_THERE.finditer(whole):                                  # "The other eye is the same.", "Left eye the same refraction."
+        eyes |= _eyes(m[0]) or {"OD", "OS"}
+    if following and re.match(r"\W*(?:and |the )*same (?:on|in|for|with) (?:the )?(?:left|right|o[ds]|other|fellow)\b", following, I):
+        eyes |= _eyes(following) or {"OD", "OS"}
     if following and not _subject(following) and re.match(r"\W*(?:and |the |in the |on the )*(?:right|left|o[ds])\b", following, I):
         eyes |= _eyes(EYE.search(following)[0])
     return frozenset(eyes) | ({"add"} if AN_ADD.search(sentence) else set())
@@ -729,15 +747,18 @@ def _subject(words: str) -> bool:
 
 
 def _may_speak(words: str) -> bool:
-    """May this sentence change the numbers, or whose they are ("Left eye minus 2.", "The axis should be 80.", "Eyes crossed, sorry.")? It is only shown, so in doubt it is."""
-    if SWAP.search(words):
+    """May this sentence change the numbers, or whose they are ("Left eye minus 2.", "The axis should be 80.", "These are from 3 years ago.")? It is only shown, so in doubt it is."""
+    if SWAP.search(words) or THESE.match(words) or POWER_LIKE.search(words) or NUMBERS.search(words):
         return True
+    words = re.sub(r"(?i)\bshould (?:be seen|return|come|follow|continue|start|see)\b", " ", words)
     if re.search(r"(?i)\b(?:outside|optometr\w*|optician|last|previous|old)\b", words):
         words = re.sub(r"(?i)\bexam\b", " ", words)
-    words = re.sub(rf"(?i)\\b(?:\\d+|a|{_NW})[ -](?:day|week|month|year|yr)s?\\b", " ", words)
+    words = re.sub(rf"(?i)\b(?:in|for|every|within) (?:about )?(?:\d+|a|{_NW})(?: ?(?:-|to|or) ?\d+)? (?:day|week|month|year)s?\b(?! old)", " ", words)      # "seen in 1 year"
+    against = AGAINST.search(words) or ABOUT.search(words) and re.search(r"(?i)\bno\b", words)
+    words = re.sub(rf"(?i)\b(?:\d+|a|{_NW})[ -](?:day|week|month|year|yr)s?\b", " ", words)
     if ABOUT.search(words) or AN_ADD.search(words):
-        return bool(VALUE.search(words) or SIGNED.search(words) or FIXES.search(words) or AGAINST.search(words)) and not re.fullmatch(r"\W*pd\W.*", words, I)
-    return not _subject(words) and bool(EYE.search(words) and (VALUE.search(words) or SIGNED.search(words)) or SIGNED.search(words) or FIXES.search(words) or AGAINST.search(words) and not VALUE.search(words))
+        return bool(VALUE.search(words) or SIGNED.search(words) or FIXES.search(words) or against) and not re.fullmatch(r"\W*pd\W.*", words, I)
+    return not _subject(words) and bool(EYE.search(words) and (VALUE.search(words) or SIGNED.search(words)) or SIGNED.search(words) or FIXES.search(words) or against)
 
 
 def same(a: Lens, b: Lens) -> bool:

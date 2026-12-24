@@ -6,8 +6,8 @@ from uuid import UUID
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth, charges, db
-from .main import CLINICAL, _task, app, conn_for
+from . import auth, charges, db, drug_check
+from .main import CLINICAL, _latest_draft, _task, app, chart_lists, conn_for
 from . import letters, summary  # noqa: E402   # after main: it hangs its routes on `app` too
 from .textcheck import required_text
 from .treatments import EYE, Said, ask_title
@@ -67,6 +67,11 @@ def fill_treatment(treatment_id: UUID, body: FillIn, user=Depends(auth.require_r
         raise HTTPException(409, "not found, or already recorded: if it is wrong, take the treatment off with a reason and enter it again")
     if body.drug:
         _asked(conn, user, t, f"recorded on the chart: {t['drug']}")
+        # nobody could compare it before the signature: the physician hears of a clash with the chart now
+        wrong = drug_check.filled_in(chart_lists(conn, t["patient_id"], active_only=True), _latest_draft(conn, t)["transcript"], t, db.today(conn))
+        if wrong:
+            _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"Drug warning after the injection: {t['drug']}", t["eye"] if t["eye"] != "NA" else None, "provider",
+                  detail=f"The drug was recorded after the visit was signed. {'. '.join(wrong)}."[:2000], urgent=True)
     # the claim that waits gets its drug line, or its question: "SAMPLE A123" is a lot number too
     if charges.chart_changed(conn, t) and body.lot and not charges._plain_lot(t["lot"]):
         _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug whose lot number needs a look", t["eye"] if t["eye"] != "NA" else None, "biller",

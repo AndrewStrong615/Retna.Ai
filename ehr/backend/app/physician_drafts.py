@@ -18,7 +18,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, deid, review_protocol, said_risks, scribe
+from . import audit, auth, deid, drug_check, review_protocol, scribe
 from .main import app, conn_for
 from .treatments import Detail
 
@@ -89,13 +89,13 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
     as /sign (review_protocol.evaluate): a decision counts only while its item still exists AND the server's current
     fingerprint for it equals the one the physician confirmed. The client's word that "everything is resolved" is
     never an input. The clinical rules themselves stay in signing.py / scribe_review.py."""
-    from .main import chart_lists
+    from .main import _plan_words, chart_lists
     ai = scribe.ScribeResult(**{k: ai_row["content"][k] for k in scribe.ScribeResult.model_fields if k in ai_row["content"]})
     masked = deid.mask(ai_row["transcript"], *deid.names_then(conn, e["patient_id"], ai_row["created_at"]))
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (e["encounter_id"],)).fetchone() or {}
     c = DraftContent(**content)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in c.medications])
+    alerts = drug_check.visit(lists, masked, c.medications, c.billing.procedures, c.treatments, c.billing.icd10_codes, _plan_words(c.findings), e["dob"], e["date_of_service"])
     rv = review_protocol.evaluate(
         encounter_id=e["encounter_id"], source_version=ai_row["version"], working_revision=working_revision, ai=ai,
         masked=masked, on_file=on_file, findings=c.findings, billing=c.billing, orders=c.orders,

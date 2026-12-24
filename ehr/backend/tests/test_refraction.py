@@ -379,3 +379,33 @@ def test_words_added_after_the_press_are_not_answered_by_it(later):
         return str([i.message for i in asked if i.code != R.CODE] + R.questions(base + "\n" + words, mine.findings))
     assert later[:-1] in seen(later)
     assert "MRx" not in seen("MRx OD -2.25 -0.50 x 90 20/20.")               # what the note holds already is no question
+
+
+@pytest.mark.parametrize("later", ["These are from 3 years ago.", "That was two years ago.", "The optician measured these 2 months ago.", "Those are not hers, they belong to patient 12.", "Those are her 12 year old daughter's numbers.", "That is 2.75, not 2.25.",
+                                   "I said 90, it is 80.", "Make it 2.50.", "Change it to 2.50.", "That was before her cataract surgery.", "Cataract makes this unreliable.", "Vision with these numbers was poor.", "Vision better with 2.50 on the right.",
+                                   "IOP 15 OU. On recheck right 2.50.", "Needs 2.50 for reading.", "No smoking. Lives alone. Her mother says hello. No allergies. That is from work. No pain. No flashes. Those are her husband's numbers."])
+def test_a_remark_with_a_number_or_another_topic_in_it_is_shown_too(later):
+    """Fourth review: "These are from 3 years ago." was left off the card because it holds a number."""
+    ask = read(f"{M} {later}{REST}")[2]
+    assert later.split(". ")[-1].rstrip(".") in str(ask).split("also said")[1]
+
+
+@pytest.mark.parametrize("later", ["Left is right.", "I confused the eyes.", "Left and right need to trade places.", "Swap the eyes."])
+def test_changed_eyes_offer_no_line(later):
+    ask, offered = read(f"{M} {later}{REST}")[2:]
+    assert ask and not offered
+
+
+@pytest.mark.parametrize("later", ["Same on the left.", "The other eye is the same.", "Cornea clear. Left eye the same refraction.", "IOP 15 both eyes. Left refraction 1.75."])
+def test_the_other_eye_said_in_a_sentence_of_its_own(later):
+    ask, offered = read(f"Refraction right eye minus 2.25. {later}{REST}")[2:]
+    assert "no line for OS" in str(ask) and set(offered) == {"OD"}
+
+
+@pytest.mark.parametrize("said, ask", [("MRx 2.25/1.75.", True), ("With minus 2.25 the right eye sees 20/20, with minus 1.75 the left sees 20/20.", True), ("Pterygium 2 mm at axis 180.", False), ("Myopia progressed by minus 0.50 since last year.", False)])
+def test_two_that_were_silent_and_two_that_stay_so(said, ask):
+    assert bool(read(said + REST)[2]) == ask
+
+
+def test_an_order_for_drops_is_no_swap_of_the_eyes():
+    assert len(read(f"{M} Swap timolol for brimonidine both eyes.{REST}")[3]) == 2

@@ -7,7 +7,7 @@
 // and sent with the signature; no PHI in it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
-import { afterLostAnswer, LOST, lostAnswer, signedText } from "@/lib/encounter/adapter";
+import { afterLostAnswer, checkMeds, LOST, lostAnswer, signedText } from "@/lib/encounter/adapter";
 import * as dr from "@/lib/encounter/drafts";
 import { api, DEMO, errText, go, leaveTo, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
@@ -19,7 +19,7 @@ import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { carry, changedSince, dropDiagnosis, madeUnder, reworded, MEASURED, newerChart, recordingOf, saidSince } from "@/lib/encounter/model";
-import { editProcedure } from "@/lib/encounter/treatments";
+import { editProcedure, givenToday, warnedAbout } from "@/lib/encounter/treatments";
 import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
@@ -57,14 +57,16 @@ const empty = (v: unknown) => v == null || v === "";
 const scopeOf = (n: Note | null, k: string): string => {
   if (!n) return "";
   const it = n.review.find((i) => i.sid === k);   // an item the server named: its category says what it is about
-  if (it?.cat === "medication" || it?.cat === "alert") return JSON.stringify(n.medications);
+  if (it?.cat === "alert") return warnedAbout(n, k);
+  if (it?.cat === "medication") return JSON.stringify(n.medications);
   if (it?.cat === "order") return JSON.stringify(n.orders);
   if (it?.cat === "procedure") return JSON.stringify([n.billing.procedures, n.billing.diagnostics]);
   if (it?.cat === "follow_up") return n.follow_up ?? "";
   if (it?.cat === "finding" && it.field) return String(n.findings[it.field] ?? "");
   const field = k.split(":").slice(1).join(":");
   if (field in n.findings) return String(n.findings[field] ?? "");
-  if (field.startsWith("medications") || k.startsWith("cds:") || k.startsWith("alert")) return JSON.stringify(n.medications);
+  if (k.startsWith("cds:")) return warnedAbout(n, k);
+  if (field.startsWith("medications") || k.startsWith("alert")) return JSON.stringify(n.medications);
   if (field.startsWith("orders")) return JSON.stringify(n.orders);
   if (field.startsWith("procedures")) return JSON.stringify(n.billing.procedures);
   if (field.startsWith("diagnostics")) return JSON.stringify(n.billing.diagnostics);
@@ -75,7 +77,8 @@ const scopeOf = (n: Note | null, k: string): string => {
 // stores it next to the fingerprint, so an edit on this screen cancels the confirmation at once, before the server has answered.
 const scopeOfItem = (n: Note | null, it: dr.SItem): string => {
   if (!n) return "";
-  if (it.category === "medication" || it.category === "alert") return JSON.stringify(n.medications);
+  if (it.category === "alert") return warnedAbout(n, it.item_id);
+  if (it.category === "medication") return JSON.stringify(n.medications);
   if (it.category === "order") return JSON.stringify(n.orders);
   if (it.category === "procedure") return JSON.stringify([n.billing.procedures, n.billing.diagnostics]);
   if (it.category === "follow_up") return n.follow_up ?? "";
@@ -389,11 +392,11 @@ export default function Visit() {
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
 
-  // Medication drafts changed: re-run the allergy / drug-disease checks (same rules the server applies at Sign).
-  const medKey = JSON.stringify(note?.medications ?? null), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
+  // Prescriptions or the drugs given today changed: re-run the allergy / drug-disease checks (same rules the server applies at Sign).
+  const medKey = JSON.stringify(note && [note.medications, givenToday(note)]), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
   useEffect(() => {
     if (!note) return;
-    const t = setTimeout(() => api<Alert[]>(`/encounters/${id}/check-meds`, { body: { medications: note.medications } })
+    const t = setTimeout(() => checkMeds(id, note)
       .then((stop) => setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
     return () => clearTimeout(t);
   }, [medKey, chartKey]);
