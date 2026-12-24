@@ -17,7 +17,7 @@ export const SEX: Record<string, string> = { M: "male", F: "female", U: "not rec
 export function OtherChart({ pid, rows, mixed, short }: { pid: string; rows?: any[]; mixed?: string | null; short?: boolean }) {
   const eye = (r: any) => (r.eye && r.eye !== "NA" ? <> {EYE(r.eye)}</> : null);
   const list = (x: any[], one: (r: any) => React.ReactNode) => x.map((r, i) => <span key={i}>{i > 0 && ", "}{one(r)}</span>);
-  return <>{mixed && <div className="alert warn" data-testid="mixed-up" style={{ whiteSpace: "pre-line" }}>{short ? mixed.split("\n")[0] : mixed}{"\n"}<span className="muted">{short && mixed.includes("\n- ") ? `${mixed.split("\n- ").length - 1} entries are listed on the page. ` : ""}This stands here until a technician has gone through the lists with the patient.</span></div>}
+  return <>{mixed && <div className="alert warn" data-testid="mixed-up" style={{ whiteSpace: "pre-line" }}>{short ? mixed.split(" From that time,")[0].split("\n")[0] : mixed}{"\n"}<span className="muted">{short && mixed.includes("\n- ") && "What it can be about is listed on the page. "}This stands here until a technician has gone through the lists with the patient.</span></div>}
     {(rows ?? []).map((o) => { const says = [
       o.allergies.length > 0 && <b>allergy to {list(o.allergies, (a) => a.substance + (a.reaction ? ` (${a.reaction})` : ""))}</b>,
       o.mentioned?.length > 0 && <b>an allergy was mentioned there, not confirmed: {o.mentioned.join(", ")}</b>,

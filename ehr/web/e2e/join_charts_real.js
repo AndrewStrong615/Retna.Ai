@@ -142,7 +142,7 @@ async function confirmAll(p) {
   await api(`/encounters/${visitB}/process`, { token: doctor, body: { transcript: 'IOP 14 OD, 15 OS. Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor, return in 1 year.' } });
   await eye.setViewportSize({ width: 1024, height: 700 }); await eye.reload(); await confirmAll(eye); await eye.locator('[data-testid=review-sign]:not([disabled])').click();
   const foot = eye.locator('[data-testid=sign-dialog] .signfoot'); await foot.locator('[data-testid=mixed-up]').waitFor(); await shot(eye, 'mixed-up-signing');
-  check(/entries are listed on the page/.test(await foot.innerText()) && !/iodine/.test(await foot.innerText()) && (await foot.boundingBox()).height < 330, 'the signing window says it in short'); await eye.keyboard.press('Escape');
+  check(/is listed on the page/.test(await foot.innerText()) && !/iodine/.test(await foot.innerText()) && (await foot.boundingBox()).height < 330, 'the signing window says it in short'); await eye.keyboard.press('Escape');
   check((await api(`/patients/${B}`, { token: doctor })).allergies.length === 2 && await front.locator('[data-testid=other-chart]').count() === 0, 'and two people are not called one again');
   // from the chart, by searching for the other one; the server's question about "two people" needs its own yes
   await front.locator('text=Join with another chart').click(); await front.fill('[aria-label="Search patients"]', 'Rosa ' + last);
