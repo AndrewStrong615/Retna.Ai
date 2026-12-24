@@ -443,9 +443,15 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (p[2] === "fill") {
       if (!said(body.drug) && !said(body.lot)) fail("nothing to add", 422);
       if ((said(body.drug) && t.drug) || (said(body.lot) && t.lot)) fail("already recorded: if it is wrong, take the treatment off with a reason and enter it again", 409);
-      Object.assign(t, { drug: t.drug ?? said(body.drug), lot: t.lot ?? said(body.lot), filled_at: now() });
-      if (said(body.drug)) answered(`recorded on the chart: ${t.drug}`);
-      return done(t);
+      const full = { ...t, drug: t.drug ?? said(body.drug), lot: t.lot ?? said(body.lot), filled_at: now() };
+      // nobody could compare it before the signature: the physician hears of a clash with the chart now
+      const wrong: string[] = said(body.drug) ? await ask("filled", full, undefined, visitOf(db, { ...t }, me.sub)) : [];
+      const at = db.treatments!.findIndex((x) => x.treatment_id === t.treatment_id && !x.removed_at && x.drug === t.drug && x.lot === t.lot);   // while the check ran, another window may have been quicker
+      if (at < 0) fail("already recorded: if it is wrong, take the treatment off with a reason and enter it again", 409);
+      db.treatments![at] = full;
+      if (said(body.drug)) answered(`recorded on the chart: ${full.drug}`);
+      if (wrong.length) task(db, t.patient_id, t.encounter_id, "clinical", `Drug warning after the injection: ${full.drug}`, t.eye !== "NA" ? t.eye : null, "provider", null, `The drug was recorded after the visit was signed. ${wrong.join(". ")}.`.slice(0, 2000), true);
+      return done(full);
     }
     if (String(body.reason).trim().length < 3) fail("give a reason", 422);
     if (role !== "provider" && t.source === "signed visit") fail("this treatment is part of a signed note: only a physician can take it off", 403);

@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, pressure, problem_list, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, logsafe, med_list, pressure, problem_list, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -934,7 +934,7 @@ def context(conn, e) -> dict:
     audit.read(conn, "recalls", recalls, "recall_id")
     audit.read(conn, "tasks", tasks, "task_id")
     alerts = cds.alerts(lists["allergies"], lists["problems"], [], recalls, today=db.today(conn))
-    alerts += cds.on_the_list(lists["allergies"], lists["problems"], lists["medications"])
+    alerts += drug_check.on_the_list(lists, e["dob"], e["date_of_service"])
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
@@ -1088,7 +1088,7 @@ def draft_out(conn, e, result: scribe.ScribeResult, masked: str, ms: int) -> dic
     """The stored content of an AI draft: the reviewed result with its coding problems, alerts and origin."""
     problems = scribe.check(result.billing, e["date_of_service"]) + treatments_mod.billed_twice(result.billing.procedures)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    return {**result.model_dump(), "problems": problems, "alerts": said_risks.alerts(lists, masked, [m.model_dump() for m in result.medications]),
+    return {**result.model_dump(), "problems": problems, "alerts": drug_check.visit(lists, masked, result.medications, result.billing.procedures, None, result.billing.icd10_codes, _plan_words(result.findings), e["dob"], e["date_of_service"]),
             "total_charges": scribe.total_charges(result.billing, charges.prices(conn, e["date_of_service"])),
             "drugs_heard": treatments_mod.heard(masked), "drug_quotes": treatments_mod.drug_quotes(masked),
             "model": scribe.label(), "served_by": result._served_by, "simulated": scribe.simulated(),
@@ -1127,15 +1127,18 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
 
 class MedCheck(BaseModel):
     medications: list[scribe.MedDraft]
+    procedures: list[scribe.Code] = []                          # with treatments: the drugs given today
+    treatments: list[treatments_mod.Detail] = []
+    diagnoses: list[scribe.Diagnosis] = []
 
 
 @app.post("/encounters/{encounter_id}/check-meds")
 def check_meds(encounter_id: UUID, body: MedCheck, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """Decision support for the medication drafts as the physician edits them (same rules as /sign)."""
+    """Decision support for the prescriptions and the drugs given today, as the physician edits them (same rules as /sign)."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
     masked = _latest_draft(conn, e)["transcript"]      # the same words /sign reads
-    return [a for a in said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
+    return [a for a in drug_check.visit(lists, masked, body.medications, body.procedures, body.treatments, body.diagnoses, None, e["dob"], e["date_of_service"])
             if a["severity"] == "stop"]
 
 
@@ -1305,7 +1308,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     active = lists["medications"]
     if body.medication_list and body.medication_list.shown != {m["med_id"] for m in active}:
         raise HTTPException(409, {"code": "medication_list_changed", "message": MED_LIST_CHANGED})
-    alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
+    alerts = drug_check.visit(lists, masked, body.medications, body.billing.procedures, body.treatments, body.billing.icd10_codes, _plan_words(body.findings), e["dob"], e["date_of_service"])
     stops = [a for a in alerts if a["severity"] == "stop"]
     # Review of the EXACT submitted note (review_protocol.py): a confirmation counts only for the value it was made
     # about. Saved confirmations of the current working draft count too, but only where their fingerprint still equals
@@ -1432,6 +1435,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                             "AND role = 'technician' AND title = %s AND status = 'open' RETURNING 1", (said, pid, title)).fetchone():
             _task(conn, pid, encounter_id, "clinical", title, None, "technician", detail=f"Said at the visit: \u201c{said}\u201d Ask the patient and {ask}; close with what was found.")
     for a_id, msg in stop_acked.items():   # an overridden allergy/drug alert: clinical staff confirm before dispensing
+        if ":given:" in a_id:              # it is in the eye already: nothing to hold back, and the confirmation is kept with the signed note
+            continue
         _task(conn, pid, encounter_id, "clinical", "Alert overridden at signing: " + msg, None, "technician",
               detail="The physician acknowledged this decision-support alert and kept the medication. Confirm with "
                      "the patient (reaction history) before the prescription leaves the clinic; close with what was found.")

@@ -4,6 +4,7 @@
 import { api } from "@/lib/api";
 import { diffContent, type Content } from "./drafts";
 import type { Note } from "./model";
+import { givenToday } from "./treatments";
 
 export const getEncounter = (id: string, background = false) => api(`/encounters/${id}`, { background });
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
@@ -13,7 +14,7 @@ export const diagnosisCodes = (q: string, assessment: string) => api<{ codes: No
 type Service = { code: string; description: string };
 export type BillingCodes = { visit: Service[]; procedures: Service[]; tests: Service[] };
 export const billingCodes = () => api<BillingCodes>("/billing-codes");
-export const checkMeds = (id: string, medications: Note["medications"]) => api<any[]>(`/encounters/${id}/check-meds`, { body: { medications } });
+export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounters/${id}/check-meds`, { body: { medications: n.medications, ...givenToday(n) } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
   same: string[]; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[] };

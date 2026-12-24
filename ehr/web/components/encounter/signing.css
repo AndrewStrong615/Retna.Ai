@@ -30,8 +30,10 @@
 .ws .scanask .allreads button[aria-pressed=true] { background: #1d2025; border-color: #1d2025; color: #fff; } .ws .scanask .allreads button[aria-disabled=true] { opacity: .5; cursor: default; }
 @media (max-width: 520px) { .ws .signscan { grid-template-columns: 1fr; } }
 @media (pointer: coarse) { .ws .signscan .offer, .ws .scanask .allreads button, .ws .signscan .what > .link { min-height: 44px; } .ws .signscan header a { padding: 11px 0; } }
-/* Sign stays in reach when the window is taller than the screen */
-.ws .signrow { position: sticky; bottom: -18px; margin: 0 0 -18px; padding: 10px 0 18px; background: var(--surface); justify-content: flex-start; flex-direction: row-reverse; }
+/* Sign, and why it cannot be pressed, stay in sight when the window is taller than the screen. The window hangs from the top: a warning that comes in makes it longer and moves no button above it. */
+.ws .signfoot { position: sticky; bottom: -18px; margin: 0 0 -18px; padding: 10px 0 18px; background: var(--surface); } .ws .signfoot > p { margin: 0 0 10px; }
+.ws .signrow { justify-content: flex-start; flex-direction: row-reverse; }
+.ws .scrim2:has(> [data-testid=sign-dialog]) { align-items: flex-start; padding-top: 7vh; } .ws .dlg2[data-testid=sign-dialog] { max-height: 90vh; }
 .ws .again { margin: 0 0 12px -4px; } .ws .again p { margin: 4px 0 0; font-size: 14.5px; white-space: pre-wrap; }
 
 /* a one-line field that grows instead of cutting its text off */

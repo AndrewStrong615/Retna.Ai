@@ -1,7 +1,8 @@
 """The drugs an eye clinic uses, and what their labels say about allergies and diseases. Data only: cds.py reads it.
 
 Written on 2026-12-23 from drug labels (US prescribing information; another country's label only where the US one says nothing). NOT a
-licensed drug database: a clinic that goes live must replace it with one. It holds no drug interactions, doses, ages or breast feeding.
+licensed drug database: a clinic that goes live must replace it with one. It holds a handful of drug pairs and one age (PAIRS, TWICE, AGES at the
+end), and no doses or breast feeding.
 
 DRUGS, one line per ingredient:  names | brands | allergy family | risk classes | in the bottle | label it was taken from
   names          the generic name first, then other spellings
@@ -40,7 +41,8 @@ pilocarpine | isopto carpine, pilopine, vuity, qlosi | | miotic | bak | Isopto C
 echothiophate | phospholine | | miotic, phospholine | | Phospholine Iodide
 aceclidine | vizz | | miotic | | Vizz
 prednisolone, pred, prednisolone acetate, prednisolone phosphate | pred forte, predforte, pred mild, omnipred, econopred, inflamase | corticosteroid | steroid drops | bak, sulfite | Pred Forte
-dexamethasone, dexameth, dex | maxidex, decadron, dextenza, dexycu, ozurdex | corticosteroid | steroid drops | bak | Maxidex
+dexamethasone, dexameth, dex | maxidex, decadron, dextenza, dexycu | corticosteroid | steroid drops | bak | Maxidex
+dexamethasone implant, dexamethasone intravitreal implant, dexamethasone 0 7 mg implant, dexamethasone 0 7 mg intravitreal implant, dexamethasone intravitreal, intravitreal dexamethasone, dex implant | ozurdex | corticosteroid | into the eye, implant, ozurdex | | Ozurdex
 difluprednate | durezol | corticosteroid | steroid drops | | Durezol
 loteprednol | lotemax, alrex, inveltys, eysuvis | corticosteroid | steroid drops | bak | Lotemax
 fluorometholone | fml, flarex | corticosteroid | steroid drops | bak | FML
@@ -48,12 +50,12 @@ rimexolone | vexol | corticosteroid | steroid drops | bak | Vexol
 clobetasol | | corticosteroid | steroid drops | | clobetasol ophthalmic
 prednisone | deltasone, rayos | corticosteroid | | | prednisone tablets
 methylprednisolone | medrol, solu medrol, depo medrol | corticosteroid | | | Medrol
-triamcinolone | kenalog, triesence, xipere, triamcinolone acetonide | corticosteroid | | | Triesence
+triamcinolone | kenalog, triesence, xipere, triamcinolone acetonide | corticosteroid | injected steroid | | Triesence
 hydrocortisone, cortisone | cortef | corticosteroid | | | Cortef
 budesonide | pulmicort, rhinocort | corticosteroid | | | budesonide
 fluticasone | flonase, flovent | corticosteroid | | | fluticasone
 mometasone | nasonex | corticosteroid | | | mometasone
-fluocinolone | iluvien, yutiq, retisert | corticosteroid | | | Iluvien
+fluocinolone, fluocinolone implant | iluvien, yutiq, retisert | corticosteroid | into the eye, implant | | Iluvien
 moxifloxacin, moxi | vigamox, moxeza, avelox | fluoroquinolone | fluoroquinolone | | Vigamox
 ofloxacin, oflox | ocuflox, floxin | fluoroquinolone | fluoroquinolone | bak | Ocuflox
 ciprofloxacin, cipro | ciloxan | fluoroquinolone | fluoroquinolone | bak | Ciloxan
@@ -81,7 +83,7 @@ bacitracin | ak tracin | | | | bacitracin ophthalmic
 gramicidin | | | | | Neosporin
 chloramphenicol | chloroptic | | | | chloramphenicol
 clindamycin | cleocin | | | | Cleocin
-vancomycin, vanco | vancocin | | | | vancomycin
+vancomycin, vanco | vancocin, vanc | | | | vancomycin
 rifampin | rifadin | | | | rifampin
 metronidazole | flagyl | | | | Flagyl
 linezolid | zyvox | | | | Zyvox
@@ -107,6 +109,7 @@ valacyclovir, valaciclovir | valtrex | acyclovir | antiviral tablets | | Valtrex
 famciclovir | famvir | penciclovir | antiviral tablets | | Famvir
 penciclovir | denavir | penciclovir | | | Denavir
 ganciclovir | zirgan, cytovene | ganciclovir | | bak | Zirgan
+foscarnet | foscavir | | | | Foscavir
 valganciclovir | valcyte | ganciclovir | antiviral tablets, fetal harm | | Valcyte
 trifluridine | viroptic | | | thimerosal | Viroptic
 natamycin | natacyn | | | bak | Natacyn
@@ -164,14 +167,14 @@ bupivacaine | marcaine | amide anesthetic | | | Marcaine
 mepivacaine | carbocaine | amide anesthetic | | | Carbocaine
 fluorescein | ak fluor, fluorescite | | | | AK-Fluor
 indocyanine, indocyanine green, icg | | iodide dye | | | indocyanine green
-povidone iodine, povidone, iodine, iodides | betadine | iodine | | | Betadine Ophthalmic
-aflibercept | eylea, pavblu, yesafili, opuviz, ahzantive, enzeevu | | | | Eylea
-ranibizumab | lucentis, byooviz, cimerli, susvimo | | | | Lucentis
-bevacizumab | avastin, mvasi, zirabev | | | | Avastin
-faricimab | vabysmo | | | | Vabysmo
-brolucizumab | beovu | | | | Beovu
-pegcetacoplan | syfovre | | | | Syfovre
-avacincaptad | izervay | | | | Izervay
+povidone iodine, povidone, iodine, iodides, pvp i, pvp iodine, pvi | betadine, beta dine, betadyne, betadene, iodone, ioban | iodine | | | Betadine Ophthalmic
+aflibercept | eylea, eydenzelt, eyelea, elyea, eyela, eylia, eylya, eilea, pavblu, yesafili, opuviz, ahzantive, enzeevu | | into the eye, anti-vegf, not inflamed | | Eylea
+ranibizumab | lucentis, byooviz, cimerli, susvimo | | into the eye, anti-vegf, inflamed with care | | Lucentis
+bevacizumab | avastin, avistan, avastan, avasten, avastine, mvasi, zirabev, lytenava, bevacizumab vikg | | into the eye, anti-vegf, inflamed with care | | Avastin
+faricimab | vabysmo, vabismo, vabysimo | | into the eye, anti-vegf, not inflamed | | Vabysmo
+brolucizumab | beovu, beovue, beouvu | | into the eye, anti-vegf, not inflamed | | Beovu
+pegcetacoplan | syfovre | | into the eye, not inflamed | | Syfovre
+avacincaptad | izervay | | into the eye, not inflamed | | Izervay
 verteporfin | visudyne | | | | Visudyne
 teprotumumab | tepezza | | fetal harm | | Tepezza
 methotrexate, mtx | trexall, rheumatrex, otrexup | | fetal harm, methotrexate | | methotrexate
@@ -202,6 +205,13 @@ glycerin | | | | | glycerin
 mitomycin | mitosol | | | | Mitosol
 gabapentin | neurontin | | | | gabapentin
 amitriptyline | elavil | | | | amitriptyline
+phenelzine | nardil | | | | Nardil
+moclobemide | manerix, aurorix | | | | Manerix
+tranylcypromine | parnate | | | | Parnate
+isocarboxazid | marplan | | | | Marplan
+selegiline | eldepryl, zelapar, emsam | | | | selegiline
+rasagiline | azilect | | | | Azilect
+safinamide | xadago | | | | Xadago
 """
 
 COMBINED = """
@@ -243,6 +253,15 @@ cais = acetazolamide + methazolamide + dorzolamide + brinzolamide
 cyclomydril = cyclopentolate + phenylephrine
 omidria = phenylephrine + ketorolac
 visine a = naphazoline + pheniramine
+tri moxi = triamcinolone + moxifloxacin
+dex moxi = dexamethasone + moxifloxacin
+anti vegf = aflibercept + ranibizumab + bevacizumab + faricimab + brolucizumab
+anti vegf injection = aflibercept + ranibizumab + bevacizumab + faricimab + brolucizumab
+anti vegf injections = aflibercept + ranibizumab + bevacizumab + faricimab + brolucizumab
+mao inhibitor = phenelzine + tranylcypromine
+mao inhibitors = phenelzine + tranylcypromine
+maoi = phenelzine + tranylcypromine
+maois = phenelzine + tranylcypromine
 """
 
 # Nothing to check: the label has no contraindication but the product itself.
@@ -255,10 +274,11 @@ punctal plug, punctal plugs, serum tears, autologous serum, lacrisert, eye wash,
 # Medicines for the rest of the body whose disease warnings were not read: the screen says that only the allergies were checked.
 NOT_COMPARED = """metoprolol, atenolol, propranolol, carvedilol, bisoprolol, nadolol, clonidine, prednisone, methylprednisolone, hydrocortisone, clarithromycin, sulfadiazine, sulfasalazine, rifampin,
 metronidazole, linezolid, ivermectin, voriconazole, fluconazole, amphotericin, ibuprofen, naproxen, indomethacin, meloxicam, celecoxib, aspirin, acetaminophen, adalimumab, infliximab, chloroquine,
-hydroxychloroquine, diphenhydramine, hydroxyzine, diazepam, lorazepam, tramadol, oxycodone, hydrocodone, codeine, mannitol, glycerin, gabapentin, amitriptyline"""
+hydroxychloroquine, diphenhydramine, hydroxyzine, diazepam, lorazepam, tramadol, oxycodone, hydrocodone, codeine, mannitol, glycerin, gabapentin, amitriptyline,
+phenelzine, tranylcypromine, isocarboxazid, moclobemide, selegiline, rasagiline, safinamide"""
 
 # Words that say this bottle holds no benzalkonium, whatever the usual product does.
-NO_BAK = r"\b(?:pf|preservative free|preservativefree|nonpreserved|non preserved|unpreserved|without preservatives?|ocudose|alphagan|xelpros|iyuzeh|acuvail|omidria|ointment|oint|ung|tablets?|tabs?|capsules?|caps?|pills?|oral|mg(?! ml)|z pac?k|zithromax|levaquin|avelox|toradol|sprix|zyrtec|dextenza|dexycu|ozurdex|durysta|decadron|catapres|qlosi|travatan|idose|bactrim|septra)\b"
+NO_BAK = r"\b(?:pf|preservative free|preservativefree|nonpreserved|non preserved|unpreserved|without preservatives?|ocudose|alphagan|xelpros|iyuzeh|acuvail|omidria|ointment|oint|ung|tablets?|tabs?|capsules?|caps?|pills?|oral|mg(?! ml)|z pac?k|zithromax|levaquin|avelox|toradol|sprix|zyrtec|dextenza|dexycu|ozurdex|durysta|decadron|catapres|qlosi|travatan|idose|bactrim|septra|injection)\b"
 
 # Another member of the family is as good as the drug itself ("stop": the labels rule it out or warn of the same reaction) or worth a line ("info").
 #   family: (level, words that mean the whole family)
@@ -271,7 +291,7 @@ FAMILIES = {
     "aminoglycoside": ("stop", r"aminoglycosides?|mycins"),                                                     # cross-sensitivity (Tobrex); ruled out for the injections
     "tetracycline": ("stop", r"tetracyclines?|[a-z]+cyclines"),                                           # "any of the tetracyclines" (doxycycline)
     "nsaid": ("stop", r"nsaids?|anti ?inflammator(?:y|ies)"),                                              # aspirin and other NSAIDs (Acular)
-    "corticosteroid": ("stop", r"(?:cortico)?steroids?|cortisones?"),                                      # "to other corticosteroids" (Pred Forte)
+    "corticosteroid": ("stop", r"(?:cortico)?ster(?:oi|io)ds?|cortisones?"),                                      # "to other corticosteroids" (Pred Forte)
     "beta blocker": ("info", r"beta ?(?:adrenergic )?blockers?|bbs?"),
     "acyclovir": ("stop", r"(?!x)x"),                                                                      # "valacyclovir or acyclovir" (Valtrex)
     "penciclovir": ("stop", r"(?!x)x"),                                                                    # "famciclovir or penciclovir" (Famvir)
@@ -293,6 +313,7 @@ IN_THE_BOTTLE = {"bak": ("benzalkonium chloride", r"benzalkonium|bak|bac|preserv
 
 # risk class ("oral ..." = only as a tablet) | disease (diseases.DISEASES) | stop = the label rules it out, info = one quiet line | what the label says | label
 _L = "https://www.drugs.com/pro/"
+_IN = "the label rules it out with an infection in or around the eye"
 RISKS = [
     ("lung", "lung", "stop", "non-selective beta blocker drops can cause bronchospasm in asthma/COPD", _L + "timolol-ophthalmic.html"),
     ("betaxolol", "lung", "info", "less risky for the lungs than timolol, but the label asks for caution", _L + "betoptic-s.html"),
@@ -327,6 +348,52 @@ RISKS = [
     ("phospholine", "narrow angle", "stop", "the label rules it out in most kinds of angle closure: it can close the angle further", _L + "phospholine-iodide.html"),
     ("prostaglandin", "iritis", "info", "the label asks for caution in uveitis or iritis: it can add to the inflammation", "https://pdf.hres.ca/dpd_pm/00036953.PDF"),
     ("miotic", "iritis", "info", "not recommended while the iris is inflamed", _L + "vuity.html"),
+    # drugs put into the eye. "injected ..." = only when it is given at the visit (the same drug is also a cream or a shot in the arm)
+    ("into the eye", "infected eye", "stop", _IN, _L + "eylea.html"),
+    ("into the eye", "infected cornea", "stop", _IN, _L + "eylea.html"),
+    ("into the eye", "corneal ulcer", "stop", _IN, _L + "eylea.html"),
+    ("into the eye", "infected eye, eased", "info", "the label rules it out if that infection is active now", _L + "eylea.html"),
+    ("into the eye", "corneal ulcer, eased", "info", "the label rules it out if that infection is active now", _L + "eylea.html"),
+    ("steroid drops", "corneal ulcer, eased", "info", "the label rules out steroid drops while a purulent infection is not treated yet", _L + "pred-forte.html"),
+    ("not inflamed", "inflamed eye", "stop", "the label rules it out while the inside of the eye is inflamed", _L + "eylea.html"),
+    ("not inflamed", "inflamed eye, eased", "info", "the label rules it out if that inflammation is active now", _L + "eylea.html"),
+    ("inflamed with care", "inflamed eye", "info", "labels of the newer drugs of this kind rule it out while the inside of the eye is inflamed", _L + "vabysmo.html"),
+    ("anti-vegf", "pregnancy", "info", "only if the benefit justifies the risk to the baby", _L + "eylea.html"),
+    ("injected steroid", "infected eye", "stop", _IN, _L + "xipere.html"),
+    ("injected steroid", "infected cornea", "stop", _IN, _L + "xipere.html"),
+    ("injected steroid", "corneal ulcer", "stop", _IN, _L + "xipere.html"),
+    ("implant", "glaucoma", "info", "the label rules it out once the cup-to-disc ratio is over 0.8", _L + "iluvien.html"),
+    ("ozurdex", "torn capsule, eased", "info", "the label rules it out if the posterior lens capsule is torn or missing: the implant can move to the front of the eye", _L + "ozurdex.html"),
+    ("ozurdex", "torn capsule", "stop", "the label rules it out with a torn or missing posterior lens capsule: the implant can move to the front of the eye", _L + "ozurdex.html"),
     ("tetracycline", "pregnancy", "stop", "it can harm the baby's teeth and bones", _L + "doxycycline.html"),
     ("fetal harm", "pregnancy", "stop", "the label warns of severe harm to the unborn baby", _L + "methotrexate.html"),
 ]
+
+# ---------- two drugs together, and age: a short list, not an interaction database ----------
+# Everything that is not here is not compared, and nothing on the screen says it was.
+KINDS = {
+    "MAO inhibitor": "phenelzine, tranylcypromine, isocarboxazid, moclobemide, selegiline, rasagiline, safinamide, linezolid",
+    "brimonidine": "brimonidine", "apraclonidine": "apraclonidine",
+    "beta blocker drop": "timolol, levobunolol, carteolol, metipranolol, betaxolol",
+    "prostaglandin drop": "latanoprost, latanoprostene, bimatoprost, travoprost, tafluprost",
+    "brimonidine-type drop": "brimonidine, apraclonidine",
+    "carbonic anhydrase inhibitor drop": "dorzolamide, brinzolamide",
+    "carbonic anhydrase inhibitor tablet": "acetazolamide, methazolamide",
+    "netarsudil drop": "netarsudil",
+}
+# kind | kind | stop or info | what the labels say | label
+PAIRS = [
+    ("brimonidine", "MAO inhibitor", "stop", "the Canadian and UK labels rule them out together; the US label warns of low blood pressure", "https://pdf.hres.ca/dpd_pm/00067451.PDF"),
+    ("apraclonidine", "MAO inhibitor", "stop", "the label rules them out together", _L + "iopidine.html"),
+]
+# Two of one kind in one eye (tablets: in one person). One quiet line: the labels do not recommend it, they do not rule it out.
+TWICE = [
+    ("beta blocker drop", "the label does not recommend two beta blocker drops", _L + "timolol-ophthalmic.html"),
+    ("prostaglandin drop", "the label does not recommend two of these: the pressure can go up", _L + "latanoprost.html"),
+    ("brimonidine-type drop", "the same kind of drug twice", _L + "alphagan-p.html"),
+    ("carbonic anhydrase inhibitor drop", "the same kind of drug twice", _L + "cosopt.html"),
+    ("carbonic anhydrase inhibitor tablet", "the same kind of drug twice: the side effects add up", _L + "methazolamide.html"),
+    ("netarsudil drop", "the same drug twice", _L + "rocklatan.html"),
+]
+# kind | under this age in years | stop or info | what the label says | label
+AGES = [("brimonidine", 2, "stop", "the label rules it out under 2 years of age: it can slow or stop a baby's breathing", _L + "alphagan-p.html")]

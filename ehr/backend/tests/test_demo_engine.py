@@ -297,14 +297,34 @@ def test_no_known_allergies_until_one_is_dictated(both):
 
 def test_the_drug_nobody_named(both):
     def story(a):
-        pid, eid = new_visit(a)
+        pid, eid = new_visit(a, {"allergies": ["faricimab"]})
         _, body = draft(a, eid, "Macula OD subretinal fluid. Intravitreal injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks.", [WET])
         body["billing"]["icd10_codes"] = [WET]
         assert sign(a, eid, body)[-1][0] == 200
         t = ok(a("provider", "GET", f"/patients/{pid}"))["treatments"][0]["treatment_id"]
         fill = lambda drug: a("technician", "POST", f"/treatments/{t}/fill", {"drug": drug})[0]
-        return fill("unknown"), chart(a, pid), fill("faricimab"), fill("Eylea"), chart(a, pid)
+        out = fill("unknown"), chart(a, pid), fill("faricimab"), fill("Eylea"), chart(a, pid)
+        assert "Drug warning after the injection" in json.dumps(out[-1]), out[-1]
+        return out
     same(both, "drug", story)
+
+
+def test_a_drug_given_today_the_patient_is_allergic_to(both):
+    """The check of what goes into the eye today: in the draft, while the drug is chosen, at the signature and on the list of the next visit."""
+    def story(a):
+        pid, eid = new_visit(a, {"allergies": ["Eylea", "iodine"], "medications": [("brimonidine 0.2%", "OU", "bid"), ("phenelzine 15 mg", "NA", "tid")]})
+        note, body = draft(a, eid, "Macula OD subretinal fluid. Eylea injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks.", [WET])
+        body["billing"]["icd10_codes"] = [WET]
+        body["treatments"] = [{"code": "67028", "eye": "OD", "drug": "Eylea", "lot": None}]
+        warned = a("provider", "POST", f"/encounters/{eid}/check-meds", {"medications": [], "procedures": body["billing"]["procedures"], "treatments": body["treatments"], "diagnoses": [WET]})
+        assert ":given:" in json.dumps(warned)
+        done = sign(a, eid, body)
+        assert done[0][0] == 422 and done[-1][0] == 200, done
+        done[-1][1]["claim_review"] = []              # the demo does not bill the drug (LEFT_OUT)
+        before, then = chart(a, pid), next_visit(a, pid)
+        assert not any("overridden" in t for t in before["tasks"]) and "On the medication list: " in json.dumps(then), before      # it is in the eye: nothing to hold back; brimonidine beside an MAO inhibitor
+        return note, warned, done, [{**x, "tasks": [t for t in x["tasks"] if "laim" not in t]} for x in (before, then)]
+    same(both, "given", story)
 
 
 def test_what_the_front_desk_and_billing_see_of_a_chart(both):
