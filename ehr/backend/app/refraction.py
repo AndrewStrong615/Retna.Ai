@@ -184,7 +184,7 @@ EYE = re.compile(r"\b(?:right|left|both|o[dsu]|each eye)\b", I)
 VALUE = re.compile(rf"\d|\b{_NW}\b", I)
 FIXES = re.compile(sr.CORRECTION.pattern + r"|\b(?:mixed|other way|opposite|vice versa|wrong|mistake\w*|delete|undo|oops|pardon|transpos\w*|I meant|scratch|my bad|should (?:be|have|read)(?=\W+(?:\d|plus|minus|axis|one|two|three)))\b", I)
 THESE = re.compile(r"\W*(?:and |but |so |oh |no |also )*(?:that|this|these|those|it|(?:make|change) (?:it|that|this))\b(?! (?:eye|patient|visit)\b)", I)
-NUMBERS = re.compile(r"\b(?:these|those|the|that|this) (?:\w+ )?(?:numbers?|powers?|values?)\b|\b(?:unreliable|inaccurate)\b", I)
+NUMBERS = re.compile(r"\b(?:these|those|the|that|this) (?:\w+ )?(?:numbers?|powers?|values?)\b|\b(?:unreliable|inaccurate|not reliable|to trust|with (?:that|this|these|those))\b", I)
 SLASHED = re.compile(r"\b(?:refraction|mrx|rx|glasses)\b\W+(?:is |was )?\d{1,2}\.\d\d ?/ ?\d{1,2}\.\d\d", I)
 POWER_LIKE = re.compile(r"(?<![\d./])\d{1,2}\.(?:00|25|50|75)\b(?! ?(?:%|percent|mg|mm|ml|mcg|cc|/))", I)
 AT_ONCE = re.compile(FIXES.pattern + r"|\bno\b(?=\W*[,.;]|\W+(?:wait|sorry|it|that|the (?:axis|add|cyl|other)|axis|\d|minus|plus|make))|\bshould (?:be|have|read)\b|\binstead\b", I)      # right behind the numbers, or among them
@@ -351,6 +351,8 @@ def _read(toks: list, open_end: bool = False) -> tuple[dict, str | None, list]:
         raise _Bad("whose add it is was not clear" if items[-1][0] != "P" else "whose prism it is was not clear")
     # who is whose: the eye before its numbers all through, or behind them all through
     kinds = "".join(x[0] for x in items)
+    if re.search(r"AE?NE$", kinds) and len(items[-1][1]) == 2:             # "add +2.00 J1 OU": the near vision goes with the add anyway
+        items, kinds = items[:-1], kinds[:-1]
     order = re.sub("[^EL]", "", kinds)
     got: dict[str, Lens] = {}
     place: dict[str, int] = {}
@@ -704,10 +706,11 @@ def regions(text: str) -> list[Region]:
     shown = " ".join(r.words for r in out)
     begins = [r.start for r in out]
     ends = list(accumulate((r.end for r in out), max))
+    behind = {bisect_right(starts, r.end - 1) for r in out if r.kind != "other"}      # the sentence right behind them: "Lenscrafters.", "Sign error."
     said = []                                                             # (how much it matters, where, the words)
     for n, (a, b) in enumerate(cuts):
         if n not in own:
-            if _may_speak(w := _said(text, a, min(b, a + LONG))) and w not in shown:
+            if (_may_speak(w := _said(text, a, min(b, a + LONG))) or n in behind and not _subject(w)) and w not in shown:
                 said.append((not (FIXES.search(w) or SWAP.search(w) or ABOUT.search(w) or THESE.match(w)), a, w[:LONG // 2]))
             continue
         for m in [*FIXES.finditer(text, a, b), *SWAP.finditer(text, a, b), *(m for m in ABOUT.finditer(text, a, b) if AGAINST.search(text[max(a, m.start() - 40):m.end() + 40]))]:      # speech without full stops

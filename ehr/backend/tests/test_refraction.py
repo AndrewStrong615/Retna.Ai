@@ -92,7 +92,7 @@ def test_one_press_files_what_was_said_and_answers_the_question(said, od, os):
     ("Refraction right eye 2.25, left eye 1.75.", {}), ("Refraction OD two twenty five OS one seventy five.", {}), ("Refraction revealed minus 2 OD and minus 3 OS.", {"OD": "-2.00 sphere", "OS": "-3.00 sphere"}), ("MRx OD minus 2 ¼, OS minus 1 ¾.", {}),
     ("Right eye minus 2, left eye minus 3.", {"OD": "-2.00 sphere", "OS": "-3.00 sphere"}), ("She needs minus 2 in the right and minus 3 in the left.", {"OD": "-2.00 sphere", "OS": "-3.00 sphere"}), ("Reading add two fifty.", {}),
     ("Refraction +2.50 add OD -2.25 OS -1.75.", {"OD": "-2.25 sphere add +2.50", "OS": "-1.75 sphere add +2.50"}), ("MRx add +2.50 J1 OD -1.00 OS -1.25.", None), ("Refraction. J1 with +1.00 right eye add +2.50 J1.", None),
-    ("Spherical equivalent OD -2.50 OS -1.75.", {}), ("Acuvue -3.00 right, -2.75 left.", {}),
+    ("MRx OD -2.25 OS -1.75 add +2.00 J1 OU.", {"OD": "-2.25 sphere add +2.00 J1", "OS": "-1.75 sphere add +2.00 J1"}), ("Spherical equivalent OD -2.50 OS -1.75.", {}), ("Acuvue -3.00 right, -2.75 left.", {}),
 ])
 def test_whatever_is_not_plain_is_asked_about_and_never_filed(said, lines):
     od, os, ask, offered = read(said + REST)
@@ -383,7 +383,7 @@ def test_words_added_after_the_press_are_not_answered_by_it(later):
 
 @pytest.mark.parametrize("later", ["These are from 3 years ago.", "That was two years ago.", "The optician measured these 2 months ago.", "Those are not hers, they belong to patient 12.", "Those are her 12 year old daughter's numbers.", "That is 2.75, not 2.25.",
                                    "I said 90, it is 80.", "Make it 2.50.", "Change it to 2.50.", "That was before her cataract surgery.", "Cataract makes this unreliable.", "Vision with these numbers was poor.", "Vision better with 2.50 on the right.",
-                                   "IOP 15 OU. On recheck right 2.50.", "Needs 2.50 for reading.", "No smoking. Lives alone. Her mother says hello. No allergies. That is from work. No pain. No flashes. Those are her husband's numbers."])
+                                   "Lenscrafters.", "Sign error.", "Dropped the cylinder.", "Vision got worse with that.", "IOP 15 OU. On recheck right 2.50.", "Needs 2.50 for reading.", "No smoking. Lives alone. Her mother says hello. No allergies. That is from work. No pain. No flashes. Those are her husband's numbers."])
 def test_a_remark_with_a_number_or_another_topic_in_it_is_shown_too(later):
     """Fourth review: "These are from 3 years ago." was left off the card because it holds a number."""
     ask = read(f"{M} {later}{REST}")[2]
