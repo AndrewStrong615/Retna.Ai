@@ -351,6 +351,8 @@ const metrics = {};
       const report = {};
       const scan = async (pg, name) => {
         if (!(await pg.evaluate(() => !!window.axe))) await pg.addScriptTag({ path: AXE });
+        // colours are judged when a dialog has finished fading in (0.16 s), not in the middle of it; what blinks for good is not waited for
+        await pg.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {}))));
         // the workspace and its dialogs (all under .ws); the app shell around it is outside this change and reported separately
         const r = await pg.evaluate(() => window.axe.run({ include: [['.ws']] }, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } }));
         const shell = await pg.evaluate(() => window.axe.run({ exclude: [['.ws']] }, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } }));
