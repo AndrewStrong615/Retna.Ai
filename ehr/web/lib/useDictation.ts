@@ -33,6 +33,7 @@ type Piece = { audio: Float32Array; text: string | null; lost: Lost[]; said: num
 export function useDictation(onCommit: (text: string) => void) {
   const [status, setStatus] = useState<"idle" | "loading" | "listening" | "error">("idle");
   const [progress, setProgress] = useState(0);
+  const [fetching, setFetching] = useState(false);        // the speech model is being loaded, also after Stop: what was said waits for it
   const [partial, setPartial] = useState("");
   const [error, setError] = useState("");
   const worker = useRef<Worker | null>(null);
@@ -44,6 +45,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const [clips, setClips] = useState<Record<string, Float32Array>>({});   // the sound of passages without words, by their mark; in memory only
   const [kept, setKept] = useState<Set<string>>(new Set());   // "leave as it is": open.ts placeKey
   const leave = useRef(kept); leave.current = kept;
+  const [silent, setSilent] = useState(false), voice = useRef(false);   // no voice at all since Start: a muted or wrong microphone, or nobody has spoken yet
   const [noisy, setNoisy] = useState(false), still = useRef(0);   // a loud room in which no voice stands out: nothing is written, so the page says it
   const [wrote, setWrote] = useState<Wrote[]>([]);
   const [list, setList] = useState<Set<string> | null>(null), asked = useRef(false);   // all words there are (speech/unknown.ts), from the end of the first dictation on
@@ -98,13 +100,14 @@ export function useDictation(onCommit: (text: string) => void) {
     const lost = owed.length > 0;
     run.current++; busy.current = false; ready.current = false; segment.current = [];
     stopAudio(); learn();
-    worker.current?.terminate(); worker.current = null;
+    worker.current?.terminate(); worker.current = null; setFetching(false);
     due.current.clear(); setWaiting(0); alarm(); see(""); look.current = null; loud.current = [];
     setError(why + (lost ? ". Your last words are missing: see below" : "")); setStatus("error");
   };
 
   const getWorker = useCallback(() => {
     if (!worker.current) {
+      setProgress(0); setFetching(true);
       worker.current = new Worker(new URL("./whisper.worker.ts", import.meta.url), { type: "module" });
       worker.current.onmessage = (e) => {
         const m = e.data;
@@ -114,7 +117,7 @@ export function useDictation(onCommit: (text: string) => void) {
         }
         if (m.type === "loading") setProgress(Math.round(m.progress ?? 0));
         if (m.type === "ready") {
-          ready.current = true;
+          ready.current = true; setFetching(false);
           setStatus((s) => (s === "loading" ? "listening" : s));
         }
         if (m.type === "text") {
@@ -185,9 +188,9 @@ export function useDictation(onCommit: (text: string) => void) {
     const lv = loud.current, limit = speechLevel(room.current), faint = faintLevel(room.current);
     if (lv.length > 2 * FPS && nobody(lv, limit, faint, 0.25)) {   // nobody has spoken yet: keep only the last second
       const all = flatten(), keep = all.slice((lv.length - FPS) * FRAME); segment.current = [keep]; loud.current = levels(keep); look.current = null;
-      const last = room.current.slice(-5 * FPS).sort((a, b) => a - b); still.current += lv.length / FPS - 1; setNoisy(still.current > 8 && last[last.length >> 1] > 0.012); return;
+      const last = room.current.slice(-5 * FPS).sort((a, b) => a - b); still.current += lv.length / FPS - 1; const loudRoom = last[last.length >> 1] > 0.012; setNoisy(still.current > 8 && loudRoom); setSilent(still.current > 8 && !loudRoom && !voice.current); return;
     }
-    if (spoken(lv, limit) >= 0.3) { still.current = 0; setNoisy(false); }
+    if (spoken(lv, limit) >= 0.3) { still.current = 0; voice.current = true; setNoisy(false); setSilent(false); }
     const cut = cutNow(lv, limit, faint), at = look.current?.end ?? 0;
     if (cut) send(true, at >= 7 * FPS && pauseAt(lv, faint, at) >= 0.2 ? at : cut);   // rather at the pause up to which the words are already there
     else send(false);
@@ -218,7 +221,7 @@ export function useDictation(onCommit: (text: string) => void) {
   // Only when the microphone is off: reading the list takes a tablet a third of a second, and sound would be lost. Without it nothing is named, and dictation goes on.
   function learn() { if (!asked.current) { asked.current = true; loadWords().then(setList, () => { asked.current = false; }); } }
   function stopAudio() {
-    still.current = 0; setNoisy(false);
+    still.current = 0; voice.current = false; setNoisy(false); setSilent(false);
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
     audio.current?.node.disconnect();
@@ -243,5 +246,5 @@ export function useDictation(onCommit: (text: string) => void) {
   /** Words of `text` that are no words. Not those a question is or was about, nor what was put back on purpose. */
   const strange = (text: string) => { if (!list) return []; const found = unknown(text, list), open = found.length ? questions(text, chart.current, new Set()) : []; return found.filter((u) => !open.some((q) => q.start < u.start + u.word.length && u.start < q.end) && !kept.has(placeKey(text, u.start, u.start + u.word.length))); };
   const keep = (place: string, undone?: Wrote) => { setKept((k) => new Set(k).add(place)); if (undone) setWrote((w) => w.filter((x) => x !== undone)); };
-  return { status, progress, partial, error, noisy, pending, clips, wrote, tell, asks, strange, keep, start: () => (setError(""), start()), stop };
+  return { status, progress, fetching, partial, error, noisy, silent, pending, clips, wrote, tell, asks, strange, keep, start: () => (setError(""), start()), stop };
 }

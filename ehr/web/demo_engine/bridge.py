@@ -1,0 +1,313 @@
+"""The public demo runs the server's own Python in the visitor's browser (Pyodide), so its note maker, its questions and its checks are the real ones.
+
+Nothing of them is written a second time here. The real routes of backend/app are called as plain functions; this file only gives them what a server would:
+- stand-ins for the packages a browser page does not need (FastAPI, PostgreSQL, sign-in);
+- a database that knows ONE visit: lib/demo.ts (which keeps the made-up clinic in localStorage) sends that visit's rows along with every call, and gets
+  back the answer and the rows to store. A question it does not know is an error, never a guess: then the server asks something new, and it belongs in Db.
+"""
+import datetime as dt
+import importlib.abc
+import importlib.machinery
+import json
+import re
+import sys
+import types
+import uuid
+
+# ---------- packages that are not here ----------
+
+
+class _Anything(type):
+    """A class that has every attribute (again such a class) and whose calls lead nowhere: enough to be imported, named in a signature and caught."""
+    def __getattr__(cls, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        made = _Anything(name, (Exception,), {"__init__": lambda self, *a, **k: None, "__call__": lambda self, *a, **k: a[0] if len(a) == 1 and callable(a[0]) and not k else self,
+                                              "__getattr__": lambda self, n: _nothing(n)})
+        setattr(cls, name, made)
+        return made
+
+
+def _nothing(name):
+    if name.startswith("__"):
+        raise AttributeError(name)
+    return getattr(_Anything("missing", (), {}), name)()
+
+
+class _Missing(types.ModuleType):
+    __path__ = []
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        value = getattr(_Anything("missing", (), {}), name)
+        setattr(self, name, value)
+        return value
+
+
+PACKED = {"app", "pydantic", "pydantic_core", "annotated_types", "typing_inspection", "typing_extensions", *(n.partition(".")[0] for n in sys.modules)}   # and what Pyodide itself has loaded
+
+
+class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Asked first: whatever is no part of Python and is not packed with the demo becomes a stand-in, also where the real package is installed (tests)."""
+    def find_spec(self, name, path, target=None):
+        top = name.partition(".")[0]
+        if top not in PACKED and top not in sys.stdlib_module_names and not top.startswith("_"):
+            return importlib.machinery.ModuleSpec(name, self, is_package=True)
+
+    def create_module(self, spec):
+        return _Missing(spec.name)
+
+    def exec_module(self, module):
+        pass
+
+
+class HTTPException(Exception):
+    def __init__(self, status_code, detail=None, headers=None):
+        super().__init__(detail)
+        self.status_code, self.detail = status_code, detail
+
+
+class _Routes:
+    """FastAPI() and APIRouter(): a route stays the plain function it is."""
+    def __init__(self, *a, **k):
+        pass
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return lambda *a, **k: lambda f: f
+
+
+def _plain(x):
+    return json.loads(json.dumps(x, default=lambda o: o.model_dump(mode="json") if hasattr(o, "model_dump") else o.isoformat() if hasattr(o, "isoformat") else str(o)))
+
+
+def _stand_ins():
+    sys.meta_path.insert(0, _Finder())
+    fastapi, encoders, jsonb = _Missing("fastapi"), types.ModuleType("fastapi.encoders"), types.ModuleType("psycopg.types.json")
+    fastapi.HTTPException, fastapi.FastAPI, fastapi.APIRouter, fastapi.Depends = HTTPException, _Routes, _Routes, lambda *a, **k: None
+    encoders.jsonable_encoder, jsonb.Jsonb = _plain, lambda x: x
+    sys.modules.update({"fastapi": fastapi, "fastapi.encoders": encoders, "psycopg.types.json": jsonb})
+
+
+_stand_ins()
+
+from pydantic import ValidationError  # noqa: E402
+
+from app import additions, audit, cds, charges, coding, db, diagnosis_search, drug_check, imaging, letters, main, med_list, physician_drafts, problem_list, said_risks, scribe, signing  # noqa: E402
+
+# ---------- the database of one visit ----------
+
+
+class _Rows(list):
+    def fetchone(self):
+        return self[0] if self else None
+
+    def fetchall(self):
+        return self
+
+
+class Signable(Exception):
+    """/sign reached its first write: nothing it checks is left."""
+
+
+class Db:
+    def __init__(self, visit: dict):
+        self.v, self.writes = visit, []
+
+    def execute(self, query, args=()):
+        q = " ".join(query.split()) if isinstance(query, str) else ""
+        v, ai, wd = self.v, self.v.get("ai_draft"), self.v.get("working")
+        if not q:                                  # the only query that is put together from parts: the findings, when every check has passed
+            raise Signable
+        if q.startswith("INSERT INTO "):
+            return _Rows([self._insert(q, args)])
+        if q.startswith("UPDATE "):
+            return _Rows(self._update(q, args))
+        for pattern, rows in (                     # rows as functions: a call without a visit (prices) asks only for what it has
+                (r"SELECT e\.\*, .* FROM encounters e JOIN patients p", lambda: [v["encounter"]]),
+                (r"SELECT status FROM encounters", lambda: [v["encounter"]]),
+                (r"SELECT \* FROM clinical_findings ", lambda: [v["findings"]] if v.get("findings") else []),
+                (r"SELECT (va_sc_od, [\w, ]*) FROM clinical_findings ", lambda: [{k: v["findings"].get(k) for k in q[7:].partition(" FROM")[0].split(", ")}] if v.get("findings") else []),
+                (r"SELECT \* FROM (allergies|medications|problems) ", lambda: v[m[1]]),
+                (r"SELECT version, transcript, content, created_at FROM notes .* kind = 'ai_draft'", lambda: [ai] if ai else []),
+                (r"SELECT transcript, content, created_at FROM notes .* kind = 'ai_draft'", lambda: [ai] if ai else []),
+                (r"SELECT coalesce\(max\(version\), 0\) \+ 1 AS v FROM notes", lambda: [{"v": v["last_version"] + 1}]),
+                (r"SELECT \* FROM physician_drafts .* request_id = ", lambda: [wd] if wd and str(wd["request_id"]) == str(args[-1]) else []),
+                (r"SELECT .* FROM physician_drafts .* ORDER BY revision DESC LIMIT 1", lambda: [wd] if wd else []),
+                (r"SELECT first_name, last_name, dob, corrected_at FROM patient_corrections", lambda: v["corrections"]),
+                (r"SELECT first_name, last_name, dob FROM patients", lambda: [v["patient"]]),
+                (r"SELECT 1 FROM patients .* FOR NO KEY UPDATE", lambda: [{}]),
+                (r"SELECT recall_id FROM recalls .* status = 'closed'", lambda: [r for r in v["recalls"] if r["status"] == "closed" and r["recall_id"] in args[-1]] if args else []),
+                (r"SELECT 1 FROM imaging_(instances|studies) ", list),       # no scans in the demo
+                (r"SELECT .* FROM clinic_prices ", list)):                   # nor prices of its own
+            if m := re.match(pattern, q):
+                return _Rows(rows())
+        raise LookupError(f"the demo's database does not know: {q[:160]}")
+
+    def _insert(self, q, args):
+        table, cols, values = re.match(r"INSERT INTO (\w+) \((.*?)\) VALUES \((.*)\)(?: RETURNING .*)?$", q).groups()
+        ids = {"notes": "note_id", "physician_drafts": "draft_id", "medications": "med_id"}
+        if table not in ids:
+            raise LookupError(f"the demo's database does not store: {table}")
+        left = iter(args)
+        fixed = {"current_clinic()": None, "gen_random_uuid()": uuid.uuid4(), "'ai_draft'": "ai_draft"}
+        row = {c: next(left) if x == "%s" else fixed[x] for c, x in zip(cols.split(", "), values.split(", "), strict=True)}
+        row |= {"created_at": dt.datetime.now(dt.timezone.utc), ids[table]: uuid.uuid4()} | ({"status": "active"} if table == "medications" else {})
+        self.writes.append([table, row])
+        return row
+
+    def _update(self, q, args):
+        """med_list.stop(): a line leaves the list; its prescription nobody has called in is not needed any more, one on hold says so."""
+        v = self.v
+        if q.startswith("UPDATE medications SET status = 'stopped'"):
+            by, why, visit, new, med = args
+            rows = [{"encounter_id": None, **m} for m in v["medications"] if m["med_id"] == med]
+            v["medications"] = [m for m in v["medications"] if m["med_id"] != med]
+            table, change = "medications", {"status": "stopped", "stopped_at": dt.datetime.now(dt.timezone.utc), "stopped_by": by, "stopped_reason": why, "stopped_encounter": visit, "replaced_by": new}
+        elif re.match(r"UPDATE tasks SET (status = 'cancelled'|detail = concat_ws).* WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND status = 'open' AND title = ANY", q):
+            *said, _, visit, titles = args
+            rows = [t for t in v["tasks"] if t["kind"] == "rx" and t["encounter_id"] == visit and t["title"] in titles and (len(said) == 1) == bool(t["due_on"])]
+            v["tasks"] = [t for t in v["tasks"] if t not in rows]
+            table, change = "tasks", None if len(said) == 1 else {"status": "cancelled", "done_at": dt.datetime.now(dt.timezone.utc), "done_by": said[0], "resolution": said[1]}
+        else:
+            raise LookupError(f"the demo's database does not change: {q[:160]}")
+        rows = [{**r, **(change or {"detail": f"{r['detail'] or ''}\n{v['today']} NO LONGER WANTED ({args[0]}): do not send it; if the pharmacy has it, cancel it there.".strip()})} for r in rows]
+        self.writes += [[table, r] for r in rows]
+        return rows
+
+
+def _typed(x, key=""):
+    """JSON knows no dates and no ids; the rows of a database do."""
+    if isinstance(x, dict):
+        return {k: v if k in ("content", "review_decisions") else _typed(v, k) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_typed(v, key) for v in x]
+    if isinstance(x, str):
+        if key.endswith("_at"):
+            return dt.datetime.fromisoformat(x)
+        if key in ("today", "dob", "date_of_service") or key.endswith("_on"):
+            return dt.date.fromisoformat(x)
+        if key in ("med_id", "recall_id"):
+            return uuid.UUID(x)
+    return x
+
+
+# Every name a patient had is masked, as deid.NAMES does it in SQL. No log of who looked, no scans, no letters and no glasses prescription: the demo says so.
+audit.read = lambda conn, table, rows, key: rows
+imaging.sweep = lambda conn: None
+letters.wanted = lambda *a: []
+main._glasses = lambda *a: None
+db.today = lambda conn: conn.v["today"]
+
+# ---------- what lib/demo.ts may ask ----------
+
+
+class _Response:
+    def __init__(self):
+        self.headers = {}
+
+
+def _sign(conn, visit, body, user):
+    """Everything /sign checks before it writes, by /sign itself; then what it worked out, for the demo to store."""
+    try:
+        main.sign(visit, body, None, user, conn)
+    except Signable as reached:
+        frame = reached.__traceback__
+        while frame.tb_frame.f_code is not main.sign.__code__:
+            frame = frame.tb_next
+        x = frame.tb_frame.f_locals
+    b, f, dos = body.billing, body.findings, x["dos"]
+    label = med_list.label
+    ai = x["ai"].billing
+    tasks, pid = [], x["pid"]
+    med_list.apply(conn, user, pid, visit, x["med_plan"], x["stopped"], lambda line: main._send_rx(user, line), lambda *t: tasks.append(t))
+    problems, confirmed, on_list = [], [], x["lists"]["problems"]           # as main.sign does with each diagnosis
+    for d in b.icd10_codes:
+        add, old = problem_list.step(on_list, d.code, d.eye)
+        if not add and (known := problem_list.confirms(on_list, d.code, d.eye)):
+            confirmed.append(known["problem_id"])
+        if add:
+            old = [p for p in old if p in x["lists"]["problems"]]
+            problems.append({"code": d.code, "description": d.description, "eye": d.eye, "replaces": [p["problem_id"] for p in old], "ended_reason": f"signed as {d.code} on {dos}"})
+            on_list = [p for p in on_list if p not in old] + [{**problems[-1], "status": "active", "problem_id": None}]
+    changed = signing.list_diff([ai.visit_code, *ai.procedures, *ai.diagnostics], [b.visit_code, *b.procedures, *b.diagnostics], lambda c: c.code)
+    return {"fulfilled": x["fulfilled"], "acknowledged": list(x["rv"]["accepted"]), "overridden": [why for item, why in x["stop_acked"].items() if ":given:" not in item], "corrections": x["r"]["corrections"],
+            "tasks": tasks, "problems": problems, "confirmed": confirmed, "met": _met(conn, {**x["lists"], "problems": on_list}),
+            "unanswered": [{"label": label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]} for q in x["unanswered"]], "unclear": x["unclear"],
+            "reminders": said_risks.reminders(*said_risks.not_on_chart({**x["lists"], "problems": on_list}, x["masked"])),
+            "orders": [{**o.model_dump(), "due": main.order_due(o.title, f.plan_text, dos), "names_a_time": bool(main._NAMES_A_TIME.search(o.title))} for o in body.orders],
+            "returns": [dos + dt.timedelta(days=n) for n in main.return_days(body.follow_up, f.plan_text)],
+            "claim_reasons": [*b.ncci_flags, *scribe.claim_warnings(b, dos), *scribe.postop_warning(b, f.assessment_text),
+                              *([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed {', '.join(changed['removed']) or 'none'}): ask the physician if they look wrong"]
+                                if any(changed.values()) else [])],
+            "total_charges": scribe.total_charges(b, charges.prices(conn, dos)), "billing": b, "coding_version": coding.label(coding.resource(dos))}
+
+
+def _stop(conn, visit, body, user):
+    """A line of a signed visit, taken off on the chart: its prescription, and what the pharmacy must hear."""
+    tasks = []
+    med_list.tell_pharmacy(med_list.stop(conn, user, conn.v["medications"][0]["med_id"], body.get("reason")), lambda *t: tasks.append(t))
+    return tasks
+
+
+def _met(conn, lists):
+    """main._reminders_met: the open reminders to record something that is on the chart now."""
+    return [t["task_id"] for t in conn.v["tasks"] if t["role"] == "technician" and t["kind"] == "clinical" and said_risks.recorded(t["title"], lists)]
+
+
+def _codes(conn, visit, body, user):
+    """The services of the loaded code set with their sample prices; with a bill, also what is wrong with it."""
+    fees = charges.prices(conn, conn.v["today"])
+    out = {"prices": fees, "names": {x["code"]: x["description"] for xs in diagnosis_search.billing_codes().values() for x in xs}}
+    if body:
+        bill = scribe.Billing(**body)
+        lines = [bill.visit_code, *bill.procedures, *bill.diagnostics]
+        out |= {"problems": scribe.check(bill, conn.v["today"]) + [f"{c.code} is not in the demo code set" for c in lines if c.code not in fees], "total": scribe.total_charges(bill, fees)}
+    return out
+
+
+def _filled(conn, visit, body, user):
+    """A drug recorded after the signature, against the chart: treatment_routes.fill_treatment."""
+    return drug_check.filled_in(main.chart_lists(conn, body["patient_id"], active_only=True), main._latest_draft(conn, conn.v["encounter"])["transcript"], body, conn.v["today"])
+
+
+def _alerts(conn, visit, body, user):
+    """The warnings of the chart itself, as main.context() puts them together."""
+    v = conn.v
+    found = cds.alerts(v["allergies"], v["problems"], [], [r for r in v["recalls"] if r["status"] in ("due", "scheduled")], today=v["today"])
+    return {"alerts": found + drug_check.on_the_list(v, v["encounter"]["dob"], v["encounter"]["date_of_service"]), "rules_version": cds.RULES_VERSION}
+
+
+CALLS = {
+    "process": (main.Dictation, lambda conn, e, b, u: main.process(e, b, False, u, conn)),
+    "preview": (main.Dictation, lambda conn, e, b, u: main.process(e, b, True, u, conn)),
+    "check-meds": (main.MedCheck, lambda conn, e, b, u: main.check_meds(e, b, u, conn)),
+    "medication-list": (main.MedListIn, lambda conn, e, b, u: main.medication_list(e, b, u, conn)),
+    "get-draft": (dict, lambda conn, e, b, u: physician_drafts.get_draft(e, _Response(), u, conn)),
+    "put-draft": (physician_drafts.DraftSave, lambda conn, e, b, u: physician_drafts.put_draft(e, b, _Response(), u, conn)),
+    "add-words": (additions.AddWords, lambda conn, e, b, u: additions.add_words(e, b, u, conn)),
+    "sign": (main.SignIn, _sign),
+    "alerts": (dict, _alerts),
+    "stop-med": (dict, _stop),
+    "filled": (dict, _filled),
+    "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
+    "codes": (dict, _codes),
+    "glasses": (main.FindingsPut, lambda conn, e, b, u: b.model_dump(exclude_unset=True)),      # as the server writes them, or refuses them
+    "diagnosis-codes": (diagnosis_search.Ask, lambda conn, e, b, u: diagnosis_search.diagnosis_codes(b)),
+    "billing-codes": (dict, lambda conn, e, b, u: diagnosis_search.billing_codes()),
+}
+
+
+def call(name: str, visit: str, body: str) -> str:
+    """{"answer", "rows"}: the route's own answer and what to store, or {"status", "detail"}: its refusal."""
+    model, route = CALLS[name]
+    conn = Db(_typed(json.loads(visit)))
+    try:
+        answer = route(conn, conn.v.get("encounter", {}).get("encounter_id"), model(**json.loads(body)), {"sub": conn.v["user"], "role": "provider"})
+    except HTTPException as no:
+        return json.dumps(_plain({"status": no.status_code, "detail": no.detail}))
+    except ValidationError as no:              # what FastAPI answers to a body that does not fit
+        return json.dumps(_plain({"status": 422, "detail": [{"loc": ["body", *e["loc"]], "msg": e["msg"], "type": e["type"]} for e in no.errors()]}))
+    return json.dumps(_plain({"answer": answer, "rows": conn.writes}))

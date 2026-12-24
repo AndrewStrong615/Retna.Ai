@@ -147,6 +147,11 @@ export async function signOut(everywhere = false) {
   go("/");
 }
 
+// The words of a refusal: a sentence, an object with a message or a list of problems, or FastAPI's list of fields that do not fit.
+export function detailText(d: any): string {
+  return typeof d === "string" ? d : d?.message ?? d?.problems?.join("; ") ?? (Array.isArray(d) ? d.map((e: any) => String(e.msg).replace("Value error, ", "")).join("; ") : JSON.stringify(d));
+}
+
 // background: a request the page makes on its own (a poll). The server does not count it as the person working, so a
 // screen left open does not keep the session alive past the idle timeout.
 // raw: a file sent as the request body as it is (imaging uploads), with its Content-Type `type`.
@@ -173,7 +178,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const d = data?.detail;
-    throw Object.assign(new Error(typeof d === "string" ? d : d?.message ?? d?.problems?.join("; ") ?? (Array.isArray(d) ? d.map((e: any) => String(e.msg).replace("Value error, ", "")).join("; ") : null) ?? JSON.stringify(d ?? res.statusText)),
+    throw Object.assign(new Error(detailText(d ?? res.statusText)),
       { status: res.status, detail: d });
   }
   return data as T;

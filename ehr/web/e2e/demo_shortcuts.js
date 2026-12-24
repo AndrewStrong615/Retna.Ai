@@ -31,9 +31,9 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   // typing J / K / N in the dictation box types letters, never switches patients
   await page.click('textarea'); await page.keyboard.type('jkn ');
   ok(page.url() === url0, 'J/K/N typed in the dictation box stay on the patient');
-  await page.fill('textarea', 'Lids OU normal. Cornea OU clear. Assessment: dry eye syndrome OU. Plan: artificial tears OU qid. Return 3 months.');
+  await page.fill('textarea', 'Lids OU normal. Cornea OU clear. Assessment: dry eye syndrome OU. Plan: start artificial tears OU qid. Return 3 months.');
   await page.click('[data-testid=structure]');
-  await page.waitForSelector('[data-testid=review-title]');
+  await page.waitForSelector('[data-testid=review-title]', { timeout: 30000 });
   for (let i = 0; i < 12 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').count(); i++) {
     await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(400);
   }
@@ -61,7 +61,7 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   ok(page.url() === url0, 'still the same patient after Escape');
   ok(await page.getAttribute('[data-testid=workspace]', 'data-patient') === patient0, 'workspace patient unchanged');
 
-  // with unsaved edits (demo has no draft server), J / K do not leave the visit
+  // with an edit made this moment (not saved yet), J / K do not leave the visit
   await page.locator('#f-assessment_text').fill('Dry eye syndrome OU, mild');
   await page.locator('.paper').first().click({ position: { x: 5, y: 5 } }).catch(() => {});
   await page.keyboard.press('k'); await page.waitForTimeout(400);
@@ -70,6 +70,7 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   // Tab to the dialog's Sign, then Enter, signs THIS visit (focus starts on the dialog; e2e/demo_sign_keys.js covers held keys)
   await page.keyboard.press('Control+Enter'); await page.waitForSelector('[data-testid=sign-dialog]');
   await page.waitForSelector('[data-testid=confirm-sign]:not([disabled])');
+  await page.waitForTimeout(1000);   // a medication list that comes late moves the button: presses right after it do not count (signing window)
   await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
   await page.waitForSelector('[data-testid=signed-banner], [data-testid=action-signed]');
   ok(page.url() === url0, 'Tab + Enter on Sign signs the visit on screen');
@@ -98,7 +99,7 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   ok((await t.locator('.crumb b').first().innerText()).trim() === nextName, `tap "Open visit" opens the patient on the card (${nextName})`);
   const turl = t.url();
   await t.tap('textarea'); await t.fill('textarea', 'Lids OU normal. Cornea OU clear. Lens OU clear. Macula OU flat. Assessment: primary open angle glaucoma OU, stable. Plan: continue latanoprost OU qHS. Return 3 months.');
-  await t.tap('[data-testid=structure]'); await t.waitForSelector('[data-testid=review-title]');
+  await t.tap('[data-testid=structure]'); await t.waitForSelector('[data-testid=review-title]', { timeout: 30000 });
   for (let i = 0; i < 10 && await t.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it")').count(); i++) { await t.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it")').first().tap().catch(() => {}); await t.waitForTimeout(300); }
   // the assessment box, focused and scrolled into view, is not under the floating sign bar
   await t.locator('#f-assessment_text').focus(); await t.waitForTimeout(300);

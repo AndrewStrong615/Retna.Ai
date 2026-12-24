@@ -6,7 +6,9 @@ export function useReturn(fn: () => void) {
   useEffect(() => {
     let last = Date.now();
     const back = () => { if (document.visibilityState !== "visible" || Date.now() - last < 5000) return; last = Date.now(); f.current(); };
+    const checked = () => f.current();   // public demo: the checks of this chart are ready (lib/demo.ts)
+    window.addEventListener("demo-checked", checked);
     window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
-    return () => { window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+    return () => { window.removeEventListener("demo-checked", checked); window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
   }, []);
 }
