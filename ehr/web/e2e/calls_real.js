@@ -11,6 +11,7 @@
 //  P11 a refill stands until the doctor takes it back; an answer can be changed from the chart after a reload; a list never changes under an open form
 //  P12 third review: words with "The booking is fine" reach the desk; a double tap on Back sends nothing; an answer whose reply was lost is found by the page itself; somebody else's newer answer can be
 //      changed at the second press; the answered line says what became of the refill; a call that comes while the chart is open; the keyboard keeps its place; nothing under the iPad's bar
+//  P13 calls and bookings know of each other: "Book" on a "come today" opens the form filled in and ends the task; a reason nobody has a word for gets two buttons; who has checked in is off the list
 //  P7  typed words are asked about before leaving; a call on the wrong chart is taken off
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -438,6 +439,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await card('Palm').getByRole('button', { name: /^Take it back/ }).click();
   await card('Palm').getByText('No answer from the server. If the refill still stands here').waitFor();
   await P.unroute('**/take-back');
+  await card('Palm').getByRole('button', { name: /^Take it back/ }).waitFor({ state: 'detached' });   // the page looks it up right after the message
   check(await card('Palm').getByRole('button', { name: /^Take it back/ }).count() === 0, 'P12 taken back, the reply was lost: the card shows what the server knows');
   await call(await patient('Ole', 'Quade'), 'flashes since noon');
   await P.evaluate(() => dispatchEvent(new Event('focus')));
@@ -560,6 +562,96 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await D.getByRole('heading', { name: 'Calls that wait for a doctor' }).waitFor();
   check((await D.getByRole('button', { name: `Patient told… Call the patient: come today, Pia Quist${tag}` }).boundingBox()).y < (await D.getByRole('heading', { name: 'Calls that wait for a doctor' }).boundingBox()).y, "P12 the desk's own urgent tasks stand above the calls that wait for a doctor");
   await shot(D, '13_desk_tasks');
+
+  // P13
+  {
+
+  const rosa = await patient('Rosa', 'Vega'), c13 = await call(rosa, 'eye pain since this morning');
+  await api(`/calls/${c13}/answer`, { token: T.doc2, body: { answer: 'today' } });
+  await D.goto(`${WEB}/tasks`);
+  const toBook = D.getByRole('button', { name: `Book Vega${tag}, Rosa` });
+  await toBook.click();
+  const why = D.getByLabel('Reason', { exact: true }), bookIt = D.locator('.card button.primary:text-is("Book")');
+  await why.waitFor();
+  await D.waitForFunction(() => { const b = [...document.querySelectorAll('.card button.primary')].find((x) => x.textContent === 'Book'); return b && !b.disabled; });
+  check(D.url() === `${WEB}/schedule` && await D.getByRole('heading', { name: `Vega${tag}, Rosa` }).isVisible() && await why.inputValue() === 'eye pain since this morning'
+    && (await D.getByLabel('Provider').locator('option:checked').innerText()).includes('Omar Kim') && (await D.locator('input[type=datetime-local]').inputValue()).slice(0, 10) === ago(0),
+    'P13 "Book" on a "come today" call: patient, doctor, today and their words stand there; no number stays in the address');
+  await shot(D, '14_book_from_call');
+  await bookIt.click();
+  await D.locator('.msg', { hasText: 'The task to call them is closed.' }).waitFor();
+  check((await api('/calls', { token: T.doc })).every((c) => c.call_id !== c13 || c.state !== 'waiting'), 'P13 one press books; the call is answered');
+  await D.goto(`${WEB}/tasks`);
+  await D.getByRole('heading', { name: 'Tasks' }).first().waitFor(); await D.waitForTimeout(600);
+  check(await toBook.count() === 0, 'P13 the task to call them is gone with the booking');
+
+  const sol = await patient('Sol', 'Hale'), who13 = async () => (await api('/calls', { token: T.doc })).find((c) => c.patient_id === sol);
+  const openForm = async (pid, name) => {
+    await D.goto(`${WEB}/schedule`);
+    await D.click('button:has-text("+ Book appointment")');
+    await D.locator('.picker input').first().fill(name);
+    await D.locator('.picker .li', { hasText: name }).click();
+    await why.waitFor();
+    if (!await D.getByLabel('Provider').inputValue()) await D.getByLabel('Provider').selectOption({ index: 1 });
+  };
+  const odd = D.getByRole('button', { name: 'Eye problem: put it first' }), later = D.getByRole('button', { name: 'Can wait (refill, booking, papers)' });
+  await openForm(sol, 'Hale' + tag);
+  await why.fill('glaucoma follow-up'); await D.waitForTimeout(900);
+  check(await odd.count() === 0 && await bookIt.isVisible(), 'P13 an ordinary reason asks nothing');
+  await why.fill('half of it is gone'); await odd.waitFor();
+  check(await later.isVisible() && await bookIt.count() === 0, 'P13 a reason nobody has a word for gets the two buttons');
+  await shot(D, '15_booking_reason_asked');
+  await later.click(); await D.locator('.msg', { hasText: 'Booked Hale' }).waitFor();
+  check(!await who13(), 'P13 "Can wait" books and calls nobody');
+  await openForm(sol, 'Hale' + tag);
+  await why.fill('half of it is gone');
+  await odd.click();
+  await D.getByRole('button', { name: 'Book a second appointment' }).click();
+  await D.locator('.msg', { hasText: 'The doctors see it now' }).waitFor();
+  check((await who13())?.first && (await who13()).starts_at, 'P13 "Eye problem" stands first on the doctors\' list, also when a second booking was asked about');
+  await D.route('**/calls/check', (r) => r.abort());
+  await openForm(sol, 'Hale' + tag);
+  await why.fill('annual exam'); await bookIt.click(); await odd.waitFor();
+  check(true, 'P13 the check does not answer: it asks');
+  await D.unroute('**/calls/check');
+  // the same words of another patient, picked before the page asked again
+  const ann = await patient('Ann', 'Birch'), ben = await patient('Ben', 'Croft');
+  await api(`/patients/${ann}/treatments`, { token: T.tec, body: { name: 'Intravitreal injection', drug: 'aflibercept (Eylea)', eye: 'OD', done_on: ago(1) } });
+  await openForm(ann, 'Birch' + tag);
+  await why.fill('blurry vision'); await D.waitForTimeout(900);
+  check(await odd.count() === 0, 'P13 treated yesterday: "blurry vision" goes to the doctors without a question');
+  await D.getByRole('button', { name: 'Back', exact: true }).click();
+  await D.locator('.picker input').first().fill('Croft' + tag); await D.locator('.picker .li', { hasText: 'Croft' + tag }).click();
+  await why.fill('blurry vision'); await odd.waitFor();
+  check(true, 'P13 the next patient with the same words is asked about');
+  // a call that opens slowly does not take the place of what the desk has begun
+  const cal = await patient('Cal', 'Drew'), c14 = await call(cal, 'eye pain');
+  await api(`/calls/${c14}/answer`, { token: T.doc2, body: { answer: 'today' } });
+  await D.goto(`${WEB}/tasks`);
+  await D.route('**/api/calls?brief=true&call_id=*', async (r) => { await new Promise((ok) => setTimeout(ok, 2500)); await r.continue(); });
+  await D.getByRole('button', { name: `Book Drew${tag}, Cal` }).click();
+  await D.click('button:has-text("+ Book appointment")');
+  await D.locator('.picker input').first().fill('Hale' + tag); await D.locator('.picker .li', { hasText: 'Hale' + tag }).click();
+  await why.fill('glaucoma follow-up');
+  await D.getByText('was slow to open, and you have started something else').waitFor();
+  check(await D.getByRole('heading', { name: `Hale${tag}, Sol` }).isVisible() && await why.inputValue() === 'glaucoma follow-up', 'P13 a slow call leaves the form that is open alone');
+  await D.unroute('**/api/calls?brief=true&call_id=*');
+  // worse news typed into the form of a call: the page says what the server did
+  await D.goto(`${WEB}/tasks`);
+  await D.getByRole('button', { name: `Book Drew${tag}, Cal` }).click(); await why.waitFor();
+  await why.fill('half of it is gone now'); await odd.click();
+  await D.locator('.msg', { hasText: 'The doctors see it now' }).waitFor();
+  check((await api('/calls', { token: T.doc })).some((c) => c.patient_id === cal && c.said === 'half of it is gone now'), 'P13 worse news typed into the form of a call stands on the doctors\' list');
+  // she is here: a visit, no longer a call; the patient who phoned stands above everybody with a booking today
+  const nell = await patient('Nell', 'Nash'), seen13 = await who13();
+  await call(nell, 'eye pain');
+  let l13 = (await api('/calls', { token: T.doc })).map((c) => c.patient_id);
+  check(l13.indexOf(nell) < l13.indexOf(sol), 'P13 who is on the phone stands above who is booked for today');
+  await api(`/appointments/${(await api(`/appointments?day=${ago(0)}`, { token: T.desk })).find((a) => a.patient_id === sol && a.starts_at === seen13.starts_at).appointment_id}/check-in`, { token: T.desk, body: {} });
+  await P.goto(`${WEB}/tasks`); await card('Nash').waitFor();
+  check(await card('Hale').count() === 0, 'P13 checked in: off the list of calls');
+  await shot(P, '16_doctor_list');
+  }
 
   check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
   await browser.close();

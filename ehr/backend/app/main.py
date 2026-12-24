@@ -809,7 +809,7 @@ class FindingsIn(BaseModel):
 
 
 class FindingsPut(FindingsIn):
-    chief_complaint: required_text(1, 300) | None = None   # the visit's reason: kept on the encounter, saved from the same page
+    chief_complaint: required_text(1, 1000) | None = None   # the visit's reason: kept on the encounter, saved from the same page; two of them after check_in() joined a booking
     replaces: dict[str, str] = {}   # field -> the value on file the person saw and chose to replace
 
 
@@ -2006,6 +2006,8 @@ class AppointmentIn(BaseModel):
     starts_at: dt.datetime
     provider_id: UUID | None = None
     reason: str | None = Field(None, max_length=200)
+    eye_problem: bool = False         # the desk pressed "Eye problem: put it first" beside a reason without a known word
+    call_task: UUID | None = None     # booked from this task ("Call the patient: come today"): the booking ends it
 
 
 def _provider(conn, user, provider_id):
@@ -2020,6 +2022,8 @@ def _provider(conn, user, provider_id):
 def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Book. The patient already has a booking that day -> 409 naming it (confirm_second=true books another one)."""
     _patient_exists(conn, body.patient_id)   # another clinic's patient: 404 (was a foreign-key error, 500)
+    if body.call_task:   # the chart first, as a doctor's answer does
+        conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (body.patient_id,))
     if not confirm_second:
         same = conn.execute("SELECT a.appointment_id, a.starts_at, a.reason, u.full_name AS provider FROM appointments a "
                             "JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status IN ('scheduled', 'checked-in') "
@@ -2035,8 +2039,9 @@ def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=D
         "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, closed_ok) "
         "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
         (body.patient_id, provider, body.starts_at, body.reason, said["closed_ok"])).fetchone()
-    calls.from_booking(conn, user, a)   # "sudden loss of vision, Thursday 3 PM": a doctor sees it now
-    return {**a, **said, "also_then": patients_mod.also_then(conn, a)}
+    late = bool(body.call_task) and calls.booked(conn, user, body.call_task, a)
+    called = calls.from_booking(conn, user, a, body.eye_problem, body.call_task)   # "sudden loss of vision, Thursday 3 PM": a doctor sees it now
+    return {**a, **said, "late": late, "called": called, "also_then": patients_mod.also_then(conn, a)}
 
 
 class MoveIn(BaseModel):
@@ -2137,8 +2142,9 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
         conn.execute("UPDATE recalls SET status = 'due' WHERE recall_id = %s AND status = 'scheduled'", (a["recall_id"],))
         _late_booking_over(conn, user, a["recall_id"])
     elif joined:
-        enc = conn.execute("UPDATE encounters SET chief_complaint = coalesce(chief_complaint, %s) WHERE encounter_id = %s RETURNING *",
-                           (a["reason"], enc["encounter_id"])).fetchone()
+        # both reasons: what the desk was told may be the worse one, and from now on it stands nowhere else (calls._AT_VISIT)
+        enc = conn.execute("UPDATE encounters SET chief_complaint = CASE WHEN lower(chief_complaint) = lower(%(r)s) THEN chief_complaint ELSE nullif(concat_ws('; booked for: ', chief_complaint, %(r)s), '') END "
+                           "WHERE encounter_id = %(e)s RETURNING *", {"r": a["reason"], "e": enc["encounter_id"]}).fetchone()
     else:
         by = conn.execute("SELECT full_name, role = 'provider' AND disabled_at IS NULL AS here FROM users WHERE user_id = %s",
                           (a["provider_id"],)).fetchone()
@@ -2150,6 +2156,8 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
                            (a["patient_id"], a["provider_id"], a["reason"])).fetchone()
     conn.execute("UPDATE appointments SET status = 'checked-in', encounter_id = %s WHERE appointment_id = %s",
                  (enc["encounter_id"], appointment_id))
+    if joined:
+        calls.joined(conn, user, appointment_id, enc["status"] in ("signed", "billed"))
     enc = {k: v for k, v in enc.items() if k != "chief_complaint" and not k.startswith("urgent_noted")}   # clinical text and measurements, as in the desk's chart
     return {"encounter": enc, "eligibility": elig, "joined": joined}
 

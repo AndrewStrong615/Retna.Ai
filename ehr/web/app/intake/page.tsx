@@ -186,7 +186,7 @@ export default function Intake() {
         </div>)}
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <label className="fld" style={{ marginBottom: 14 }}>Reason for visit
-        <input value={v.chief_complaint ?? ""} maxLength={300} placeholder="Ask the patient: what brings you in today?" disabled={locked} aria-label="Reason for visit" onChange={(ev) => type("chief_complaint", ev.target.value)} /></label>
+        <input value={v.chief_complaint ?? ""} maxLength={1000} placeholder="Ask the patient: what brings you in today?" disabled={locked} aria-label="Reason for visit" onChange={(ev) => type("chief_complaint", ev.target.value)} /></label>
       <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
       {!locked && hot.reasons.length > 0 && (
         <div className="callout r urgnow" role="alert" data-testid="urgent">

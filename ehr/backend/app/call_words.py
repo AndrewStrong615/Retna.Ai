@@ -10,6 +10,7 @@ there"). So whoever is on the phone says with one press whether something is wro
 never the other way round. (A list of harmless words that made a call ordinary by itself was built, and a reviewer broke it with 92 of 115 sentences: "one is
 still dilated after 3 days", "20/40 last month, 20/400 today". Do not bring it back.)
 The reason of a booking is read by the same words, more strictly: that patient is coming, and "cataract evaluation" is nobody's emergency.
+A reason without a known word is asked about ("Eye problem" or "Can wait"), unless ordinary() knows every word of it. That list only saves a question: it never closes or lowers anything.
 """
 import re
 
@@ -43,7 +44,7 @@ _W = [
      r"(?:allergic|bad|a) reaction|reaction to|allergic to|pass(?:ing)? out"),
     ("after an operation or injection", True, r"(?:after|since|following|post|had|got|from|ago) (?:\w+ ){0,5}(?:surger\w*|operation|operated|procedure|inject\w*|shots?|laser\w*|cataracts?|transplant|implant|block|stitch\w*|sutures?)|(?:surger\w*|operation|operated|procedure|inject\w*|shots?|laser\w*|stitch\w*) (?:\w+ ){0,5}"
      r"(?:ago|yesterday|today|last|this (?:morning|week)|on (?:mon|tues|wednes|thurs|fri|satur|sun)\w*)|post ?-?op(?:erative)?(?! (?:visit|appointment|appt|check\w*|day|week|month|follow\w*|exam|drops?|instruct\w*))"),
-    ("an eye emergency by name", False, r"(?-i:RD)|rd o[dsu]|(?:retina\w*|vitreous) (?:tears?|detach\w*|breaks?|holes?)|(?:torn|detached) retina|tears? in (?:\w+ )?retina|detachments?|macular holes?|(?-i:PVD)|gca|giant cell|(?:temporal )?arteritis|angle closure|closed angles?|narrow angle attack|"
+    ("an eye emergency by name", False, r"(?-i:RD|VH)|rd o[dsu]|(?:retina\w*|vitreous) (?:tears?|detach\w*|breaks?|holes?)|(?:torn|detached) retina|tears? in (?:\w+ )?retina|detachments?|macular holes?|(?-i:PVD)|gca|giant cell|(?:temporal )?arteritis|angle closure|closed angles?|narrow angle attack|"
      r"[bc]r[av]o|(?:vein|artery|venous|arterial) occlusion|papill?edema|disc (?:edema|swelling)|optic neuritis|hypopyon|nvg|neovascular glaucoma|(?:open|ruptured) globe|globe rupture|tumou?rs?|melanoma|new (?:onset |dx )?wet (?:amd|macular)|wet (?:amd|macular) (?:\w+ )?new|new cnv|bp (?:is |of )?(?:1[89]|2)\d\d|"
      r"(?:iop|pressures?|tension) (?:\w+ ){0,4}(?:[3-9]\d)(?!\d|/)|(?<!blood )pressure (?:is |was |too |very |really )*(?:high|up)|high (?:eye )?pressures?|iop (?:high|up)|spikes?"),
     ("something is wrong", False, r"(?:eyes?|vision|sight) (?:\w+ ){0,3}(?:problems?|trouble|funny|weird|strange|odd|wrong|not right|not good)|(?:problems?|trouble|something) (?:\w+ ){0,3}(?:with|in|w) (?:\w+ ){0,2}eyes?|something(?:['\u2019]?s| is)? (?:wrong|not right|off)|(?:not|n['\u2019]?t) (?:feel |look |seem )?right|problem visit|lens (?:\w+ )?(?:moved|out|off|slipped|shifted|dislocated|fell)"),
@@ -79,7 +80,7 @@ _PLAIN = re.compile(r"\b(?:(?:red|pink|yellow|white|blue|green|orange|purple|gr[
 # In the reason of a booking: what the clinic knows already ("corneal ulcer f/u"), unless it is pain or lost vision, and what a pair of glasses is for.
 _AGAIN = re.compile(r"[^,;.]*?\b(?:follow[ -]?ups?|f/?u|re-?checks?|recalls?)\b", re.I)
 _ROUTINE = re.compile(r"\b(?:(?:(?:trouble|difficulty|hard time|problems?|can ?['\u2019]?t|cannot|hard to) (?:seeing|see|reading|read|driving|drive) (?:far|near|(?:up )?close|distance|(?:the )?board(?: at school)?|at night|small print|signs?|street signs)|(?:trouble|difficulty) (?:reading|driving))(?=[,.;]|$| (?:and )?(?:wants?|needs?|new) )|(?:stitch(?:es)?|sutures?|lesion|tag) removal|"
-                      r"blind spot test|amsler (?:grid )?(?:test|recheck)|pupil(?:lary)? (?:exam|distance|check)|(?:droopy|heavy) (?:eye)?lids?(?=.*consult)(?!.*\b(?:since|sudden\w*|today|yesterday|this|last|new|now|hours?|days?|weeks?|both)\b)|(?:ptosis|blepharoplasty|floaters?(?: laser)?) (?:consult\w*|eval\w*)|dry eyes?,? (?:burning|gritty|sandy(?: feeling)?|stinging|irritat\w*))", re.I)
+                      r"[bc]rvo (?=injections?\b|inj\b)|blind spot test|amsler (?:grid )?(?:test|recheck)|pupil(?:lary)? (?:exam|distance|check)|(?:droopy|heavy) (?:eye)?lids?(?=.*consult)(?!.*\b(?:since|sudden\w*|today|yesterday|this|last|new|now|hours?|days?|weeks?|both)\b)|(?:ptosis|blepharoplasty|floaters?(?: laser)?) (?:consult\w*|eval\w*)|dry eyes?,? (?:burning|gritty|sandy(?: feeling)?|stinging|irritat\w*))", re.I)
 _ONE_EYE = re.compile(r"\b(?:o\.?[ds]|(?:left|right|one|l|r) eye)\b", re.I)
 _AFTER = "after an operation or injection"
 
@@ -111,6 +112,37 @@ def worrying(text: str | None, booked: bool = False, treated: bool = False) -> l
 
 
 _WORSE = re.compile(r"\b(?:sudden\w*|new|now|today|yesterday|since|wors\w*|severe\w*|urgent\w*|emergenc\w*)\b", re.I)
+
+
+# The reasons nobody has to be asked about: an errand of the clinic, with nothing beside it but whose eye, which known disease and when. One unknown word, and the desk is asked. So a word that a patient
+# could use to complain does not belong here ("not", "after", "since", "still", "vision" alone, "see", "drops", "change"): it costs a question that takes no press more than "Book" does.
+_BACK = (r"follow(?: |-)?ups?|f/?u|re-?checks?|annual|yearly|routine|recall|return visit|screening|baseline|monitoring|post(?: |-)?op(?:erative)?(?: day)?|pod ?\d|pre(?: |-)?op(?:erative)?|"
+         r"\d+(?: ?- ?\d+)?[ -]?(?:weeks?|wks?|months?|mos?|years?|yrs?) (?:po|check|visit|exam)|(?:injection|iop|pressure) (?:visit|only)")      # surely nothing new
+_ERRAND = (_BACK + r"|(?:comprehensive|complete|full|dilated|medical|medicare|school|pediatric|kids?|kindergarten|sports|pilot) (?:eye )?(?:exam|check)|(?:eye|vision) exams?|dfe|dilation|new (?:patients?|pts?|glasses|rx|contacts|contact lens(?:es)?)(?: exam| visit)?|np|(?:tech|nurse) visit|"
+           r"injections?|inj|eylea|avastin|vabysmo|lucentis|botox|refraction|(?:contacts?|contact lens(?:es)?|cl|scleral lens) (?:fitting|exam|check|training)|(?:glasses|prescription) (?:check|prescription|recheck)|(?:pick ?up|adjust) (?:glasses|contacts)|"
+           r"oct(?:/vf)?|vf(?:/oct)?|hvf|rnfl|a[ -]?scan|iol ?master|biometry|pachymetry|topography|gonio(?:scopy)?|erg|icg|fa/icg|fluorescein angiogram|specular microscopy|(?:fundus |nevus )?photos?|yag|slt|lpi|prp|capsulotomy|iop checks?|pressure checks?|"
+           r"cataracts?|glaucoma(?: suspect)?|plaquenil|hcq|hydroxychloroquine|amblyopia|strabismus|pterygium|keratoconus|dry (?:eyes?|amd)|macular degeneration|macular pucker|epiretinal membrane|erm|nevus|fuchs(?: dystrophy)?|diabetic(?: eye)? (?:exam|check|retinopathy)|(?:n?p)?dr|dm exam|thyroid eye disease|comp(?:rehensive)?(?: exam)?|cee|npe|mrx|rx checks?|glasses remake|(?:glasses|contacts?) pick ?up|(?:cl|scleral lens) (?:re)?fit|"
+           r"chalazion (?:removal|excision|i&d)|(?:lid )?(?:lesion|suture|stitch) (?:removal|biopsy)|bleph(?:aroplasty)?|lasik|prk|icl|cross-?linking|lipiflow|punctal plugs?|low vision|(?:refractive |cataract )?(?:surgery|laser) consult|drop teaching|ocular prosthesis|(?:medication|med) (?:check|review)|"
+           r"(?:dmv|driver'?s? license|disability|school|insurance)(?: vision)?(?: form)?|form completion|second opinion|2nd opinion|transfer of care|establish care|re-?scheduled?|(?:discuss|review) (?:cataract surgery|surgery|oct|test results|results)")
+_BESIDE = (r"(?:referr(?:al|ed) )?(?:per|with|from|by|for) (?:optometrist|pcp|dr\.? (?-i:[A-Z][a-z]+))|checks?|exams?|examination|eval|evaluation|consult|consultation|eyes?|left|right|both|o[dsu]|patients?|pt|for|and|with|of|the|a|visit|first|second|1st|2nd|next|surgery|laser|session|insertion|measurements?|treatment|dilated|diabetic|diabetes|dm|dry|wet|amd|macular|macula|retinopathy|"
+           r"pressure|iop|cornea|corneal|graft|retina|retinal|membrane|optic|nerve|disc|fuchs|lids?|steroid|intravitreal|visual fields?|child|glasses|phaco|suspect|choroidal|b?crvo|brvo|csr|ulcer|abrasion|uveitis|iritis|keratitis|neuritis|pvd|stye|chalazion|ptosis|blepharitis|thyroid|"
+           r"cl|contact lens(?:es)?|only|today|in|needs|wants|test results|(?:day|week|wk|month|mo) ?\d+|q ?\d+ ?w|#\d+|(?:24|10|30)-2|(?:\d{1,2}|one|two|three|four|six)(?: ?-? ?\d{1,2})?[ -]?(?:d|days?|wks?|w|weeks?|mos?|m|months?|yrs?|y|years?)|\d")
+_KNOWN = re.compile(rf"(?<!\w)(?:{_ERRAND}|{_BESIDE})(?!\w)", re.I)
+_BACK, _ERRAND = (re.compile(rf"(?<!\w)(?:{x})(?!\w)", re.I) for x in (_BACK, _ERRAND))
+# something that has begun: not an errand unless they come back for it
+_FRESH = re.compile(r"\b(?:ulcer|abrasion|uveitis|iritis|keratitis|neuritis|pvd|stye|ptosis|wet(?! amd))\b|\b(?:\d+|one|two|three|four|six)(?: ?- ?\d+)?[ -]?(?:d|days?)\b|\bday ?\d|\b(?:1|one)[ -]?(?:wk|w|week)\b|\btoday\b|\bneeds?\b|\bpressures?\b(?! (?:checks?|visit|only)\b)", re.I)
+_WHOLE = re.compile(r"check[ -]?ups?|\d+(?: ?- ?\d+)? ?(?:months?|mos?|years?|yrs?)", re.I)      # nothing beside it
+_NEW = re.compile(r"\bnew\b(?! (?:patients?|pts?|glasses|rx|contacts?)\b)", re.I)
+
+
+def ordinary(reason: str | None, treated: bool = False) -> bool:
+    """The reason of a booking is surely an errand ("glaucoma follow-up, 6 months", "Eylea injection OD"), or there is none. "Check right eye" is none. treated: lately, so only what says that they come back for it."""
+    text = " ".join((reason or "").split())
+    if len(text) < 2 or _WHOLE.fullmatch(text):
+        return True
+    if re.search(r"[^\W_]", _KNOWN.sub(" ", text)) or _NEW.search(text):
+        return False
+    return bool(_BACK.search(text) or not treated and _ERRAND.search(text) and not _FRESH.search(text))
 
 
 def _found(text: str) -> dict[str, bool]:
