@@ -56,7 +56,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
   await ta.fill('Primary open-angle glaucoma OU; early cataract OS');
   await page.waitForTimeout(400);
   // confirm last: a confirmation is bound to what it was shown, so any change before it would reopen the item
-  for (let i = 0; i < 12 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Confirm my correction")').count(); i++) { await page.locator('button:has-text("Confirm as dictated"), button:has-text("Confirm my correction")').first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(500); }
+  for (let i = 0; i < 12 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').count(); i++) { await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(500); }
   await page.screenshot({ path: `${SHOTS}/dbg.png`, fullPage: false }); ok(!(await page.locator('button:has-text("Review & sign")').isDisabled()), 'ready once assessment written and items confirmed');
   await page.screenshot({ path: `${SHOTS}/desktop_4_ready.png` });
   await page.click('button:has-text("Review & sign")');

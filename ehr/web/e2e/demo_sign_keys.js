@@ -27,8 +27,8 @@ async function run(browser, [W, H]) {
   const id = page.url().split('id=')[1];
   await page.fill('textarea', 'Lids OU normal. Cornea OU clear. Assessment: dry eye syndrome OU. Plan: artificial tears OU qid. Return 3 months.');
   await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review-title]');
-  for (let i = 0; i < 12 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Confirm my correction")').count(); i++) {
-    await page.locator('button:has-text("Confirm as dictated"), button:has-text("Confirm my correction")').first().click({ timeout: 3000 }).catch(() => {}); await sleep(400);
+  for (let i = 0; i < 12 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').count(); i++) {
+    await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').first().click({ timeout: 3000 }).catch(() => {}); await sleep(400);
   }
   await page.waitForSelector('[data-testid=ready]');
 
