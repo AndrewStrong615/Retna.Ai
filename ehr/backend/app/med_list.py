@@ -331,17 +331,39 @@ def _insert(conn, pid, eid, line, erx_status, source):
                         (pid, eid, line["name"], line["eye"], line["sig"], erx_status, source)).fetchone()
 
 
+def not_wanted(t: dict) -> bool:
+    return (t["detail"] or "").rfind("NO LONGER WANTED") > (t["detail"] or "").rfind("WANTED AFTER ALL")
+
+
+def refills_over(conn, user, tasks: list[dict], why: str):
+    """Refills ordered on the phone (tasks of calls.py) that must not go out: taken off the technician's list; on hold = perhaps sent, so it says so there; already called in = the pharmacy has
+    to hear of it. And the front desk must not tell the patient any more that it is coming."""
+    for t in tasks:
+        line = t["title"].split(": ", 1)[1]
+        if t["status"] == "open" and not t["due_on"]:
+            conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = %s, resolution = %s WHERE task_id = %s", (user["sub"], f"not needed any more: {why}"[:400] + ". If it was already called in, cancel it at the pharmacy.", t["task_id"]))
+        elif t["status"] == "open" and not not_wanted(t):
+            conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, concat(current_date, ' NO LONGER WANTED (', %s::text, '): do not send it; if the pharmacy has it, cancel it there.')) WHERE task_id = %s", (why, t["task_id"]))
+        elif t["status"] == "done":
+            conn.execute("INSERT INTO tasks (clinic_id, patient_id, kind, title, eye, role, detail, call_id, refill_of) VALUES (current_clinic(), %s, 'rx', %s, %s, 'technician', %s, %s, %s)",
+                         (t["patient_id"], f"Tell the pharmacy it is not wanted: {line}"[:300], t["eye"], f"A refill ordered on the phone has been closed as sent ({t['resolution']}). It is not wanted any more: {why}. Cancel it at the pharmacy and close with what they said.", t["call_id"], t["refill_of"]))
+        conn.execute("UPDATE tasks SET title = CASE WHEN title = 'Tell the patient: the refill is ordered' THEN 'Tell the patient: the refill does not come' ELSE title END, detail = concat_ws(E'\n', detail, concat('NOT ANY MORE: the refill of ', %s::text, ' (', %s::text, '). Do not say that it is coming.')) "
+                     "WHERE call_id = %s AND kind = 'call' AND status = 'open'", (line, why, t["call_id"]))
+
+
 def stop(conn, user, med_id, reason, encounter=None, replaced_by=None):
     """Take one line off the list; it stays as history. Its prescription still waiting to be called in must not go out.
     Returns the line with "unsent" (nobody had sent that prescription yet) and "held" (it is on hold: perhaps sent); None if it is not on the list any more."""
     m = conn.execute("UPDATE medications SET status = 'stopped', stopped_at = now(), stopped_by = %s, stopped_reason = %s, stopped_encounter = %s, "
                      "replaced_by = %s WHERE med_id = %s AND status = 'active' RETURNING *", (user["sub"], reason, encounter, replaced_by, med_id)).fetchone()
-    if m:   # a refill of this line that was ordered on the phone (calls.py) must not go out either
-        for held, change in ((False, "status = 'cancelled', done_at = now(), done_by = %(u)s, resolution = left('not needed any more: ' || %(r)s, 400) || '. If it was already called in, cancel it at the pharmacy.'"),
-                             (True, "detail = concat_ws(E'\n', detail, concat(current_date, ' NO LONGER WANTED (', %(r)s::text, '): do not send it; if the pharmacy has it, cancel it there.'))")):
-            conn.execute(f"UPDATE tasks SET {change} WHERE refill_of = %(m)s AND kind = 'rx' AND status = 'open' AND due_on IS {'NOT ' if held else ''}NULL", {"u": user["sub"], "r": reason, "m": med_id})
+    refilled = False
+    if m:   # a refill of this line that was ordered on the phone (calls.py); after a join the line it was ordered from may have stayed behind, so by its words too
+        ours = conn.execute("SELECT * FROM tasks WHERE patient_id = %s AND kind = 'rx' AND call_id IS NOT NULL AND starts_with(title, 'Refill') AND (refill_of = %s OR title = %s) AND (status = 'open' OR status = 'done' AND done_at > now() - interval '90 days') FOR UPDATE",
+                            (m["patient_id"], med_id, rx_title(m).replace("Prescription", "Refill", 1))).fetchall()
+        refilled = any(t["status"] == "done" and not not_wanted(t) for t in ours)      # tell_pharmacy says so
+        refills_over(conn, user, [t for t in ours if t["status"] == "open"], reason)
     if not m or not m["encounter_id"]:
-        return m and {**m, "unsent": False, "held": False}
+        return m and {**m, "unsent": False, "held": False, "refilled": refilled}
     where = "WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND status = 'open' AND title = ANY(%s) "
     mine = (m["patient_id"], m["encounter_id"], [rx_title(m), rx_title(m, failed=True)])
     # never put on hold = nobody has called it in; on hold (it has a date) = it may be at the pharmacy already
@@ -349,12 +371,12 @@ def stop(conn, user, med_id, reason, encounter=None, replaced_by=None):
                           (user["sub"], f"not needed any more: {reason}"[:400] + ". If it was already called in, cancel it at the pharmacy.", *mine)).fetchall()
     held = conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, concat(current_date, ' NO LONGER WANTED (', %s::text, '): do not send it; if the pharmacy has it, cancel it there.')) "
                         + where + "RETURNING 1", (reason, *mine)).fetchall()
-    return {**m, "unsent": bool(unsent), "held": bool(held)}
+    return {**m, "unsent": bool(unsent), "held": bool(held), "refilled": refilled}
 
 
 def tell_pharmacy(m: dict, task, eye=None):
     """A prescription of ours that may have been sent: its refills would still be handed out. m: stop()'s answer."""
-    if m["source"] != "signed visit" or m["unsent"] or m["held"]:   # never sent; or on hold, where the task itself now says so
+    if not m["refilled"] and (m["source"] != "signed visit" or m["unsent"] or m["held"]):   # never sent; or on hold, where the task itself now says so
         return
     side, rest = ("right", "OS") if eye == "OD" else ("left", "OD")
     task("rx", f"Tell the pharmacy it is stopped: {m['name']}" + (f" {eye}" if eye else ""), eye or m["eye"], "technician",

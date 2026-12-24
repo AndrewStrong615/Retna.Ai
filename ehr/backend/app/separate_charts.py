@@ -33,6 +33,7 @@ def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=De
     j = conn.execute("SELECT * FROM chart_joins WHERE join_id = %s", (join_id,)).fetchone()
     if not j:
         raise HTTPException(404, "these charts are not joined")
+    from . import calls      # imports what this module helps to build
     both = (j["kept"], j["other"])
     try:
         _locked(conn, *both)
@@ -53,6 +54,7 @@ def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=De
     conn.execute("UPDATE tasks SET status = 'open', done_at = NULL, done_by = NULL, resolution = NULL WHERE patient_id = ANY(%s) AND status = 'done' AND resolution = 'recorded on the chart' AND done_at > %s", (list(both), j["joined_at"]))
     clinical, desk = _sort_out(conn, j, before, user, doubtful)
     clinical += _signed_again(conn, j, user)
+    calls.separated(conn, user, j)
     clinical += _touched(conn, j, clinical)
     desk += _sent_out(conn, j)
     first, last = _on(conn, j["joined_at"]), _day(db.today(conn))

@@ -1782,22 +1782,26 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     if body.outcome == "done" and t["kind"] == "letter":
         raise HTTPException(409, "open the letter, print it and say how it went: that closes this task")
     if body.outcome == "done":
-        calls.told(conn, t)
+        calls.told(conn, user, t)
+    if body.outcome == "not-done":
+        calls.not_reached(conn, user, t, said)      # the doctors see the call again
     if not body.result_to_read and t["kind"] != "order":
         raise HTTPException(422, "result_to_read is for orders")   # rolls the closing back
     waiting = body.outcome == "waiting"
     if waiting and t["urgent"] and (body.check_on - db.today(conn)).days > URGENT_WAIT_DAYS:
         raise HTTPException(422, f"this is urgent: look again within {URGENT_WAIT_DAYS} days")   # rolls the update back
+    if waiting:
+        calls.held(conn, t, body.check_on)
     # an earlier "Still waiting" is out of date now: only the latest news stays in the physicians' queue
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE status = 'open' AND role = 'provider' "
                  "AND kind = 'clinical' AND title = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s AND eye IS NOT DISTINCT FROM %s",
                  (user["sub"], f"out of date: {'put on hold again' if waiting else 'the task was closed'}", f"Still waiting: {t['title']}"[:300],   # as _task cuts it
                   t["patient_id"], t["encounter_id"], t["eye"]))
     long = waiting and dt.datetime.now(dt.timezone.utc) - t["created_at"] > dt.timedelta(days=LONG_WAIT_DAYS)
-    held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical", "letter", "call")
+    held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical", "letter")
     title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
              {"done": "Read the result" if body.result_to_read else None, "not-done": "Not done"} if t["kind"] == "order" else
-             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter", "call") else {}).get(body.outcome)
+             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") else {}).get(body.outcome)
     if not waiting and t["kind"] == "clinical" and "Medication list:" in t["title"]:
         background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]] if t["encounter_id"] else ())   # a printed page says "ask us"
     if t["report_study_id"]:
@@ -2027,7 +2031,7 @@ class MoveIn(BaseModel):
 def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Another time for the same booking: its reason and the follow-up it was booked from stay with it. (Cancelling and
     booking again typed both a second time and left the follow-up on the to-book list.)"""
-    a = conn.execute("SELECT status, provider_id, starts_at::date < current_date AS past, %s::timestamptz::date < current_date AS to_past, "
+    a = conn.execute("SELECT status, patient_id, appointment_id, starts_at, provider_id, starts_at::date < current_date AS past, %s::timestamptz::date < current_date AS to_past, "
                      "%s::timestamptz::date <> starts_at::date AS other_day FROM appointments WHERE appointment_id = %s FOR UPDATE",
                      (body.starts_at, body.starts_at, appointment_id)).fetchone()
     if not a:
@@ -2042,6 +2046,8 @@ def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.requi
                      (body.starts_at, _provider(conn, user, body.provider_id or a["provider_id"]), appointment_id)).fetchone()
     if a["other_day"] and m["recall_id"]:   # what the doctors were asked about the old day is over; is the new one too late?
         _late_booking_over(conn, user, m["recall_id"])
+    if a["other_day"] and m["starts_at"] > a["starts_at"]:
+        calls.booking_over(conn, user, a, f"The booking was moved from {calls._day(conn, a['starts_at'])} to {calls._day(conn, m['starts_at'])}. Is that soon enough?")
     return {**m, "late": bool(a["other_day"]) and _booked_late(conn, user, m), "also_then": patients_mod.also_then(conn, m)}
 
 
@@ -2159,6 +2165,7 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
     if not a:
         raise HTTPException(409, "only a scheduled appointment can be marked no-show or cancelled, and only a "
                                  "checked-in one 'left without being seen'")
+    calls.booking_over(conn, user, a, {"no-show": "The patient did not come to the appointment of ", "cancelled": "Cancelled: the appointment of ", "left": "The patient left without being seen: the appointment of "}[body.status] + calls._day(conn, a["starts_at"]) + ".")
     r = a["recall_id"] and conn.execute("SELECT status FROM recalls WHERE recall_id = %s FOR UPDATE",
                                         (a["recall_id"],)).fetchone()
     if r and r["status"] in ("due", "scheduled"):

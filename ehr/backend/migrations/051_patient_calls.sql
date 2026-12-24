@@ -26,14 +26,14 @@ CREATE TABLE call_answers (
   answer_id   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   clinic_id   uuid NOT NULL DEFAULT current_clinic(),
   call_id     uuid NOT NULL,
-  -- callback: a doctor is going to call, the call stays open. spoke: they did, nothing for the staff. booked: the booking is right as it is. mistake: not this patient's call
-  answer      text NOT NULL CHECK (answer IN ('today', 'week', 'refill', 'line', 'callback', 'spoke', 'booked', 'mistake')),
+  -- callback: a doctor is going to call, the call stays open. spoke: they did, nothing for the staff. booked: the booking is right as it is. again: what the answer rested on is over (not reached, no-show ...), a doctor has to look again. mistake: not this patient's call
+  answer      text NOT NULL CHECK (answer IN ('today', 'week', 'refill', 'line', 'callback', 'spoke', 'booked', 'mistake', 'again')),
   words       text CHECK (imaging_text_ok(words, 1, 500)),
   refills     jsonb NOT NULL DEFAULT '[]',                       -- [{med_id, line, despite}]: the lines as they stood on the medication list
   answered_by uuid NOT NULL REFERENCES users,
   answered_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   FOREIGN KEY (call_id, clinic_id) REFERENCES patient_calls (call_id, clinic_id),
-  CHECK (answer NOT IN ('line', 'mistake') OR words IS NOT NULL),
+  CHECK (answer NOT IN ('line', 'mistake', 'again') OR words IS NOT NULL),
   CHECK (answer <> 'refill' OR refills <> '[]')
 );
 CREATE INDEX call_answers_call ON call_answers (call_id, answered_at DESC);
@@ -51,3 +51,13 @@ ALTER TABLE call_answers ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant ON patient_calls USING (clinic_id = current_clinic()) WITH CHECK (clinic_id = current_clinic());
 CREATE POLICY tenant ON call_answers USING (clinic_id = current_clinic()) WITH CHECK (clinic_id = current_clinic());
 GRANT SELECT, INSERT ON patient_calls, call_answers TO ehr_app;
+
+-- Charts joined by mistake and separated again (048): what the staff were asked to do about a call goes back with the call, and a call that was the reason of a booking with that booking.
+DO $do$
+DECLARE def text := pg_get_functiondef('chart_separate(uuid, text)'::regprocedure); old text := 'ELSE CASE WHEN t.by_visit THEN';
+BEGIN
+  IF strpos(def, old) = 0 THEN RAISE EXCEPTION 'chart_separate has changed: look at migration 051 again'; END IF;
+  EXECUTE replace(def, old, $new$WHEN 'tasks' THEN 'x.encounter_id = ANY($4) OR x.call_id::text IN (SELECT jsonb_array_elements_text($6 -> ''patient_calls''))'
+                     WHEN 'patient_calls' THEN 'x.appointment_id IN (SELECT appointment_id FROM appointments WHERE patient_id = $1)'
+                     $new$ || old);
+END $do$;

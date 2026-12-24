@@ -3,10 +3,10 @@
 // for a physician the images nobody has read (GET /imaging/unread: each leaves the list only when it is read) and the orders the
 // staff still have open past their time, return visits nobody booked included (GET /tasks/overlooked: each leaves when they close it,
 // book it or choose a new day).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, link, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
-import { callsChanged, DoctorCalls, WaitingCalls } from "@/components/Calls";
+import { callsChanged, DoctorCalls, TASKS, WaitingCalls } from "@/components/Calls";
 import { FollowUps } from "@/components/FollowUps";
 import { KINDS } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
@@ -52,8 +52,8 @@ const TELL: Words = {
   button: { done: "Patient told", waiting: "Try again later", "not-done": "Not reached" },
   ask: { done: "What did you tell them?", waiting: "What are you waiting for?", "not-done": "What did you try, and why did it not work?" },
   hint: { done: "e.g. told the daughter, coming at 2", waiting: "e.g. left a message, trying again at noon", "not-done": "e.g. called three times, no answer" },
-  saved: { done: "Closed: the patient knows.", waiting: "Kept here until the day you chose.", "not-done": "Closed. The physicians have a task about it." },
-  save: { done: "Patient told", waiting: "Keep it", "not-done": "Tell the physicians" },
+  saved: { done: "Closed: the patient knows.", waiting: "Kept here.", "not-done": "Closed here. The doctors see the call again, with what you wrote." },
+  save: { done: "Patient told", waiting: "Keep it", "not-done": "Tell the doctors" },
 };
 const words = (kind?: string) => (kind === "call" ? TELL : kind === "referral" ? REF : kind === "order" ? ORD : ANY);
 
@@ -61,7 +61,7 @@ export default function Tasks() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [desk, setDesk] = useState(false);
-  const [doctor, setDoctor] = useState(false);
+  const [doctor, setDoctor] = useState(false), [tech, setTech] = useState(false);
   const [unread, setUnread] = useState<any[]>([]);
   const [unreadErr, setUnreadErr] = useState("");
   const [late, setLate] = useState<any[]>([]);
@@ -69,14 +69,20 @@ export default function Tasks() {
   const load = () => api("/tasks").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" })).finally(() => {
     // the role is known only after a request has settled: a new tab has no token until the session is refreshed
     setDesk(["frontdesk", "admin"].includes(role() ?? ""));
-    setDoctor(role() === "provider");
+    setDoctor(role() === "provider"); setTech(role() === "technician");
     if (role() === "provider") return Promise.all([
       api("/imaging/unread").then((x) => { setUnread(x); setUnreadErr(""); }).catch((x) => setUnreadErr(errText(x))),
       api("/tasks/overlooked").then((x) => { setLate(x); setLateErr(""); }).catch((x) => setLateErr(errText(x)))]);
   });
   useEffect(() => void load(), []);
+  const read = useRef(0);   // when this page itself last asked: an older answer of the sidebar's must not bring a closed task back
   const [open, setOpen] = useState<{ id: string; kind: string; how: How; text: string; on: string; urgent: boolean; files: File[]; result: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const now = useRef({ open, busy }); now.current = { open, busy };
+  useEffect(() => {   // the sidebar reads the tasks every 20 seconds: an answer to a call must not wait for a reload. A form that is being filled in stays
+    const news = (e: Event) => { const x = (e as CustomEvent).detail, o = now.current.open; if (now.current.busy || Date.now() - read.current < 3000 || (o && !x.some((t: any) => t.task_id === o.id))) return; setRows(x); };
+    addEventListener(TASKS, news); return () => removeEventListener(TASKS, news);
+  }, []);
   // Every ending says what happened, and it stays on file (who, when, what). Waiting keeps the task here until a chosen day.
   const save = async () => {
     if (!open || busy) return;
@@ -85,15 +91,16 @@ export default function Tasks() {
       // page after page; one that is already stored is not stored twice, so after a failure the same form can simply be sent again
       if (open.how === "done") for (const f of open.files) await api(`/tasks/${open.id}/report`, { raw: f, type: f.type });
       await api(`/tasks/${open.id}/done`, { body: { outcome: open.how, resolution: open.text, check_on: open.how === "waiting" ? open.on : undefined, ...(open.kind === "order" && open.how === "done" && !open.result && !open.files.length && { result_to_read: false }) } });
-      setOpen(null); setMsg({ text: words(open.kind).saved[open.how] + (open.kind === "order" && open.how === "done" && open.result && role() !== "provider" ? " The result is on the physicians' list to read." : "") + (open.urgent && open.how === "waiting" && ASKED.includes(open.kind) && role() !== "provider" ? " It is urgent, so the physicians have been told." : ""), cls: "ok" });
+      setOpen(null); setMsg({ text: words(open.kind).saved[open.how] + (open.kind === "order" && open.how === "done" && open.result && role() !== "provider" ? " The result is on the physicians' list to read." : "") + (open.urgent && open.how === "waiting" && ASKED.includes(open.kind) && open.kind !== "call" && role() !== "provider" ? " It is urgent, so the physicians have been told." : ""), cls: "ok" });
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
-    if (open.kind === "call") callsChanged();
     await load();
-    setBusy(false);
+    read.current = Date.now(); setBusy(false);
+    if (open.kind === "call") callsChanged();
   };
   const today = ymd(new Date());
   const ahead = (days: number) => ymd(new Date(Date.now() + days * 864e5));
-  const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id && open!.text !== "Patient told" ? open!.text : t.kind === "call" && how === "done" ? "Patient told" : "", on: ahead(t.urgent ? 1 : 7), urgent: t.urgent, files: open?.id === t.task_id && open!.how === how ? open!.files : [], result: open?.id === t.task_id ? open!.result : true });   // the same form keeps its file input
+  const isToday = (t: any) => t.title === "Call the patient: come today";   // the server allows "later today" only
+  const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id && open!.text !== "Patient told" ? open!.text : t.kind === "call" && how === "done" ? "Patient told" : "", on: t.kind === "call" ? (isToday(t) ? today : ahead(1)) : ahead(t.urgent ? 1 : 7), urgent: t.urgent, files: open?.id === t.task_id && open!.how === how ? open!.files : [], result: open?.id === t.task_id ? open!.result : true });   // the same form keeps its file input
   const urgent = rows.some((t) => t.urgent);   // then the tasks come before the other lists: nobody should have to scroll to one
   const toRead = (some: any[], title: string) => some.length > 0 && <section aria-label={title} data-testid="unread-images" style={{ marginBottom: 26 }}>
         <h2>{title}</h2>
@@ -143,7 +150,7 @@ export default function Tasks() {
             </div>
             {open?.id === t.task_id && <form style={{ flexBasis: "100%" }} className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
               <label style={{ flex: "1 1 240px" }}>{words(t.kind).ask[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={words(t.kind).hint[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
-              {open!.how === "waiting" && <label>Check again on{open!.urgent ? " (within 7 days)" : ""}<input type="date" required min={today} max={ahead(open!.urgent ? 7 : 180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
+              {open!.how === "waiting" && <label>Check again on{t.kind === "call" ? (isToday(t) ? " (today)" : " (within 3 days)") : open!.urgent ? " (within 7 days)" : ""}<input type="date" required min={today} max={t.kind === "call" ? (isToday(t) ? today : ahead(3)) : ahead(open!.urgent ? 7 : 180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
               {open!.how === "done" && ["referral", "order"].includes(t.kind) && !DEMO && <label>The report itself (PDF or photos; check the name on it)<input type="file" multiple accept="application/pdf,image/jpeg,image/png" onChange={(e) => setOpen({ ...open!, files: Array.from(e.target.files ?? []) })} /></label>}
               {open!.how === "done" && t.kind === "order" && role() !== "provider" && <label className="row"><input type="checkbox" checked={open!.result} onChange={(e) => setOpen({ ...open!, result: e.target.checked })} /> A physician still has to read the result (untick only if there is no result)</label>}
               <button className="primary mini" disabled={busy}>{busy ? "Saving..." : words(t.kind).save[open!.how]}</button>
@@ -155,7 +162,7 @@ export default function Tasks() {
     <Shell crumb={<b>Tasks</b>}>
       <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length + people.length} task${rows.length + unread.length + people.length === 1 ? "" : "s"} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
-      {!DEMO && (doctor ? <DoctorCalls answered={load} /> : desk && <WaitingCalls />)}
+      {!DEMO && (doctor ? <DoctorCalls answered={load} /> : (desk || tech) && <WaitingCalls />)}
       {silent(people.filter((x) => x.some((t) => t.urgent)), "Urgent and overdue with the staff")}
       {toRead(unread.filter((s) => s.urgent), "Urgent: images and reports to read")}
       {/* keys: moving the lists keeps what is being typed in them */}
