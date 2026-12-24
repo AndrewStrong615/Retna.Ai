@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, logsafe, med_list, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -1230,6 +1230,7 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
             "same": [med_list.label(r) for r in med_list.same(active, body.medications) ],   # prescribed again word for word: nothing is sent. Also when it is asked about: the note prescribes it, so the window says so
             "unclear": med_list.unclear(active, _plan_words(body)),
             "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled],
+            "not_prescribed": own_words.not_prescribed(body.plan_text, body.medications, active),      # drugs that stand in the plan only: one line, holds nothing up
             "glasses": _glasses(conn, encounter_id, body),
             "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft)}
 

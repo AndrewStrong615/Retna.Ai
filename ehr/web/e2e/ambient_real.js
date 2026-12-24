@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const { freshCode } = require('./totp');
+const { pressSign } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -92,7 +93,7 @@ const metrics = {};
   const m = (pg) => pg.evaluate(() => ({ ...window.__m }));
   const mark = (pg, k) => pg.evaluate((k) => { window.__m.marks[k] = performance.now(); }, k);
   const saved = (pg) => pg.waitForSelector('[data-testid=save-state][data-s=saved]', { timeout: 20000 });
-  const signNow = async (pg) => { await pg.click('[data-testid=review-sign]'); await pg.click('[data-testid=confirm-sign]'); await pg.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); };
+  const signNow = async (pg) => { await pg.click('[data-testid=review-sign]'); await pressSign(pg); await pg.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); };
   const signedNotes = (E) => sql(`SELECT count(*)::int AS n FROM notes WHERE encounter_id = ${lit(E)} AND kind = 'signed'`)[0].n;
   const run = (name) => !ONLY.length || ONLY.includes(name);
 

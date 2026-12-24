@@ -179,7 +179,7 @@ def test_what_was_prescribed_and_what_goes_on(env, h):
     assert s["content"]["medicines"][0]["name"] == "timolol 0.5%"
     assert any("Not at the pharmacy yet: timolol 0.5% OS 1 gtt qam" in x for x in s["tell"])
     assert s["content"]["diagnoses"] == ["Age-related nuclear cataract, left eye"]
-    assert "H25" not in json.dumps(s["content"]) and "920" not in json.dumps({**s["content"], "version": ""})      # no codes
+    assert "H25" not in json.dumps(s["content"]) and "920" not in json.dumps({**s["content"], "version": "", "patient": ""})      # no codes (the version and the made-up name hold random digits)
 
 
 def test_changed_shows_what_it_was(env, h):

@@ -4,7 +4,7 @@
 import { api } from "@/lib/api";
 import { cannotBe, type Hours } from "@/lib/hours";
 import { diffContent, type Content } from "./drafts";
-import type { Note } from "./model";
+import type { Note, Write } from "./model";
 import { givenToday } from "./treatments";
 
 export const getEncounter = (id: string, background = false) => api(`/encounters/${id}`, { background });
@@ -24,7 +24,8 @@ export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounte
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
   same: string[]; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; glasses?: GlassesOffer | null;
-  returns?: { due_on: string; late_after: string }[]; cannotBe?: string[] };   // the return visits signing books; what is wrong with them while the patient is still here
+  returns?: { due_on: string; late_after: string }[]; cannotBe?: string[];   // the return visits signing books; what is wrong with them while the patient is still here
+  not_prescribed?: Write[] };   // drugs the plan tells the patient to use and nothing prescribes
 // The glasses numbers signing can make a prescription of (backend/app/glasses.py), and the eyes whose number only the technician has written. null: none for both eyes.
 export type GlassesOffer = { od: string; os: string; technician: string[] };
 export type GlassesSeen = { od: string; os: string; on: boolean | null };      // on: write it, none today, not answered

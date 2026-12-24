@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const { freshCode } = require('./totp');
+const { pressSign } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -115,7 +116,7 @@ const FAKE_EARS = () => {
     await page.waitForFunction(() => /Zyxadrine/.test(document.querySelector('#f-plan_text').value));
     check(true, 'the edit survives a reload');
     await page.waitForSelector('[data-testid=review-sign]:not([disabled])', { timeout: 15000 });
-    await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]');
+    await page.click('[data-testid=review-sign]'); await pressSign(page);
     await page.waitForSelector('[data-testid=signed-note]', { timeout: 15000 });
     check(['signed', 'billed'].includes(sql(`SELECT status FROM encounters WHERE encounter_id='${E}'`)), 'the visit is signed');
     check(/Zyxadrine/.test(sql(`SELECT content->'findings'->>'plan_text' FROM notes WHERE encounter_id='${E}' AND kind='signed'`)), 'the signed note holds the added words');
@@ -133,7 +134,7 @@ const FAKE_EARS = () => {
     check(JSON.stringify(await offers.allInnerTexts()) === JSON.stringify(['Prescribe timolol, left eye: twice a day', 'Add to plan text only']), 'one button names the drug, the eye and the whole line, the other files only words');
     await offers.first().click(); await waitOpen(0);
     await page.waitForSelector('[data-testid=review-sign]:not([disabled])', { timeout: 15000 });
-    await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]');
+    await page.click('[data-testid=review-sign]'); await pressSign(page);
     await page.waitForSelector('[data-testid=signed-note]', { timeout: 15000 });
     check(sql(`SELECT name || ' ' || eye || ' ' || sig FROM medications WHERE encounter_id='${G}'`) === 'timolol OS twice a day', 'the chart holds the prescription exactly as the button said it');
     check(+sql(`SELECT count(*) FROM tasks WHERE encounter_id='${G}' AND kind='rx' AND title ILIKE '%timolol%'`) === 1, 'someone has the task to send it');

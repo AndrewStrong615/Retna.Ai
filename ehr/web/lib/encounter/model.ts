@@ -38,12 +38,16 @@ export function carry(transcript: string, made: string, now: string): string {
 }
 /** A line of the plan that nobody is told about (backend/app/plan_lines.py), and the order one press makes of it: the staff get it as a task at signing. */
 export type PlanTask = { words: string; kind: string; who: string; eye: string };
-export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; test?: { code: string; description: string }; tasks?: PlanTask[] };
+export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: { code: string; description: string }; tasks?: PlanTask[] };
 /** Per quoted sentence of a "not in the draft" item (backend/app/own_words.py): its own part of the sentence, the eye that stands in that part, and advice of the
  *  same sentence nobody else asks about ("warm compresses twice a day"), which goes into the plan with it. */
 export type Own = { words: string; eye: string; also?: string };
 /** The dictated drug as the medication list would hold it. oral: a tablet has no eye. */
 export type Rx = Own & { name: string; sig: string; oral?: boolean };
+/** The words about a drug nobody could make a sure line of, laid out for the physician to correct. said: the sentences around them, which may speak against it. */
+export type Write = Rx & { said: string };
+/** "Write the prescription" while it is open: for which review item (none: from the signing window). pick: the eye still has to be chosen. */
+export type Writing = { item?: string; rows: (Write & { pick?: boolean })[] };
 /** Is this a whole visit, not a pause in the middle of one? Its assessment was said, as a heading, and behind it what happens next. "My impression of the cup"
  *  is talk, and the assessment of another visit, another person or a clinic ("last visit, assessment ...") does not count. */
 export const saidAll = (t: string): boolean => [...t.matchAll(/(?:^|[.;,:\n]|\beyes?|\bo[dsu])\s*(?:assessment|impression|diagnosis)\b[\s:.,;]+(?!(?:of|for|from|was|made)\b)[a-z0-9]/gi)].some((m) =>
@@ -173,6 +177,13 @@ const rxLines = (i: Item, transcript: string, eye?: string): (Omit<Rx, "words"> 
     : isRx(i) ? quoted(i).map((sig) => { const e = eyeSaid(sig, behind(transcript, sig)); return { name: i.field?.match(/\[(.*)\]$/)?.[1] ?? "", eye: e === "NA" ? eye ?? e : e, sig, words: sig }; }) : [];
 /** A line of eye drops waits for its eye: without one nobody could use it. A tablet has none. */
 const needsEye = (i: Item, transcript: string, eye?: string) => !!i.rx && rxLines(i, transcript, eye).some((x) => x.eye === "NA" && !x.oral);
+/** What the open form files and what its button says; no note while a name, an eye or the directions are missing. */
+export function writeRx(n: Note, rows: Writing["rows"], i?: Item): { label: string; note: Note | null } {
+  const lines = rows.map((x) => ({ name: x.name.trim(), eye: x.eye, sig: x.sig.trim().replace(/\s+/g, " ") })), lacks = rows.some((x) => x.pick) ? "choose the eye" : lines.some((x) => !x.name) ? "write the name" : lines.some((x) => !x.sig) ? "write the directions" : "";
+  if (lacks) return { label: `Prescribe: ${lacks} first`, note: null };
+  const note = { ...n, medications: [...n.medications, ...lines] };
+  return { label: "Prescribe " + lines.map((x) => `${x.name}${x.eye === "NA" ? "" : ", " + IN_EYE[x.eye]}: ${x.sig}`).join(" · ") + (i ? alsoSays(n, i, i.write) : ""), note: i ? withAlso(note, i, n, i.write) : note };
+}
 /** May a press on this item prescribe? */
 export const canPrescribe = (i: Item) => !!i.rx || isRx(i);
 // The button says exactly what the click files, so the decision to prescribe is the physician's, not the text matching's.

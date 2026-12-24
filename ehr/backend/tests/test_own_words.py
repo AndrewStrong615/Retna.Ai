@@ -301,3 +301,141 @@ def test_a_renamed_line_keeps_the_question_about_a_guessed_eye():
     got = review_protocol.evaluate(encounter_id="e", source_version=1, working_revision=1, ai=ai, masked=text, on_file={}, findings=ai.findings, billing=ai.billing, orders=ai.orders,
                                    medications=[scribe.MedDraft(name="Pred Forte", eye="OD", sig="every two hours")], follow_up=ai.follow_up, stops=[], acks=[])["open"]
     assert any("no eye in the dictation" in i["message"] for i in got)
+
+
+# ---------- no sure line: the words laid out for the physician ----------
+
+def cards(text):
+    d = scribe.structure(text, {})
+    d.review = scribe.review(d, text, {})
+    return {i["field"]: i for i in review_protocol.evaluate(encounter_id="e", source_version=1, working_revision=1, ai=d, masked=text, on_file={}, findings=d.findings, billing=d.billing,
+                                                            orders=d.orders, medications=d.medications, follow_up=d.follow_up, stops=[], acks=[])["open"]}
+
+
+def test_an_unsure_drug_can_be_written_from_its_own_words():
+    text = ("Cornea right eye 2 mm central infiltrate. Assessment: bacterial corneal ulcer right eye. Plan: Corneal scraping and culture taken from the right eye today. "
+            "Moxifloxacin every hour right eye. Return tomorrow. Call her with the culture result in three days.")
+    i = cards(text)["medications[moxifloxacin]"]
+    assert ("rx" in i) != ("write" in i)                  # one or the other, never both
+    text = "Assessment: iritis right eye. Plan: Prednisolone acetate every hour right eye, but she wants to think it over. Return tomorrow."
+    i = cards(text)["medications[prednisolone acetate]"]
+    assert "rx" not in i and [(x["name"], x["eye"], x["sig"]) for x in i["write"]] == [("prednisolone acetate", "OD", "every hour, but she wants to think it over")], "nothing behind the name is left out"
+    assert "Return tomorrow" in i["write"][0]["said"]     # the sentences around it are shown with the form
+
+
+def _form(plan, drug, assessment="glaucoma both eyes"):
+    """Name, eye and directions of every form the review offers for this drug."""
+    return [(x["name"], x["eye"], x["sig"]) for i in cards(f"Assessment: {assessment}. Plan: {plan} Return in one week.").values() for x in i.get("write", []) if drug in x["name"].lower()]
+
+
+@pytest.mark.parametrize("own, said, want", [
+    ("moxifloxacin four times a day right eye, or left eye rather", "", "NA"), ("moxifloxacin four times a day", "", "NA"), ("moxifloxacin four times a day both eyes", "", "OU"),
+    ("Left eye start timolol twice a day", "", "OS"), ("moxifloxacin hourly right eye", "moxifloxacin hourly right eye. Return tomorrow. Wait, that should be the left eye.", "NA"),
+    # another drug's eye, or the eye that is only watched
+    ("atropine twice a day, right eye observe", "For the left eye prednisolone every two hours and atropine twice a day, right eye observe.", "NA"),
+    ("prednisolone every hour, left eye four times a day", "Right eye prednisolone every hour, left eye four times a day.", "NA"),
+    ("continue latanoprost right eye at bedtime", "Left eye prednisolone every two hours, continue latanoprost right eye at bedtime.", "NA"),      # two eyes: the physician says which
+    ("timolol twice a day and left eye", "Right eye, timolol twice a day and left eye, latanoprost at bedtime.", "NA"), ("prednisolone every two hours OD", "Prednisolone every two hours OD. Oops, OS.", "NA"),
+    ("prednisolone every two hours right eye", "Prednisolone every two hours right eye. Wrong eye.", "NA"), ("prednisolone every two hours right eye", "Prednisolone every two hours right eye. The left eye.", "NA"),
+])
+def test_the_eye_of_the_form_is_never_a_guess(own, said, want):
+    drug = own_words._drugs(own)[0][2]
+    assert own_words.as_said(drug, own, said)["eye"] == want
+
+
+def test_the_directions_of_the_form_are_the_drugs_own():
+    left = lambda plan: [(x["name"].lower(), x["eye"], x["sig"]) for x in own_words.not_prescribed(plan, [], [])]  # noqa: E731
+    assert left("Fortified vancomycin 25 mg per ml and fortified tobramycin 14 mg per ml alternating every half hour right eye.")[1] == ("fortified tobramycin 14 mg per ml", "OD", "alternating every half hour")
+    assert left("Prednisolone acetate every hour, stop. Return tomorrow.") == [] or "stop" in left("Prednisolone acetate every hour, stop. Return tomorrow.")[0][2]
+    assert left("Ketorolac and prednisolone, both four times a day, left eye.")[0][0] == "ketorolac"
+    assert left("Prednisone 60 mg by mouth daily and prednisolone drops four times a day both eyes.") == [("prednisone 60 mg", "NA", "by mouth daily"), ("prednisolone", "OU", "four times a day")]
+    assert left("Moxifloxacin every hour right eye. Moxifloxacin twice a day left eye.") == [("moxifloxacin", "NA", "every hour right eye"), ("moxifloxacin", "OS", "twice a day")]
+    assert left("Lodine 400 mg twice a day, prednisolone right eye.")[-1] == ("prednisolone", "OD", ""), "not the schedule of a drug nobody knows"
+    assert left("She was on prednisolone twice a day, now prednisolone every hour left eye.")[-1][2] != "twice a day"
+    assert left("Every morning timolol OD and brimonidine OS every eight hours.")[0] == ("timolol", "NA", "")
+    assert left("Prednisolone four times a day right eye. Then twice a day after one week.")[0][2] == "four times a day. Then twice a day after one week"
+    assert left("Prednisolone every hour while the lens is in.")[0][2] == "every hour while the lens is in"
+
+
+@pytest.mark.parametrize("plan, new, old", [
+    ("Change ofloxacin to moxifloxacin every hour right eye.", "moxifloxacin", "ofloxacin"), ("Switch from ofloxacin to moxifloxacin every hour right eye.", "moxifloxacin", "ofloxacin"),
+    ("Instead of ofloxacin use moxifloxacin every hour right eye.", "moxifloxacin", "ofloxacin"), ("Replace latanoprost with Vyzulta at bedtime both eyes.", "vyzulta", "latanoprost"),
+    ("Trade latanoprost for Vyzulta at bedtime both eyes.", "vyzulta", "latanoprost"), ("Substitute Lumigan for latanoprost at bedtime both eyes.", "lumigan", "latanoprost"),
+])
+def test_only_the_new_drug_of_a_change_is_offered(plan, new, old):
+    got = [x["name"].lower() for x in own_words.not_prescribed(plan, [], [])]
+    assert got == [new] and old not in " ".join(x[0].lower() for x in _form(plan, old))
+
+
+@pytest.mark.parametrize("plan, wanted", [
+    ("Decided not to start timolol twice a day.", False), ("She does not want to start timolol twice a day.", False), ("Timolol was stopped.", False), ("Timolol is not needed.", False),
+    ("Continue holding timolol.", False), ("She is allergic to timolol.", False), ("Pressure is not low enough add timolol twice a day both eyes.", True), ("Do not stop the timolol, twice a day both eyes.", True),
+    ("Timolol twice a day both eyes for a week then stop.", True), ("Call me if vision drops, continue timolol twice a day both eyes.", True), ("Timolol twice a day both eyes given penicillin allergy.", True),
+    ("Stop the timolol sample she has, start timolol 0.5% twice a day both eyes.", True), ("No asthma no COPD timolol twice a day both eyes.", True), ("She cannot take timolol.", False), ("Discussed starting timolol, will observe.", False),
+    ("Her mother uses timolol.", False), ("Timolol too expensive.", False),
+    ("Restart the timolol she stopped two weeks ago, twice a day both eyes.", True), ("Timolol.", True), ("Not improving on latanoprost so timolol twice a day both eyes.", True),
+])
+def test_what_is_nothing_to_prescribe(plan, wanted):
+    assert any(x["name"].lower().startswith("timolol") for x in own_words.not_prescribed(plan, [], [])) == wanted
+
+
+def test_only_a_drug_the_patient_is_told_to_use_can_be_written():
+    for text in ("Plan: Stop timolol both eyes. Return in 3 months.", "Plan: She refused latanoprost. Return in 3 months.", "Plan: If the pressure rises, start timolol twice a day. Return in 3 months."):
+        assert all("write" not in i for i in cards("Assessment: glaucoma both eyes. " + text).values()), text
+
+
+def _left(plan, meds=(), chart=()):
+    return [x["words"] for x in own_words.not_prescribed(plan, [scribe.MedDraft(name=n, eye=e, sig=s) for n, e, s in meds],
+                                                         [{"med_id": "1", "name": n, "eye": e, "sig": s, "encounter_id": None} for n, e, s in chart])]
+
+
+def test_a_drug_that_stays_plan_text_is_named():
+    plan = "Moxifloxacin every hour right eye. Return tomorrow."
+    assert _left(plan) == ["Moxifloxacin every hour right eye"]
+    assert _left(plan, meds=[("Vigamox", "OD", "every hour")]) == [], "a brand of the same drug prescribes it"
+    assert _left(plan, meds=[("moxifloxacin", "OS", "every hour")]) != [], "the other eye does not"
+    assert _left("Continue latanoprost at bedtime both eyes.", chart=[("latanoprost", "OU", "at bedtime")]) == []
+    assert _left("Increase latanoprost to twice a day both eyes.", chart=[("latanoprost", "OU", "at bedtime")]) != []
+    for quiet in ("Stop timolol both eyes.", "If the pressure rises, start timolol twice a day.", "Should we start timolol twice a day?", "She refused latanoprost."):
+        assert _left(quiet) == [], quiet
+
+
+def test_the_correct_visits_name_nothing_and_a_lost_prescription_is_always_named():
+    import json
+    from pathlib import Path
+    for v in json.loads((Path(__file__).parent / "whole_visits.json").read_text(encoding="utf-8")):
+        chart = (v.get("chart") or {}).get("medications") or []
+        assert _left(v["p"], v["meds"], chart) == [], v["name"]
+        text = " ".join(f"{n} {sig} {eye}." for n, eye, sig in v["meds"] if own_words._drugs(n) and sig != "continue")
+        assert len(_left(text)) == len({n for n, _, sig in v["meds"] if own_words._drugs(n) and sig != "continue"}), text
+
+
+@pytest.mark.parametrize("later", ["That is for the other one.", "Contralateral eye please.", "Flip that.", "I have the sides mixed up.", "Not the right.", "Also the fellow eye.",
+                                   "Moxifloxacin and natamycin are for the left eye.", "Confirming laterality: left."])
+def test_an_eye_that_is_spoken_against_afterwards_stays_open(later):
+    assert own_words.not_prescribed(f"Natamycin hourly while awake right eye. {later}", [], [])[0]["eye"] == "NA"
+
+
+@pytest.mark.parametrize("words", ["and patch the left eye", "with a shield on the left eye", ", spare the right eye", ", not in the left eye", ", cataract surgery left eye in June", ", OCT left eye next time",
+                                   "until the left eye surgery", ", left eye looks good", ", history of trauma left eye", ", last month it was the right eye"])
+def test_an_eye_that_belongs_to_something_else_is_not_the_drugs(words):
+    """Only known words may stand between a drug and its eye."""
+    assert {x["eye"] for x in own_words.not_prescribed(f"Prednisolone four times a day {words}.", [], [])} == {"NA"}
+    text = f"Assessment: uveitis. Plan: prednisolone four times a day {words}."
+    assert not any(eye not in ("NA",) for lines in offers(text).values() for _, eye, _ in lines)
+
+
+@pytest.mark.parametrize("later, sig", [("Seven day course.", "four times a day. Seven day course"), ("We will taper it over six weeks.", "four times a day. We will taper it over six weeks"),
+                                        ("Ends on Sunday.", "four times a day. Ends on Sunday"), ("Return in one week.", "four times a day"),
+                                        ("Cyclopentolate at night. After three days the steroid goes to twice a day.", "")])
+def test_what_is_said_about_time_afterwards_is_in_the_directions_or_they_stay_empty(later, sig):
+    lines = own_words.not_prescribed(f"Prednisolone four times a day right eye. {later}", [], [])
+    assert lines[0]["sig"] == sig and all("steroid" not in x["sig"] for x in lines)
+
+
+@pytest.mark.parametrize("plan, listed, names", [("Rocklatan both eyes.", "latanoprost", ["Rocklatan"]), ("Combigan both eyes.", "brimonidine 0.2%", ["Combigan"]), ("Cosopt both eyes.", "dorzolamide/timolol", []),
+                                                 ("Upgrade latanoprost to Rocklatan nightly both eyes.", "latanoprost", ["Rocklatan"]), ("Get her on Cequa.", "timolol", ["Cequa"]),
+                                                 ("To stop the itching Pataday daily both eyes.", "timolol", ["Pataday"]), ("Given the timolol allergy dorzolamide three times a day both eyes.", "latanoprost", ["dorzolamide"]),
+                                                 ("Eylea right eye today and prednisolone four times a day.", "latanoprost", ["prednisolone"])])
+def test_a_part_of_a_combined_drug_on_the_list_is_not_the_drug(plan, listed, names):
+    assert [x["name"] for x in own_words.not_prescribed(plan, [], [{"name": listed, "eye": "OU", "sig": "at bedtime"}])] == names

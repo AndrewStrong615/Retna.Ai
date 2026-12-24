@@ -3,6 +3,8 @@
 //  2. the eye was not said: Right / Left / Both on the card, the button follows the choice; plan text only prescribes nothing;
 //  3. "Continue ..." exactly as it stands on the chart: no question, and nothing is prescribed;
 //  4. a treatment whose eye was not said: the card asks for it, the bar is not green before that, and the visit can be signed after one press.
+//  5. no sure line: "Write the prescription" opens the words as medicine, eye and directions; the physician corrects them, one press files what the button says;
+//  6. a drug left as plan text is one line in the signing window, which does not hold the signature; "Write it" opens the same form on the page.
 // Synthetic patients only. Run: E2E_REBUILD=1 E2E_SCRIPTS=prescribe_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -103,6 +105,34 @@ async function apiLogin(seeded) {
     check(await t('review-sign').isDisabled() && await side.count() === 1 && await side.getByTestId('eye-pick').count() === 1, 'not ready to sign: one card asks for the eye'); await shot('4_side');
     await side.getByTestId('eye-pick').getByRole('button', { name: 'Left' }).click(); await sign();
     same((await api(`/patients/${e.P}`, { token: prov })).treatments.map((x) => [x.name, x.eye]), [['Intravitreal injection', 'OS']], 'one press later it is signed, with its eye');
+    // ---- 5. no sure line: written from the words
+    const f = await visit('Cornea OD 2 mm central infiltrate with overlying defect. Assessment: corneal ulcer right eye. Plan: Moxifloxacin every hour right eye, but she wants to think it over. No contact lens wear. Return tomorrow.');
+    await open(f, 'Moxifloxacin');
+    same((await answers('Moxifloxacin')).slice(0, 2), ['Write the prescription', 'Keep as plan text only'], 'an unsure line is offered for writing');
+    const even = await item('Moxifloxacin').locator('.acts button').evaluateAll((all) => all.map((b) => getComputedStyle(b).backgroundColor)); check(new Set(even).size === 1, 'plan text only is not the highlighted answer');
+    await press('Moxifloxacin', 'Write the prescription').click(); const form = t('write-rx'); await form.waitFor();
+    check(/think it over/.test(await form.innerText()), 'what was said stands above the form'); check(await form.getByLabel('Directions').inputValue() === 'every hour, but she wants to think it over', 'nothing said was left out');
+    await form.getByLabel('Directions').fill(''); check(await t('write-rx-file').isDisabled(), 'no directions, no prescription');
+    await form.getByLabel('Directions').fill('every hour while awake'); check(await t('write-rx-file').innerText() === 'Prescribe moxifloxacin, right eye: every hour while awake', 'the button says what it files'); await shot('5_write');
+    await t('write-rx-file').click(); await item('Moxifloxacin: a').waitFor({ state: 'detached' }); await t('dx-offer').first().click();
+    await sign(); same(await list(f), [['moxifloxacin', 'OD', 'every hour while awake']], 'the signed visit prescribes what the physician wrote');
+
+    // ---- 6. left as plan text: named in the signing window, holds nothing up
+    const ulcer = 'Cornea OD 2 mm central infiltrate with overlying defect. Assessment: corneal ulcer right eye. Plan: Moxifloxacin every hour right eye around the clock. No contact lens wear. Return tomorrow.';
+    for (const write of [true, false]) {
+      const g = await visit(ulcer); await open(g, 'Moxifloxacin'); await press('Moxifloxacin', 'Keep as plan text only').click(); await t('dx-offer').first().click();
+      const back = item('Follow-up'); if (await back.count()) await back.getByTestId('add-dictated').click();
+      await ready(); await t('review-sign').click(); await t('not-prescribed').waitFor();
+      check(/In the plan, not prescribed: “Moxifloxacin every hour right eye around the clock”/.test(await t('sign-dialog').innerText()), 'the signing window names the drug nobody prescribed'); check(await t('confirm-sign').isEnabled(), 'and does not hold the signature'); await shot('6_window');
+      if (write) {
+        await t('not-prescribed').getByRole('button').click(); await t('sign-dialog').waitFor({ state: 'detached' }); await t('write-rx').waitFor(); await shot('6_form');
+        check(await t('write-rx').getByLabel('Directions').evaluate((e) => e === document.activeElement), 'the form is open on the page, the cursor in the directions');
+        check(await t('review-sign').isDisabled() && /open prescription/.test(await page.locator('#sign-why').textContent()), 'a half written prescription cannot be lost by signing');
+        await t('write-rx-file').click(); await ready(); await t('review-sign').click(); await t('sum-meds').waitFor(); await page.waitForTimeout(800); check(await t('not-prescribed').count() === 0, 'once written, the line is gone');
+      }
+      await page.waitForTimeout(800); await t('confirm-sign').click(); await t('signed-note').waitFor();
+      same(await list(g), write ? [['moxifloxacin', 'OD', 'every hour around the clock']] : [], write ? 'written in two presses' : 'signed without it');
+    }
     check(!errs.length, 'no page errors ' + errs.join(' | '));
     console.log('PASS prescribe_real');
   } catch (e) { await page?.screenshot({ path: `${SHOTS}/prescribe_failure.png`, fullPage: true }).catch(() => {}); throw e; }

@@ -9,13 +9,14 @@ import { shortcutBlocked } from "@/lib/keys";
 // Each entry keeps its source reachable ("Source": the dictated words or "edited by you") without a badge on every row. Editing never
 // resolves a warning: the physician confirms each one, and the server re-checks at Sign.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PLAN_LINE, planTasks, giveTasks, addWays, asksEye, billTest, TEST_DONE, TESTS, canPrescribe, dropDiagnosis, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, canPick, EXAM, fileLines, GLASSES, isEmpty, planAdds, nowSays, planEnough, planSays, sayLine, stillAdded, KIND_WORDS, MEASURED, useNew as withNew, type Added, type ExamLine, type PlanTask, type Findings, type Note } from "@/lib/encounter/model";
+import { PLAN_LINE, planTasks, giveTasks, addWays, asksEye, billTest, TEST_DONE, TESTS, canPrescribe, dropDiagnosis, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, canPick, EXAM, fileLines, GLASSES, isEmpty, planAdds, nowSays, planEnough, planSays, sayLine, stillAdded, KIND_WORDS, MEASURED, useNew as withNew, type Added, type ExamLine, type PlanTask, type Findings, type Note, type Writing } from "@/lib/encounter/model";
 import { LATERAL, askedSide, icdFormatOk, sideOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { EYE } from "@/components/Shell";
 import { dateWords, dueWords } from "@/lib/time";
 import { DoneToday } from "@/components/Treatments";
 import { editProcedure } from "@/lib/encounter/treatments";
+import { startWriting, WriteRx } from "./WriteRx";
 import { AddService, DxPick, useBillingCodes, VisitCode } from "./Codes";
 import { EyeB } from "./Header";
 import "./signing.css";
@@ -187,7 +188,8 @@ export function NoteColumn({ w }: { w: E }) {
 /** go: put the words said after the note was made into it (a running microphone is stopped first); live: words may still arrive; waiting: on its way. */
 export type Adding = { go: () => void; live: boolean; unclear: boolean; waiting: boolean };   // unclear = the dictated words still hold an open question
 
-export function NoteReview({ w, add }: { w: E; add: Adding }) {
+type Form = { writing: Writing | null; setWriting: (v: Writing | null) => void };
+export function NoteReview({ w, add, ...form }: { w: E; add: Adding } & Form) {
   const { note } = w;
   if (!note) return null;
   const problems: any[] = (w.enc?.context?.problems ?? []).filter((p: any) => p.code && icdFormatOk(p.code) && !note.billing.icd10_codes.some((c) => c.code === p.code));
@@ -198,7 +200,7 @@ export function NoteReview({ w, add }: { w: E; add: Adding }) {
     if (d && !d.open) d.open = true;
     setTimeout(() => { d?.scrollIntoView({ block: "center" }); (document.getElementById(focus) as HTMLElement | null)?.focus(); }, 30);
   };
-  return <ReviewPanel w={w} add={add} onCodes={onCodes} problems={picks} missingBase={missingBase} />;
+  return <ReviewPanel w={w} add={add} {...form} onCodes={onCodes} problems={picks} missingBase={missingBase} />;
 }
 
 // Does the field hold what was said? Its words, without the structure and the eye in front ("Macular right eye intermediate drusen" / "intermediate drusen, no fluid").
@@ -238,7 +240,7 @@ function SidePick({ at, w }: { at: number; w: E }) {
   return !p ? null : <EyePick about={p.description || p.code} disabled={!w.editable} pick={(e) => { w.upd((n) => { const c = n.billing.procedures[at]; return c?.code !== p.code ? n : editProcedure(n, at, [...c.modifiers.filter((m) => !["RT", "LT", "50"].includes(m)), { OD: "RT", OS: "LT", OU: "50" }[e]!]); }); w.flush(); }} />;
 }
 
-function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
+function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriting }: Form & { w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
   // keys 1, 2, 3 press the first, second, third button of the first open review card (the hint is drawn next to each button)
   useEffect(() => {
     let last = 0;
@@ -246,7 +248,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
       if (!/^[1-3]$/.test(e.key) || shortcutBlocked(e)) return;   // not while typing, in a dialog or while signing
       if (e.repeat || e.timeStamp - last < 300) return;           // a key hit twice by mistake would answer the next card as well
       last = e.timeStamp;
-      const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts button')[Number(e.key) - 1];
+      const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts:not(.writerx .acts) button')[Number(e.key) - 1];
       if (b && !b.disabled) { e.preventDefault(); b.click(); }
     };
     addEventListener("keydown", key); return () => removeEventListener("keydown", key);
@@ -268,6 +270,9 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
   const speaking: Req[] = add.live && w.canAdd && !reqs.some((b) => b.fix === "dictation") ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: SPEAKING }] : [];
   const now = note.added && !w.saidMore && !add.live && stillAdded(note, baseline);      // while more is being said, the last addition is old news
   const came = now ? [...now.fields.map((k) => label(k.replace(/_text$/, ""))), ...now.lines] : [];
+  // the form stands in the card it came from; one asked for in the signing window, or whose card is gone meanwhile, on top
+  const form = (r?: (typeof rows)[number]) => writing && <WriteRx v={writing} set={setWriting} note={note} item={r} disabled={!editable} file={(make) => { w.upd((n) => make(n) ?? n); w.flush(); }} />;
+  const inCard = (r: (typeof rows)[number]) => writing?.item === r.id && r.state !== "confirmed" && !!r.write;
   const complete = !checking && left === 0 && mode !== "unknown";
   const rejected = w.sign.status === "rejected" ? w.sign : null;
   const title = checking ? "Review (checking your latest edit…)" : left ? <>Needs you <span className="n">{left}</span></> : reqs.length + speaking.length ? `Before signing: ${reqs.length + speaking.length} to fix` : total ? "Review complete" : "Nothing flagged";
@@ -280,6 +285,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
       {calm && !speaking.length && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
       {(came.length > 0 || now && note.added!.nothing && w.justAdded) && <p className="came" role="status" data-testid="added">
         {came.length ? <><b>Added to the note:</b> {came.join(" · ")}</> : <>Nothing new in “{note.added!.words}”: the note says it already.</>}</p>}
+      {writing && !rows.some(inCard) && form()}
       {rows.map((r) => {
         const isF = !!r.field && FIELD_RX.test(r.field) && r.category === "finding", cur = r.field ? note.findings[r.field] : undefined, was = r.field ? baseline[r.field] : undefined;
         const changed = isF && r.field ? edited(r.field) : false;
@@ -298,15 +304,16 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
            ready = lines.filter((l, i) => l.eye ?? eyes[i]).length;
         const doubted = tests && !!r.rest?.length;      // something else was said about this result: read it first, no answer is highlighted
         const rx = !pick && canPrescribe(r), ask = !pick && !done && asksEye(r, w.transcript), eyeKey = `${note.draft_version} ${r.id} ${r.message}`, eye = ask ? eyeOf[eyeKey] : undefined;
+        const write = !pick && !rx && r.write?.length ? r.write : null;      // no sure line: the physician writes it, from the words
         const code = askedSide(r.message), side = code && LATERAL.includes(code) ? note.billing.procedures.findIndex((p) => p.code === code && !sideOk(p.modifiers)) : -1;      // a procedure without its side: only the side answers that
         const jobs = planTasks(note, r), give = (ts: PlanTask[]) => { w.upd((n) => giveTasks(n, ts)); w.flush(); };
         const enough = !pick && planEnough(note, r);      // the plan says it already: nothing to add, only to agree
         const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
         const bothB = both && <button className={fresh && !two ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => keepBoth(n, pick))} data-testid="keep-both">{pick.old && here !== null ? "Keep both" : "Add the new one"}</button>;
-        const leave = side >= 0 ? null : r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={(r.code === NOT_IN_DRAFT || r.code === PLAN_LINE || glasses || tests || testsOdd || bill || drop || later) && !enough || rx ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{fresh || both ? here === null || !here ? "The note is right" : `Keep ${brief(here, "what the note says")}` : changed ? "Confirm my correction" : later ? "The note is right" : enough ? "Keep as plan text only" : otherwise ? "Keep the note as it is" : bill ? "Not on the claim" : r.code === PLAN_LINE ? "Nobody needs to be told" : r.code === NOT_IN_DRAFT || glasses || tests ? "Leave it out" : drop ? `Keep ${drop.code}` : r.kind === "alert" ? "Seen, keep it" : testsOdd ? "Keep as it is" : quotes ? "Keep as it is" : "Confirm as dictated"}</button> : null;
+        const leave = side >= 0 ? null : r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={(r.code === NOT_IN_DRAFT || r.code === PLAN_LINE || glasses || tests || testsOdd || bill || drop || later) && !enough || rx || write ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{fresh || both ? here === null || !here ? "The note is right" : `Keep ${brief(here, "what the note says")}` : changed ? "Confirm my correction" : later ? "The note is right" : enough ? "Keep as plan text only" : otherwise ? "Keep the note as it is" : bill ? "Not on the claim" : r.code === PLAN_LINE ? "Nobody needs to be told" : r.code === NOT_IN_DRAFT || glasses || tests ? "Leave it out" : drop ? `Keep ${drop.code}` : r.kind === "alert" ? "Seen, keep it" : testsOdd ? "Keep as it is" : quotes ? "Keep as it is" : "Confirm as dictated"}</button> : null;
         const edit = r.field === "assessment_text" && r.kind === "required"
                   ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
-                  : !drop && !rx && !bill && r.code !== PLAN_LINE && side < 0 && !(later && !isF) && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (tests || testsOdd ? toExam({ structure: TESTS, eye: null, words: "" }) : glasses ? toExam({ structure: GLASSES, eye: lines[0]?.eye ?? "OD", words: "" }) : r.code === NOT_IN_DRAFT && !isF ? /^findings/.test(r.field ?? "") ? toExam(lines[0], r.field) : focus("plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : lines.length || glasses ? "Write it yourself" : "Edit below"}</button>;   // a dictated finding: "Leave it out" stands last, so that key 1 twice files and then writes, never dismisses
+                  : !drop && !rx && !write && !bill && r.code !== PLAN_LINE && side < 0 && !(later && !isF) && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (tests || testsOdd ? toExam({ structure: TESTS, eye: null, words: "" }) : glasses ? toExam({ structure: GLASSES, eye: lines[0]?.eye ?? "OD", words: "" }) : r.code === NOT_IN_DRAFT && !isF ? /^findings/.test(r.field ?? "") ? toExam(lines[0], r.field) : focus("plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : lines.length || glasses ? "Write it yourself" : "Edit below"}</button>;   // a dictated finding: "Leave it out" stands last, so that key 1 twice files and then writes, never dismisses
         return (
           <div key={r.id} className={"rv " + (done ? "done" : "")} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
             <div className="rvbody"><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span>
@@ -325,7 +332,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
               {isF && !pick && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
               {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn small" : "muted small"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : r.kind === "alert" ? "seen, kept" : "as dictated"})` : ""}</div>}
               {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
-            <div className={r.code === NOT_IN_DRAFT && (/^procedures/.test(r.field ?? "") && !enough || rx) || bill || doubted ? "acts even" : "acts"}>
+            {inCard(r) ? form(r) : <div className={r.code === NOT_IN_DRAFT && (/^procedures/.test(r.field ?? "") && !enough || rx || write) || bill || doubted ? "acts even" : "acts"}>
               {/* No answers before the server has read the words: they may be other ones, in another order, and "Prescribe" would come up where a finger is on its way to "Keep". */}
               {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : (r.code === NOT_IN_DRAFT || r.code === PLAN_LINE) && mode !== "off" && !r.fingerprint ? <span className="muted small">Reading the words…</span> : <>
                 {lines.length > 0 && <button className={doubted ? "" : "primary"} disabled={!canAct || !ready} onClick={() => { w.upd((n) => fileLines(n, lines, eyes)); w.flush(); setEyeOf({}); }} data-testid="file-lines">{ready === 0 ? "Choose the eye first" : `Put ${ready === 1 ? "1 line" : ready + " lines"} in the ${glasses || tests ? "note" : "exam"}`}</button>}
@@ -337,8 +344,9 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
                 {!two && bothB}
                 {still && !pick.plan_new && <button disabled={!editable} onClick={() => focus("plan_text", "finding")} data-testid="edit-plan">Edit the plan</button>}
                 {plan && <button disabled={!canAct} onClick={() => w.take(r, (n) => intoPlan(n, r))} data-testid="into-plan">Add to plan text only</button>}
+                {write && <button disabled={!canAct || !!writing} onClick={() => setWriting(startWriting(write, r.id))} data-testid="write-it">Write the prescription</button>}
                 {enough && !rx && leave}
-                {!pick && addWays(note, r, w.transcript, eye).map((a, i) => <button key={i} className={enough || rx || /^procedures/.test(r.field ?? "") ? "" : "primary"} disabled={!canAct || a.wait} onClick={() => { w.upd((n) => addWays(n, r, w.transcript, eye).find((x) => x.label === a.label)?.note ?? n); w.flush(); }} data-testid="add-dictated">{a.label}</button>)}
+                {!pick && addWays(note, r, w.transcript, eye).map((a, i) => <button key={i} className={enough || rx || write || /^procedures/.test(r.field ?? "") ? "" : "primary"} disabled={!canAct || a.wait} onClick={() => { w.upd((n) => addWays(n, r, w.transcript, eye).find((x) => x.label === a.label)?.note ?? n); w.flush(); }} data-testid="add-dictated">{a.label}</button>)}
                 {side >= 0 && <button disabled={!editable} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
                 {later && !pick && !plan && r.code?.includes(ADDED_WORDS) && !isF && <button disabled={!editable} onClick={() => onCodes("extras")} data-testid="open-lists">Edit orders and prescriptions</button>}
                 {drop && <button className={r.kind === "laterality" ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => dropDiagnosis(n, r)?.note ?? n); w.flush(); }} data-testid="drop-dx">Remove {drop.code}</button>}
@@ -346,7 +354,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
                 {isF && changed && <button disabled={!editable} onClick={() => restore(r.field!)} data-testid="restore-item">Restore draft value</button>}
                 {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
               </>}
-            </div>
+            </div>}
           </div>); })}
       {[...speaking, ...reqs].filter((b) => b !== needDx && !(rejected && b.group === "server")).map((b, i, all) => <Requirement key={b.id} b={b} w={w} add={add} onCodes={onCodes}
         recheckShown={!!rejected || all.slice(0, i).some((x) => x.fix === "recheck")} />)}
