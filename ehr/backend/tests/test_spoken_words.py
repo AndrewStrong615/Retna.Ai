@@ -63,7 +63,7 @@ def test_stored_encrypted_without_a_patient_and_never_logged(env, h):
     get(c, h, eid)
     put(c, h, eid, "older words", r1)                                       # refused: the answer holds the words, the logs do not
     put(c, h, eid, "", get(c, h, eid)["revision"])
-    put(c, h, eid, SECRET)
+    put(c, h, eid, SECRET, get(c, h, eid)["revision"])
     raw = row(env, eid)
     assert b"Zebrafish" not in bytes(raw["words"]) and not any("patient" in k for k in raw)
     with psycopg.connect(env["owner"]) as conn:
@@ -96,9 +96,19 @@ def test_a_revision_is_never_used_twice(env, h):
     c = env["client"]
     eid, _ = empty_visit(c, h)
     old = put(c, h, eid, "one").json()["revision"]
-    put(c, h, eid, "", old)
-    put(c, h, eid, "two", old)
+    cleared = put(c, h, eid, "", old).json()["revision"]
+    assert cleared > old and put(c, h, eid, "two", cleared).status_code == 200
     assert put(c, h, eid, "one and a half", old).status_code == 409 and get(c, h, eid)["words"] == "two"
+
+
+def test_a_save_that_lands_after_its_words_were_left_out_is_refused(env, h):
+    c = env["client"]
+    eid, _ = empty_visit(c, h)
+    left = put(c, h, eid, "", 0).json()                                                 # typed and removed again before the first save (sent at revision 0) arrived
+    late = put(c, h, eid, "Lens OD 2+ NS.", 0)
+    assert late.status_code == 409 and late.json()["detail"]["kept"]["words"] == "" and get(c, h, eid)["words"] == ""
+    again = put(c, h, eid, "Lens OS 2+ NS.", left["revision"])                          # words said since then are kept as ever
+    assert again.status_code == 200 and get(c, h, eid)["words"] == "Lens OS 2+ NS."
 
 
 def test_two_windows_at_once(env, h):
@@ -120,10 +130,14 @@ def test_gone_once_the_note_holds_them(env, h):
     assert row(env, eid)["words"] is None
     # the save that was on its way comes after the note: it is not kept, whatever part of the dictation it holds
     for late in (SAID, "Lens OS 2+ NS. Assessment: cataract"):
-        assert put(c, h, eid, late, rev).status_code == 200 and row(env, eid)["words"] is None
+        refused = put(c, h, eid, late, rev)
+        assert refused.status_code == 409 and refused.json()["detail"]["kept"]["words"] == "" and row(env, eid)["words"] is None
+        # the page then sends it once more with the revision it was told
+        rev2 = refused.json()["detail"]["kept"]["revision"]
+        assert put(c, h, eid, late, rev2).status_code == 200 and row(env, eid)["words"] is None
     # words said after the note are kept, and belong to that note
     more = SAID + " Start timolol OS twice daily."
-    assert put(c, h, eid, more, rev, n["draft_version"]).status_code == 200
+    assert put(c, h, eid, more, get(c, h, eid)["revision"], n["draft_version"]).status_code == 200
     assert get(c, h, eid) | {"revision": 0, "saved_at": 0} == {"words": more, "draft_version": 1, "revision": 0, "saved_at": 0}
     c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": more})
     assert row(env, eid)["words"] is None
@@ -187,7 +201,7 @@ def test_gone_after_a_day(env, h):
             conn.execute("SELECT spoken_words_purge()")                         # the API may not call it
     assert worker.purge_spoken_words() >= 1
     assert row(env, old)["words"] is None and get(c, h, fresh)["words"] == "said just now"
-    assert put(c, h, old, "said the next day").status_code == 200 and get(c, h, old)["words"] == "said the next day"
+    assert put(c, h, old, "said the next day", get(c, h, old)["revision"]).status_code == 200 and get(c, h, old)["words"] == "said the next day"
 
 
 def test_only_the_visits_own_physician(env, h):
@@ -209,7 +223,7 @@ def test_a_server_with_a_new_secret_forgets_them(env, h, monkeypatch):
     put(c, h, eid, SECRET)
     monkeypatch.setattr(spoken_words, "_key", lambda: "f" * 64)
     assert get(c, h, eid)["words"] == ""
-    assert put(c, h, eid, "said again").status_code == 200 and get(c, h, eid)["words"] == "said again"
+    assert put(c, h, eid, "said again", get(c, h, eid)["revision"]).status_code == 200 and get(c, h, eid)["words"] == "said again"
 
 
 def test_never_the_words_of_a_recorded_conversation(env, h, monkeypatch):

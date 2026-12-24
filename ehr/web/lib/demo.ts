@@ -641,7 +641,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const k = kept(p[1]), d = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
     if (method === "GET") return k;
     let words = String(body.words ?? "").trim();
-    if (k.words && k.revision !== body.expected_revision && k.words !== words) fail("Other words were dictated for this visit in another window.", 409, { code: "newer_words", message: "Other words were dictated for this visit in another window.", kept: k });
+    if (k.revision !== body.expected_revision && k.words !== words) fail("Other words were dictated for this visit in another window.", 409, { code: "newer_words", message: "Other words were dictated for this visit in another window.", kept: k });
     if (words && d && (body.draft_version < d.version ? isIn(words, d.transcript) : oneLine(words) === oneLine(d.transcript))) words = "";
     if (words !== k.words || body.draft_version !== k.draft_version) { keep(p[1], words, body.draft_version); save(db); }
     return { revision: db.words?.[p[1]]?.revision ?? 0, saved_at: kept(p[1]).saved_at };

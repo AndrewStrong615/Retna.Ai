@@ -127,7 +127,7 @@ CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_i
 # Routes that show many patients at once: the name was on a screen, nobody opened this chart.
 LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments",
          "/recalls", "/imaging/unread", "/claims", "/balances")
-REPEATED = (*LISTS, "/encounters/{encounter_id}")   # the worklist's "up next" card fetches its visit with every refresh
+REPEATED = (*LISTS, "/encounters/{encounter_id}", "/encounters/{encounter_id}/spoken-words")   # the worklist's "up next" card fetches its visit with every refresh
 
 
 def chart_access(conn, patient_id, days):

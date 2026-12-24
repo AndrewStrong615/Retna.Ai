@@ -61,7 +61,7 @@ function Inner({ id }: { id: string }) {
   const [dictateInstead, setDictateInstead] = useState(false);
   // a running microphone keeps its panel (and its Stop button) on the page: the conversation panel only takes over when nothing is being dictated
   useEffect(() => { if (dict.pending) setDictateInstead(true); }, [dict.pending]);
-  useEffect(() => { if (w.words.back !== undefined || w.words.other) setDictateInstead(true); }, [w.words.back, !!w.words.other]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if ((w.words.back !== undefined || w.words.other) && ["idle", "stopped", "discarded", "withdrawn"].includes(amb.phase)) setDictateInstead(true); }, [w.words.back, !!w.words.other]);   // eslint-disable-line react-hooks/exhaustive-deps
   // (words that came back stand in the dictation box: it must be the one that is shown)
   const ambientOn = amb.phase !== "off" && amb.phase !== "checking" && w.open && w.provider && !dictateInstead && !dict.pending;
   const [recSecs, setRecSecs] = useState(0);

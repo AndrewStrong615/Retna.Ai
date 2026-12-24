@@ -128,7 +128,10 @@ async function apiLogin(seeded) {
     const LATE = WHOLE + ' Floaters discussed.'; await box().fill(LATE); await until(async () => await kept(C) === LATE, 'words after the note, kept');
     let once = 0; await page.route(words, (r) => r.request().method() === 'PUT' && !once++ ? r.fulfill({ status: 429, contentType: 'application/json', body: '{"detail":"slow down"}' }) : r.continue());
     await page.getByTestId('more-out').click(); await until(async () => await kept(C) === '' && once === 2, 'left out, refused once ("slow down"), then taken'); await page.unroute(words);
-    await box().fill(LATE); await until(async () => await kept(C) === LATE, 'said again');
+    once = 0; await page.route(words, async (r) => { if (r.request().method() !== 'PUT' || once++) return r.continue(); await r.fetch(); return r.fulfill({ status: 502, contentType: 'text/plain', body: 'bad gateway' }); });
+    await box().fill(LATE); await until(async () => await kept(C) === LATE && once === 1, 'said again: saved, but the answer got lost');
+    await page.getByTestId('more-out').click(); await until(async () => await kept(C) === '', 'left out all the same: gone from the server'); await page.unroute(words); check(await other().count() === 0, 'and not offered as words of another window');
+    await box().fill(LATE); await until(async () => await kept(C) === LATE, 'and said once more');
     await page.route(words, quiet);
     if (isNew) { await box().fill(LATE + ' Dry eye discussed.'); await page.getByTestId('unsaved').waitFor(); check(/last dictated words are not/.test(await page.getByTestId('unsaved').innerText()), 'the server does not answer: the page says that it could not save'); }
     await page.getByTestId('more-out').click(); let t0 = Date.now(); await sign();
@@ -147,6 +150,11 @@ async function apiLogin(seeded) {
     const three = await tab(D); await box(three).fill(await box(three).inputValue() + ' Drusen OS.'); await until(async () => /Drusen/.test(await kept(D)), 'a third window adds to it');
     await box().fill(await box().inputValue() + ' Iris OK.'); await other().waitFor(); await three.getByTestId('more-out').click(); await until(async () => await kept(D) === '', 'and leaves it all out');
     await other().waitFor({ state: 'detached', timeout: 25000 }); check(true, 'the line about other words goes by itself'); await three.close();
+
+    const E = await visit(); await open(E); const four = await tab(E);
+    await box(four).fill('CME OD. Start ketorolac OD.'); await until(async () => /CME/.test(await kept(E)), 'one window hears "CME OD."'); await four.close();
+    await api(`/encounters/${E}/process`, { token: prov, body: { transcript: 'Lens clear OU. Assessment: cataract OU. No CME OD.' } }); await crash(E); await more().waitFor();
+    check(/No CME OD\.\nCME OD\. Start ketorolac OD\.$/.test(await box().inputValue()), 'beside a note that ends with "No CME OD." nothing of it is dropped');
 
     // ---- cancelling names them
     await page.close({ runBeforeUnload: false }); page = await tab(B);

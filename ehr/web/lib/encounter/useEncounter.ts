@@ -352,6 +352,7 @@ export function useEncounter(id: string) {
     const mine = ++genSeq.current, t0 = performance.now(), stop = (why: string) => { if (alive.current && mine === genSeq.current) { setGen({ status: "idle" }); setAdding(false); setFailed({ why, said }); } };
     setGen({ status: "processing" }); setFailed({ why: "", said: "" }); setNotice(""); setAdding(true);
     if (!await saveNow() || seqRef.current !== savedSeqRef.current) return stop(conflictRef.current ? "" : "Your latest edits could not be saved, so the words were not added yet. Try again.");
+    await words.flush(3000);
     try {
       const r = await dr.addWords(id, { transcript, draft_version: noteRef.current!.draft_version!, working_revision: revisionRef.current });
       if (!alive.current || mine !== genSeq.current) return;

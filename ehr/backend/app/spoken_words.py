@@ -86,8 +86,9 @@ def read_words(encounter_id: UUID, user=Depends(auth.require_role("provider")), 
 def save_words(encounter_id: UUID, body: Words, user=Depends(auth.require_role("provider")), conn=conn_for):
     _own_open_encounter(conn, encounter_id, user)
     kept, words = stored(conn, encounter_id), body.words.strip()
-    if kept["words"] and kept["revision"] != body.expected_revision and kept["words"] != words:
-        audit.read(conn, "spoken_words", [{"encounter_id": encounter_id}], "encounter_id")
+    if kept["revision"] != body.expected_revision and kept["words"] != words:      # also when nothing is kept: a save that lands after its words were left out
+        if kept["words"]:
+            audit.read(conn, "spoken_words", [{"encounter_id": encounter_id}], "encounter_id")
         raise pd._err(409, "newer_words", "Other words were dictated for this visit in another window.", kept=kept)
     note = pd._latest_ai(conn, encounter_id)
     if words and conn.execute("SELECT 1 FROM ambient_sessions WHERE encounter_id = %s", (encounter_id,)).fetchone():
@@ -95,8 +96,8 @@ def save_words(encounter_id: UUID, body: Words, user=Depends(auth.require_role("
     # A save that was on its way while the note was made comes too late: the note holds these words.
     if words and note and (_in(words, note["transcript"]) if body.draft_version < note["version"] else _flat(words) == _flat(note["transcript"])):
         words = ""
-    if not words:
-        _erase(conn, encounter_id)
+    if not words:       # a new revision in any case: an older save that is still on its way must not bring its words back
+        conn.execute("INSERT INTO spoken_words (encounter_id) VALUES (%s) ON CONFLICT (encounter_id) DO UPDATE SET words = NULL", (encounter_id,))
     elif words != kept["words"] or body.draft_version != kept["draft_version"]:
         conn.execute("INSERT INTO spoken_words (encounter_id, words, draft_version) VALUES (%(e)s, pgp_sym_encrypt(%(w)s, %(k)s), %(v)s) "
                      "ON CONFLICT (encounter_id) DO UPDATE SET words = excluded.words, draft_version = excluded.draft_version, saved_at = clock_timestamp()",
