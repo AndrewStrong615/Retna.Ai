@@ -123,7 +123,7 @@ def state(f, clinic, today) -> dict:
         # what the page says about money and to whom: when this is unchanged, printing again gives the very same page
         page["version"] = hashlib.sha256(json.dumps([page[k] for k in ("clinic", "to", "ask", "visits", "unknown")], sort_keys=True).encode()).hexdigest()[:16]
         page["day"] = today.isoformat()
-    return {"patient_id": f["patient_id"], "first_name": f["first_name"], "last_name": f["last_name"], "ask": _money(ask), "on_hold": _money(max(f["balance"] - ask, Decimal(0))), "unknown": unknown, "due": due, "takes_back": too_much and not ask,
+    return {"patient_id": f["patient_id"], "first_name": f["first_name"], "last_name": f["last_name"], "language": f["language"], "needs_interpreter": f["needs_interpreter"], "ask": _money(ask), "on_hold": _money(max(f["balance"] - ask, Decimal(0))), "unknown": unknown, "due": due, "takes_back": too_much and not ask,
             "no_address": not (f["address_line"] and f["city"]), "last": {"day": last.isoformat(), "amount": _money(old), "too_much": too_much} if held else None, "page": page}
 
 
