@@ -54,7 +54,7 @@ DIRECTIVE = re.compile(r"\b(start|begin|prescribe|continue|resume|restart|add|in
 STOPS = re.compile(r"\b(stop|discontinue|hold|come off)\b", I)
 MED_CUE = re.compile(r"\b(put (?:you|her|him|them) on|give (?:you|her|him|them)|go with|hold|start|begin|prescrib\w*|continue|resume|restart|add|increase|decrease|taper|switch|change|stay on|keep|use|take|stop|discontinue|go (?:up |down |back )?to (?=once|twice|three|four|every))\b", I)
 
-GIVES_IT = re.compile(r"\b(?:(?:re)?start|begin|prescrib\w*|resume|add|switch|change|put (?:you|her|him|them) on|give (?:you|her|him|them)|go with|use|try(?! to\b)|trial of|samples? of)\b", I)      # without a schedule "Continue aspirin" is no news
+GIVES_IT = re.compile(r"\b(?:(?:re)?start|begin|prescrib\w*|resume|add|switch|change|put (?:you|her|him|them) on|give (?:you|her|him|them)|go with|use|cover with|replace|start(?:ed)? (?:her|him|them) on|treat with|try(?! to\b)|trial of|samples? of)\b", I)      # without a schedule "Continue aspirin" is no news
 PLAN_HEAD = re.compile(r"^\s*(?:the )?plan\b\s*(?:is|:|,)", I)
 NO_DRUG = re.compile(r"(patch|warm|lid|wear|that|this|them|these|those|drops?$|using|taking|time$|amsler|care$|caution)", I)
 

@@ -330,7 +330,7 @@ def treatments(text: str, orders, billing, typed: str, plan: str, asked: str, it
 _TURN = re.compile(r"[;:]|\b(?:but|because|so|therefore|instead we|and (?=(?:we|i|i'll|we'll|will|start|begin|add|continue|switch|prescribe|use|then|also)\b)|meanwhile|then)\b|,\s*(?=(?:we|i|i'll|we'll|start|begin|add|continue|switch|prescribe|use|instead|plan)\b)", I)
 _GIVE = re.compile(r"\b(?:start\w*|begin\w*|prescrib\w*|add(?:ing)?|continu(?:e|ing)|resum(?:e|ing)|restart\w*|switch\w*|chang(?:e|ing)|try|use|(?:put|get) (?:her|him|them|you|the patient) (?:back )?on|give (?:her|him|them|you|the patient)|want (?:her|him|them|you) on|go (?:with|to|back)|keep|take|increase|decrease|taper|rx|treat\w*(?= with))\b", I)
 # in the drug's own part of the sentence these say that it is no instruction of now
-_HAS = re.compile(r"\b(?:on|takes?|taking|taken|took|uses|using|used|is|are|was|were|has|have|had|been|currently|already|still|tried|failed|likes?|forgets?|forgot|misses|missed|ran out|stopped|stop|dc|d/c|discontinue|discontinued|hold|holding|quit|come off|off|finish\w*|"
+_HAS = re.compile(r"\b(?:on|takes?|taking|taken|took|uses|using|used|is|are|was|were|has|have|had|been|currently|already|still|tried|failed|likes?|forgets?|forgot|misses|missed|ran out|stopped|stop|dc|d/c|discontinue|discontinued|ceas\w*|manages?|hold|holding|quit|come off|off|finish\w*|"
                   r"allerg\w*|intoleran\w*|reaction to|response to|side effects?|avoid\w*|no|not|never|without|\w+n['’]t|cannot|instead of|rather than|replac\w*|in place of|declin\w*|refus\w*|normally|usually|would|could|might|may|if|unless|consider\w*|when|"
                   r"option|discuss\w*|talked|went over|think about|down the road|in case|studies|cost of|versus|(?<!we )(?<!i )gave|coupon|maximal|"
                   r"told|asked|wants?|(?:dr|doctor)\.? \w+|her (?:doctor|cardiologist)|brother|sister|mother|father|husband|wife|son|daughter|history of|last (?:visit|time|week|month|year)|ago|since|previously)\b", I)
@@ -350,12 +350,12 @@ _PUT_IN = re.compile(r"\W*(?:\w+ )?(?:(?:eye )?drops?|ointment|gel) (?:(?:in|int
 _HOURLY = re.compile(r"\bevery (?:(?!eight|twelve|8|12)\w+ )?hours?\b|\bhourly\b|\bq[1-6]h\b|\bevery \w+ minutes\b", I)      # nobody takes a drop hourly for years: it is today's instruction, with or without a heading
 _SEEN_BY = re.compile(r"\b(?:er|ed|emergency|urgent care|hospital|outside|another|other (?:doctor|eye doctor|clinic)|optometrist|pediatrician|primary care)\b", I)
 _GOOD = re.compile(r"\b(?:pressures?|iops?) (?:is |are |looks? |remains? )?(?:very )?(?:good|great|fine|excellent|perfect)\b|\bgood (?:pressures?|control|response|adherence|compliance)\b|\badheren\w+", I)
-_HEAD = re.compile(r"(?<!care )(?<!insurance )(?<!health )(?<!drug )\b(?:assessment|impression|plan)\b", I)
+_HEAD = re.compile(r"(?<!care )(?<!insurance )(?<!health )(?<!drug )\b(?:assessment|impression|plan|a/p)\b|(?:^|[.;]\s+)(?:p|rx)(?=:)", I)
 
 
 # "Antibiotic drops four times a day right eye": a drug nobody named. "Her drops", "the drops" and "continue" speak of one that is known.
 _NAMELESS = re.compile(r"(?:^|[,;:]\s)\W*(?:(?:and|then|also|we will|we'll|i will|i'll|will|please|plan)\W+)*(?:(?:start|begin|use|add|give|try|put|prescribe|rx|treat|instill)\W+)?(?:(?:her|him|them|the patient|patient)\W+(?=on|with|an?\b|some|new|\w+ic ))?(?:(?:on|with|an?|some|new)\W+)*"
-                       r"(?P<name>(?:(?:topical|oral|combination|combo|antibiotic|steroid|antiviral|antifungal|anti-?inflammatory|nsaid|allergy|antihistamine|pressure|glaucoma|cycloplegic)\s+)*(?:(?:eye )?drops?|ointment|gel|pills?|tablets?))\b(?P<rest>[^,;.]*(?:,[^;.]*)?)", I)
+                       r"(?P<name>(?:(?:topical|oral|combination|combo|second|third|lubricating|dilating|fortified|antibiotic|steroid|antiviral|antifungal|anti-?inflammatory|nsaid|allergy|antihistamine|pressure|glaucoma|cycloplegic)\s+)*(?:(?:eye )?drops?|ointment|gel|pills?|tablets?)|(?:oral |topical |fortified )*(?:steroids?|antibiotics?|antivirals?|beta[- ]blocker))\b(?P<rest>[^,;.]*(?:,[^;.]*)?)", I)
 
 
 def nameless(spans: list[str], meds: str, asked: str, items) -> list[tuple[str, str]]:
@@ -364,7 +364,7 @@ def nameless(spans: list[str], meds: str, asked: str, items) -> list[tuple[str, 
     judged = False
     for i, sent in enumerate(spans):
         head, m = _HEAD.search(sent), _NAMELESS.search(sent)
-        if m and (judged or head and head.end() <= m.start("name")) and _OFTEN.search(m["rest"]) and not re.search(r"\bas (?:before|usual|is|you|she|he)\b|\bunchanged\b", m["rest"], I) and not (cov.QUESTION.search(sent) or cov.LONG_AGO.search(sent) or cov._taken_back(sent, spans[i + 1] if i + 1 < len(spans) else "")) and m["name"].lower() not in asked.lower():
+        if m and (judged or head and head.end() <= m.start("name")) and (_OFTEN.search(m["rest"]) or _GIVE.search(m[0]) and " " in m["name"]) and not re.search(r"\bas (?:before|usual|is|you|she|he)\b|\bunchanged\b", m["rest"], I) and not (cov.QUESTION.search(sent) or cov.LONG_AGO.search(sent) or cov._taken_back(sent, spans[i + 1] if i + 1 < len(spans) else "")) and m["name"].lower() not in asked.lower():
             return [(" ".join(m["name"].lower().split()), sent)]
         judged = judged or bool(head)
     return []
@@ -393,7 +393,7 @@ def drugs(text: str, meds: str, asked: str, items, plan: str = "") -> list[sr.It
             dose = _OFTEN.search(own) or _PUT_IN.match(own)
             if dose and re.search(r"[;:]|\b(?:start|stop|add|continue|but|return|follow)\b", own[:dose.start()], I) or not dose:
                 # "moxifloxacin and prednisolone four times a day": one schedule for both
-                if not (k + 1 < len(named) and re.fullmatch(r"\W*(?:(?:and|plus|eye|drops?|acetate|ointment|the|also)\W*)*", own, I) and _OFTEN.search(sent[named[k + 1][1]:named[k + 1][1] + _FAR])):
+                if not (k + 1 < len(named) and re.fullmatch(rf"\W*(?:(?:and|plus|eye|drops?|acetate|ointment|the|also|with|{own_words._STRENGTH})\W*)*", own, I) and _OFTEN.search(sent[named[k + 1][1]:named[k + 1][1] + _FAR])):
                     continue
             if own_words.NO_BOTTLE.search(own) or re.search(r"\b(?:iv|intravenous)\W+$", sent[start:a], I):
                 continue

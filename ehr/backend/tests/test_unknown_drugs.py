@@ -1,4 +1,6 @@
 """A dictated drug whose name is on no list (a new brand, a misheard name, no name at all): it is asked about, with the form to write the prescription, and never filed or offered as a line one press files."""
+import time
+
 import pytest
 
 from app import cds, own_words, review_protocol, scribe
@@ -80,7 +82,7 @@ def test_every_name_of_the_drug_check_is_known_when_it_is_dictated():
     from app import drug_labels
     rows = [[x.strip() for x in ",".join(row.split("|")[:2]).split(",")] for row in drug_labels.DRUGS.strip().splitlines()]
     unknown = [x for names in rows if "implant" not in names[0] and not own_words._HERE & set(names[0].split()) for x in names if not own_words._drugs(x) and len(x) > 3 and not own_words._HERE & set(x.split())]
-    assert set(unknown) <= {"clear eyes", "gent", "mino"}, unknown      # ordinary words, and a sound that is too short
+    assert set(unknown) <= {"clear eyes", "gent", "mino", "bleph"}, unknown      # ordinary words, and a sound that is too short
 
 
 def test_the_list_of_ordinary_words_holds_no_drug():
@@ -89,3 +91,40 @@ def test_the_list_of_ordinary_words_holds_no_drug():
 
 def test_iv_treatment_is_a_task_and_no_prescription():
     assert not judged("IV methylprednisolone 1 gram daily for three days")[1]
+
+
+# What the first reviewer found, 2026-12-24.
+def test_the_strength_of_the_next_drug_is_not_this_ones_directions():
+    lines = {x["name"].lower(): x["sig"] for i in judged("Moxifloxacin and Tavnelo 1% twice a day left eye")[1] for x in i.get("write") or []}
+    assert lines == {"moxifloxacin": "", "tavnelo 1%": "twice a day"}
+    lines = {x["name"].lower(): x["sig"] for i in judged("Moxifloxacin left eye, Tavnelo both eyes twice a day")[1] for x in i.get("write") or []}
+    assert lines["moxifloxacin"] == "left eye"
+
+
+@pytest.mark.parametrize("said, fields", [
+    ("Acetazolamide 250 mg and Tavnelo 40 mg daily.", {"acetazolamide", "tavnelo"}),
+    ("Acetazolamide with ibuprofen 400 mg twice a day.", {"acetazolamide", "ibuprofen"}),
+    ("Loteprednol and tobramycin four times a day right eye.", {"loteprednol", "tobramycin"}),       # two bottles, or one that holds both: both are asked about
+    ("Refresh four times a day and Lacri-Lube at bedtime both eyes.", {"artificial tears", "lubricating ointment"}),
+    ("Lumify once a day both eyes. Brimonidine twice a day both eyes.", {"lumify", "brimonidine"}),
+    ("Systane Ultra four times a day both eyes.", {"artificial tears"}),
+    ("Naphcon-A twice a day both eyes.", {"naphazoline"}),
+    ("Treat with Flubbox right eye.", {"flubbox"}),
+    ("Stop Zorbix, start Tavnelo twice a day right eye.", {"tavnelo"}),
+    ("She is allergic to codeine and aspirin, use Tylenol 500 mg twice a day.", {"tylenol"}),
+])
+def test_every_drug_has_its_own_question(said, fields):
+    assert {i["field"][12:-1] for i in judged(said.rstrip("."))[1]} == fields
+
+
+@pytest.mark.parametrize("said", ["Discontinue Tavnelo twice a day right eye.", "Bleph both eyes.", "Cold compresses to soothe the eyes twice a day.", "Yoga twice a week.", "Green tea every morning.",
+                                  "Dermatology manages her Soolantra every night."])
+def test_no_drug_to_prescribe(said):
+    assert not judged(said.rstrip("."))[1]
+
+
+def test_a_long_dictation_of_unknown_names_stays_quick():
+    said = ". ".join(f"Start zorb{a}{b}ix twice a day right eye" for a in "aeiou" for b in "bdgklmnprt")
+    begun = time.perf_counter()
+    judged(said)
+    assert time.perf_counter() - begun < 3
