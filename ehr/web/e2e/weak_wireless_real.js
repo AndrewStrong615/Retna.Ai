@@ -170,7 +170,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
     const quiet = await doc.context().newPage(); await quiet.goto(WEB + '/worklist'); await quiet.getByText('Good', { exact: false }).first().waitFor(); await settled(quiet);
     const calls = await doc.context().newPage(); await calls.goto(WEB + '/tasks'); await settled(calls); const t1 = Date.now();
     await Promise.all([quiet, calls].map((p, k) => p.route('**/api/**', (r) => ((k ? /^GET \/calls/ : /^GET \/encounters/).test(where(r.request())) ? undefined : r.fallback()))));
-    await Promise.all([quiet.getByText("Today's list may be out of date.").waitFor({ timeout: 45000 }), calls.getByTestId('try-again').first().waitFor({ timeout: 45000 })]);
+    await Promise.all([quiet.getByText("Today's list may be out of date.").waitFor({ timeout: 45000 }), calls.getByText(/Could not (refresh the|check for patients') calls/).waitFor({ timeout: 45000 })]);
     check(true, `the worklist and the calls say so after ${Math.round((Date.now() - t1) / 1000)} s of silence`);
     await doc.context().close();
   }

@@ -20,14 +20,15 @@ export function FollowUps() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [past, setPast] = useState<any[]>([]);
   const [providers, setProviders] = useState<Doctor[]>([]);
-  const [open, setOpen] = useState<Slot & { id: string; how: "book" | "close"; reason: string; n: number } | null>(null);
+  const [open, setOpen] = useState<Slot & { id: string; who: string; how: "book" | "close"; reason: string; n: number } | null>(null);
   const form = useRef(open); form.current = open;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [lost, setLost] = useState(""), [noDoctors, setNoDoctors] = useState("");   // why the lists, or the doctors, could not be loaded
-  const load = () => Promise.all([api("/recalls"), api("/appointments?unresolved=true")]).then(([r, a]) => {
+  const load = (unsure = false) => Promise.all([   // unsure: a save has just got no answer
+    api("/recalls"), api("/appointments?unresolved=true")]).then(([r, a]) => {
     const o = form.current;   // closed or booked by somebody else while the form stood open: what was typed is not thrown away in silence
-    if (o && !r.some((x: any) => x.recall_id === o.id)) { setOpen(null); setMsg((m) => ({ text: `${m?.cls === "bad" ? m.text + " " : ""}This follow-up is not open any more.${o.reason.trim() ? ` You had written: “${o.reason.trim()}”` : ""}`, cls: "bad" })); }
+    if (o && !r.some((x: any) => x.recall_id === o.id)) { setOpen(null); setMsg((m) => ({ text: `${unsure ? "No answer from the server. " : m?.cls === "bad" ? m.text.replace(/[^.!?]$/, "$&.") + " " : ""}${o.who}: this follow-up is not open any more${unsure ? ", so it was probably saved: look at the patient's chart" : ""}.${o.reason.trim() ? ` You had written: “${o.reason.trim()}”` : ""}`, cls: "bad" })); }
     setRows(r); setPast(a); setLost("");
   }).catch((x) => setLost(errText(x)));
   const loadDoctors = () => api("/providers").then((x) => { setProviders(x); setNoDoctors(""); }).catch((x) => setNoDoctors(errText(x)));
@@ -36,14 +37,15 @@ export function FollowUps() {
   const act = async (path: string, body: any, ok: string) => {
     if (busy) return;
     setBusy(true);
-    try { const x = await api(path, { body }); setMsg({ text: ok + (x?.late ? TOLD : "") + alsoThen(x), cls: x?.also_then?.length || x?.unusual ? "warn" : "ok" }); setOpen(null); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
-    await load();
+    let unsure = false;
+    try { const x = await api(path, { body }); setMsg({ text: ok + (x?.late ? TOLD : "") + alsoThen(x), cls: x?.also_then?.length || x?.unusual ? "warn" : "ok" }); setOpen(null); } catch (x: any) { unsure = !x?.status || x.status >= 500; setMsg({ text: errText(x), cls: "bad" }); }
+    await load(unsure);
     setBusy(false);
   };
   const start = (r: any, how: "book" | "close") => {   // from tomorrow on; BookingTime goes to the day it is due, or the nearest open one
     const now = ymd(new Date()), urgent = r.due_on <= now && r.late_after && (r.late_after === now || days(r.due_on, r.late_after) < 3);   // today is its last day, or it was wanted within days
     const provider = r.provider_id ?? providers[0]?.user_id ?? "";
-    setOpen({ id: r.recall_id, how, at: `${urgent ? now : ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking", n: Date.now() });      // n: pressed again, the form begins anew
+    setOpen({ id: r.recall_id, who: name(r), how, at: `${urgent ? now : ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking", n: Date.now() });      // n: pressed again, the form begins anew
   };
   const today = ymd(new Date()), who = (r: any) => <a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a>;
   const late = (r: any, at: string) => r.late_after && at.slice(0, 10) > r.late_after;   // later than the plan can wait: the server tells the physicians
@@ -53,7 +55,7 @@ export function FollowUps() {
       <h2 id="fu-h">Follow-ups to book</h2>
       <p className="muted sm">From signed plans and missed appointments. Each stays here until it is booked, or closed with a reason.</p>
       <Msg m={msg} />
-      <TryAgain what={rows ? "The follow-ups below may be out of date." : "The follow-ups could not be loaded."} err={lost} again={load} />
+      <TryAgain what={rows ? "The follow-ups below may be out of date." : "The follow-ups could not be loaded."} err={lost} again={() => load()} />
       <TryAgain what="The list of doctors did not load." err={noDoctors} again={loadDoctors} />
       {past.length > 0 && <div className="qlist" style={{ marginBottom: 12 }} data-testid="unresolved">
         <div className="grp">What happened to these appointments? <em>{past.length}</em></div>

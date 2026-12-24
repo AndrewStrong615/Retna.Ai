@@ -69,13 +69,14 @@ export default function Tasks() {
   const [lateErr, setLateErr] = useState("");
   const [fresh, setFresh] = useState<any[] | null>(null);   // a newer list, while a form is open: it waits for "Show"
   const [known, setKnown] = useState(false), [looked, setLooked] = useState(false);   // the tasks have come at least once; the other lists have answered
+  const roles = useRef(false);   // whose page this is, is known
   const [stale, setStale] = useState("");   // the list could not be read again: says nothing about what was just saved
   const put = (x: any[]) => { setRows(x); setFresh(null); setStale(""); setKnown(true); return x; };
   const loadUnread = () => api("/imaging/unread").then((x) => { setUnread(x); setUnreadErr(""); }).catch((x) => setUnreadErr(errText(x)));
   const loadLate = () => api("/tasks/overlooked").then((x) => { setLate(x); setLateErr(""); }).catch((x) => setLateErr(errText(x)));
   const load = (): Promise<any[] | void> => api("/tasks").then(put).catch((x) => setStale(errText(x))).finally(() => {
     // the role is known only after a request has settled: a new tab has no token until the session is refreshed
-    setDesk(["frontdesk", "admin"].includes(role() ?? ""));
+    roles.current = !!role(); setDesk(["frontdesk", "admin"].includes(role() ?? ""));
     setDoctor(role() === "provider"); setTech(role() === "technician");
     if (role() === "provider") return Promise.all([loadUnread(), loadLate()]).then(() => setLooked(true));
   });
@@ -88,6 +89,7 @@ export default function Tasks() {
     const news = (e: Event) => {
       const x = (e as CustomEvent).detail, n = now.current;
       if (n.busy || Date.now() - read.current < 3000) return;
+      if (!roles.current && role()) return void load();   // a new tab whose first request failed: the lists of this role were never asked for
       if (JSON.stringify(x) === JSON.stringify(n.rows)) return setFresh(null);
       if (n.open) return setFresh(x);
       moved(); put(x);
