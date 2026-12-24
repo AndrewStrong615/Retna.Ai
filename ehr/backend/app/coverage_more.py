@@ -174,8 +174,10 @@ NO_RED = re.compile(rf"\(-\)\s*inj|\b(?:no|not|without|denies|negative for)\b(?:
 GIVEN_DRUG = re.compile(rf"\b(?:{redness.EYE_DRUG}|intra-?\s?vitreal)\b(?=.*\b(?:given|administered|placed|injected|performed|done|tolerated|today|no reflux|gauge|\d+ ?g needle|0\.05|lot (?:number|#))\b)|\bput (?:\w+ )?(?:{redness.EYE_DRUG})|\b(?:{redness.EYE_DRUG}) (?:went in(?:to)?|in o[dsu])\b|\blot (?:number|#)[^.;]*\b(?:{redness.EYE_DRUG})|\bintra-?\s?vitreal (?:{redness.EYE_DRUG})|\b(?:put|received|got|gave|(?<!was )(?<!were )(?<!been )(?<!previously )treated with) (?:\w+ ){{0,3}}?(?:{redness.EYE_DRUG})|\b(?:received|got|gave|given)(?: \w+){{0,2}} shot\b(?! (?:record|history))", I)
 DRUG, ON_DRUG = re.compile(rf"\b(?:{redness.EYE_DRUG})", I), re.compile(r"\b(?:on|continu\w*|respon\w*|plan|due|needs?|next)\b", I)
 INJECTION = re.compile(r"\binj(?:ect(?:ions?|ed))?\b(?!\s+(?:sites?|visits?|intervals?|schedule|series|clinic|room|therapy|protocol|frequency|eyes?)\b)", I)
+# "Tetanus shot given" after an injury: into the arm, never into the eye
+VACCINE = re.compile(r"\b(?:tetanus|tdap|flu|influenza|covid|pneumonia|pneumococcal|shingles|rabies|hepatitis|b-?12|allergy)(?: (?:booster|vaccine|toxoid))?(?: (?:shots?|injections?|jab))\b", I)
 # words that point at an injection without saying that one was given at this visit
-SPOKEN_OF = re.compile(r"\b(?:(?:here|presents?|comes?|came|comes in|due|time) for|refer\w*|send|skip\w*|transfer\w*|consider\w*|hold|denied|scheduled?|candidate|consent\w* for|risks?|benefits?|discuss\w*|before|prior to|since|post|pre|until|between|after|insulin|b12|allergy|flu|botox|"
+SPOKEN_OF = re.compile(r"\b(?:(?:here|presents?|comes?|came|comes in|due|time) for|refer\w*|send|skip\w*|transfer\w*|consider\w*|hold|denied|scheduled?|candidate|consent\w* for|risks?|benefits?|discuss\w*|before|prior to|since|post|pre|until|between|after|insulin|b12|allergy|flu|tetanus|botox|"
                        r"last|previous|usual|trigger|recommend\w*|suggest\w*|offer\w*|would|could|wants?|refus\w*|stopp?\w*|possible|maybe|if|whether|husband|wife|mother|father|son|daughter|brother|sister)\b[^.;]{0,40}\binj|\binjections\b|\binj\w*[^.;]{0,25}\b(?:cancel\w*|absent|0|denied|deferred|on hold|outside|elsewhere|brow|trigger)\b|\binj\w*\W+(?:was|were) (?:on|in (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))", I)
 
 
@@ -289,7 +291,7 @@ def _procedures(main: str, filed):
             continue
         if plain == c or cov.REFUSED.search(plain):
             continue
-        plain = redness.without(plain) if redness.within(c, main) == redness.without(c) else ""
+        plain = VACCINE.sub(" ", redness.without(plain)) if redness.within(c, main) == redness.without(c) else ""
         for n, rx in L.PROC_RE:
             if rx.search(plain) and not rx.search(filed["orders"]):
                 yield f"procedures[{n}]", "a procedure"

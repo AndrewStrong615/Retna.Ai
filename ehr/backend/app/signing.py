@@ -14,7 +14,7 @@ Rules (each one is tested in tests/test_signing.py):
 - A final value that differs from a technician measurement is a contradiction to acknowledge.
 - An assessment is required, and glasses measurements must be possible ones; neither can be acknowledged away.
 """
-from . import agreement, coverage, exam_details, refraction, said_findings, scribe, scribe_final, scribe_review, test_results
+from . import agreement, coverage, exam_details, plan_lines, refraction, said_findings, scribe, scribe_final, scribe_review, test_results
 
 TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os", *refraction.FIELDS.values()}   # Exam fields a tech can enter
 
@@ -111,6 +111,12 @@ def review_submission(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, 
             old = next((i for i in rep["items"] if i["field"] == said_findings.FIELD), None)
             kind, field, message = said_findings.ask([*said_findings.quoted(old["message"]), *rest] if old else rest)
             rep["items"] = [i for i in rep["items"] if i is not old] + [scribe.ReviewItem(kind=kind, field=field, message=message, code=coverage.CODE).model_dump()]
+    # The lines of the plan that nobody is told about: judged on the submitted plan and lists, after the other questions.
+    asked = [(i["kind"], i["field"], i["message"]) for i in rep["items"] if i["kind"] in scribe.BLOCKING and i.get("code") != plan_lines.CODE]
+    plan = [scribe.ReviewItem(kind=k, field=fld, message=m, code=plan_lines.CODE).model_dump()
+            for k, fld, m in plan_lines.questions(coverage.physician_words(masked), ai.findings.plan_text, final.plan_text, orders, billing, asked)]
+    changed = changed or plan != [i for i in rep["items"] if i.get("code") == plan_lines.CODE]
+    rep["items"] = [i for i in rep["items"] if i.get("code") != plan_lines.CODE] + plan
     gone = scribe_final.replaced_fields(ai, medications=medications, orders=orders, billing=billing, follow_up=follow_up)
     if gone or found or changed:       # draft items about AI lines the physician changed or removed are judged again below, on the submitted line
         rep["items"] = [i for i in rep["items"] if i["field"] not in gone]

@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, logsafe, med_list, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, logsafe, med_list, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -1499,7 +1499,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         if wanted and o.kind != "referral" and letters.only_a_letter(o.title):   # the letter has its own task, or the physician took it off
             continue
         soon = order_due(o.title, body.findings.plan_text, dos)
-        kind = "referral" if o.kind == "referral" else "order"
+        kind = "order" if o.kind != "referral" else "clinical" if plan_lines.errand(o.title) else "referral"      # "Call her primary doctor": no report comes back
         # Ordered again while the first one is still open: that task stays, with its age (overlooked) and what the staff wrote, and a hold on it ends. A title
         # that names a time ("in 6 months") can be a second, later order, and one with a report filed is about to end: a new task.
         if not _NAMES_A_TIME.search(o.title) and conn.execute(
@@ -1509,7 +1509,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                 "AND status = 'open' AND report_study_id IS NULL AND encounter_id IS DISTINCT FROM %s RETURNING 1",
                 (soon is not None, soon is not None, soon, pid, kind, o.eye, o.title[:300], encounter_id)).fetchall():
             continue
-        _task(conn, pid, encounter_id, kind, o.title, o.eye, "frontdesk" if kind == "referral" else "technician", due=soon, urgent=soon is not None)
+        _task(conn, pid, encounter_id, kind, o.title, o.eye, "frontdesk" if o.kind == "referral" else "technician", due=soon, urgent=soon is not None)
     for a in going:
         letters.write(conn, pid, encounter_id, a)
     reason = (body.findings.assessment_text or "follow-up")[:200]
@@ -1809,7 +1809,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
         who = conn.execute("SELECT (SELECT full_name FROM users WHERE user_id = %s) AS closer, (SELECT u.full_name FROM encounters "
                            "e JOIN users u ON u.user_id = e.provider_id WHERE e.encounter_id = %s) AS physician",
                            (user["sub"], t["encounter_id"])).fetchone()
-        _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"{title}: {t['title']}", t["eye"], "provider",
+        _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"{title}: {plan_lines.RESULT.sub('', t['title']) if title == 'Read the result' else t['title']}", t["eye"], "provider",
               detail=f"{said} ({f'put on hold until {body.check_on}' if waiting else 'closed'} by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
                      ")\nDecide whether the patient needs something else.", urgent=t["urgent"])
     return t
