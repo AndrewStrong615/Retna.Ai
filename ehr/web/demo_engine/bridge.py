@@ -163,6 +163,8 @@ class Db:
     def _update(self, q, args):
         """med_list.stop(): a line leaves the list; its prescription nobody has called in is not needed any more, one on hold says so."""
         v = self.v
+        if "WHERE refill_of = " in q:      # a refill ordered on the phone (calls.py): the demo has no calls
+            return []
         if q.startswith("UPDATE medications SET status = 'stopped'"):
             by, why, visit, new, med = args
             rows = [{"encounter_id": None, **m} for m in v["medications"] if m["med_id"] == med]

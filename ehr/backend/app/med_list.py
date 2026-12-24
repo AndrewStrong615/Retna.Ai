@@ -336,6 +336,10 @@ def stop(conn, user, med_id, reason, encounter=None, replaced_by=None):
     Returns the line with "unsent" (nobody had sent that prescription yet) and "held" (it is on hold: perhaps sent); None if it is not on the list any more."""
     m = conn.execute("UPDATE medications SET status = 'stopped', stopped_at = now(), stopped_by = %s, stopped_reason = %s, stopped_encounter = %s, "
                      "replaced_by = %s WHERE med_id = %s AND status = 'active' RETURNING *", (user["sub"], reason, encounter, replaced_by, med_id)).fetchone()
+    if m:   # a refill of this line that was ordered on the phone (calls.py) must not go out either
+        for held, change in ((False, "status = 'cancelled', done_at = now(), done_by = %(u)s, resolution = left('not needed any more: ' || %(r)s, 400) || '. If it was already called in, cancel it at the pharmacy.'"),
+                             (True, "detail = concat_ws(E'\n', detail, concat(current_date, ' NO LONGER WANTED (', %(r)s::text, '): do not send it; if the pharmacy has it, cancel it there.'))")):
+            conn.execute(f"UPDATE tasks SET {change} WHERE refill_of = %(m)s AND kind = 'rx' AND status = 'open' AND due_on IS {'NOT ' if held else ''}NULL", {"u": user["sub"], "r": reason, "m": med_id})
     if not m or not m["encounter_id"]:
         return m and {**m, "unsent": False, "held": False}
     where = "WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND status = 'open' AND title = ANY(%s) "

@@ -160,6 +160,9 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         clinical.append(f"Treatment {t['name']}{_eye(t)} of {_day(t['done_on'])}: stands on {{kept}}.")
     for t in since("iop_targets", "target_id"):
         clinical.append(f"Target pressure {t['eye']} {t['mmhg'] or 'taken away'}, set on {_on(conn, t['set_at'])}: stands on {{kept}}. Ask the physician.")
+    for x in since("patient_calls", "call_id"):
+        clinical.append(f"Phone call of {_on(conn, x['taken_at'])} (\u201c{x['said']}\u201d): stands on {{kept}}.")
+        desk.append(clinical[-1])
     for s in since("imaging_studies", "study_id", "encounter_id IS NULL"):
         clinical.append(f"Images ({s['kind']}{_eye(s)}) filed on {_on(conn, s['created_at'])}: stand on {{kept}}.")
     for v in doubtful:

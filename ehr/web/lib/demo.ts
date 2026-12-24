@@ -260,7 +260,7 @@ const speaksOfAllergy = (s: string) => /allerg/i.test(s.replace(/"[a-z_]*allerg[
 // as _said() in backend/app/treatments.py: "unknown" is no answer
 const said = (v: any) => { const s = String(v ?? "").trim(); return !s || /^\W*(?:unknown(?: drug)?|not (?:known|recorded|said|sure|given|documented)|unsure|unclear|same|(?:don['’]?t|do not) (?:know|remember|recall)|can(?:['’]?t|not) (?:remember|recall)|none(?: given)?|no drug|nil|tbd|n[/.]?a)?[\W_]*$/i.test(s) ? null : s; };
 // CHART_SECTIONS in backend/app/main.py: what the front desk and billing see of a chart
-const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointments", "eligibility", "prior_auths", "prescriptions", "recalls", "allergies", "medications", "asked", "tasks"],
+const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointments", "eligibility", "prior_auths", "prescriptions", "recalls", "allergies", "medications", "asked", "tasks", "calls"],
   biller: ["encounters", "eligibility", "prior_auths", "claims", "tasks"] };
 
 // ---- the endpoints ----

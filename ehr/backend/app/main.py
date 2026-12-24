@@ -446,7 +446,7 @@ def search_patients(body: Search, conn=conn_for):
 # What each role may see of a chart (minimum necessary). Clinical roles: everything.
 CHART_SECTIONS = {
     "frontdesk": {"encounters", "appointments", "eligibility", "prior_auths", "prescriptions", "recalls", "allergies",
-                  "medications", "asked", "tasks"},
+                  "medications", "asked", "tasks", "calls"},
     "biller": {"encounters", "eligibility", "prior_auths", "claims", "tasks"},
 }
 
@@ -493,6 +493,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "signed_at FROM encounters WHERE patient_id = %s ORDER BY date_of_service DESC"), "encounter_id"),
             **{n: (lambda n=n: chart_list(conn, patient_id, n)) for n in LISTS},
             "asked": lambda: asked(conn, patient_id),
+            "calls": lambda: calls.of_patient(conn, patient_id),   # what the patient said on the phone, and the answers
             "pressure": lambda: pressure.goals(conn, patient_id),   # target and highest per eye (glaucoma only)
             "treatments": lambda: treatments_mod.history(conn, patient_id, removed=True),
             "appointments": lambda: audit.read(conn, "appointments", q(
@@ -1675,7 +1676,7 @@ _UNIT_DAYS = {"day": 1, "week": 7, "wk": 7, "month": 30, "mo": 30, "year": 365, 
 def overlooked_after(t: dict) -> int:
     """Days after the due date (without one: after signing) from which silence about a task is news. 14 unless the task says otherwise,
     so an unclear title is asked about early, never late. Guesses to be tuned with a clinic. lib/demo.ts has the same rules."""
-    if t["urgent"]:
+    if t["urgent"] or t["kind"] == "call":   # the doctor answered a call: the patient hears it the same day
         return 0
     if t["kind"] in ("rx", "clinical"):   # drops not called in; an allergy to confirm before dispensing
         return 2
@@ -1713,7 +1714,7 @@ def overlooked(conn=conn_for):
     rows = [t for t in conn.execute(
         "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
         f"coalesce(t.due_on, t.created_at::date) AS since, CASE WHEN t.kind = 'order' AND NOT t.urgent AND t.due_on IS NULL THEN {VISIT_AHEAD} END AS visit_ahead FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
-        "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical', 'letter') AND coalesce(t.due_on, t.created_at::date) < current_date "
+        "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical', 'letter', 'call') AND coalesce(t.due_on, t.created_at::date) < current_date "
         "ORDER BY t.urgent DESC, since, t.created_at").fetchall() if (today - t["since"]).days > overlooked_after(t)
         and not (t.pop("visit_ahead") and scan_orders.at_next_visit(t["title"]))]
     # An appointment the patient has for something else does not count, but the physician sees its date.
@@ -1780,6 +1781,8 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
         raise HTTPException(409, "add the drug on the patient's chart, under Treatments: that closes this task")
     if body.outcome == "done" and t["kind"] == "letter":
         raise HTTPException(409, "open the letter, print it and say how it went: that closes this task")
+    if body.outcome == "done":
+        calls.told(conn, t)
     if not body.result_to_read and t["kind"] != "order":
         raise HTTPException(422, "result_to_read is for orders")   # rolls the closing back
     waiting = body.outcome == "waiting"
@@ -1791,10 +1794,10 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
                  (user["sub"], f"out of date: {'put on hold again' if waiting else 'the task was closed'}", f"Still waiting: {t['title']}"[:300],   # as _task cuts it
                   t["patient_id"], t["encounter_id"], t["eye"]))
     long = waiting and dt.datetime.now(dt.timezone.utc) - t["created_at"] > dt.timedelta(days=LONG_WAIT_DAYS)
-    held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical", "letter")
+    held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical", "letter", "call")
     title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
              {"done": "Read the result" if body.result_to_read else None, "not-done": "Not done"} if t["kind"] == "order" else
-             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") else {}).get(body.outcome)
+             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter", "call") else {}).get(body.outcome)
     if not waiting and t["kind"] == "clinical" and "Medication list:" in t["title"]:
         background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]] if t["encounter_id"] else ())   # a printed page says "ask us"
     if t["report_study_id"]:
@@ -2010,6 +2013,7 @@ def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=D
         "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) "
         "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
         (body.patient_id, _provider(conn, user, body.provider_id), body.starts_at, body.reason)).fetchone()
+    calls.from_booking(conn, user, a)   # "sudden loss of vision, Thursday 3 PM": a doctor sees it now
     return {**a, "also_then": patients_mod.also_then(conn, a)}
 
 
@@ -2493,6 +2497,7 @@ from . import patients as patients_mod  # noqa: E402   # Finding a patient, near
 from . import join_charts  # noqa: E402   # Two charts of one person become one, and back (migration 048): /patients/{id}/join, /chart-doubles; and two again (separate_charts.py)
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import glasses_routes  # noqa: E402,F401   # A corrected or withdrawn glasses prescription (migration 047): POST /encounters/{id}/glasses
+from . import calls  # noqa: E402   # Patients' phone calls and the doctors' answers (migration 051): /patients/{id}/calls, /calls
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent

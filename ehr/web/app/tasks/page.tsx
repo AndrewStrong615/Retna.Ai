@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { api, DEMO, errText, go, link, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
+import { callsChanged, DoctorCalls, WaitingCalls } from "@/components/Calls";
 import { FollowUps } from "@/components/FollowUps";
 import { KINDS } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
@@ -23,7 +24,7 @@ const visits = (some: any[]) => some.reduce((out: any[], s) => {
 }, []);
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
-const ASKED = ["order", "referral", "rx", "clinical", "letter"];   // a physician must hear if it was not done
+const ASKED = ["order", "referral", "rx", "clinical", "letter", "call"];   // a physician must hear if it was not done
 // A referral ends when its report is back (a physician then gets the task to read it), not when it was sent: that is Waiting.
 type Words = Record<"button" | "ask" | "hint" | "saved" | "save", Record<How, string>>;
 const REF: Words = {
@@ -46,12 +47,21 @@ const ORD: Words = {
   ask: { ...ANY.ask, done: "What was done, and what is the result?" },
   hint: { ...ANY.hint, done: "e.g. ESR 80, CRP 40, report attached", waiting: "e.g. blood drawn today, result due on the 14th" },
 };
-const words = (kind?: string) => (kind === "referral" ? REF : kind === "order" ? ORD : ANY);
+// The doctor's answer to a patient's call: the desk tells the patient.
+const TELL: Words = {
+  button: { done: "Patient told", waiting: "Try again later", "not-done": "Not reached" },
+  ask: { done: "What did you tell them?", waiting: "What are you waiting for?", "not-done": "What did you try, and why did it not work?" },
+  hint: { done: "e.g. told the daughter, coming at 2", waiting: "e.g. left a message, trying again at noon", "not-done": "e.g. called three times, no answer" },
+  saved: { done: "Closed: the patient knows.", waiting: "Kept here until the day you chose.", "not-done": "Closed. The physicians have a task about it." },
+  save: { done: "Patient told", waiting: "Keep it", "not-done": "Tell the physicians" },
+};
+const words = (kind?: string) => (kind === "call" ? TELL : kind === "referral" ? REF : kind === "order" ? ORD : ANY);
 
 export default function Tasks() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [desk, setDesk] = useState(false);
+  const [doctor, setDoctor] = useState(false);
   const [unread, setUnread] = useState<any[]>([]);
   const [unreadErr, setUnreadErr] = useState("");
   const [late, setLate] = useState<any[]>([]);
@@ -59,6 +69,7 @@ export default function Tasks() {
   const load = () => api("/tasks").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" })).finally(() => {
     // the role is known only after a request has settled: a new tab has no token until the session is refreshed
     setDesk(["frontdesk", "admin"].includes(role() ?? ""));
+    setDoctor(role() === "provider");
     if (role() === "provider") return Promise.all([
       api("/imaging/unread").then((x) => { setUnread(x); setUnreadErr(""); }).catch((x) => setUnreadErr(errText(x))),
       api("/tasks/overlooked").then((x) => { setLate(x); setLateErr(""); }).catch((x) => setLateErr(errText(x)))]);
@@ -76,12 +87,13 @@ export default function Tasks() {
       await api(`/tasks/${open.id}/done`, { body: { outcome: open.how, resolution: open.text, check_on: open.how === "waiting" ? open.on : undefined, ...(open.kind === "order" && open.how === "done" && !open.result && !open.files.length && { result_to_read: false }) } });
       setOpen(null); setMsg({ text: words(open.kind).saved[open.how] + (open.kind === "order" && open.how === "done" && open.result && role() !== "provider" ? " The result is on the physicians' list to read." : "") + (open.urgent && open.how === "waiting" && ASKED.includes(open.kind) && role() !== "provider" ? " It is urgent, so the physicians have been told." : ""), cls: "ok" });
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    if (open.kind === "call") callsChanged();
     await load();
     setBusy(false);
   };
   const today = ymd(new Date());
   const ahead = (days: number) => ymd(new Date(Date.now() + days * 864e5));
-  const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id ? open!.text : "", on: ahead(t.urgent ? 1 : 7), urgent: t.urgent, files: open?.id === t.task_id && open!.how === how ? open!.files : [], result: open?.id === t.task_id ? open!.result : true });   // the same form keeps its file input
+  const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id && open!.text !== "Patient told" ? open!.text : t.kind === "call" && how === "done" ? "Patient told" : "", on: ahead(t.urgent ? 1 : 7), urgent: t.urgent, files: open?.id === t.task_id && open!.how === how ? open!.files : [], result: open?.id === t.task_id ? open!.result : true });   // the same form keeps its file input
   const urgent = rows.some((t) => t.urgent);   // then the tasks come before the other lists: nobody should have to scroll to one
   const toRead = (some: any[], title: string) => some.length > 0 && <section aria-label={title} data-testid="unread-images" style={{ marginBottom: 26 }}>
         <h2>{title}</h2>
@@ -121,7 +133,7 @@ export default function Tasks() {
               <div className="m" style={{ whiteSpace: "pre-line" }}>{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} <LanguageChip p={t} /> · {t.due_on ? `${t.due_on < today ? "overdue since" : "due"} ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div></div>
             <div className="r">
               {t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span>
-              {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
+              {(t.kind === "follow-up" || t.title.startsWith("Call the patient: come")) && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
               {t.letter_id && <button className="primary mini" aria-label={`Open the letter of ${t.last_name}, ${t.first_name}`} onClick={() => go(`/letter?id=${t.letter_id}`)}>Open letter</button>}
               {t.title.startsWith("Take-home page is out of date") && <button className="primary mini" aria-label={`Open the take-home page of ${t.last_name}, ${t.first_name}`} onClick={() => go(`/summary?id=${t.encounter_id}`)}>Open page</button>}
               {t.kind === "claim-rejected" && <button className="mini" onClick={() => go("/claims")}>Claims</button>}
@@ -141,8 +153,9 @@ export default function Tasks() {
       </div>);
   return (
     <Shell crumb={<b>Tasks</b>}>
-      <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length + people.length} for you · made`} by signed visits and the system</div></div></div>
+      <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length + people.length} task${rows.length + unread.length + people.length === 1 ? "" : "s"} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
+      {!DEMO && (doctor ? <DoctorCalls answered={load} /> : desk && <WaitingCalls />)}
       {silent(people.filter((x) => x.some((t) => t.urgent)), "Urgent and overdue with the staff")}
       {toRead(unread.filter((s) => s.urgent), "Urgent: images and reports to read")}
       {/* keys: moving the lists keeps what is being typed in them */}
