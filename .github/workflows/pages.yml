@@ -1,6 +1,7 @@
 # Publishes the EHR's browser-only DEMO (ehr/web with NEXT_PUBLIC_DEMO=1: made-up patients, fake backend in
 # the browser, no server) to GitHub Pages: https://andrewstrong615.github.io/Retna.Ai/
 # Its note maker and checks are ehr/backend/app itself (ehr/web/demo_files.mjs), so a change there publishes it again.
+# The speech model comes along (public/speech, 94 MB): dictation in the demo needs no other website.
 # The physician encounter workspace is the visit screen here, as in every normal build (NEXT_PUBLIC_ENCOUNTER_WORKSPACE).
 # One-time setup (done 2026-12-09): repo Settings -> Pages -> Source: "GitHub Actions".
 name: Publish EHR demo
@@ -27,6 +28,8 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
       - run: npm ci
       - run: npx tsc --noEmit
+      - uses: actions/cache@v4      # the speech model; the build checks every file's fingerprint
+        with: { path: ehr/web/public/speech, key: "speech-${{ hashFiles('ehr/web/speech_files.mjs') }}" }
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with: { path: ehr/web/out }

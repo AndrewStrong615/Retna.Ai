@@ -2,8 +2,10 @@
 const CACHE = "aetheris-shell-v3";
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["./", "./manifest.webmanifest", "./icon.svg"]))));
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))));
+// The page is cut off from other sites: only then may the speech engine use more than one processor core. The app's server says so itself (next.config.mjs); GitHub Pages, where the demo is, cannot.
+const alone = (r) => { if (r.status !== 200 || r.type !== "basic" || r.headers.has("Cross-Origin-Embedder-Policy")) return r; const h = new Headers(r.headers); h.set("Cross-Origin-Opener-Policy", "same-origin"); h.set("Cross-Origin-Embedder-Policy", "require-corp"); return new Response(r.body, { status: 200, statusText: r.statusText, headers: h }); };
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.pathname.includes("/api/")) return;
-  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+  e.respondWith(fetch(e.request).then(alone).catch(() => caches.match(e.request)));
 });

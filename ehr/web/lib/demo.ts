@@ -561,10 +561,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (p[0] === "encounters" && p.length === 2) {
     const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
     const earlier = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status) && x.date_of_service <= e.date_of_service)
-      .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service) || b.signed_at.localeCompare(a.signed_at)).slice(0, 8)
+      .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service) || b.signed_at.localeCompare(a.signed_at))
       .map((x) => ({ ...x, provider: "Dr. Demo Provider", ...(db.findings[x.encounter_id] ?? {}),
         amendments: db.notes.filter((n) => n.encounter_id === x.encounter_id && n.kind === "amendment").map((n) => ({ text: n.content.text, at: n.created_at })) })) as Row[];
-    const previous = earlier.slice(0, 3), trend = earlier.map((x) => ({ ...x, amended: x.amendments.length > 0 }));
+    const previous = earlier.slice(0, 3), trend = earlier.slice(0, 8).map((x) => ({ ...x, amended: x.amendments.length > 0 }));
+    const glasses = earlier.find((x) => x.refraction_od || x.refraction_os);
     const el = [...db.eligibility].reverse().find((x) => x.patient_id === pid) ?? null;
     if (role === "provider" && ["queued", "in-progress"].includes(e.status)) warm();
     // The chart's own warnings, by the server's code. While that is still loading the page opens without them, says so, and reads the chart again when they are there.
@@ -580,7 +581,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const stopped = db.medications.filter((m) => m.patient_id === pid && m.status === "stopped" && !m.replaced_by && (!previous.length || m.stopped_at.slice(0, 10) >= (previous[0] as Row).date_of_service));
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: { ...l, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
+      context: { ...l, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, last_refraction: glasses ? { on: glasses.date_of_service, od: glasses.refraction_od ?? null, os: glasses.refraction_os ?? null, amended: glasses.amendments.length > 0 } : null, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
         open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: known?.rules_version ?? null } };
   }
   if (p[2] === "cancel") {
@@ -596,8 +597,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[2] === "findings") {
     need(role, "provider", "technician");
+    const glasses = Object.fromEntries(["refraction_od", "refraction_os"].filter((k) => body[k] != null).map((k) => [k, body[k]]));
+    if (Object.keys(glasses).length) Object.assign(body, await ask("glasses", glasses));   // before the visit is looked at: the note maker may have to start first
     const e = db.encounters.find((x) => x.encounter_id === p[1]);
-    if (role === "technician" && Object.keys(body).some((k) => !/^(va_[sc]c_o[ds]|iop_o[ds]|dilation_time|pupils_o[ds]|eom|visual_fields_o[ds]|chief_complaint|replaces)$/.test(k))) fail("technicians enter vitals only", 403);
+    if (role === "technician" && Object.keys(body).some((k) => !/^(refraction_o[ds]|va_[sc]c_o[ds]|iop_o[ds]|dilation_time|pupils_o[ds]|eom|visual_fields_o[ds]|chief_complaint|replaces)$/.test(k))) fail("technicians enter vitals only", 403);
     if (!e || !["queued", "in-progress"].includes(e.status)) fail("encounter not found, already signed or cancelled", 409);
     for (const k of ["iop_od", "iop_os"]) if (body[k] != null) {
       if (!/^\d{1,2}(\.0*)?$/.test(body[k])) fail(`${k}: a whole number from 0 to 99`, 422);

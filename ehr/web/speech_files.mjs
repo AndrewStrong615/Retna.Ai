@@ -1,8 +1,9 @@
 // Puts the speech software next to the app (public/speech/, not in git), so dictation needs no other website: the model (Whisper base, English, 8-bit, 77 MB, at one
 // fixed version, every file checked against its fingerprint) and the WebAssembly engine from node_modules. Runs before `npm run build`; files that are there and
-// right are not fetched again. A build that cannot get them fails: an app without them cannot dictate. The public demo is built without them (it uses the hub).
+// right are not fetched again. A build that cannot get them fails: an app without them cannot dictate. The public demo carries them too: from two other
+// websites the first dictation took 100 MB in three steps, and stopped where one of them is blocked.
 import { createHash } from "node:crypto";
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -18,7 +19,6 @@ const FILES = {
   "onnx/encoder_model_quantized.onnx": "9b4d25507aef3d3a8d718695b8adcb0488e66aad8e884333c3fa73a1c3baa906",
   "onnx/decoder_model_merged_quantized.onnx": "afa8065a5f023f6e524417f9459cc09969023dd38149cd4dce16628b2c3a1773",
 };
-if (process.env.NEXT_PUBLIC_DEMO === "1") { rmSync(OUT, { recursive: true, force: true }); console.log("speech files: not part of the demo"); process.exit(0); }
 const right = (path, sum) => existsSync(path) && createHash("sha256").update(readFileSync(path)).digest("hex") === sum;
 for (const [name, sum] of Object.entries(FILES)) {
   const to = join(OUT, MODEL, name);
@@ -33,4 +33,6 @@ for (const [name, sum] of Object.entries(FILES)) {
   } catch (e) { rmSync(to + ".part", { force: true }); if (go === 3) { console.error(`speech files: ${name} could not be fetched (${e.message})`); process.exit(1); } await new Promise((ok) => setTimeout(ok, 2000 * go)); }
 }
 for (const f of ["ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]) copyFileSync(join(HERE, "node_modules/onnxruntime-web/dist", f), join(OUT, f));
+const all = [...Object.keys(FILES).map((f) => join(OUT, MODEL, f)), ...["ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"].map((f) => join(OUT, f))].reduce((n, f) => n + statSync(f).size, 0);
+if (!readFileSync(join(HERE, "lib/speech/engine.ts"), "utf8").includes(`BYTES = ${all};`)) { console.error(`speech files: ${all} bytes, so BYTES in lib/speech/engine.ts is wrong (the percentage people see)`); process.exit(1); }
 console.log("speech files: ready");

@@ -5,7 +5,7 @@
 // is happening or went wrong; the elements keep their places in the page, so the text box is never rebuilt under the physician.
 import { useEffect, useRef, useState } from "react";
 import { ReadyDictations } from "@/components/Demo";
-import { Heard } from "@/components/Heard";
+import { Heard, SpeechLoading } from "@/components/Heard";
 import { DEMO } from "@/lib/api";
 import { mmss } from "@/lib/encounter/model";
 import { chartOf } from "@/lib/speech/open";
@@ -25,7 +25,7 @@ export function phaseOf(w: E, dict: Dict): Phase {
   if (w.note) return w.openCount ? "review" : "draft";
   return w.transcript.trim() ? "paused" : "ready";
 }
-export const PHASE_TEXT: Record<Phase, string> = { ready: "Ready", loading: "Loading speech", recording: "Recording", paused: "Paused", finalizing: "Finalizing", processing: "Processing",
+export const PHASE_TEXT: Record<Phase, string> = { ready: "Ready", loading: "Loading speech", recording: "Recording", paused: "Paused", finalizing: "Writing down your last words", processing: "Processing",
   failed: "Failed", draft: "Draft ready", review: "Awaiting review" };
 const TELL: Phase[] = ["loading", "recording", "finalizing", "processing", "failed"];   // the others are plain from the buttons
 
@@ -50,7 +50,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       </div>
       <div className="dctl">
         <button className={listening ? "rec" : w.note || words ? "" : "primary"} onClick={live ? onStop : onStart} disabled={busy || signing} data-testid="dict-toggle">
-          {listening ? "Stop" : loading ? `Stop (loading speech ${dict.progress}%)` : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>
+          {live ? "Stop" : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>
         {!w.fromRecording && (words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || !!onSkip || unclear} title={unclear ? "First answer the questions under the text" : undefined} data-testid="structure">
           {busy ? "Making the note…" : w.note ? "Make the note again" : "Make the note"}</button>}
       </div>
@@ -61,12 +61,13 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {w.fromRecording && <p className="muted small" data-testid="from-recording">This note was made from the conversation. Correct it and add to it in the note itself; what you dictate now is kept here until it is in the note.</p>}
       {onSkip && <p className="small">Waiting for your last words. <button className="link" onClick={onSkip} data-testid="no-wait">Keep this note for now</button></p>}
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
-      {loading && <p className="muted small">The first time on this device the speech model is loaded (about 80 MB), then it is kept. Audio is kept while it loads.</p>}
+      <SpeechLoading dict={dict} />
       <label htmlFor="tx" className="sr">Dictation text</label>
       <textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
         placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
       {DEMO && !w.note && !words && !live && <ReadyDictations onPick={w.setText} />}
       {dict.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
+      {dict.silent && <p role="status" data-testid="speech-silent">Nothing heard yet. If you are speaking, check that the microphone is not muted and that the browser uses the right one.</p>}
       {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}
       {!w.fromRecording && <Heard dict={dict} text={w.transcript} from={from} note={w.note} setText={w.setText} box={() => box.current} off={busy || signing} />}
       {!compact && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}

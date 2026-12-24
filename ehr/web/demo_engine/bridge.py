@@ -293,6 +293,7 @@ CALLS = {
     "filled": (dict, _filled),
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
     "codes": (dict, _codes),
+    "glasses": (main.FindingsPut, lambda conn, e, b, u: b.model_dump(exclude_unset=True)),      # as the server writes them, or refuses them
     "diagnosis-codes": (diagnosis_search.Ask, lambda conn, e, b, u: diagnosis_search.diagnosis_codes(b)),
     "billing-codes": (dict, lambda conn, e, b, u: diagnosis_search.billing_codes()),
 }

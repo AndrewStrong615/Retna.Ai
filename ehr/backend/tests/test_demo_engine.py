@@ -376,12 +376,29 @@ def test_what_the_front_desk_and_billing_see_of_a_chart(both):
 def test_what_the_technician_types(both):
     def story(a):
         out = []
-        for typed in ({"va_sc_od": "cf@3'", "iop_od": "5.0"}, {"va_sc_od": "20/25-2", "va_cc_os": "hm", "iop_os": "14"}, {"va_sc_od": "20/5"}, {"iop_od": "140"}, {"iop_od": "abc"}, {"cornea_od": "clear"}, {"va_cc_od": "CF at 30 cm", "visual_fields_od": "full"}):
+        for typed in ({"va_sc_od": "cf@3'", "iop_od": "5.0"}, {"va_sc_od": "20/25-2", "va_cc_os": "hm", "iop_os": "14"}, {"va_sc_od": "20/5"}, {"iop_od": "140"}, {"iop_od": "abc"}, {"cornea_od": "clear"}, {"va_cc_od": "CF at 30 cm", "visual_fields_od": "full"},
+                      {"refraction_od": "-2.25-0.50x90 add 2", "refraction_os": "plano"}, {"refraction_od": "-2.25 -0.50 x 190"}):
             _, eid = new_visit(a)
             status, f = a("technician", "PUT", f"/encounters/{eid}/findings", typed)
             out.append([status, {k: f.get(k) for k in typed} if status == 200 else None])
         return out
     same(both, "typed", story)
+
+
+def test_glasses_measurements(both):
+    """Dictated numbers are a question with lines to press; what was pressed stands beside the boxes at the next visit."""
+    def story(a):
+        pid, eid = new_visit(a)
+        note, body = draft(a, eid, "MRx OD -2.25 -0.50 x 090 20/20, OS -1.75 DS 20/20. Assessment: glaucoma suspect both eyes. Plan: return in 1 year.", [MILD])
+        body["billing"]["icd10_codes"] = [MILD]
+        body["findings"] = {**body["findings"], "refraction_od": "-2.25 -0.50 x 090 20/20", "refraction_os": "-1.75 sphere 20/20"}
+        done = sign(a, eid, body)
+        assert done[-1][0] == 200, done
+        again = ok(a("provider", "POST", "/encounters", {"patient_id": pid}))["encounter_id"]
+        last = ok(a("provider", "GET", f"/encounters/{again}"))["context"]["last_refraction"]
+        assert last["od"] == "-2.25 -0.50 x 090 20/20" and "refraction" in json.dumps(note["review"])
+        return {"note": note, "signed": done, "last": last}
+    same(both, "glasses", story)
 
 
 def test_words_added_to_an_edited_note(both):
