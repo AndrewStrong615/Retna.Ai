@@ -222,12 +222,14 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const target = c.insurers.find((i: any) => i.payer_id === sendTo);
   const moved = !!c.payer_id && !!sendTo && sendTo !== c.payer_id;
   const processed = moved ? target.processed : c.payer_processed;
-  useEffect(() => setPayer((sendTo && c.insurers.find((i: any) => i.payer_id === sendTo)?.number) || (moved ? "" : c.payer_number ?? "")), [c.payer_number]);   // a late answer posted from the history above
+  const numberAt = (p: string) => { const i = c.insurers.find((x: any) => x.payer_id === p); return i?.as_second ? i.as_second.number ?? "" : i?.number || (c.payer_id && p && p !== c.payer_id ? "" : c.payer_number ?? ""); };
+  useEffect(() => setPayer(numberAt(sendTo)), [c.payer_number]);   // a late answer posted from the history above
   // The server asks for this too: the failed claim itself may be on file, or a payer number is being taken back.
   const failed = c.clearinghouse_status === "error", unsure = failed || c.late;
   const asked = !!c.payer_id && c.insurers.length > 1;
   const second = target?.as_second;      // this insurer got the visit as the second one: replaced by its number, or not on file there
-  const mustCheck = second && !payer.trim() ? true : moved ? unsure || !!target.open_elsewhere : unsure ? ["", c.original_ref, ...c.versions.map((v: any) => v.payer_claim_number)].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim() && !c.cancelled;
+  const asSecond = second && ["", ...(target.number !== second.number ? [target.number] : [])].includes(payer.trim());      // no number, or the one of its older claim as the first insurer
+  const mustCheck = asSecond ? true : moved ? unsure || !!target.open_elsewhere : unsure ? ["", c.original_ref, ...c.versions.map((v: any) => v.payer_claim_number)].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim() && !c.cancelled;
   const askNumber = second ? true : moved ? target.billed || target.processed : processed || unsure || !!c.replaces_claim_id;
   const put = (set: any, k: number, patch: any) => set((xs: any[]) => xs.map((x, i) => (i === k ? { ...x, ...patch } : x)));
   const drop = (set: any, k: number) => set((xs: any[]) => xs.filter((_, i) => i !== k));
@@ -269,8 +271,8 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend>Which insurer covered this visit?</legend>
           {c.insurers.map((i: any) => (
             <label className="row" key={i.payer_id}><input type="radio" name="send_to" required checked={sendTo === i.payer_id}
-              onChange={() => { setSendTo(i.payer_id); setMember(i.member_id ?? ""); setPayer(i.number ?? ""); setAuth(i.payer_id === c.payer_id ? c.auth_on_file ?? c.prior_auth_number ?? "" : ""); }} /> {i.payer_id}
-              <span className="muted">({[i.payer_id === c.payer_id && "this claim went to them", i.on_chart && "on the chart now", i.payer_id !== c.payer_id && !i.number && "gets a new claim"].filter(Boolean).join(", ")})</span></label>))}</fieldset>}
+              onChange={() => { setSendTo(i.payer_id); setMember(i.member_id ?? ""); setPayer(numberAt(i.payer_id)); setAuth(i.payer_id === c.payer_id ? c.auth_on_file ?? c.prior_auth_number ?? "" : ""); }} /> {i.payer_id}
+              <span className="muted">({[i.payer_id === c.payer_id && "this claim went to them", i.on_chart && "on the chart now", i.as_second ? `got this visit as the second insurer${i.as_second.number ? `, number ${i.as_second.number}` : ""}` : i.payer_id !== c.payer_id && !i.number && "gets a new claim"].filter(Boolean).join(", ")})</span></label>))}</fieldset>}
       {target && !target.on_chart && <label>Member ID at {sendTo}<input value={member} maxLength={80} onChange={(e) => setMember(e.target.value)} /></label>}
       <div className="grid2c">
         <label>Prior authorization number<input value={auth} maxLength={50} onChange={(e) => setAuth(e.target.value)} /></label>
@@ -278,7 +280,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
           <label>Payer&apos;s claim number (on the remittance)<input value={payer} maxLength={50} required={processed} onChange={(e) => setPayer(e.target.value)} /></label>}
       </div>
       {mustCheck &&
-        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: {second && !payer.trim() ? `${sendTo} has no claim for this visit, not as the second insurer either` : moved ? `${target.open_elsewhere ?? c.payer_id} does not have a claim for this visit` : failed ? "the clearinghouse does not have the failed claim" : c.late ? "the payer does not have this claim" : "the payer has no claim with that number"}</label>}
+        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: {asSecond ? (payer.trim() ? `${sendTo} does not have the claim it got as the second insurer` : `${sendTo} has no claim for this visit, not as the second insurer either`) : moved ? `${target.open_elsewhere ?? c.payer_id} does not have a claim for this visit` : failed ? "the clearinghouse does not have the failed claim" : c.late ? "the payer does not have this claim" : "the payer has no claim with that number"}</label>}
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row"><button className="primary" disabled={busy || !lines.length || !dx.length}>Save corrected claim</button>
         <span className="muted">The signed note and this version stay as they are. Nothing is sent until the new claim is approved.</span></div>

@@ -24,7 +24,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, clearinghouse, db, insured
-from .claims import _taken_back
+from .claims import SECOND_TASKS, _taken_back
 from .main import _task, app, conn_for
 from .textcheck import required_text
 
@@ -49,7 +49,8 @@ def had(conn, encounter_id, payer, claim_id) -> list[dict]:
         "WHERE encounter_id = %(e)s AND (sent_at IS NOT NULL OR status = 'submitting') UNION ALL "
         "SELECT NULL, payer_id, member_id, last_attempt_at, posted_at, payer_claim_number, paid_amount, patient_responsibility, denial_code, created_at, ' as the first insurer' FROM billing_claims b "
         "WHERE encounter_id = %(e)s AND payer_id = %(p)s AND claim_id <> %(c)s AND frequency_code <> '8' AND NOT claim_cancelled(b) "
-        "AND (clearinghouse_status IN ('submitting', 'submitted', 'accepted', 'error', 'paid', 'denied') OR clearinghouse_status = 'rejected' AND attempts > 1)) x ORDER BY created_at",      # rejected at a second try: "duplicate" means the first one arrived
+        "AND NOT EXISTS (SELECT 1 FROM billing_claims n WHERE n.claim_id = %(c)s AND n.payer_id = b.payer_id AND payer_key(n.member_id) IS NOT DISTINCT FROM payer_key(b.member_id)) "      # both plans at one insurer: the first plan's own claims
+        "AND clearinghouse_status IN ('submitting', 'submitted', 'accepted', 'error', 'rejected', 'paid', 'denied')) x ORDER BY created_at",      # rejected: also as a duplicate of one that did arrive
         {"e": encounter_id, "p": payer, "c": claim_id}).fetchall()
     for s in rows:
         got, of = f"{s['payer_id']} got a claim for this visit{s['role']}", f" ({s['payer_claim_number']})" if s["payer_claim_number"] else ""
@@ -76,6 +77,8 @@ def _add(conn, c, plan, status, detail=None, **more):
 def _propose(conn, c, plan, sure):
     """The claim for the second insurer: it goes out by itself, or waits for a person who is told why."""
     why = _words(had(conn, c["encounter_id"], plan["payer"], c["claim_id"]))
+    if not why:                                       # never sent, because a person said that it does not cover the visit
+        why = (conn.execute("SELECT status_detail AS x FROM second_claims WHERE encounter_id = %s AND payer_id = %s AND status = 'closed' ORDER BY closed_at DESC", (c["encounter_id"], plan["payer"])).fetchone() or {}).get("x")
     if not why and not sure:
         why = f"{c['payer_id'] or 'The insurer that paid'} is not on the patient's chart any more. Check that {plan['payer']} covers this visit too."
     return _add(conn, c, plan, "review" if why else "pending", why)
@@ -86,28 +89,28 @@ def first_answered(conn, c, r):
     if c["clearinghouse_status"] != "paid":
         return                                                          # denied: an earlier payment, if there is one, stands as it did
     now = conn.execute("SELECT b.* FROM visit_shares s JOIN billing_claims b USING (claim_id) WHERE s.encounter_id = %s AND NOT s.self_pay", (c["encounter_id"],)).fetchone()
-    mine = now and now["claim_id"] == c["claim_id"]
-    if now and not mine and not _taken_back(c):
-        return                                                          # a late answer to a replaced claim: the biller is told by /remit
+    mine, chart = now and now["claim_id"] == c["claim_id"], insured.chart(conn, c["patient_id"])
     first = now or c                                                    # after a take-back an older payment may stand again
-    own = now and conn.execute("SELECT * FROM second_claims WHERE claim_id = %s AND superseded_at IS NULL FOR UPDATE", (now["claim_id"],)).fetchone()
-    # still with an insurer, or paid by one, for another claim of the first insurer
-    out = [s for s in had(conn, c["encounter_id"], None, first["claim_id"]) if not s["denial_code"] and not (own and s["second_id"] == own["second_id"])]
-    left = first["patient_responsibility"] or 0
-    if own or left <= 0:
-        if out:
-            _biller(conn, c, "The second insurer has an outdated claim", f"{_words(out)} The first insurer has since "
-                    f"{'taken its payment back' if not now else 'answered anew and leaves nothing to pay' if left <= 0 else 'taken back the payment that it was made from'}. Ask {out[-1]['payer_id']} to take that claim back.")
-        return
-    chart = insured.chart(conn, c["patient_id"])
     plan, sure = insured.other(chart, first["payer_id"], first["member_id"])
     if not chart["second_payer_id"]:
         plan = None                                                     # the only plan on the chart is another one than paid: offered on the account (could_go_to), never by itself
-    if mine and r.forwarded_to:
+    own = now and conn.execute("SELECT * FROM second_claims WHERE claim_id = %s AND superseded_at IS NULL FOR UPDATE", (now["claim_id"],)).fetchone()
+    # still with an insurer, or paid by one, for another claim of the first insurer
+    out = [s for s in had(conn, c["encounter_id"], None, first["claim_id"]) if not s["denial_code"] and not (own and s["second_id"] == own["second_id"])]
+    if r.forwarded_to and c["patient_responsibility"] and not _taken_back(c) and not (mine and own):      # also for a late answer to a replaced claim: that insurer has it now, whatever counts here
         same = plan and plan["payer"] == insured.key(r.forwarded_to)
-        _add(conn, first, plan if same else {"payer": insured.key(r.forwarded_to), "member": None, "holder": None}, "forwarded", f"{first['payer_id'] or 'The first insurer'} passed the claim on to it. Nothing is sent from here.")
+        _add(conn, c, plan if same else {"payer": insured.key(r.forwarded_to), "member": None, "holder": None}, "forwarded", f"{c['payer_id'] or 'The first insurer'} passed the claim on to it. Nothing is sent from here.")
+        if out or own:
+            _biller(conn, c, SECOND_TASKS[1], f"{_words(out) or own['payer_id'] + ' has a claim for this visit, or is about to get one.'} Now {c['payer_id'] or 'the first insurer'} has passed "
+                    f"{'the corrected claim' if mine else 'an earlier claim'} on to {r.forwarded_to} itself. Ask which of the two counts.")
+        return
+    if now and not mine and not _taken_back(c):
+        return                                                          # a late answer to a replaced claim: the biller is told by /remit
+    left = first["patient_responsibility"] or 0
+    if own or left <= 0:
         if out:
-            _biller(conn, c, "The second insurer may pay twice", f"{_words(out)} Now {first['payer_id'] or 'the first insurer'} has passed the corrected claim on to {r.forwarded_to} itself. Ask which of the two counts.")
+            _biller(conn, c, SECOND_TASKS[0], f"{_words(out)} The first insurer has since "
+                    f"{'taken its payment back' if not now else 'answered anew and leaves nothing to pay' if left <= 0 else 'taken back the payment that it was made from'}. Ask {out[-1]['payer_id']} to take that claim back.")
         return
     if not plan and out:
         plan = {"payer": out[-1]["payer_id"], "member": None, "holder": None}      # not on the chart any more, but it has a claim or paid one
@@ -120,23 +123,28 @@ def first_answered(conn, c, r):
 
 def could_go_to(conn, patient_id, visits) -> list[dict]:
     """Which insurer an open share could still be sent to, per visit of an account."""
-    chart = insured.chart(conn, patient_id)
+    chart, owed = insured.chart(conn, patient_id), conn.execute("SELECT balance > 0 AS x FROM patient_balances WHERE patient_id = %s", (patient_id,)).fetchone()["x"]
     for v in visits:
         v["could_go_to"] = None
         if v["share"] and not v["self_pay"] and not v["second_status"]:
             c = conn.execute("SELECT payer_id, member_id FROM billing_claims WHERE claim_id = %s", (v["claim_id"],)).fetchone()
-            plan = insured.other(chart, c["payer_id"], c["member_id"])[0]
-            v["could_go_to"] = plan and plan["payer"]
+            plan, sure = insured.other(chart, c["payer_id"], c["member_id"])
+            v["could_go_to"] = plan and (sure or owed) and plan["payer"] or None      # a new plan since: only while something is still owed
     return visits
 
 
-def entered(conn, patient_id):
-    """A second insurer was entered on the chart: visits that the first one has already paid do not reach it by themselves, and only the biller can send them."""
-    open_ = [v for v in could_go_to(conn, patient_id, conn.execute("SELECT * FROM visit_shares WHERE patient_id = %s AND share > written_off ORDER BY date_of_service", (patient_id,)).fetchall()) if v["could_go_to"]]
-    title = "Send open shares to the second insurer?"
-    if open_ and not conn.execute("SELECT 1 FROM tasks WHERE patient_id = %s AND title = %s AND status = 'open'", (patient_id, title)).fetchone():
-        _task(conn, patient_id, None, "claim-review", title, None, "biller", detail=f"{open_[-1]['could_go_to']} was entered after the first insurer had paid. If it covered these visits, send them from the account on the patient's page: "
-              + ", ".join(f"{v['date_of_service']} (${v['share']})" for v in open_) + ".")
+def entered(conn, patient_id, before):
+    """before: the chart as it was. A second insurer that is new on it may have to pay what the patient still owes for earlier visits: the biller is asked, visit by visit, on the Claims page."""
+    chart = insured.chart(conn, patient_id)
+    if not chart["second_payer_id"] or insured.key(chart["second_payer_id"]) in {insured.key(before["insurance_payer_id"]), insured.key(before["second_payer_id"])}:
+        return
+    owed = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (patient_id,)).fetchone()["balance"]
+    for v in conn.execute(f"SELECT s.*, b.payer_id, b.member_id FROM visit_shares s JOIN billing_claims b USING (claim_id) WHERE s.patient_id = %s AND s.share > s.written_off AND NOT s.self_pay AND s.second_status IS NULL "
+                          f"AND NOT {insured.CORRECTING} ORDER BY s.date_of_service DESC", (patient_id,)).fetchall():
+        plan, sure = insured.other(chart, v["payer_id"], v["member_id"])
+        if owed > 0 and plan and sure:                    # payments belong to no visit: the newest shares are the open ones
+            _add(conn, v, plan, "review", "Entered after the first insurer had paid. Did it cover this visit?")
+            owed -= v["share"] - v["written_off"]
 
 
 @app.get("/second-claims", dependencies=[Depends(auth.require_role(*BILLING))])
@@ -206,7 +214,7 @@ def send(second_id: UUID, body: SendIn = SendIn(), user=Depends(auth.require_rol
     numbers = [x["payer_claim_number"] for x in sorted((x for x in own if x["posted_at"] and x["payer_claim_number"]), key=lambda x: (insured.key(x["member_id"]) == insured.key(plan["member"]), x["posted_at"]))]
     if own and not body.replaces and not body.not_on_file:
         raise HTTPException(422, {"message": f"{_words(own)} What does {plan['payer']} have on file now?", "number": numbers[-1] if numbers else None})
-    if body.replaces and body.replaces not in numbers and body.replaces in {x["payer_claim_number"] for x in rows}:
+    if body.replaces and insured.from_another(conn, s["encounter_id"], plan["payer"], body.replaces):
         raise HTTPException(422, f"claim number {body.replaces} is not from {plan['payer']}")
     audit.event(conn, "APPROVE", "second_claims", second_id, {"from": s["status"], "not_on_file": body.not_on_file, "replaces": body.replaces})
     if s["sent_at"]:                                  # what that claim was, and what became of it, stays on file; its late answer can still be posted
@@ -232,7 +240,7 @@ def remit(second_id: UUID, conn=conn_for):
                        "status_detail = concat_ws(E'\n', CASE WHEN status = 'closed' THEN status_detail END, %s::text), posted_at = clock_timestamp() WHERE second_id = %s RETURNING *",
                        ("closed" if settled else r.status, r.paid_amount, s["patient_responsibility"] if settled else r.patient_responsibility, r.adjustment, r.denial_code, r.payer_claim_number, r.detail, second_id)).fetchone()
     if not s["stands"] and r.status == "paid":
-        _biller(conn, s, "The second insurer paid an outdated claim", f"{s['payer_id']} paid {r.paid_amount} ({r.payer_claim_number or 'no number given'}) for a claim whose first insurer's part was replaced or taken back "
+        _biller(conn, s, SECOND_TASKS[2], f"{s['payer_id']} paid {r.paid_amount} ({r.payer_claim_number or 'no number given'}) for a claim whose first insurer's part was replaced or taken back "
                 "since, or that was sent again. It is not on the patient's account. Ask which payment stands, or the visit may be paid twice.")
     return row
 

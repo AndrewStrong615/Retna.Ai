@@ -444,6 +444,8 @@ def update_patient(patient_id: UUID, body: DetailsIn, conn=conn_for):
     data = body.model_dump(exclude_unset=True, exclude={"insurance_was"})
     if not data:
         raise HTTPException(422, "no fields")
+    if data.get("second_payer_id"):                       # second.entered() may write claims: those are locked before the patient, as everywhere
+        conn.execute("SELECT 1 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s ORDER BY b.created_at FOR UPDATE OF b", (patient_id,))
     chart = conn.execute("SELECT * FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,)).fetchone()
     if not chart:
         raise HTTPException(404, "patient not found")
@@ -454,8 +456,7 @@ def update_patient(patient_id: UUID, body: DetailsIn, conn=conn_for):
     p = conn.execute(sql.SQL("UPDATE patients SET {s} WHERE patient_id = %(pid)s RETURNING *").format(
         s=sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in data)),
         {**data, "pid": patient_id}).fetchone()
-    if insured.key(p["second_payer_id"]) != insured.key(chart["second_payer_id"]):
-        second.entered(conn, patient_id)
+    second.entered(conn, patient_id, chart)
     return patients_mod.shown(p)
 
 
@@ -2558,7 +2559,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     if not c:
         raise HTTPException(409, "only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one, or one whose earlier version the payer has answered")
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'claim resubmitted' "
-                 "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open' AND title <> %s", (user["sub"], c["encounter_id"], claims_mod.LATE_ANSWER[-1]))
+                 "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open' AND title <> ALL(%s)", (user["sub"], c["encounter_id"], [claims_mod.LATE_ANSWER[-1], *claims_mod.SECOND_TASKS]))
     audit.event(conn, "APPROVE", "billing_claims", claim_id, {"resubmitted": True, "last_ack_277ca": c["ack_277ca"]})
     background.add_task(worker.enqueue, user["clinic"], claim_id)
     return c

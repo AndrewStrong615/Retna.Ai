@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 from app import clearinghouse, worker, x12
-from tests.test_claim_corrections import body_of, correct, finish, segments, send
+from tests.test_claim_corrections import approve, body_of, correct, finish, segments, send
 from tests.test_claim_insurer import insure
 from tests.test_claim_outbox import claim_row
 from tests.test_integrity import CountingHouse, clean_claim, h, new_visit, owner_rows, queue  # noqa: F401
@@ -281,12 +281,13 @@ def test_a_plan_entered_afterwards_is_one_press(env, h, tmp_path, visit):
     pid, eid, claim = visit
     assert edit(env, h, pid, second_payer_id=None, second_member_id=None).status_code == 200
     finish(env, h, claim, tmp_path, to="paid")
+    assert pay(env, h, pid, 40).status_code == 201                                                       # nothing is open: only offered
     second = f"/claims/{claim['claim_id']}/second"
     assert env["client"].post(second, headers=h["biller"]).status_code == 409 and account(env, h, pid)["visits"][0]["could_go_to"] is None
     assert edit(env, h, pid, second_payer_id="PLAN-B", second_member_id="B1").status_code == 200
-    assert owes(env, h, pid) == (40, 0) and account(env, h, pid)["visits"][0]["could_go_to"] == "PLAN-B"
+    assert owes(env, h, pid) == (0, 0) and account(env, h, pid)["visits"][0]["could_go_to"] == "PLAN-B"
     assert env["client"].post(second, headers=h["frontdesk"]).status_code == 403
-    assert env["client"].post(second, headers=h["biller"]).status_code == 201 and owes(env, h, pid) == (0, 40)
+    assert env["client"].post(second, headers=h["biller"]).status_code == 201 and owes(env, h, pid) == (-40, 40)
     assert env["client"].post(second, headers=h["biller"]).status_code == 409
     v = account(env, h, pid)["visits"][0]
     assert (v["second_payer"], v["second_status"], v["could_go_to"]) == ("PLAN-B", "pending", None)
@@ -372,8 +373,9 @@ def test_a_write_off_never_becomes_money(env, h, tmp_path, visit):
     r = env["client"].post(f"/patients/{pid}/write-offs", headers=h["biller"], json={"payment_id": "00000000-0000-4000-8000-0000000053aa", "claim_id": claim["claim_id"], "amount": "30", "reason": "hardship"})
     assert r.status_code == 201, r.text
     assert edit(env, h, pid, second_payer_id="PLAN-B", second_member_id="B1").status_code == 200
-    s = env["client"].post(f"/claims/{claim['claim_id']}/second", headers=h["biller"]).json()
+    [s] = seconds(env, h, eid)
     assert owes(env, h, pid) == (0, 40)
+    s = again(env, h, s)
     work(claim, s, CountingHouse(tmp_path))
     press(env, h, s, "remit")
     assert owes(env, h, pid) == (0, 0)                                                                   # 8 left, 30 forgiven: not -22
@@ -630,8 +632,8 @@ def test_medicare_passes_on_a_corrected_claim_beside_ours(env, h, tmp_path, visi
     assert edit(env, h, pid, second_payer_id=None, second_member_id=None).status_code == 200
     finish(env, h, claim, tmp_path, to="paid")
     assert edit(env, h, pid, second_payer_id="PLAN-B", second_member_id="B1").status_code == 200
-    s = env["client"].post(f"/claims/{claim['claim_id']}/second", headers=h["biller"]).json()
-    work(claim, s, CountingHouse(tmp_path))
+    [s] = seconds(env, h, eid)
+    work(claim, again(env, h, s), CountingHouse(tmp_path))
     press(env, h, s, "remit")
     assert part_of(env, h, eid, fixed(env, h, claim, tmp_path)["claim_id"])["status"] == "forwarded"
     assert owner_rows(env, "SELECT role FROM tasks WHERE encounter_id = %s AND title = 'The second insurer may pay twice'", eid) == [{"role": "biller"}]
@@ -866,8 +868,10 @@ def test_a_plan_entered_after_the_first_insurer_paid_reaches_the_biller(env, h, 
     finish(env, h, claim, tmp_path, to="paid")
     for member in ("B1", "B2"):                                                                          # once, not at every correction
         assert edit(env, h, pid, second_payer_id="PLAN-B", second_member_id=member).status_code == 200
-    [t] = owner_rows(env, "SELECT role, detail FROM tasks WHERE patient_id = %s AND title = 'Send open shares to the second insurer?'", pid)
-    assert t["role"] == "biller" and "PLAN-B" in t["detail"] and "$40" in t["detail"]
+    [s] = seconds(env, h, eid)
+    assert (s["payer_id"], s["status"], s["stands"], s["attention"]) == ("PLAN-B", "review", True, True) and "after the first insurer had paid" in s["status_detail"]
+    assert owes(env, h, pid) == (0, 40) and work(claim, s, CountingHouse(tmp_path)) is None               # nobody is asked for the $40, and nothing goes out by itself
+    assert work(claim, again(env, h, s), CountingHouse(tmp_path)) == "accepted" and names(tmp_path, s["second_id"])[2] == "B2"      # as the chart says now
 
 
 def test_the_desk_is_not_told_to_collect_a_copay_the_second_insurer_is_asked_for(env, h, visit):
@@ -926,3 +930,155 @@ def test_a_plan_typed_while_two_charts_were_joined_is_asked_about(env, h):
     assert edit(env, h, a, second_payer_id="PLAN-B", second_member_id="B1").status_code == 200
     said = next(x for x in separate(env, h, j).json()["stayed"] if "PLAN-B" in x)
     assert "Ask whose it is" in said and "because it had come" not in said and insurance(env, h, a) == {}
+
+
+# ---------- found by the third review ----------
+def test_a_plan_entered_later_is_asked_only_for_what_is_still_owed(env, h, tmp_path, visit):
+    """Two visits, one of them paid by the patient: one is asked about, and a changed member ID or an order swapped adds nothing."""
+    pid, eid, claim = visit
+    assert edit(env, h, pid, second_payer_id=None, second_member_id=None).status_code == 200
+    finish(env, h, claim, tmp_path, to="paid")
+    e2, _, _, body = new_visit(env["client"], h, pid=pid)
+    finish(env, h, env["client"].post(f"/encounters/{e2}/sign", headers=h["provider"], json=body).json()["claim"], tmp_path, to="paid")
+    assert pay(env, h, pid, 40).status_code == 201 and owes(env, h, pid) == (40, 0)
+    assert edit(env, h, pid, second_payer_id="PLAN-B", second_member_id="B1").status_code == 200
+    assert len(seconds(env, h, e2) + seconds(env, h, eid)) == 1 and owes(env, h, pid) == (0, 40)
+    assert edit(env, h, pid, **SWAP).status_code == 200 and edit(env, h, pid, second_member_id="A9").status_code == 200 and len(seconds(env, h, e2) + seconds(env, h, eid)) == 1
+
+
+def test_a_plan_that_comes_with_another_chart_reaches_the_biller(env, h, tmp_path, visit):
+    pid, eid, claim = visit
+    assert edit(env, h, pid, second_payer_id=None, second_member_id=None).status_code == 200
+    finish(env, h, claim, tmp_path, to="paid")
+    other = namesake(env, h, pid, insurance_payer_id="PLAN-A", insurance_member_id="A1", second_payer_id="PLAN-B", second_member_id="B1")
+    joined(env, h, pid, other)
+    [s] = seconds(env, h, eid)
+    assert (s["payer_id"], s["status"]) == ("PLAN-B", "review") and owes(env, h, pid) == (0, 40)
+
+
+def test_next_years_plan_is_not_offered_once_the_share_is_paid(env, h, tmp_path, visit):
+    pid, eid, claim = visit
+    assert edit(env, h, pid, second_payer_id=None, second_member_id=None).status_code == 200
+    finish(env, h, claim, tmp_path, to="paid")
+    assert edit(env, h, pid, insurance_payer_id="PLAN-N", insurance_member_id="N1").status_code == 200
+    assert account(env, h, pid)["visits"][0]["could_go_to"] == "PLAN-N"
+    assert pay(env, h, pid, 40).status_code == 201 and account(env, h, pid)["visits"][0]["could_go_to"] is None
+
+
+def test_a_duplicate_at_the_first_insurer_means_that_it_got_the_claim(env, h, tmp_path, visit):
+    """B was billed first, by mistake: no answer, sent again, refused. Once A has paid, B may have a claim."""
+    pid, eid, claim = visit
+    assert edit(env, h, pid, **SWAP).status_code == 200
+    finish(env, h, claim, tmp_path, to="error")
+    assert env["client"].post(f"/claims/{claim['claim_id']}/resubmit", headers=h["biller"]).status_code == 200
+    assert worker.process(claim["clinic_id"], claim["claim_id"], Refuses(tmp_path)) == "rejected"
+    assert edit(env, h, pid, insurance_payer_id="PLAN-A", insurance_member_id="A1", second_payer_id="PLAN-B", second_member_id="B1").status_code == 200
+    s = part_of(env, h, eid, fixed(env, h, claim, tmp_path, send_to="PLAN-A")["claim_id"])
+    assert s["payer_id"] == "PLAN-B" and s["status"] == "review" and "as the first insurer" in s["status_detail"]
+
+
+@pytest.mark.parametrize("answer", ["denied", "rejected"])
+def test_refused_because_the_other_parents_plan_is_first(env, h, tmp_path, visit, monkeypatch, answer):
+    """Both parents with one insurer: after the swap the corrected claim goes to the other plan, as a new claim."""
+    pid, eid, claim = visit
+    assert edit(env, h, pid, second_payer_id="PLAN-A", second_member_id="A2", second_holder=MOM).status_code == 200
+    finish(env, h, claim, tmp_path, to="accepted" if answer == "denied" else "rejected")
+    if answer == "denied":
+        with monkeypatch.context() as m:
+            m.setattr(clearinghouse.StubClearinghouse, "remit", lambda self, c: clearinghouse.Remittance("denied", denial_code="CO-22", payer_claim_number="DEN-1"))
+            assert remit(env, h, claim["claim_id"]).json()["clearinghouse_status"] == "denied"
+    assert edit(env, h, pid, insurance_member_id="A2", insurance_holder=MOM, second_member_id="A1", second_holder=None).status_code == 200
+    r = correct(env, h, claim["claim_id"], **body_of(claim), **({"payer_claim_number": "DEN-1"} if answer == "denied" else {}))      # the form fills in the number of the claim before
+    assert r.status_code == 201, r.text
+    new = r.json()
+    assert (new["member_id"], new["frequency_code"], new["original_ref"]) == ("A2", "1", None) and any("member ID A2" in x for x in new["review_reasons"])
+    send(env, h, new, tmp_path)
+    assert names(tmp_path, new["claim_id"])[2] == "A2" and remit(env, h, new["claim_id"]).json()["clearinghouse_status"] == "paid"
+    s = part_of(env, h, eid, new["claim_id"])
+    assert s["member_id"] == "A1" and s["status"] == "review"                                            # that plan has refused the visit once
+
+
+def test_the_first_plans_number_is_not_offered_for_the_second_plan(env, h, tmp_path, visit):
+    pid, eid, claim = visit
+    assert edit(env, h, pid, second_payer_id="PLAN-A", second_member_id="A2", second_holder=MOM).status_code == 200
+    finish(env, h, claim, tmp_path, to="paid")
+    s = part_of(env, h, eid, fixed(env, h, claim, tmp_path)["claim_id"])
+    assert (s["member_id"], s["status"]) == ("A2", "pending")                                            # A2 has never got a claim for this visit
+
+
+def test_work_on_the_first_claim_leaves_the_tasks_about_the_second_insurer(env, h, tmp_path, visit):
+    pid, eid, claim = visit
+    paid_by_b(env, h, visit, tmp_path)
+    old = taken_back(env, h, claim["claim_id"], tmp_path)
+    task = lambda: owner_rows(env, "SELECT status FROM tasks WHERE encounter_id = %s AND title = 'The second insurer has an outdated claim'", eid)
+    assert task() == [{"status": "open"}]
+    new = correct(env, h, old["claim_id"], **body_of(claim)).json()
+    assert approve(env, h, new["claim_id"]).status_code == 200
+    finish(env, h, {**claim, "claim_id": new["claim_id"]}, tmp_path, to="error")
+    assert env["client"].post(f"/claims/{new['claim_id']}/resubmit", headers=h["biller"]).status_code == 200
+    assert task() == [{"status": "open"}]
+
+
+def test_a_number_of_the_first_insurer_is_refused_for_the_second(env, h, tmp_path, visit):
+    pid, eid, claim = visit
+    paid_by_b(env, h, visit, tmp_path)
+    new = fixed(env, h, claim, tmp_path)
+    number = claim_row(env, new["claim_id"])["payer_claim_number"]
+    r = press(env, h, part_of(env, h, eid, new["claim_id"]), "send", replaces=number)
+    assert r.status_code == 422 and "is not from PLAN-B" in r.text
+    old = taken_back(env, h, new["claim_id"], tmp_path)
+    assert edit(env, h, pid, **SWAP).status_code == 200
+    r = correct(env, h, old["claim_id"], **body_of(claim), send_to="PLAN-B", payer_claim_number=number)
+    assert r.status_code == 422 and "is not from PLAN-B" in r.text
+
+
+@pytest.mark.parametrize("ours", [False, True])
+def test_a_late_answer_that_was_passed_on_is_kept(env, h, tmp_path, visit, ours):
+    """Medicare had got the replaced claim after all, and has passed it on: nothing may go to that insurer unseen."""
+    pid, eid, claim = visit
+    insure(env, h, pid, "MCARE", MBI)
+    finish(env, h, claim, tmp_path, to="error")
+    assert edit(env, h, pid, second_payer_id=None, second_member_id=None).status_code == 200
+    new = fixed(env, h, claim, tmp_path, not_on_file=True)
+    if not ours:
+        assert pay(env, h, pid, 40).status_code == 201                                                   # nothing is open, so nothing waits for the biller
+    assert edit(env, h, pid, second_payer_id="PLAN-B", second_member_id="B1").status_code == 200
+    before = owes(env, h, pid)
+    r = remit(env, h, claim["claim_id"])
+    assert r.status_code == 200 and part_of(env, h, eid, claim["claim_id"])["status"] == "forwarded" and owes(env, h, pid) == before
+    assert len(owner_rows(env, "SELECT 1 FROM tasks WHERE encounter_id = %s AND title = 'The second insurer may pay twice'", eid)) == ours
+    if not ours:
+        assert env["client"].post(f"/claims/{new['claim_id']}/second", headers=h["biller"]).json()["status"] == "review"
+    s = press(env, h, part_of(env, h, eid, new["claim_id"]), "send")
+    assert s.status_code == 422 and "may not have decided it" in s.text
+
+
+def test_a_part_closed_by_hand_does_not_go_out_with_the_corrected_claim(env, h, tmp_path, visit):
+    pid, eid, claim = visit
+    finish(env, h, claim, tmp_path, to="paid")
+    [s] = seconds(env, h, eid)
+    assert work(claim, s, Refuses(tmp_path)) == "rejected" and press(env, h, s, "close", reason="B does not cover this", patient_owes=40).status_code == 200
+    owner_rows(env, "UPDATE second_claims SET sent_at = NULL WHERE second_id = %s RETURNING 1", s["second_id"])      # closed before it was ever sent
+    s = part_of(env, h, eid, fixed(env, h, claim, tmp_path)["claim_id"])
+    assert s["status"] == "review" and "B does not cover this" in s["status_detail"]
+
+
+def test_a_number_from_before_it_was_the_second_insurer_is_asked_about(env, h, tmp_path, visit, monkeypatch):
+    """B got the visit first (and denied it), then as the second insurer, then the clinic makes it the first again."""
+    pid, eid, claim = visit
+    assert edit(env, h, pid, **SWAP).status_code == 200
+    finish(env, h, claim, tmp_path, to="accepted")
+    with monkeypatch.context() as m:
+        m.setattr(clearinghouse.StubClearinghouse, "remit", lambda self, c: clearinghouse.Remittance("denied", denial_code="CO-22", payer_claim_number="DEN-1"))
+        assert remit(env, h, claim["claim_id"]).json()["clearinghouse_status"] == "denied"
+    assert edit(env, h, pid, insurance_payer_id="PLAN-A", insurance_member_id="A1", second_payer_id="PLAN-B", second_member_id="B1").status_code == 200
+    new = fixed(env, h, claim, tmp_path, send_to="PLAN-A")
+    s = again(env, h, part_of(env, h, eid, new["claim_id"]), replaces="DEN-1")
+    work(claim, s, CountingHouse(tmp_path))
+    later = press(env, h, s, "remit").json()["payer_claim_number"]
+    old = taken_back(env, h, new["claim_id"], tmp_path)
+    assert edit(env, h, pid, **SWAP).status_code == 200
+    r = correct(env, h, old["claim_id"], **body_of(claim), send_to="PLAN-B", payer_claim_number="DEN-1")
+    assert r.status_code == 422 and later in r.text
+    r = correct(env, h, old["claim_id"], **body_of(claim), send_to="PLAN-B", payer_claim_number=later)
+    assert r.status_code == 201 and any(f"replaces claim {later}, which PLAN-B got as the second insurer" in x for x in r.json()["review_reasons"])

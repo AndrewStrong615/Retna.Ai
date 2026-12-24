@@ -331,6 +331,7 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
         filled = _filled(now["kept"], now["other"], body.insurer if now["two_insurers"] else None)
         join_id = conn.execute("SELECT chart_join(%s, %s, %s, %s::jsonb) AS id", (patient_id, body.other, body.reason, json.dumps(filled))).fetchone()["id"]
         _hold(conn, claims, "Two charts of this patient were joined.", patient_id)
+        second_claims.entered(conn, patient_id, now["kept"])
     except psycopg.errors.LockNotAvailable:
         raise HTTPException(409, BUSY)
     if two := [f"{eye} {targets[0][eye] or 'taken away'} and {targets[1][eye] or 'taken away'}" for eye in ("OD", "OS") if eye in targets[0] and eye in targets[1] and targets[0][eye] != targets[1][eye]]:
@@ -344,4 +345,4 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
 
 
 # ... and two again: /chart-joins/{id}/separate
-from . import separate_charts  # noqa: E402,F401
+from . import second_claims, separate_charts  # noqa: E402,F401

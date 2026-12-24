@@ -27,7 +27,7 @@ export function MoreInsurance({ v, set }: { v: V; set: (x: V) => void }) {
   shown.current ||= open || INSURED.some((k) => v[k]);
   if (!shown.current) return <button type="button" className="mini" style={{ marginTop: 10 }} onClick={() => setOpen(true)}>Second insurer, or a plan held by someone else</button>;
   const box = (k: string, label: string, type = "text") => <label>{label}<input type={type} value={v[k]} {...(type === "date" && { min: "1900-01-01", max: new Date().toLocaleDateString("en-CA") })} onChange={(e) => set({ [k]: e.target.value })} /></label>;
-  const through = (h: string, whose: string) => <><label>{whose}<select value={v[`${h}.relation`]} onChange={(e) => set(e.target.value ? { [`${h}.relation`]: e.target.value } : Object.fromEntries(HOLDER.map((k) => [`${h}.${k}`, ""])))}>
+  const through = (h: string, whose: string) => <><label>{whose}<select autoFocus={open && h === "insurance_holder"} value={v[`${h}.relation`]} onChange={(e) => set(e.target.value ? { [`${h}.relation`]: e.target.value } : Object.fromEntries(HOLDER.map((k) => [`${h}.${k}`, ""])))}>
       <option value="">The patient</option>{Object.entries(RELATION).map(([k, w]) => <option key={k} value={k}>Their {w === "somebody else" ? "guardian, or somebody else" : w}</option>)}</select></label>
     {v[`${h}.relation`] && <>{box(`${h}.first_name`, "Holder's first name")}{box(`${h}.last_name`, "Holder's last name")}{box(`${h}.dob`, "Holder's date of birth", "date")}</>}</>;
   const second = INSURED.some((k) => k.startsWith("second_") && v[k]), none = !v.insurance_payer_id && !v.insurance_member_id;      // the first plan has ended: who held it goes with it
