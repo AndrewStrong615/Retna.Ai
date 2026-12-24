@@ -163,7 +163,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   // the patient waiting for THIS role (provider: intake done; technician: intake not done), longest-checked-in first
   // (a physician's own urgent patient goes first, also while the technician still has them; not the one already open)
   const urgent = me === "provider" ? nextUrgent(today.filter((e) => e.encounter_id !== openId), uid) : undefined;
-  const ringing = here === "/tasks" ? undefined : calls.find((c) => c.first && c.mine) ?? calls.find((c) => c.first);
+  const ringing = here === "/tasks" ? undefined : calls.find((c) => c.first);   // the server's order: whoever is on the phone, then patients who have come in or are booked for today
   const more = calls.filter((c) => c.first).length - 1;
   const next = urgent ?? (me === "provider" || me === "technician" ? today.find(tech ? waiting : (e) => ready(e) && !(waitsFirst(e) && e.encounter_id !== openId)) : undefined);
   const red = (href: string) => (href === "/worklist" ? !!urgent : href === "/tasks" && calls.some((c) => c.first));

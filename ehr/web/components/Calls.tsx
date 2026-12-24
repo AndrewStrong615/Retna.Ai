@@ -11,7 +11,7 @@ import { LanguageChip } from "./Language";
 
 type Med = { med_id: string; line: string; alerts: { severity: string; message: string }[] };
 type Call = { given?: string[]; call_id: string; patient_id: string; first_name: string; last_name: string; said: string; words: string[]; urgent: boolean; first: boolean; state: string; taken_at: string; taken_by_name: string; call_back: string | null; whose: string | null; mine: boolean;
-  ordered: { med_id: string; line: string; sent: boolean }[]; starts_at: string | null; booking: string | null; answer_id: string | null; answer: string | null; doctor: string | null; answered_by: string | null; answered_at: string | null; answer_words: string | null; not_told: string | null;
+  ordered: { med_id: string; line: string; sent: boolean }[]; starts_at: string | null; booking: string | null; came: boolean; answer_id: string | null; answer: string | null; doctor: string | null; answered_by: string | null; answered_at: string | null; answer_words: string | null; not_told: string | null;
   beside?: { visit: { date_of_service: string; doctor: string; assessment: string | null } | null; next: { starts_at: string; reason: string | null; doctor: string } | null; treatments: { name: string; drug: string | null; eye: string; ago: string }[]; medicines: Med[]; allergies: string[]; problems: string[] } };
 // The sidebar has read the open calls again; whoever changed one asks it to look at once.
 export const CALLS = "aetheris:calls";
@@ -296,7 +296,7 @@ function Card({ c, was, unsure, keep, chart, twin, text, at: working, lostIds, d
       <header>{!chart && <a className="nmlink" href={link(`/patient?id=${c.patient_id}`)}>{c.last_name}, {c.first_name}</a>} <LanguageChip p={c as any} /> <span className="m">{c.call_back ? <a href={`tel:${first(c.call_back)}`}>{c.call_back}</a> : "no number on the chart"}</span>
         <span className={"when" + (c.first ? " bad" : "")}>called {age(c.taken_at)}</span></header>
       <p className="said">“{c.said}”</p>
-      <p className="whyrow"><Why c={c} />{c.starts_at && <span className="chip">{c.booking === "cancelled" ? "was booked for " : c.booking === "no-show" ? "missed " : "booked for "}{at(c.starts_at)}{c.booking === "cancelled" ? ", cancelled" : ""}</span>}{!c.mine && c.whose && <span className="chip">{c.whose}&apos;s patient</span>}</p>
+      <p className="whyrow"><Why c={c} />{c.starts_at && <span className="chip">{c.booking === "cancelled" ? "was booked for " : c.booking === "no-show" ? "missed " : "booked for "}{at(c.starts_at)}{c.booking === "cancelled" ? ", cancelled" : ""}</span>}{c.came && <span className="chip">has come in since</span>}{!c.mine && c.whose && <span className="chip">{c.whose}&apos;s patient</span>}</p>
       {was && <p className="m">{c.answered_by === claim("sub") ? "Your" : `${c.doctor}'s`} answer until now: <b>{ANSWER[was.answer]}</b>{was.answer_words ? `, “${was.answer_words}”` : ""}. A new one takes its place.</p>}
       {c.answer === "again" && !was && <p className="bad" role="alert"><b>Asked again.</b> {c.answer_words}</p>}
       {c.state === "told" && <p className="bad" role="alert"><b>{c.doctor} said &quot;{ANSWER[c.answer!]}&quot; {age(c.answered_at!)}, and nobody has told the patient yet.</b></p>}
@@ -341,7 +341,7 @@ export function CallHistory({ calls, change }: { calls: any[]; change?: (c: any)
   const may = (c: any) => change && c.state === "answered" && c.answer && c.answer !== "mistake" && (minsSince(c.answered_at) ?? 9e9) < 3 * 1440;
   const list = (some: any[]) => some.map((c) => <div key={c.call_id} className="pastcall"><span className="m">{at(c.taken_at)}</span> “{c.said}” <span className="m">{c.starts_at ? "reason of a booking by" : "taken by"} {c.taken_by_name}</span>
     {c.answers.map((a: any) => <div key={a.answer_id}>{a.answer === "mistake" ? <>Taken off by {a.doctor}: “{a.words}”</> : a.answer === "again" ? <><b>Asked again.</b> {a.words}</> : <><b>{a.doctor}: {ANSWER[a.answer]}</b>{a.words ? `, “${a.words}”` : ""}{a.refills.length > 0 && `. Refill: ${a.refills.map((r: any) => r.line).join("; ")}`}</>} <span className="m">{at(a.answered_at)}</span></div>)}
-    {!c.answers.length && <div className="m">Seen at the visit it was booked for.</div>}
+    {!c.answers.length && <div className="m">{c.seen_at_visit ? "Seen at the visit it was booked for." : "Checked in for the visit it was booked for."}</div>}
     {may(c) && <button className="mini" aria-label={`Change the answer to “${c.said}”`} onClick={() => change!(c)}>Change the answer</button>}
     {c.desk_said && <div className="m">Front desk: {c.desk_said}</div>}</div>);
   return <section data-testid="call-history"><h3>Phone calls</h3>{list(calls.slice(0, 3))}{calls.length > 3 && <details><summary>{calls.length - 3} earlier</summary>{list(calls.slice(3))}</details>}</section>;

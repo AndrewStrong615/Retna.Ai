@@ -10,6 +10,7 @@ there"). So whoever is on the phone says with one press whether something is wro
 never the other way round. (A list of harmless words that made a call ordinary by itself was built, and a reviewer broke it with 92 of 115 sentences: "one is
 still dilated after 3 days", "20/40 last month, 20/400 today". Do not bring it back.)
 The reason of a booking is read by the same words, more strictly: that patient is coming, and "cataract evaluation" is nobody's emergency.
+A reason without a known word is asked about ("Eye problem" or "Can wait"), unless ordinary() knows every word of it. That list only saves a question: it never closes or lowers anything.
 """
 import re
 
@@ -111,6 +112,21 @@ def worrying(text: str | None, booked: bool = False, treated: bool = False) -> l
 
 
 _WORSE = re.compile(r"\b(?:sudden\w*|new|now|today|yesterday|since|wors\w*|severe\w*|urgent\w*|emergenc\w*)\b", re.I)
+
+
+# The reasons nobody has to be asked about: an errand of the clinic, with nothing beside it but whose eye, which known disease and when. One unknown word, and the desk is asked. So a word that a patient
+# could use to complain does not belong here ("not", "after", "since", "still", "vision", "see", "drops", "change"): it costs a question that takes no press more than "Book" does.
+_ERRAND = (r"follow(?: |-)?ups?|f/?u|(?:re-?|annual |routine )?check(?: |-)?(?:ups?)?|rechecks?|(?:eye )?exams?|examination|eval|evaluation|consult|consultation|annual|yearly|recall|injections?|inj|eylea|avastin|vabysmo|lucentis|refraction|"
+           r"(?:contacts?|contact lens(?:es)?|cl) (?:fitting|exam|check)|screening|pre(?: |-)?op|post(?: |-)?op(?:erative)?|oct|vf|hvf|a-?scan|photos?|dfe|yag|slt|lpi|prp|cataracts?|glaucoma|plaquenil|amblyopia|strabismus|chalazion|pterygium|keratoconus|dry eyes?|new glasses|blepharoplasty|botox|(?:lesion|suture|stitch) removal|punctal plugs|(?:medication|med) (?:check|review)|dmv")
+_BESIDE = (r"eyes?|left|right|both|o[dsu]|new|patients?|pt|for|and|with|of|the|a|visit|routine|first|second|1st|2nd|next|suspect|surgery|laser|measurements?|treatment|dilated|diabetic|diabetes|dm|dry|wet|amd|macular|degeneration|(?:n?p)?dr|retinopathy|pressure|iop|cornea|corneal|"
+           r"retina|retinal|uveitis|iritis|keratitis|ulcer|abrasion|pvd|erm|epiretinal|membrane|optic|neuritis|stye|fuchs|lids?|ptosis|blepharitis|thyroid|steroid|intravitreal|visual fields?|child|glasses|(?:24|10|30)-2|(?:\d{1,2}|one|two|three|four|six)(?: ?-? ?(?:\d{1,2}))?[ -]?(?:d|days?|wks?|w|weeks?|mos?|m|months?|yrs?|y|years?)")
+_ORDINARY = re.compile(rf"(?=.*\b(?:{_ERRAND})\b)(?:(?:{_ERRAND}|{_BESIDE})(?:\s*[,.;:/&+-]\s*|\s+|$))+", re.I)
+
+
+def ordinary(reason: str | None) -> bool:
+    """The reason of a booking is surely an errand ("glaucoma follow-up, 6 months", "Eylea injection OD"), or there is none."""
+    text = " ".join((reason or "").split())
+    return len(text) < 3 or bool(_ORDINARY.fullmatch(text))
 
 
 def _found(text: str) -> dict[str, bool]:

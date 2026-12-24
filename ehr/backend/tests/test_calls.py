@@ -641,9 +641,133 @@ def test_a_call_from_a_booking_is_over_with_its_signed_visit(env, who):
     a = c.post("/appointments", headers=desk, json={"patient_id": pid, "provider_id": c.get("/providers", headers=desk).json()[0]["user_id"], "starts_at": soon(), "reason": "new floaters"}).json()
     cid = next(x["call_id"] for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid)
     eid = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"]
-    assert listed(c, doc, cid)["booking"] == "checked-in"
+    assert listed(c, doc, cid) is None                                             # here: the visit has its own place on the lists
+    assert listed_any(c, doc, pid)["state"] == "answered" and not listed_any(c, doc, pid)["seen_at_visit"]
+    mark = lambda status: c.post(f"/appointments/{a['appointment_id']}/status", headers=desk, json={"status": status}).status_code      # noqa: E731
+    assert mark("left") == 200 and listed(c, doc, cid)["first"]                    # gone unseen: nobody has answered them
+    assert mark("checked-in") == 200 and listed(c, doc, cid) is None
+    assert c.post(f"/encounters/{eid}/cancel", headers=doc, json={"reason": "wrong patient"}).status_code == 200 and listed(c, doc, cid)["first"]
+    eid = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"]
+    assert listed(c, doc, cid) is None
     owner_rows(env, "UPDATE encounters SET status = 'signed', signed_at = now() WHERE encounter_id = %s RETURNING 1", eid)
     assert listed(c, doc, cid) is None and c.get(f"/patients/{pid}", headers=doc).json()["calls"][0]["state"] == "answered"
+
+
+def _reason(c, heads, pid, reason, days=0.0, **more):
+    """Booked from the form of the schedule."""
+    at = soon(1) if not days else (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days)).isoformat()
+    return c.post("/appointments?confirm_second=true", headers=heads, json={"patient_id": pid, "provider_id": c.get("/providers", headers=heads).json()[0]["user_id"], "starts_at": at, "reason": reason, **more})
+
+
+def test_what_is_asked_anew_during_or_after_the_visit_is_not_covered_by_it(env, who):
+    """The visit answers the words of the booking. That the desk could not tell a refill afterwards is new: the doctors see it."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    for signed in (False, True):
+        pid, med = with_drops(c, desk)
+        a = _reason(c, desk, pid, "new floaters").json()
+        cid = next(x["call_id"] for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid)
+        assert answer(c, doc, cid, "refill", refills=[want(med)]).status_code == 201
+        eid = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"]
+        if signed:
+            owner_rows(env, "UPDATE encounters SET status = 'signed', signed_at = now() WHERE encounter_id = %s RETURNING 1", eid)
+        assert listed(c, doc, cid) is None
+        assert _close(c, desk, desk_tasks(c, desk, pid)[0], outcome="not-done", resolution="nobody answers") == 200
+        x = listed(c, doc, cid)
+        assert x["state"] == "waiting" and x["answer"] == "again" and "nobody answers" in x["answer_words"]
+        assert answer(c, doc, cid, "spoke", was=x["answer_id"]).status_code == 201 and listed(c, doc, cid) is None
+
+
+def test_whoever_is_on_the_phone_comes_first(env, who):
+    """Before patients with a booking today and before those who have come in since; a booking on a later day, or one that was cancelled, is no better than a call."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    today, later, gone, here = (new_patient(c, desk) for _ in range(4))
+    _reason(c, desk, today, "new floaters")
+    _reason(c, desk, later, "new floaters", 3)
+    x = _reason(c, desk, gone, "new floaters").json()
+    c.post(f"/appointments/{x['appointment_id']}/status", headers=desk, json={"status": "cancelled"})
+    call(c, desk, here, "eye pain")
+    c.post("/encounters", headers=doc, json={"patient_id": here})
+    phone = new_patient(c, desk)
+    call(c, desk, phone, "half of what I see is gone on the side of my nose")
+    names = {today: "today", later: "later", gone: "gone", here: "here", phone: "phone"}
+    rows = [x for x in c.get("/calls", headers=doc).json() if x["patient_id"] in names]
+    assert [names[x["patient_id"]] for x in rows] == ["later", "gone", "phone", "today", "here"] and all(x["first"] for x in rows)
+    assert [x["came"] for x in rows] == [False] * 4 + [True]
+    call(c, desk, here, "home again, the pain is worse")                           # called after they came: on the phone like everybody else
+    assert [x["came"] for x in c.get("/calls", headers=doc).json() if x["patient_id"] == here] == [False, True]
+
+
+@pytest.mark.parametrize("reason,ask", [("half of what I see is gone on the side of my nose", True), ("something in the way when I look left", True), ("right eye", True), ("right eye 2 days", True), ("new patient", True), ("cannot check my drops", True), ("glaucoma", False),
+                                        ("glaucoma follow-up", False), ("Eylea injection OD", False), ("annual eye exam, diabetic", False), ("corneal ulcer f/u", False), ("OCT and VF 24-2", False), ("6 mo pressure check", False), ("post op day 1", True), ("", False)])
+def test_a_reason_nobody_has_a_word_for_is_asked_about(env, who, reason, ask):
+    c, desk = env["client"], who["frontdesk"]
+    r = c.post(f"/patients/{new_patient(c, desk)}/calls/check", headers=desk, json={"said": reason, "booked": True}).json()
+    assert (r["first"], r["ask"]) == ([], ask)
+
+
+def test_no_urgent_sentence_counts_as_an_ordinary_reason():
+    """What the known words miss is asked about, all of it: these are the reviewers' urgent calls, typed as the reason of a booking."""
+    missed = [x for k in ("first", "natural", "third", "swallowed", "booking_first") for x in SENTENCES[k] if not call_words.worrying(x, booked=True)]
+    assert len(missed) > 400 and [x for x in missed if call_words.ordinary(x)] == []
+    assert sum(call_words.ordinary(x) for x in SENTENCES["booking_routine"]) >= 70      # of 152: the rest costs a look, no press more
+
+
+def test_eye_problem_pressed_beside_a_booking(env, who):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid, words = new_patient(c, desk), "half of what I see is gone"
+    mine = lambda: [x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid]      # noqa: E731
+    assert _reason(c, desk, pid, words).status_code == 201 and not mine()          # "Can wait"
+    call(c, desk, pid, "left eye pain")
+    assert _reason(c, desk, pid, words, eye_problem=True).status_code == 201
+    new = next(x for x in mine() if x["said"] == words)                            # the call that waits already says something else
+    assert new["first"] and new["words"] == [] and new["booking"] == "scheduled"
+    _reason(c, desk, pid, words.upper(), 2, eye_problem=True)
+    assert len(mine()) == 2                                                        # the same sentence is no news
+    _reason(c, desk, pid, None, eye_problem=True), _reason(c, desk, pid, "  ", eye_problem=True)
+    assert len(mine()) == 2
+
+
+@pytest.mark.parametrize("what,days,asked", [("today", 0, False), ("today", 1, True), ("week", 0, False), ("week", 5, False), ("week", 12, True)])
+def test_booking_from_the_task_ends_it(env, who, what, days, asked):
+    """The patient was told on the phone. Later than the doctor asked: the doctors are asked whether that is soon enough."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "half of what I see is gone")["call_id"]
+    answer(c, doc, cid, what)
+    t, = desk_tasks(c, desk, pid)
+    r = _reason(c, desk, pid, "half of what I see is gone", days, call_task=t["task_id"])
+    assert r.status_code == 201 and r.json()["late"] is asked and not desk_tasks(c, desk, pid)
+    rows = [x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid]
+    assert [(x["call_id"], x["answer"]) for x in rows] == ([(cid, "again")] if asked else [])      # and never a second call
+    done, = owner_rows(env, "SELECT status, resolution FROM tasks WHERE task_id = %s", t["task_id"])
+    assert done["status"] == "done" and done["resolution"].startswith("Booked on the phone for ")
+    c.post(f"/appointments/{r.json()['appointment_id']}/status", headers=desk, json={"status": "cancelled"})
+    assert listed(c, doc, cid)["answer"] == "again"                                # the booking is over: asked again, as before
+
+
+def test_booking_from_a_task_that_is_over_books_nothing(env, who):
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid, other = new_patient(c, desk), new_patient(c, desk)
+    cid = call(c, desk, pid, "eye pain")["call_id"]
+    one = answer(c, doc, cid, "today").json()
+    t, = desk_tasks(c, desk, pid)
+    count = lambda: len(owner_rows(env, "SELECT 1 FROM appointments WHERE patient_id = ANY(%s)", [pid, other]))      # noqa: E731
+    assert _reason(c, desk, other, "eye pain", call_task=t["task_id"]).status_code == 409      # another patient's
+    assert _reason(c, who["technician"], pid, "eye pain", call_task=t["task_id"]).status_code == 409      # not theirs
+    late = c.post("/appointments", headers=desk, json={"patient_id": pid, "provider_id": c.get("/providers", headers=desk).json()[0]["user_id"], "starts_at": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=40)).isoformat(), "call_task": t["task_id"]})
+    assert late.status_code == 409 and "time has passed" in late.json()["detail"]
+    answer(c, doc, cid, "line", was=one["answer_id"], words="Stop the drops, keep Thursday.")
+    r = _reason(c, desk, pid, "eye pain", call_task=t["task_id"])
+    assert r.status_code == 409 and "Nothing was booked. This is not the answer any more" in r.json()["detail"] and count() == 0
+
+
+def test_what_is_new_in_the_reason_reaches_the_doctor(env, who):
+    """Booked from the task, and the desk typed something else into the reason."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid = new_patient(c, desk)
+    answer(c, doc, call(c, desk, pid, "left eye pain")["call_id"], "today")
+    assert _reason(c, desk, pid, "right eye pain since noon", call_task=desk_tasks(c, desk, pid)[0]["task_id"]).status_code == 201
+    assert [x["said"] for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid] == ["right eye pain since noon"]
 
 
 def test_the_same_worry_after_a_signed_visit_is_news(env, who):

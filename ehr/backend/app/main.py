@@ -2000,6 +2000,8 @@ class AppointmentIn(BaseModel):
     starts_at: dt.datetime
     provider_id: UUID | None = None
     reason: str | None = Field(None, max_length=200)
+    eye_problem: bool = False         # the desk pressed "Eye problem: put it first" beside a reason without a known word
+    call_task: UUID | None = None     # booked from this task ("Call the patient: come today"): the booking ends it
 
 
 def _provider(conn, user, provider_id):
@@ -2014,6 +2016,8 @@ def _provider(conn, user, provider_id):
 def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Book. The patient already has a booking that day -> 409 naming it (confirm_second=true books another one)."""
     _patient_exists(conn, body.patient_id)   # another clinic's patient: 404 (was a foreign-key error, 500)
+    if body.call_task:   # the chart first, as a doctor's answer does
+        conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (body.patient_id,))
     if not confirm_second:
         same = conn.execute("SELECT a.appointment_id, a.starts_at, a.reason, u.full_name AS provider FROM appointments a "
                             "JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status IN ('scheduled', 'checked-in') "
@@ -2029,8 +2033,9 @@ def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=D
         "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, closed_ok) "
         "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
         (body.patient_id, provider, body.starts_at, body.reason, said["closed_ok"])).fetchone()
-    calls.from_booking(conn, user, a)   # "sudden loss of vision, Thursday 3 PM": a doctor sees it now
-    return {**a, **said, "also_then": patients_mod.also_then(conn, a)}
+    late = bool(body.call_task) and calls.booked(conn, user, body.call_task, a)
+    calls.from_booking(conn, user, a, body.eye_problem, body.call_task)   # "sudden loss of vision, Thursday 3 PM": a doctor sees it now
+    return {**a, **said, "late": late, "also_then": patients_mod.also_then(conn, a)}
 
 
 class MoveIn(BaseModel):
