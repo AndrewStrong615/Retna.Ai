@@ -313,10 +313,12 @@ def _lost(meds, transcript: str) -> list[dict]:
         return []
     from . import coverage                        # here, not at the top: coverage imports scribe_review, which calls this
     from .ambient.lexicon import MED_RE
-    from .own_words import MORE_RE
+    from .own_words import MAYBE, MORE_RE
     text = coverage.physician_words(transcript)
+    low = text.lower()
     spans, drugs = sr.sentences(text), [_drug(m.name) for m in meds]
-    named = [(rx, [m.span() for m in rx.finditer(text)]) for rx in {rx.pattern: rx for rx in [rx for _, rx in [*MED_RE, *MORE_RE]] + [d for d in drugs if d]}.values()]
+    named = [(rx, [m.span() for m in rx.finditer(text)]) for rx in {rx.pattern: rx for rx in [rx for _, rx in [*MED_RE, *MORE_RE]] + [d for d in drugs if d]}.values()
+             if rx.pattern not in MAYBE or MAYBE[rx.pattern].search(low)]
     out, done = [], set()
     for i, m in enumerate(meds):
         rx = drugs[i]
