@@ -1,7 +1,6 @@
 // Real-stack check: glasses measurements (backend/app/refraction.py) are in the signed note or asked about, never gone.
-//  1. said plainly: both eyes filed, nothing asked, signed;  2. not sure whose: the question shows each line, one press files them, last time's numbers beside them;
-//  3. an impossible number is refused by name and cannot be signed;  4. words without usable numbers go into the plan;
-//  5. the technician types them, the doctor sees them, the signed note holds them. Desktop, then an upright iPad.
+//  1. said plainly: never into the note by itself, one press files the lines shown;  2. last time stands beside them;  3. an impossible number is refused by name, a number changed by hand is asked about;
+//  4. words without usable numbers go into the plan;  5. the technician types them, the signed note holds them;  6. the doctor refines them with one press. Desktop, then an upright iPad.
 // Synthetic patients only. Run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_REBUILD=1 E2E_SCRIPTS=refraction_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -48,7 +47,7 @@ async function apiLogin(seeded) {
         await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', who); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
         await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[who])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/)); return c; };
       let c = await ctx(PROV);
-      const t = (id) => page.getByTestId(id), field = (k) => page.locator('#f-' + k), card = () => page.locator('[data-testid=review-item][data-open=true]', { hasText: 'Glasses numbers: said, not in the note yet' });
+      const t = (id) => page.getByTestId(id), field = (k) => page.locator('#f-' + k), card = () => page.locator('[data-testid=review-item][data-open=true]', { hasText: 'Glasses numbers: ' });
       const open = async (e) => { await page.goto(`${WEB}/visit?id=${e}`); check(await visitScreen(page) === 'workspace', 'the new visit screen'); await t('note').waitFor(); };
       const steady = () => page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-item][data-open=true] [data-testid=confirm-item]'); return b && !b.disabled; });
       const shot = (n) => page.screenshot({ path: `${SHOTS}/glasses_${n}_${name}.png`, fullPage: name === 'ipad' });
@@ -56,10 +55,12 @@ async function apiLogin(seeded) {
       const shown = (text) => t('signed-note').getByText(text, { exact: true }).waitFor();   // the record is read again after Sign
       const onFile = (e) => JSON.parse(psql(`SELECT json_build_array(refraction_od, refraction_os) FROM clinical_findings WHERE encounter_id = '${e}'`));
 
-      // ---- 1. said plainly: in the note, no question
-      let E = await visit('Manifest refraction right eye minus 2.25 minus 0.50 axis 90 20/20, left eye minus 1.75 sphere 20/20. Add plus 2.00.' + PLAN); await open(E);
-      check(await field('refraction_od').inputValue() === '-2.25 -0.50 x 090 add +2.00 20/20' && await field('refraction_os').inputValue() === '-1.75 sphere add +2.00 20/20', 'both eyes stand in the note, with the add');
-      check(await card().count() === 0, 'and nothing is asked');
+      // ---- 1. said plainly: never into the note by itself, one press files exactly what is shown
+      let E = await visit('Costco numbers. Manifest refraction right eye minus 2.25 minus 0.50 axis 90 20/20, left eye minus 1.75 sphere 20/20. Add plus 2.00. Left only got to 20/40.' + PLAN); await open(E); await card().waitFor(); await steady();
+      check(await field('refraction_od').count() === 0 && /-2\.25 -0\.50 x 090 add \+2\.00 20\/20/.test(await card().innerText()), 'nothing stands in the note yet, the card shows the line');
+      check(/Costco numbers/.test(await card().innerText()) && /also said: "Left only got to 20\/40\."/.test(await card().innerText()), 'with the words around it'); await shot('asked_plain');
+      await card().getByTestId('file-lines').click(); await page.waitForFunction(() => !document.querySelector('[data-testid=review-item][data-open=true]'));
+      check(await field('refraction_od').inputValue() === '-2.25 -0.50 x 090 add +2.00 20/20' && await field('refraction_os').inputValue() === '-1.75 sphere add +2.00 20/20', 'one press: both eyes stand in the note, with the add');
       await shot('filed'); await signIt();
       await shown('-2.25 -0.50 x 090 add +2.00 20/20'); check(true, 'the signed note shows them');
       check((await onFile(E))[1] === '-1.75 sphere add +2.00 20/20', 'and they are on file');
@@ -77,7 +78,9 @@ async function apiLogin(seeded) {
       // ---- 3. an impossible number cannot be signed
       await field('refraction_od').fill('-2.50 -0.50 x 190'); await field('refraction_od').blur(); await page.getByText('axis 190: an axis is 1 to 180').waitFor();
       check(await t('review-sign').isDisabled(), 'axis 190 is refused by name'); await shot('impossible');
-      await field('refraction_od').fill('-2.5 -.5x19'); await field('refraction_od').blur(); await signIt();
+      await field('refraction_od').fill('-2.5 -.5x19'); await field('refraction_od').blur();
+      await page.getByTestId('glasses-otherwise').waitFor(); await steady(); check(/the note says something else/.test(await card().innerText()) && /-2\.50 -0\.50 x 019/.test(await t('glasses-otherwise').innerText()), 'another axis than the dictated one is asked about'); await shot('otherwise');
+      check((await card().getByTestId('confirm-item').innerText()).startsWith('Keep the note as it is'), 'the button says what it does'); await card().getByTestId('confirm-item').click(); await signIt();
       check((await onFile(E))[0] === '-2.50 -0.50 x 019', 'corrected and signed, in the one written form');
 
       // ---- 4. words that hold no usable numbers go into the plan, or are left out
@@ -96,7 +99,13 @@ async function apiLogin(seeded) {
       check(!page.errs.length, 'no page errors ' + page.errs.join(' | ')); await c.close();
       await api(`/encounters/${E}/process`, { token: prov, body: { transcript: PLAN.trim() } }); c = await ctx(PROV); await open(E);
       check(/Technician today: -2\.75 -0\.50 x 095/.test(await t('glasses-od').innerText()), 'the doctor sees the technician’s numbers'); await shot('technician'); await signIt();
-      await shown('-2.75 -0.50 x 095'); check(true, 'and they are in the signed note'); await c.close();
+      await shown('-2.75 -0.50 x 095'); check(true, 'and they are in the signed note');
+      // ---- 6. the doctor refines them: one press, and it says what it replaces
+      E = await visit(); await api(`/encounters/${E}/findings`, { method: 'PUT', token: tech, body: { refraction_od: '-2.75', refraction_os: '-1.75' } });
+      await api(`/encounters/${E}/process`, { token: prov, body: { transcript: 'MRx OD -3.00 OS -1.75.' + PLAN } }); await open(E); await card().waitFor(); await steady();
+      check(/-3\.00 sphere\s+instead of -2\.75 sphere/.test(await card().innerText()) && !/-1\.75 sphere/.test(await card().locator('.xlines .what').first().innerText().then((x) => x.split('“')[0])), 'the line says what it stands instead of, and the eye that agrees is not asked about'); await shot('refined');
+      await card().getByTestId('file-lines').click(); await page.waitForFunction(() => !document.querySelector('[data-testid=review-item][data-open=true]')); await signIt();
+      check((await onFile(E)).join() === '-3.00 sphere,-1.75 sphere', 'signed with the doctor’s numbers'); check(!page.errs.length, 'no page errors ' + page.errs.join(' | ')); await c.close();
     }
     console.log('PASS refraction_real');
   } catch (e) { await page?.screenshot({ path: `${SHOTS}/refraction_failure.png`, fullPage: true }).catch(() => {}); throw e; }

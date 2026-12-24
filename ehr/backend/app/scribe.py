@@ -236,7 +236,7 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
             for k, fld, m in coverage.unfiled(result, transcript if spoken is None else spoken, flagged=asked)]
     items += lost
     # Glasses measurements that no box holds (refraction.py).
-    items += [ReviewItem(kind=k, field=fld, message=m, code=refraction.CODE) for k, fld, m in refraction.questions(transcript if spoken is None else spoken, result.findings)]
+    items += [ReviewItem(kind=k, field=fld, message=m, code=refraction.CODE) for k, fld, m in refraction.questions(transcript if spoken is None else spoken, result.findings, baseline)]
     # A finding against the words it cites: what it lost or swapped (exam_details.py).
     add_joined(items, exam_details.differences(result.findings.model_dump(), result.evidence, transcript), exam_details.CODE)
     # The note against itself: a normal finding beside an assessment that names a disease there (agreement.py).
@@ -377,7 +377,7 @@ def structure(text: str, baseline: dict) -> ScribeResult:
     result = _claude(text, baseline) if provider() == "anthropic" else _mock(text)
     said_findings.fill(result, text, Evidence)    # "cornea clear both eyes" that the provider left out
     normal_exam.fill(result, text, Evidence)      # "exam normal except ...": the same for every provider
-    refraction.fill(result, text, Evidence)       # glasses measurements: only this software reads them
+    refraction.clear(result)                      # glasses measurements: never the model's; refraction.questions asks about the dictated ones
     spoken_headings.fill(result, text)            # "..., assessment, dry eye": an empty assessment or plan, from behind its own heading
     return result
 

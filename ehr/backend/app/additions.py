@@ -178,10 +178,6 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
             if kept:
                 st.texts[k] = " ".join(kept)
             continue
-        if k in refraction.FIELDS.values():                              # number by number: "+2.25" is not "-2.25"
-            if new != old:
-                st.findings.update({k: new}) if not old else st.conflicts.append({"field": k, "old": old, "new": new, "was": old, "say": new})
-            continue
         if not qs and _same(first, new) and not _label(k) & set(sr.words(added)):
             continue
         if old and k in swept and (_plainly_normal(old, sr.family(k)) or any(_only_the_rest(q, said) for q in qs)):
@@ -320,8 +316,8 @@ def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str)
     dx = " ; ".join([mine.findings.assessment_text or "", *(d.description for d in mine.billing.icd10_codes)])
     for a, z in sr.sentences(added):
         s = added[a:z].strip()
-        if not s or FILLER.fullmatch(s) or any(_holds(getattr(mine.findings, k), re.sub(r"^\W*(?:assessment|plan|impression)\W+", "", s, flags=I)) for k in TEXTS):
-            continue                                                     # small talk, or it stands there word for word
+        if not s or FILLER.fullmatch(s) or any(_holds(getattr(mine.findings, k), re.sub(r"^\W*(?:assessment|plan|impression)\W+", "", s, flags=I)) for k in TEXTS) or refraction.only_numbers(s):
+            continue                                                     # small talk, it stands there word for word, or the question about the glasses numbers shows it
         rest = OPENS.sub("", s) if any(_heavy(c["say"]) & _heavy(s) for c in shown) else s      # "Actually, lens OS 3+": the question about the lens shows it already
         points = BOTH.sub(" ", rest)
         if scribe._norm(s).strip(" .;") in whole_exam and not (REFERS.search(points) or CHANGE.search(points) or _things(points)):

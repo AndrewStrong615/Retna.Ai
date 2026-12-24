@@ -47,7 +47,7 @@ def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_fi
             provenance[field] = {"source": "physician"}
             corrections.append({"field": field, "ai_value": av, "final_value": fv,
                                 "change": "added" if av in (None, "") else "changed"})
-        if field in TECH_FIELDS and ov is not None and str(fv) != str(ov):
+        if field in TECH_FIELDS and ov is not None and str(fv) != str(ov) and not (field in refraction.FIELDS.values() and refraction.is_answered(field, fv, ov, masked)):
             items.append(scribe.ReviewItem(kind="contradiction", field=field,
                                            message=f"{field}: note says \"{fv}\", technician recorded \"{ov}\""))
     # Slips the physician's own edits introduced (finding moved to the other eye, a number nobody said, assessment and
@@ -66,7 +66,7 @@ def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_fi
     items = [i for i in items if not (i.field == said_findings.FIELD and said_findings.answered(i.message, coverage.physician_words(masked), final))]
     # So are glasses measurements.
     items = [i for i in items if i.code != refraction.CODE] + [scribe.ReviewItem(kind=k, field=fld, message=m, code=refraction.CODE)
-                                                               for k, fld, m in refraction.questions(masked, final)]
+                                                               for k, fld, m in refraction.questions(masked, final, on_file)]
     blocking = [i for i in items if i.kind in scribe.BLOCKING]
     valid = {scribe.item_id(i): i.message for i in blocking}
     acked = {k: valid[k] for k in acknowledged if k in valid}

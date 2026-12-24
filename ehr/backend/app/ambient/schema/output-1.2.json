@@ -457,6 +457,30 @@
           "default": null,
           "title": "Pupils Os"
         },
+        "refraction_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refraction Od"
+        },
+        "refraction_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refraction Os"
+        },
         "vessels_od": {
           "anyOf": [
             {

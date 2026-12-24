@@ -104,7 +104,7 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         if field == said_findings.FIELD:      # what one press may put into the exam; no part of the fingerprint (it follows from the message)
             items[-1]["lines"], items[-1]["rest"] = said_findings.lines(said, findings, said_findings.quoted(message))
         if field == refraction.FIELD and category != "ambient":
-            items[-1]["lines"], items[-1]["rest"] = refraction.lines(said, findings)
+            items[-1]["lines"], items[-1]["rest"] = refraction.lines(said, findings, on_file)
     for field, message in r0["required"].items():
         items.append({"item_id": f"required:{field}", "kind": "required", "field": field,
                       "message": message, "blocking": True, "fingerprint": _h("required", str(encounter_id)),
