@@ -444,7 +444,7 @@ def update_patient(patient_id: UUID, body: DetailsIn, conn=conn_for):
     data = body.model_dump(exclude_unset=True, exclude={"insurance_was"})
     if not data:
         raise HTTPException(422, "no fields")
-    if data.get("second_payer_id"):                       # second.entered() may write claims: those are locked before the patient, as everywhere
+    if data.keys() & {"insurance_payer_id", "second_payer_id"}:      # second.entered() may write claims: those are locked before the patient, as everywhere
         conn.execute("SELECT 1 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s ORDER BY b.created_at FOR UPDATE OF b", (patient_id,))
     chart = conn.execute("SELECT * FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,)).fetchone()
     if not chart:

@@ -220,7 +220,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const [sendTo, setSendTo] = useState(c.insurer_changed ? "" : c.payer_id ?? "");   // asked, never guessed, when the chart's insurer changed since
   const [member, setMember] = useState(c.member_id ?? "");
   const target = c.insurers.find((i: any) => i.payer_id === sendTo);
-  const moved = !!c.payer_id && !!sendTo && sendTo !== c.payer_id;
+  const moved = (!!c.payer_id && !!sendTo && sendTo !== c.payer_id) || !!target?.other_plan;      // to another insurer, or to the other of two plans at one insurer
   const processed = moved ? target.processed : c.payer_processed;
   const numberAt = (p: string) => { const i = c.insurers.find((x: any) => x.payer_id === p); return i?.as_second ? i.as_second.number ?? "" : i?.number || (c.payer_id && p && p !== c.payer_id ? "" : c.payer_number ?? ""); };
   useEffect(() => setPayer(numberAt(sendTo)), [c.payer_number]);   // a late answer posted from the history above

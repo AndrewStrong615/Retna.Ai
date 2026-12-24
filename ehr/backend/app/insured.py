@@ -63,14 +63,9 @@ def got_as_second(conn, encounter_id, payer, since) -> dict | None:
 
 def from_another(conn, encounter_id, payer, number) -> bool:
     """This claim number is known for the visit, from other insurers only."""
-    got = {r["payer_id"] for r in conn.execute("SELECT payer_id FROM billing_claims WHERE encounter_id = %(e)s AND payer_claim_number = %(n)s UNION SELECT payer_id FROM second_claims "
-                                               "WHERE encounter_id = %(e)s AND payer_claim_number = %(n)s", {"e": encounter_id, "n": number}).fetchall()}
+    got = {r["payer_id"] for r in conn.execute("SELECT payer_id FROM billing_claims WHERE encounter_id = %(e)s AND upper(payer_claim_number) = upper(%(n)s) UNION SELECT payer_id FROM second_claims "
+                                               "WHERE encounter_id = %(e)s AND upper(payer_claim_number) = upper(%(n)s)", {"e": encounter_id, "n": number}).fetchall()}
     return bool(got) and payer not in got and None not in got
-
-
-def is_second(chart, payer, member) -> bool:
-    """Both plans are with one insurer, and this is the one the chart names second."""
-    return bool(key(payer)) and key(payer) == key(chart["insurance_payer_id"]) == key(chart["second_payer_id"]) and key(member) == key(chart["second_member_id"])
 
 
 def other(chart, payer, member) -> tuple[dict | None, bool]:

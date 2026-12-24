@@ -15,6 +15,7 @@ person says whether the new claim replaces that one, by its number, or that the 
 A row is one claim that one insurer gets. It belongs to one claim of the first insurer: when that one is corrected or taken back, the row counts for nothing (STANDS) without being changed, and
 if the older claim comes to stand again, so does its row. The worker sends (worker.process_second)."""
 import datetime as dt
+from collections import Counter
 from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
@@ -33,6 +34,7 @@ STANDS = "(s.superseded_at IS NULL AND EXISTS (SELECT 1 FROM visit_shares v WHER
 LATE = "(s.status IN ('submitted', 'accepted', 'forwarded') AND s.sent_at < now() - interval '30 days')"      # as claim_overdue()
 STUCK = "(s.status IN ('pending', 'submitting') AND s.next_attempt_at < now() - interval '1 day')"
 ATTENTION = f"((s.status IN ('review', 'rejected', 'error', 'denied') OR {LATE} OR {STUCK}) AND {STANDS})"
+ENTERED = "Entered after the first insurer had paid. Did it cover this visit?"
 UNDECIDED = "(s.sent_at IS NOT NULL AND s.posted_at IS NULL)"
 
 
@@ -133,18 +135,29 @@ def could_go_to(conn, patient_id, visits) -> list[dict]:
     return visits
 
 
-def entered(conn, patient_id, before):
-    """before: the chart as it was. A second insurer that is new on it may have to pay what the patient still owes for earlier visits: the biller is asked, visit by visit, on the Claims page."""
+def gone(conn, patient_id):
+    """A plan was taken off the chart: what only asked about it, and was never sent, holds the patient's share no longer."""
     chart = insured.chart(conn, patient_id)
-    if not chart["second_payer_id"] or insured.key(chart["second_payer_id"]) in {insured.key(before["insurance_payer_id"]), insured.key(before["second_payer_id"])}:
+    for s in conn.execute("SELECT s.second_id, s.payer_id, b.payer_id AS first_payer, b.member_id AS first_member FROM second_claims s JOIN billing_claims b USING (claim_id) JOIN encounters e ON e.encounter_id = s.encounter_id "
+                          "WHERE e.patient_id = %s AND s.status = 'review' AND s.sent_at IS NULL AND s.superseded_at IS NULL AND starts_with(s.status_detail, %s) FOR UPDATE OF s", (patient_id, ENTERED)).fetchall():
+        if (insured.other(chart, s["first_payer"], s["first_member"])[0] or {}).get("payer") != s["payer_id"]:
+            conn.execute("UPDATE second_claims SET status_detail = 'This plan was taken off the chart again.' WHERE second_id = %s", (s["second_id"],))
+            _supersede(conn, s)
+
+
+def entered(conn, patient_id, *before):
+    """before: the chart (or the two that were joined) as it was. A plan that is new beside another one may have to pay what the patient still owes for earlier visits: the biller is asked,
+    visit by visit, on the Claims page."""
+    chart, payers = insured.chart(conn, patient_id), lambda c: Counter(p["payer"] for p in insured.plans(c))      # counted: both plans can be with one insurer
+    gone(conn, patient_id)
+    if not chart["second_payer_id"] or not any(payers(chart) - payers(b) for b in before):
         return
     owed = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (patient_id,)).fetchone()["balance"]
-    for v in conn.execute(f"SELECT s.*, b.payer_id, b.member_id FROM visit_shares s JOIN billing_claims b USING (claim_id) WHERE s.patient_id = %s AND s.share > s.written_off AND NOT s.self_pay AND s.second_status IS NULL "
-                          f"AND NOT {insured.CORRECTING} ORDER BY s.date_of_service DESC", (patient_id,)).fetchall():
+    for v in conn.execute("SELECT s.*, b.payer_id, b.member_id FROM visit_shares s JOIN billing_claims b USING (claim_id) WHERE s.patient_id = %s AND s.share > s.written_off ORDER BY s.date_of_service DESC", (patient_id,)).fetchall():
         plan, sure = insured.other(chart, v["payer_id"], v["member_id"])
-        if owed > 0 and plan and sure:                    # payments belong to no visit: the newest shares are the open ones
-            _add(conn, v, plan, "review", "Entered after the first insurer had paid. Did it cover this visit?")
-            owed -= v["share"] - v["written_off"]
+        if owed > 0 and plan and sure and not v["self_pay"] and not v["second_status"]:
+            _add(conn, v, plan, "review", ENTERED)
+        owed -= v["share"] - v["written_off"]             # payments belong to no visit: the newest shares are the open ones
 
 
 @app.get("/second-claims", dependencies=[Depends(auth.require_role(*BILLING))])

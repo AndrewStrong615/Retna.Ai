@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, claims, db, insured, letters, med_list, problem_list, said_risks, scan_orders, summary
+from . import auth, claims, db, insured, letters, med_list, problem_list, said_risks, scan_orders, second_claims, summary
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -48,6 +48,8 @@ def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=De
                                 (list(both), json.dumps([*j["moved"].get("encounters", []), *j["had"].get("encounters", [])]))).fetchall()
         doubtful = [v for v in doubtful if v["created_at"] > j["joined_at"]]
         _claims(conn, j, doubtful)
+        for pid in both:
+            second_claims.gone(conn, pid)
     except psycopg.errors.LockNotAvailable:
         raise HTTPException(409, BUSY)
     # an allergy that was said was "recorded on the chart" by the other person's entry: open again, and closed below if it is on this patient's own list

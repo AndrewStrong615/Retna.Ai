@@ -152,9 +152,27 @@ def chart_empty(conn, claim) -> bool:
                                                       "WHERE encounter_id = %s", (claim["encounter_id"],)).fetchone()["x"]
 
 
-def _open_elsewhere(versions, payer) -> str | None:
-    """Other insurers that got a claim for this visit and have not decided it: they may still pay."""
-    return " and ".join(dict.fromkeys(v["payer_id"] for v in _standing(versions) if not _same_insurer(v, payer) and not v["posted_at"]
+def _plan(chart, old, versions, payer) -> tuple[dict, str | None] | None:
+    """Both of the patient's plans are with this insurer: the one that a correction of `old` goes to, and the member ID of the other one, whose claims and numbers are not this one's.
+    It stays with the plan that it went to when the clinic has changed the order since, unless that plan refused it (often BECAUSE of the order) or it was taken back."""
+    both = insured.plans(chart)
+    if [p["payer"] for p in both] != [payer, payer]:
+        return None
+    paid = any(v["clearinghouse_status"] == "paid" and not v["cancelled"] and v["frequency_code"] != "8" and _same_insurer(v, payer) for v in versions)
+    stays = old["payer_id"] == payer and insured.key(old["member_id"]) == insured.key(both[1]["member"]) and not next(v for v in versions if v["claim_id"] == old["claim_id"])["cancelled"] \
+        and (paid or _went_out(old) and old["clearinghouse_status"] not in ("denied", "rejected"))
+    to, other = both[::-1] if stays else both
+    return to, insured.key(other["member"])
+
+
+def _same_plan(version, payer, aside) -> bool:
+    """aside: from _plan()."""
+    return _same_insurer(version, payer) and not (aside and insured.key(version["member_id"]) == aside)
+
+
+def _open_elsewhere(versions, payer, aside=None) -> str | None:
+    """Other insurers (or plans) that got a claim for this visit and have not decided it: they may still pay."""
+    return " and ".join(dict.fromkeys(v["payer_id"] if v["payer_id"] != payer else f"{payer} (member ID {v['member_id']})" for v in _standing(versions) if not _same_plan(v, payer, aside) and not v["posted_at"]
                  and (v["last_attempt_at"] or v["submitted_at"]) and v["clearinghouse_status"] in ("submitted", "accepted", "error"))) or None
 
 
@@ -168,17 +186,17 @@ def _unknown_insurer(claims, insurers) -> list[str]:
         if any(not c["payer_id"] and (c["submitted_at"] or c["last_attempt_at"]) for c in claims) else []
 
 
-def _payer_number(conn, claim) -> str | None:
+def _payer_number(conn, claim, aside=None) -> str | None:
     """The number by which the payer knows what a correction of this claim replaces: its own; else that of an earlier claim
     decided after this one was made; else the one this claim named; else that of any decided claim of the visit."""
     versions = _versions(conn, claim["encounter_id"])
     me = next(v for v in versions if v["claim_id"] == claim["claim_id"])
-    mine = _same_insurer(me, claim["payer_id"])   # not when this claim is about to be sent to another insurer
+    mine = _same_plan(me, claim["payer_id"], aside)   # not when this claim is about to be sent to another insurer
     named = None if me["cancelled"] or not mine else claim["original_ref"]   # never the number of a claim that was taken back
     # the number a void got in a refusal is not the number of a bill
     if mine and claim["payer_claim_number"] and claim["frequency_code"] != "8" and not me["cancelled"]:
         return claim["payer_claim_number"]
-    last = max((v for v in _standing(versions) if v["payer_claim_number"] and _same_insurer(v, claim["payer_id"])), default=None,
+    last = max((v for v in _standing(versions) if v["payer_claim_number"] and _same_plan(v, claim["payer_id"], aside)), default=None,
                key=lambda v: (v["posted_at"] is not None, v["posted_at"] or v["created_at"]))
     later = last and last["posted_at"] and last["posted_at"] > claim["created_at"]
     return last["payer_claim_number"] if last and (later or not named) else named
@@ -210,11 +228,14 @@ def get_claim(claim_id: UUID, conn=conn_for):
         raise HTTPException(404, "claim not found")
     versions = _versions(conn, c["encounter_id"])
     audit.read(conn, "billing_claims", versions, "claim_id")
-    return {**c, "state": charges.state(c), "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, c["payer_id"])),
+    chart, standing = insured.chart(conn, c["patient_id"]), _standing(versions)
+    aside = lambda p: (_plan(chart, c, versions, p) or (None, None))[1] if p else None      # noqa: E731
+    return {**c, "state": charges.state(c), "versions": versions, "payer_number": _payer_number(conn, c, aside(c["payer_id"])),
+            "payer_processed": any(_processed(v) for v in standing if _same_plan(v, c["payer_id"], aside(c["payer_id"]))),
             "insurer_changed": bool(insurer_changed(c, insurers := _insurers(conn, versions, c["patient_id"]))),
-            "insurers": [{"payer_id": p, **x, "number": _payer_number(conn, {**c, "payer_id": p}),
-                          "billed": any(v["payer_id"] == p for v in _standing(versions)), "open_elsewhere": _open_elsewhere(versions, p), "as_second": _as_second(conn, c["encounter_id"], _standing(versions), p),
-                          "processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, p))} for p, x in insurers.items()],
+            "insurers": [{"payer_id": p, **x, "number": _payer_number(conn, {**c, "payer_id": p}, aside(p)),
+                          "other_plan": p == c["payer_id"] and aside(p) is not None and aside(p) == insured.key(c["member_id"]), "billed": any(v["payer_id"] == p and _same_plan(v, p, aside(p)) for v in standing), "open_elsewhere": _open_elsewhere(versions, p, aside(p)), "as_second": _as_second(conn, c["encounter_id"], standing, p),
+                          "processed": any(_processed(v) for v in standing if _same_plan(v, p, aside(p)))} for p, x in insurers.items()],
             "voidable": [{"payer_id": v["payer_id"], "payer_number": v["payer_claim_number"], "paid_amount": v["paid_amount"]} for v in _voidable(versions)],
             "self_pay": _self_pay(conn, c, versions), "drugs": charges.drug_box(conn, c),
             "waiting_for_confirmation": unsigned_codes(conn, c), "confirmed_codes": sorted(_vouched(conn, c).elements()),
@@ -290,6 +311,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
 
     # Did the payer take the earlier claim? Then this one must replace it by the payer's number, or it is a duplicate.
     versions = _versions(conn, old["encounter_id"])
+    chart, every = insured.chart(conn, old["patient_id"]), versions
     cancelled = next(v for v in versions if v["claim_id"] == claim_id)["cancelled"]
     insurers = _insurers(conn, versions, old["patient_id"])
     versions = _standing(versions)
@@ -302,28 +324,25 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     if body.member_id and (not payer or insurers[payer]["on_chart"]):
         raise HTTPException(422, "the member ID of the insurer on the chart is changed on the patient's page")
     member, holder = (body.member_id or insurers[payer]["member_id"], insurers[payer]["holder"]) if payer else (None, None)
-    # both plans at one insurer, and the clinic has changed their order since: this claim stays with the plan it went to, unless it was taken back, or refused (often BECAUSE of the order)
-    swapped = not moved and not cancelled and insured.is_second(insured.chart(conn, old["patient_id"]), old["payer_id"], old["member_id"])
-    other_plan = swapped and status in ("denied", "rejected") and not any(v["clearinghouse_status"] == "paid" for v in versions)
-    if swapped and not other_plan:
-        member, holder = old["member_id"], old["plan_holder"]
+    plan, aside = _plan(chart, old, every, payer) or (None, None)
+    member, holder = (plan["member"], plan["holder"]) if plan else (member, holder)
+    other_plan = bool(aside) and not moved and insured.key(old["member_id"]) == aside
     paid_by = next((v["payer_id"] for v in versions if v["clearinghouse_status"] == "paid" and not _same_insurer(v, payer)), None)
     if paid_by:
         raise HTTPException(409, f"{paid_by} paid this visit: take that claim back before billing {payer}")
     # another insurer's number means nothing to this one
-    of = lambda same: {n for v in versions if _same_insurer(v, payer) == same for n in (v["payer_claim_number"], v["original_ref"]) if n}
+    of = lambda same: {n for v in versions if _same_plan(v, payer, aside) == same for n in (v["payer_claim_number"], v["original_ref"]) if n}
     as_second = payer and _as_second(conn, old["encounter_id"], versions, payer)
     if body.payer_claim_number and not as_second and (body.payer_claim_number in of(False) - of(True) or (moved and body.payer_claim_number not in of(True) and not any(v["payer_id"] == payer for v in versions))):
-        raise HTTPException(422, f"claim number {body.payer_claim_number} is not from {payer}: leave it out")
+        raise HTTPException(422, f"claim number {body.payer_claim_number} is not from {payer}{f', member ID {member}' if aside else ''}: leave it out")
     if as_second and body.payer_claim_number and insured.from_another(conn, old["encounter_id"], payer, body.payer_claim_number):
         raise HTTPException(422, f"claim number {body.payer_claim_number} is not from {payer}")
     # what it got as the second insurer came later than anything it got as the first one
-    known = {None, *of(True)}
-    earlier = as_second and body.payer_claim_number and body.payer_claim_number != as_second["number"] and body.payer_claim_number in known
-    elsewhere = moved and _open_elsewhere(versions, payer)
+    earlier = as_second and body.payer_claim_number and body.payer_claim_number != as_second["number"] and body.payer_claim_number in of(True)
+    elsewhere = (moved or other_plan) and _open_elsewhere(versions, payer, aside)
     if elsewhere and not body.not_on_file:
         raise HTTPException(422, f"{elsewhere} got a claim for this visit and has not decided it: ask them first, then confirm it is not on file there")
-    versions = [v for v in versions if _same_insurer(v, payer) and not (other_plan and insured.key(v["member_id"]) == insured.key(old["member_id"]))]
+    versions = [v for v in versions if _same_plan(v, payer, aside)]
     numbers = {v["payer_claim_number"] for v in versions}
     decided = [v for v in versions if v["posted_at"] and v["payer_claim_number"]]
     latest = max(decided, key=lambda v: v["posted_at"])["payer_claim_number"] if decided else None
@@ -336,12 +355,12 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     processed = any(map(_processed, versions))
     # A replacement that was rejected on the way still replaces the claim the payer processed before it.
     # So does one that never arrived: "not on file" is about the claim that failed or was not answered, not about the one before.
-    ref = body.payer_claim_number or (_payer_number(conn, {**old, "payer_id": payer}) if processed or (unsure and not moved) else None)
+    ref = body.payer_claim_number or (_payer_number(conn, {**old, "payer_id": payer}, aside) if processed or (unsure and not moved) else None)
     # This insurer got the visit as the SECOND one since (the clinic has changed the order): a person says what it has on file, or it is billed twice
     if as_second and not body.not_on_file and (earlier or not body.payer_claim_number):
         raise HTTPException(422, f"{payer} got a claim for this visit as the second insurer ({'number ' + as_second['number'] if as_second['number'] else 'not decided yet'}): ask them what they have, then give its number or "
                                  "confirm that it is not on file there")
-    ref = None if as_second and not body.payer_claim_number or other_plan and body.payer_claim_number in known else ref      # known: from the plan that refused it
+    ref = None if as_second and not body.payer_claim_number else ref
     if processed and not ref:
         raise HTTPException(422, "the payer's claim number (on the remittance) is needed to replace a claim it has processed")
     if old["original_ref"] and not ref and not body.not_on_file and not cancelled and not moved and not other_plan:
@@ -378,7 +397,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     if moved:
         reasons.append(f"goes to {payer}; the claim before it went to {old['payer_id']}")
     if other_plan:
-        reasons.append(f"goes to the plan with member ID {member}, which the chart names first; the claim before it went to {old['member_id']}")
+        reasons.append(f"goes to the plan with member ID {member}; the claim before it went to {old['member_id']}")
     if as_second and ref and ref == as_second["number"]:
         reasons.append(f"replaces claim {ref}, which {payer} got as the second insurer")
     reasons += _unknown_insurer([old, *versions] if ref else [], insurers)
