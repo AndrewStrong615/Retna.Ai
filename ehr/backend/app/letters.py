@@ -261,7 +261,7 @@ def _words(t, surname: str = "") -> str:
 
 def _doctor_named_like(conn, letter) -> str:
     """Who "Dr. [PATIENT]" is: the name as it was dictated. Not simply the patient's surname, which can have been corrected since the note was made."""
-    p = conn.execute(f"SELECT {deid.NAMES}, (SELECT count(DISTINCT c.last_name) FROM patient_corrections c WHERE c.patient_id = p.patient_id AND c.last_name <> p.last_name) AS former FROM patients p "
+    p = conn.execute(f"SELECT {deid.NAMES}, (SELECT count(DISTINCT c.last_name) FROM former_identities c WHERE c.patient_id = p.patient_id AND c.last_name <> p.last_name) AS former FROM patients p "
                      "WHERE p.patient_id = %s", (letter["patient_id"],)).fetchone()
     names = {n.lower(): n for n in (*p["first_name"].split("\n"), *p["last_name"].split("\n"))}
     heard = conn.execute("SELECT string_agg(transcript, E'\n') AS t FROM notes WHERE encounter_id = %s AND kind = 'ai_draft'", (letter["encounter_id"],)).fetchone()["t"] or ""

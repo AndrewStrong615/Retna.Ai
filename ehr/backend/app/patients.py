@@ -1,7 +1,8 @@
 """One chart per person: finding a patient, the question before a second chart is made, and correcting a wrong name, birthday or sex (migration 040).
 
-Two charts for one person are wrong care: the allergy stands on the one nobody opens. Two charts that already exist cannot be joined yet."""
+Two charts for one person are wrong care: the allergy stands on the one nobody opens. Two charts that already exist are joined in join_charts.py."""
 import datetime as dt
+import functools
 import re
 import unicodedata
 from typing import Literal
@@ -18,7 +19,7 @@ Name = required_text(1, 100)
 
 # What the front desk needs to tell two people apart, and the patient's own doctor (the last one who saw them, else the last one booked) for the next booking.
 ROW = ("p.patient_id, p.clinic_id, p.first_name, p.last_name, p.dob, p.sex, p.phone, p.language, p.needs_interpreter, "
-       "ARRAY(SELECT DISTINCT c.first_name || ' ' || c.last_name FROM patient_corrections c WHERE c.patient_id = p.patient_id "
+       "ARRAY(SELECT DISTINCT c.first_name || ' ' || c.last_name FROM former_identities c WHERE c.patient_id = p.patient_id "
        "  AND (c.first_name, c.last_name) <> (p.first_name, p.last_name)) AS former_names, "
        "(SELECT user_id FROM users u WHERE u.role = 'provider' AND u.disabled_at IS NULL AND u.user_id = coalesce("
        "  (SELECT provider_id FROM encounters e WHERE e.patient_id = p.patient_id AND e.status <> 'cancelled' ORDER BY date_of_service DESC, created_at DESC LIMIT 1), "
@@ -31,14 +32,16 @@ NICKNAMES = [set(g.split()) for g in """
 abigail abby|albert al bert|alexander alex sandy|alexandra alex sandra|andrew andy drew|anthony tony|barbara barb babs|benjamin ben benny|catherine katherine kathryn cathy kathy kate katie kay
 muhammad mohammad mohammed mohamed md|alejandro alex|charles charlie chuck|christina christine chris tina|christopher chris|cynthia cindy|daniel dan danny|david dave|deborah debra deb debbie|donald don donnie|dorothy dot dottie|edward ed eddie ted
 eleanor ellie nell|elizabeth liz beth betty betsy eliza lisa libby|eugene gene|frances fran|francis frank|francisco paco pancho fco|frederick fred|george geo|gerald jerry|gregory greg|guadalupe lupe lupita gpe
-guillermo memo|harold hal harry|henry hank harry|ignacio nacho|james jim jimmy jamie jas|janet jan|jeffrey jeff|jennifer jen jenny|jessica jess|jesus chuy|john jack johnny jon|jonathan jon|jose pepe
+guillermo memo|harold hal harry|henry hank harry|ignacio nacho|james jim jimmy jamie jas|janet jan|jeffrey jeff|jennifer jen jenny|jessica jess|jesus chuy|john jack johnny jon|jonathan jon|jose pepe|sean shawn shaun
 joseph joe joey|joshua josh|judith judy|kenneth ken kenny|lawrence larry|leonard leo len lenny|margaret maggie meg peggy marge|maria ma|mary molly polly|matthew matt|michael mike mick|nancy nan
 nicholas nick|pamela pam|patricia pat patty tricia trish|patrick pat|peter pete|philip phillip phil|raymond ray|rebecca becky|richard rich rick dick|robert bob rob bobby robbie bert|roberto beto
 ronald ron ronnie|saint st|samuel sam|sandra sandy|stephen steven steve|susan sue suzanne|theodore ted|theresa teresa terry terri|thomas tom tommy|timothy tim|victoria vicky|vincent vince|walter walt
-william wm bill will billy willie liam""".replace("\n", "|").split("|") if g]
+william wm bill will billy willie liam|antonio tony|arthur art|beverly bev|bradley brad|clifford cliff|douglas doug|eduardo lalo|enrique kike|gabriel gabriella gabrielle gabe|gertrude trudy|isabel isabella bella
+jacob jake|jacqueline jackie|manuel manny|marjorie margie|martha marty|mildred millie|nathan nathaniel nate|rosemary rosie|russell russ|sarah sally sadie|stephanie steph|veronica ronnie|virginia ginny|zachary zack zach""".replace("\n", "|").split("|") if g]
 
 TITLES = set("mr mrs ms miss dr".split())
 SUFFIXES = set("jr sr ii iii iv".split())
+UNNAMED = set("baby boy girl twin triplet newborn infant bb bg".split())       # a newborn before it has a name: Twin A is not Twin B
 LABELS = set("dob born birthday tel phone cell".split())
 _ALIKE = str.maketrans("øłđı", "oldi", " \t'’‘`´ʻʼ.,-‐‑–")
 _BETWEEN = re.compile(r"[\s,;:/()\[\]{}\"“”.&*#+|<>=!‐‑–-]+")
@@ -151,7 +154,7 @@ def _search(conn, want, words, limit, wide=False):
     for n, w in enumerate(words):
         args[f"b{n}"] = [like(w) + "%", "% " + like(w) + "%"]
         args[f"w{n}"] = [f"%{like(w)}%", *(x + g + "%" for group in NICKNAMES if wide and w in group for g in group for x in ("", "% "))]      # "al" for Albert begins a name, it is not a part of every Alvarez
-        where.append(f"(p.name_key LIKE ANY(%(w{n})s) OR p.patient_id IN (SELECT c.patient_id FROM patient_corrections c WHERE plain_name(c.first_name) || ' ' || plain_name(c.last_name) LIKE ANY(%(w{n})s))"
+        where.append(f"(p.name_key LIKE ANY(%(w{n})s) OR p.patient_id IN (SELECT c.patient_id FROM former_identities c WHERE plain_name(c.first_name) || ' ' || plain_name(c.last_name) LIKE ANY(%(w{n})s))"
                      + (f" OR replace(p.name_key, ' ', '') LIKE (%(w{n})s::text[])[1] OR split_part(p.name_key, ' ', 2) || split_part(p.name_key, ' ', 1) LIKE (%(w{n})s::text[])[1])" if wide else ")"))      # 王小明
     for n, days in enumerate(want["dates"]):
         args[f"d{n}"] = days
@@ -171,6 +174,10 @@ def _search(conn, want, words, limit, wide=False):
         args[f"h{n}"] = "%" + like(w) + "%"
         order.append(f"p.name_key LIKE %(h{n})s DESC")
     return conn.execute(f"SELECT {ROW} FROM patients p WHERE {' AND '.join(where)} ORDER BY {', '.join([*order, 'lower(p.last_name), lower(p.first_name), p.dob'])} LIMIT {limit}", args).fetchall()
+
+
+NONE: frozenset = frozenset()
+GROUPS_OF = {w: frozenset(i for i, g in enumerate(NICKNAMES) if w in g) for w in set().union(*NICKNAMES)}
 
 
 # ---------- the same person? ----------
@@ -216,13 +223,16 @@ def _name(a: str, b: str) -> int:
 def _slip(x: str, y: str) -> bool:
     short = min(len(x), len(y))
     most = 0 if short < 3 else 1 if short < 7 else 2
+    if len(set(x) ^ set(y)) > 2 * most:       # one slip changes at most two letters; most names end here, without the slow count
+        return False
     return typos(x, y, most) <= most
 
 
 def _word(x: str, y: str) -> bool:
-    return any(x in g and y in g for g in NICKNAMES) or _slip(x, y) or min(len(x), len(y)) > 1 and (x.startswith(y) or y.startswith(x))       # Jo = Josephine
+    return not GROUPS_OF.get(x, NONE).isdisjoint(GROUPS_OF.get(y, NONE)) or _slip(x, y) or min(len(x), len(y)) > 1 and (x.startswith(y) or y.startswith(x))       # Jo = Josephine
 
 
+@functools.lru_cache(100_000)
 def _words(name: str) -> tuple[list[str], set[str]]:
     """The words of a name, and its Jr. / Sr."""
     words = _split(name)
@@ -230,6 +240,7 @@ def _words(name: str) -> tuple[list[str], set[str]]:
     return keep, {w for w in words if w in SUFFIXES and w not in keep}
 
 
+@functools.lru_cache(10_000)
 def slips(day: dt.date) -> set[dt.date]:
     """The birthdays one typing slip away: one wrong digit, two swapped digits, day and month swapped, the day before or after."""
     s = f"{day:%m%d}{day.year:04d}"
@@ -249,6 +260,11 @@ def ten(phone) -> str:
     return d[:10] if len(d) >= 10 else d if len(d) == 7 else ""
 
 
+def same_phone(a, b) -> bool:
+    a, b = ten(a), ten(b)
+    return bool(a and b) and a[-min(len(a), len(b)):] == b[-min(len(a), len(b)):]       # written down without the area code
+
+
 def alike(a: dict, b: dict) -> tuple[int, str]:
     """How much speaks for these two being one person, and why, in words for the front desk; (0, "") = no reason to ask. a, b: first_name, last_name, dob, phone.
     One thing in common is ordinary (a family shares a name and a phone, in a clinic of thousands someone shares the birthday), so two are needed. A name one letter
@@ -258,7 +274,7 @@ def alike(a: dict, b: dict) -> tuple[int, str]:
     if swapped > min(first, last):
         first = last = swapped
     day = 2 if a["dob"] == b["dob"] else 1 if b["dob"] in slips(a["dob"]) else 0
-    phone = bool(ten(a["phone"]) and ten(a["phone"]) == ten(b["phone"]))
+    phone = same_phone(a["phone"], b["phone"])
     if not ((day == 2 and (first or last or phone)) or (day == 1 and ((first and last) or phone)) or (phone and first) or (first == last == 2)):
         return 0, ""
     says = ["same name" if first == last == 2 else "nearly the same name" if first and last else "same first name" if first == 2 else "same last name" if last == 2 else "",
@@ -266,8 +282,47 @@ def alike(a: dict, b: dict) -> tuple[int, str]:
     return first + last + day + 2 * phone, ", ".join(s for s in says if s)
 
 
+def _names(a: dict, b: dict) -> tuple[int, int]:
+    """First and last names compared (_name), also when they were typed the wrong way round."""
+    straight = _name(a["last_name"], b["last_name"]), _name(a["first_name"], b["first_name"])
+    return straight if min(straight) == 2 else max(straight, (_name(a["first_name"], b["last_name"]), _name(a["last_name"], b["first_name"])), key=min)
+
+
+def same_names(a: dict, b: dict) -> bool:
+    return _names(a, b) == (2, 2)
+
+
+def one_person(a: dict, b: dict) -> bool:
+    """Two charts that exist: do they look like one person's? Stricter than alike(): the birthday, at most one slip away, and both names; a slip needs the same names or the same phone, another last name
+    (married) the same phone and first name. Boy and girl twins (Paul and Paula) are two people, and so are Twin A and Twin B."""
+    same = a["dob"] == b["dob"]
+    if not same and b["dob"] not in slips(a["dob"]):
+        return False
+    names, phone = _names(a, b), same_phone(a["phone"], b["phone"])
+    if min(names) < 2 and ({a["sex"], b["sex"]} == {"M", "F"} or UNNAMED & {*_words(a["first_name"])[0], *_words(b["first_name"])[0]}):
+        return False
+    return min(names) == 2 or bool(min(names) and (same or phone)) or phone and _name(a["first_name"], b["first_name"]) >= (1 if same else 2)
+
+
+def doubles(faces: list[dict]) -> list[tuple]:
+    """The pairs of charts among these that look like one person's, in the order they come. Compared are only charts that share a birthday, both names or a phone: every two would take minutes."""
+    groups, found = {}, {}
+    for f in faces:
+        first, last = ({"".join(w), "".join(x for x in w if len(x) > 1)} - {""} for w in (_words(f["first_name"])[0], _words(f["last_name"])[0]))
+        for key in {f["dob"], *(tuple(sorted((x, y))) for x in first for y in last), ten(f["phone"])[-7:]} - {""}:
+            groups.setdefault(key, []).append(f)
+    for key, group in groups.items():
+        if isinstance(key, str) and len(group) > 50:       # the number of a nursing home, or 555-0100
+            continue
+        for n, a in enumerate(group):
+            for b in group[n + 1:]:
+                if a["patient_id"] != b["patient_id"] and (a["patient_id"], b["patient_id"]) not in found and one_person(a, b):
+                    found[(a["patient_id"], b["patient_id"])] = found[(b["patient_id"], a["patient_id"])] = min(a["n"], b["n"])
+    return sorted({tuple(sorted(p)): n for p, n in found.items()}, key=lambda p: (found[p], p))
+
+
 def near(conn, who: dict, besides: dict | None = None) -> list[dict]:
-    """The charts that can already be this person, likeliest first; what a chart said before a correction counts too. besides = the chart being corrected: only
+    """The charts that can already be this person, likeliest first; what a chart said before a correction, or a chart that was joined into it, counts too. besides = the chart being corrected: only
     charts that come closer to it are named, the others were a question when it was made."""
     names = {x for n in (who["first_name"], who["last_name"]) for x in (plain(n), "".join(_words(n)[0]))} - {""}
     args = {"besides": besides and besides["patient_id"], "days": [who["dob"], *slips(who["dob"])], "phone": ten(who.get("phone")), "names": list(names)}
@@ -275,7 +330,7 @@ def near(conn, who: dict, besides: dict | None = None) -> list[dict]:
     rows = conn.execute(
         f"SELECT p.patient_id, p.first_name, p.last_name, p.dob, p.phone, false AS before FROM patients p WHERE p.clinic_id = current_clinic() AND p.patient_id IS DISTINCT FROM %(besides)s "
         f"AND (p.dob = ANY(%(days)s) OR {fits} OR split_part(p.name_key, ' ', 1) = ANY(%(names)s) OR split_part(p.name_key, ' ', 2) = ANY(%(names)s)) UNION ALL "
-        f"SELECT p.patient_id, c.first_name, c.last_name, c.dob, p.phone, true FROM patient_corrections c JOIN patients p USING (patient_id, clinic_id) WHERE p.clinic_id = current_clinic() "
+        f"SELECT p.patient_id, c.first_name, c.last_name, c.dob, p.phone, true FROM former_identities c JOIN patients p USING (patient_id, clinic_id) WHERE p.clinic_id = current_clinic() "
         f"AND p.patient_id IS DISTINCT FROM %(besides)s AND (c.dob = ANY(%(days)s) OR {fits} OR plain_name(c.first_name) = ANY(%(names)s) OR plain_name(c.last_name) = ANY(%(names)s))",
         args).fetchall()
     best = {}
@@ -379,7 +434,8 @@ def correct(patient_id: UUID, body: Correction, conn=conn_for):
 
 
 def shown(p: dict) -> dict:
-    p.pop("name_key", None)      # only for comparing
+    for k in ("name_key", "joined_into"):      # only for comparing, and always empty on a chart that can be opened
+        p.pop(k, None)
     return p
 
 

@@ -10,6 +10,7 @@ import { ChartAccess } from "@/components/ChartAccess";
 import { ChartLists, saidNone } from "@/components/ChartLists";
 import { deskWork, DoctorChart, ScanName, ScanState } from "@/components/DoctorChart";
 import { ImagingPanel } from "@/components/Imaging";
+import { Joined, mayJoin, OtherChart } from "@/components/JoinCharts";
 import { TreatmentsBox } from "@/components/Treatments";
 import { LanguageChip } from "@/components/Language";
 import { born } from "@/lib/people";
@@ -23,7 +24,7 @@ export default function Chart() {
   const [edit, setEdit] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   useEffect(() => setId(qs("id")), []);
-  const load = () => api(`/patients/${id}`).then(setP).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  const load = () => api(`/patients/${id}`).then(setP).catch((x) => { if (x.detail?.joined_into) return location.replace(link(`/patient?id=${x.detail.joined_into}`)); setMsg({ text: errText(x), cls: "bad" }); });   // an old number leads to the kept chart
   useEffect(() => void (id && load()), [id]);
 
   if (!p) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
@@ -64,6 +65,7 @@ export default function Chart() {
   // the physician sees what is open and due with the medical story (DoctorChart); the biller's items and what is over stay in the boxes
   const doctor = role() === "provider", recalls = (p.recalls ?? []).filter((r: any) => !doctor || !["due", "scheduled"].includes(r.status));
   const form = edit && <PatientDetails p={p} reload={load} close={() => setEdit(false)} done={(said) => { setEdit(false); setMsg(said); load(); }} />;
+  const both = <><OtherChart pid={id} rows={p.other_charts} mixed={p.mixed_up} /><Before p={p} /><Joined p={p} reload={load} /></>;
   const contact = <p className="muted" style={{ margin: "0 0 16px" }}>{[...CONTACT, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>;
   const timeline = <div className="qlist">
           {ev.length === 0 && <p className="empty">Nothing yet.</p>}
@@ -80,8 +82,8 @@ export default function Chart() {
           <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}</>;
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
-      right={<>{!doctor && last && <button className="mini" onClick={() => go(`/summary?id=${last.encounter_id}`)}>Print last visit&apos;s summary</button>}{role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}</>}>
-      {doctor ? <DoctorChart p={p} id={id} load={load} top={<><Before p={p} />{form}<Msg m={msg} /></>}>
+      right={<>{!doctor && last && <button className="mini" onClick={() => go(`/summary?id=${last.encounter_id}`)}>Print last visit&apos;s summary</button>}{mayJoin() && <a className="btn mini" href={link(`/join?a=${id}`)}>Join with another chart</a>}{role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}</>}>
+      {doctor ? <DoctorChart p={p} id={id} load={load} top={<>{both}{form}<Msg m={msg} /></>}>
         <details className="fold" data-testid="fold-rest"><summary>Closed orders and follow-ups, appointments, claims, insurance, contact</summary>{contact}<div className="boxes">{boxes}</div>{timeline}</details>
       </DoctorChart> : <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="who2p"><span className="pav" aria-hidden="true">{p.first_name?.[0]}{p.last_name?.[0]}</span>
@@ -94,7 +96,7 @@ export default function Chart() {
           {(p.problems ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.problem_id} className="chip">{x.description}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
           {(p.medications ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
         </div>
-        <Before p={p} />
+        {both}
         {form || contact}
         <Msg m={msg} />
         {hidden.length > 0 && <p className="muted" style={{ margin: "0 0 16px" }}>Your role does not see this patient&apos;s {hidden.join(", ")}.</p>}

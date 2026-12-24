@@ -1,0 +1,7 @@
+/* two charts side by side: what differs is marked, the chart that stays stands first */
+.join { border: 0; padding: 0; margin: 0; min-width: 0; max-width: 980px; }
+.join table { table-layout: fixed; margin-bottom: 14px; } .join thead th { font-size: 13px; text-transform: none; letter-spacing: 0; }
+.join :is(th, td) { vertical-align: top; overflow-wrap: anywhere; } .join th:first-child { width: 150px; text-transform: none; letter-spacing: 0; font-size: 13px; }
+.join tr.differs td { background: #fffbf0; } .join ul { margin: 0; padding: 0; list-style: none; } .join li + li { margin-top: 4px; }
+.join .callout { margin: 0 0 12px; } .join .check { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; font-size: 14px; color: var(--ink); } .join .check input { width: 18px; height: 18px; min-height: 0; margin: 1px 0 0; flex: none; }
+@media (max-width: 700px) { .join th:first-child { width: 92px; } }

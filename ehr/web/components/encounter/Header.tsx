@@ -4,6 +4,7 @@
 // and is never replaced by a normal one. Right eye (OD) left, left eye (OS) right, as in the exam table. Each fact appears once.
 import { ageOn, mmss } from "@/lib/encounter/model";
 import { clock, dateWords } from "@/lib/time";
+import { OtherChart } from "@/components/JoinCharts";
 import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
 import { byEye, what } from "@/lib/encounter/treatments";
@@ -42,6 +43,7 @@ export function Header({ enc, open, secs, provider, refresh }: { enc: any; open:
           : none ? <span title={`Asked by ${none.by}`}>No known allergies · asked {dateWords(none.asked_on)}</span>
           : <span title="Nothing is recorded. That is not the same as 'no known allergies'.">Allergies: none recorded</span>}
       </div>
+      {open && <OtherChart pid={enc.patient_id} rows={ctx.other_charts} mixed={ctx.mixed_up} />}
       <LanguageChip p={enc} />
       {open && ctx.newer_visit && <p className="chartalert warn" data-testid="newer-visit">A newer visit was signed on {dateWords(ctx.newer_visit)}. This one is compared only with the visits before it.</p>}
       {/* a missed follow-up is marked under "Follow-ups" (Context.tsx) or beside its tick box (Note.tsx), the insurance under the measurements: each once */}

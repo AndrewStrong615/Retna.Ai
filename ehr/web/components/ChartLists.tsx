@@ -17,7 +17,8 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
   useEffect(() => onTyping?.(typing), [typing]);
   async function send(path: string, body: object, then?: () => void) {
     setErr(""); setBusy(true);
-    try { await api(path, { body }); then?.(); onChange(); } catch (x) { setErr(errText(x)); }
+    try { await api(path, { body }); then?.(); onChange(); }
+    catch (x) { setErr(errText(x)); }
     setBusy(false);
   }
   function save() {

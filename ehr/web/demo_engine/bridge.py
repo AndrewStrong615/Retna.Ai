@@ -136,6 +136,7 @@ class Db:
                 (r"SELECT coalesce\(max\(version\), 0\) \+ 1 AS v FROM notes", lambda: [{"v": v["last_version"] + 1}]),
                 (r"SELECT \* FROM physician_drafts .* request_id = ", lambda: [wd] if wd and str(wd["request_id"]) == str(args[-1]) else []),
                 (r"SELECT .* FROM physician_drafts .* ORDER BY revision DESC LIMIT 1", lambda: [wd] if wd else []),
+                (r"SELECT .* FROM chart_joins ", list),                      # one patient, one chart
                 (r"SELECT first_name, last_name, dob, corrected_at FROM patient_corrections", lambda: v["corrections"]),
                 (r"SELECT first_name, last_name, dob FROM patients", lambda: [v["patient"]]),
                 (r"SELECT 1 FROM patients .* FOR NO KEY UPDATE", lambda: [{}]),

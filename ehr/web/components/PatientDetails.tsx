@@ -2,10 +2,11 @@
 // The patient's details on the chart: who they are, how to reach them, insurance. A wrong name, birthday or sex is corrected with a reason; the
 // old value stays on file and on this page (backend/app/patients.py). Notes that are signed, letters and claims that have gone out do not change.
 import { useEffect, useState } from "react";
-import { api, errText, link } from "@/lib/api";
+import { api, DEMO, errText, link } from "@/lib/api";
 import { askBeforeLeaving } from "@/lib/keys";
 import { born, type Patient } from "@/lib/people";
 import { dateWords } from "@/lib/time";
+import { mayJoin } from "@/components/JoinCharts";
 import { LanguageFields } from "@/components/Language";
 import { Who } from "@/components/PatientPicker";
 
@@ -23,7 +24,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
   const [reason, setReason] = useState("");
   const [ask, setAsk] = useState<{ different_person: boolean; possible_duplicates: Patient[] } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(""), [joined, setJoined] = useState("");      // joined into another chart meanwhile
   const set = (x: V) => { setV({ ...v, ...x }); setAsk(null); setErr(""); };
   const changed = (keys: readonly string[]) => keys.filter((k) => v[k].trim() !== was[k].trim());
   const who = changed(WHO), first = who.length === 1 && who[0] === "sex" && was.sex === "U";   // nobody had asked for the sex: that is no correction
@@ -46,6 +47,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
       if (rest.length) await api(`/patients/${p.patient_id}`, { method: "PATCH", body: Object.fromEntries(rest.map((k) => [k, v[k].trim() || null])) });
       done(said); return;
     } catch (x: any) {
+      setJoined(x.detail?.joined_into ?? "");
       if (x.detail?.possible_duplicates) setAsk(x.detail);
       else {
         // What is on file now? Someone else can have changed it, or it was saved and only the answer was lost. What was typed here stays.
@@ -72,10 +74,10 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
     {ask && <div className="alert warn" role="alert" data-testid="look-again">
       {ask.different_person && <p style={{ margin: "0 0 8px" }}><b>This would make {p.first_name} {p.last_name}, born {born(p.dob)}, into somebody else.</b> Everything on this chart, allergies and notes included, would then be under the new name. For another person, register a new patient.</p>}
       {ask.possible_duplicates.length > 0 && <><b>There is already a chart like this:</b>
-        {ask.possible_duplicates.map((d) => <div key={d.patient_id} className="row" style={{ marginTop: 8 }}><span style={{ flex: 1 }}><Who p={d} />{d.why && <span className="m" style={{ display: "block" }}>{d.why}</span>}</span><a className="btn" href={link(`/patient?id=${d.patient_id}`)} target="_blank" rel="noreferrer">Look at it</a></div>)}
-        <p className="sm" style={{ margin: "8px 0" }}>If both are the same person, use the chart with the history from now on: two charts cannot be joined yet.</p></>}
+        {ask.possible_duplicates.map((d) => <div key={d.patient_id} className="row" style={{ marginTop: 8 }}><span style={{ flex: 1 }}><Who p={d} />{d.why && <span className="m" style={{ display: "block" }}>{d.why}</span>}</span><a className="btn" href={link(`/patient?id=${d.patient_id}`)} target="_blank" rel="noreferrer">Look at it</a>{mayJoin() && <a className="btn" href={link(`/join?a=${p.patient_id}&b=${d.patient_id}`)}>Compare and join</a>}</div>)}
+        <p className="sm" style={{ margin: "8px 0" }}>If both are the same person, {mayJoin() ? "join the two charts instead of correcting this one" : DEMO ? "use the chart with the history from now on" : "ask the front desk to join the two charts"}.</p></>}
       <button onClick={() => save(true)}>{ask.different_person ? `${p.first_name} ${p.last_name} and ${v.first_name.trim()} ${v.last_name.trim()} are one person: correct this chart` : "Correct it anyway"}</button></div>}
-    {err && <p className="bad" role="alert">{err}</p>}
+    {err && <p className="bad" role="alert">{err}{joined && <> <a className="btn mini" href={link(`/patient?id=${joined}`)} target="_blank" rel="noreferrer">Open that chart</a></>}</p>}
     <p /><div className="row">{!ask && <button className="primary" disabled={!v.first_name.trim() || !v.last_name.trim() || !v.dob || (correcting && reason.trim().length < 3)} onClick={() => save()}>Save</button>}
       <button onClick={close}>Cancel</button></div></fieldset></div>;
 }

@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { dialogOpen, noRepeat, setBusy } from "@/lib/keys";
+import { OtherChart } from "../JoinCharts";
 import { doneToday, drugsOpen, warnsOf } from "@/lib/encounter/treatments";
 import { claimCodes } from "@/lib/encounter/model";
 import { DrugQuestion, setTreatment } from "@/components/Treatments";
@@ -240,6 +241,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             {words && <><p><b>Assessment:</b> {n.findings.assessment_text}</p><p><b>Plan:</b> {n.findings.plan_text || "none"}</p></>}</div>
           {r.recheck.length > 0 && <p className="muted small">The server will re-check {r.recheck.length} earlier problem{r.recheck.length > 1 ? "s" : ""}.</p>}
           <div className="signfoot">
+          <div className="othercharts"><OtherChart pid={w.enc.patient_id} rows={w.enc.context?.other_charts} mixed={w.enc.context?.mixed_up} short /></div>
           {!canSign && !submitting && !readsSaving() && <p className="warn" role="status" data-testid="dialog-blocked">{warnings.length > 0 ? <><b>Drug warning.</b> {warnings.map((x) => x.message).join(". ")}. {asks > 0 && aboveToo ? "Choose another drug above, or go back to the note to keep it." : "Go back to the note to decide."}</> : <>Cannot sign yet: {r.headline}</>}{w.status === "failed" && <> {w.syncError?.message} <button className="link" onClick={() => w.flush()}>Try again</button></>}</p>}
           {why && <p className="warn" role="alert" data-testid="not-signed">{why}</p>}
           {/* Sign comes first in the Tab order (Tab, then Enter); row-reverse keeps it on the right */}

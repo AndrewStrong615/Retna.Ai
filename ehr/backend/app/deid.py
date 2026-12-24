@@ -48,19 +48,32 @@ def dob_forms(dob) -> set[str]:
 
 
 # A patient's names for mask(), one per line: the one on the chart and those it had before a correction (a maiden name is still said, and an
-# earlier dictation holds the misspelled one). In place of "p.first_name, p.last_name" in a query on patients p.
-NAMES = ", ".join(f"concat_ws(E'\\n', p.{n}, (SELECT string_agg(DISTINCT c.{n}, E'\\n') FROM patient_corrections c WHERE c.patient_id = p.patient_id)) AS {n}"
+# earlier dictation holds the misspelled one) or on a chart that was joined into it. In place of "p.first_name, p.last_name" in a query on patients p.
+NAMES = ", ".join(f"concat_ws(E'\\n', p.{n}, (SELECT string_agg(DISTINCT c.{n}, E'\\n') FROM former_identities c WHERE c.patient_id = p.patient_id)) AS {n}"
                   for n in ("first_name", "last_name"))
 
 
-def names_then(conn, patient_id, at) -> tuple:
+def names_then(conn, patient_id, at, encounter_id=None) -> tuple:
     """(first names, last names, birthday) for mask(), as they stood at a moment: a draft is compared with its dictation masked the way it was when the draft was made.
-    Masked with a chart corrected since, "[PATIENT] Lopez" in a quote is no longer what the dictation says."""
-    rows = conn.execute("SELECT first_name, last_name, dob, corrected_at FROM patient_corrections WHERE patient_id = %s ORDER BY corrected_at", (patient_id,)).fetchall()
-    now = conn.execute("SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", (patient_id,)).fetchone()
+    Masked with a chart corrected since, "[PATIENT] Lopez" in a quote is no longer what the dictation says. A visit that has changed charts (join_charts.py) had the names of the chart it was on then."""
+    joins = conn.execute("SELECT kept, other, first_name, last_name, dob, joined_at, undone_at, moved -> 'encounters' ? %(e)s AS visit FROM chart_joins "
+                         "WHERE kept = %(p)s OR other = %(p)s OR moved -> 'encounters' ? %(e)s ORDER BY joined_at", {"p": patient_id, "e": str(encounter_id)}).fetchall()
+    during = lambda j: j["joined_at"] <= at and (j["undone_at"] is None or at < j["undone_at"])      # noqa: E731
+    mine = [j for j in joins if j["visit"]]
+    chart = next((j["kept"] for j in mine if during(j)), next((j["other"] for j in mine if j["joined_at"] > at), patient_id))
+    now = conn.execute("SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", (chart,)).fetchone() \
+        or conn.execute("SELECT first_name, last_name, dob FROM chart_joins WHERE other = %s AND undone_at IS NULL", (chart,)).fetchone()      # joined into another one meanwhile
+    rows = _corrected(conn, chart)
     then = next((r for r in rows if r["corrected_at"] > at), now)
     known = [then, *(r for r in rows if r["corrected_at"] <= at)]
+    for j in joins:
+        if j["kept"] == chart and during(j):
+            known += [j, *(r for r in _corrected(conn, j["other"]) if r["corrected_at"] <= j["joined_at"])]
     return "\n".join(r["first_name"] for r in known), "\n".join(r["last_name"] for r in known), then["dob"]
+
+
+def _corrected(conn, patient_id):
+    return conn.execute("SELECT first_name, last_name, dob, corrected_at FROM patient_corrections WHERE patient_id = %s ORDER BY corrected_at", (patient_id,)).fetchall()
 
 
 _BESIDE = r"[\s.-]+"

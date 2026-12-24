@@ -47,6 +47,7 @@ const plain = (touch) => {
 (async () => {
   const desk = await apiLogin('frontdesk'), prov = await apiLogin('provider');
   const p = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Bea', last_name: 'Button' + crypto.randomBytes(3).toString('hex'), dob: '1948-07-19', insurance_payer_id: 'DEMO1', insurance_member_id: 'M7' } }), P = p.patient_id;
+  const Q = (await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Bea', last_name: p.last_name, dob: '1948-07-19', insurance_payer_id: 'AETNA' } })).patient_id;      // a second chart of the same person
   await api(`/patients/${P}/allergies`, { token: prov, body: { substance: 'sulfa', reaction: 'rash' } });
   await api(`/patients/${P}/medications`, { token: prov, body: { name: 'latanoprost 0.005% both eyes at bedtime' } });
   const visit = async (transcript) => { const E = (await api('/encounters', { token: prov, body: { patient_id: P } })).encounter_id; if (transcript) await api(`/encounters/${E}/process`, { token: prov, body: { transcript } }); return E; };
@@ -54,7 +55,7 @@ const plain = (touch) => {
   const drafts = { laptop: await visit(NOTE), tablet: await visit(NOTE) }, empty = await visit();
   const signed = psql(`SELECT encounter_id FROM encounters JOIN users u ON u.user_id = provider_id WHERE u.email = 'provider@demo.example' AND status IN ('signed', 'billed') ORDER BY encounters.created_at DESC LIMIT 1`);
   const PAGES = { provider: ['/worklist', '/tasks', '/patients', `/patient?id=${P}`, `/visit?id=${empty}`, `/visit?id=${empty}&view=classic`, `/visit?id=${drafts.laptop}&view=classic`, ...(signed ? [`/visit?id=${signed}`, `/summary?id=${signed}`] : []), '/sessions'],
-    technician: ['/worklist', `/intake?id=${empty}`, `/patient?id=${P}`, '/tasks'], frontdesk: ['/schedule', '/patients', '/tasks', `/patient?id=${P}`, '/balances'], biller: ['/claims', '/claims/prices', '/tasks', '/balances', `/patient?id=${P}`], admin: ['/staff', '/reports', '/balances', `/patient?id=${P}`] };
+    technician: ['/worklist', `/intake?id=${empty}`, `/patient?id=${P}`, '/tasks'], frontdesk: ['/schedule', '/patients', '/tasks', `/patient?id=${P}`, `/join?a=${P}&b=${Q}`, '/balances'], biller: ['/claims', '/claims/prices', '/tasks', '/balances', `/patient?id=${P}`], admin: ['/staff', '/reports', '/balances', `/patient?id=${P}`] };
   const browser = await chromium.launch(), found = [];   // every page is looked at before the script says what is wrong
   try {
     for (const [size, width, height, touch] of [['laptop', 1366, 900, false], ['tablet', 834, 1194, true]]) await Promise.all(Object.entries(PAGES).map(async ([role, pages]) => {

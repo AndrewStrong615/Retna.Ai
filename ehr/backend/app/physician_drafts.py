@@ -91,7 +91,7 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
     never an input. The clinical rules themselves stay in signing.py / scribe_review.py."""
     from .main import _plan_words, chart_lists
     ai = scribe.ScribeResult(**{k: ai_row["content"][k] for k in scribe.ScribeResult.model_fields if k in ai_row["content"]})
-    masked = deid.mask(ai_row["transcript"], *deid.names_then(conn, e["patient_id"], ai_row["created_at"]))
+    masked = deid.mask(ai_row["transcript"], *deid.names_then(conn, e["patient_id"], ai_row["created_at"], e["encounter_id"]))
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (e["encounter_id"],)).fetchone() or {}
     c = DraftContent(**content)
     lists = chart_lists(conn, e["patient_id"], active_only=True)

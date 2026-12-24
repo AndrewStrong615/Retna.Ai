@@ -1,5 +1,6 @@
 """Read auditing. Writes are logged by database triggers (001_init.sql); reads cannot
 fire triggers, so every query that returns PHI goes through read() below."""
+import contextlib
 import threading
 import time
 
@@ -25,6 +26,7 @@ class Request:
     def __init__(self, session, route, background):
         self.session, self.route, self.background = session, route, background
         self.logged = {}
+        self.a_line = False
         self.reads = []   # outside the transaction, so failed() can log them again after a rollback
 
     def new(self, pairs, rows, key):
@@ -55,11 +57,22 @@ class Request:
             _shown.update(self.logged)
 
     def detail(self):
-        return Jsonb({"route": self.route, **({"background": True} if self.background else {})})
+        return Jsonb({"route": self.route, **({"background": True} if self.background else {}), **({"line": True} if self.a_line else {})})
 
 
 def track(conn, request: Request | None):
     conn._audit_request = request
+
+
+@contextlib.contextmanager
+def a_line(conn):
+    """What is read in here stands as one line on another patient's page: that is like a list, nobody opened this chart."""
+    request = getattr(conn, "_audit_request", None) or Request(None, "part of a change", False)
+    request.a_line = True
+    try:
+        yield
+    finally:
+        request.a_line = False
 
 
 def read(conn, table, rows, key):
@@ -113,20 +126,23 @@ def failed(user, request, exc, tracked: Request | None):
 # Every audited table that belongs to a patient: which record_id its audit rows carry, and how it leads to the patient.
 _VISITS = "encounter_id IN (SELECT encounter_id FROM encounters WHERE patient_id = %(p)s)"
 _STUDIES = "study_id IN (SELECT study_id FROM imaging_studies WHERE patient_id = %(p)s)"
-_OWN = "patient_id = %(p)s"
+# a chart that was joined into this one (join_charts.py): who opened it before, and what stayed behind on it
+_JOINED = "SELECT other FROM chart_joins WHERE kept = %(p)s AND undone_at IS NULL"
+_OWN = f"(patient_id = %(p)s OR patient_id IN ({_JOINED}))"
 CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_id", _OWN), "encounters": ("encounter_id", _OWN), "clinical_findings": ("encounter_id", _VISITS),
          "notes": ("note_id", _VISITS), "spoken_words": ("encounter_id", _VISITS), "physician_drafts": ("draft_id", _OWN), "prescriptions": ("rx_id", _VISITS),
          "billing_claims": ("claim_id", _VISITS), "patient_payments": ("payment_id", _OWN), "allergies": ("allergy_id", _OWN),
          "medications": ("med_id", _OWN), "treatments": ("treatment_id", _OWN), "letters": ("letter_id", _OWN), "visit_summaries": ("summary_id", _OWN), "iop_targets": ("target_id", _OWN), "problems": ("problem_id", _OWN), "chart_reviews": ("review_id", _OWN),
          "eligibility_checks": ("check_id", _OWN), "prior_auths": ("auth_id", _OWN), "appointments": ("appointment_id", _OWN),
          "recalls": ("recall_id", _OWN), "tasks": ("task_id", _OWN), "imaging_studies": ("study_id", _OWN),
+         "chart_joins": ("join_id", "%(p)s IN (kept, other)"), "charts_apart": ("pair_id", "%(p)s IN (chart_a, chart_b)"),
          "imaging_series": ("series_id", _STUDIES), "imaging_instances": ("instance_id", _STUDIES), "imaging_reads": ("read_id", _STUDIES),
          # these three are logged under the recording's session id
          "ambient_sessions": ("session_id", _OWN), "ambient_finalizations": ("session_id", _VISITS), "ambient_identity_holds": ("session_id", _VISITS)}
 
 # Routes that show many patients at once: the name was on a screen, nobody opened this chart.
 LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments",
-         "/recalls", "/imaging/unread", "/claims", "/balances")
+         "/recalls", "/imaging/unread", "/claims", "/balances", "/chart-doubles")
 REPEATED = (*LISTS, "/encounters/{encounter_id}", "/encounters/{encounter_id}/spoken-words")   # the worklist's "up next" card fetches its visit with every refresh
 
 
@@ -134,10 +150,11 @@ def chart_access(conn, patient_id, days):
     """Per day and person: how often they opened the chart, had it on a screen that
     fetched it by itself (`shown`: the "up next" card, an open visit refreshing), saw the patient on a list, and what they changed. Days are the
     clinic's. READ rows from before migration 034 do not say which route showed them, so they are counted as `unknown`."""
-    records = " UNION ALL ".join(f"SELECT '{t}' AS table_name, {key}::text AS record_id FROM {t} WHERE {where}" for t, (key, where) in CHART.items())
+    records = " UNION ALL ".join(f"SELECT '{t}' AS table_name, {key}::text AS record_id FROM {t} WHERE {where}" for t, (key, where) in CHART.items()) + \
+        f" UNION ALL SELECT 'patients', other::text FROM ({_JOINED}) j"      # hidden from every query on patients
     return conn.execute(
         f"""WITH mine AS (SELECT DISTINCT * FROM ({records}) r),
-        rows AS (SELECT a.*, CASE WHEN action <> 'READ' THEN 'changed' WHEN detail->>'route' = ANY(%(lists)s) THEN 'listed'
+        rows AS (SELECT a.*, CASE WHEN action <> 'READ' THEN 'changed' WHEN detail->>'route' = ANY(%(lists)s) OR detail->>'line' = 'true' THEN 'listed'
                                   WHEN detail->>'background' = 'true' THEN 'shown'
                                   WHEN detail ?| ARRAY['route', 'via'] THEN 'opened' ELSE 'unknown' END AS how
                  FROM audit_logs a JOIN mine USING (table_name, record_id)

@@ -26,6 +26,11 @@ POLICY = {
     ("POST", "/patients"): FRONT,
     ("PATCH", "/patients/{patient_id}"): FRONT,
     ("POST", "/patients/{patient_id}/correct"): FRONT,                    # test_patients
+    ("GET", "/chart-doubles"): {"frontdesk", "admin"},                    # two charts of one person: test_join_charts
+    ("POST", "/patients/{patient_id}/apart"): {"frontdesk", "admin"},
+    ("GET", "/patients/{patient_id}/join/{other}"): {"frontdesk", "admin"},
+    ("POST", "/patients/{patient_id}/join"): {"frontdesk", "admin"},
+    ("POST", "/chart-joins/{join_id}/separate"): {"frontdesk", "admin"},
     ("POST", "/patients/search"): FRONT | {"biller"},
     ("GET", "/patients/{patient_id}"): FRONT | {"biller"},
     ("POST", "/patients/{patient_id}/allergies"): FRONT,
@@ -155,7 +160,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id")})
 
 
 @pytest.fixture(scope="module")
@@ -220,12 +225,15 @@ def other(env, heads):
     w.redis_client = w_redis
     problem = c.post(f"/patients/{pid}/problems", headers=h["technician"], json={"description": "Asthma"}).json()
     treatment = c.post(f"/patients/{pid}/treatments", headers=h["technician"], json={"name": "Intravitreal injection", "eye": "OD", "done_on": "2025-03-01"}).json()[0]
+    twice = [c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Twice", "last_name": "Registered", "dob": "1950-01-01"}).json()["patient_id"] for _ in range(2)]
+    shown = c.get(f"/patients/{twice[0]}/join/{twice[1]}", headers=h["frontdesk"]).json()["shown"]
+    join = c.post(f"/patients/{twice[0]}/join", headers=h["frontdesk"], json={"other": twice[1], "reason": "registered twice", "shown": shown}).json()
     return {"patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
             "session_id": jwt_claims(h["provider"])["sid"], "instance_id": img["instance_id"],
-            "payment_id": payment["payment_id"], "treatment_id": treatment["treatment_id"],
+            "payment_id": payment["payment_id"], "other": twice[0], "join_id": join["join_id"], "treatment_id": treatment["treatment_id"],
             "letter_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"][0]["letter_id"]}
 
 
@@ -302,6 +310,9 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/claims/{claim_id}/correct"): {"reason": "wrong code", "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
                                                  "cpt_codes": [{"code": "92012", "description": "", "modifiers": []}]},
         ("POST", "/patients/{patient_id}/correct"): {**{"first_name": "Any", "last_name": "Body", "dob": "1960-01-01", "sex": "U"}, "was": {"first_name": "Any", "last_name": "Body", "dob": "1960-01-01", "sex": "U"}, "reason": "misspelled"},
+        ("POST", "/patients/{patient_id}/apart"): {"other": "00000000-0000-4000-8000-000000000006"},
+        ("POST", "/patients/{patient_id}/join"): {"other": "00000000-0000-4000-8000-000000000006", "reason": "twice", "shown": "x"},
+        ("POST", "/chart-joins/{join_id}/separate"): {"reason": "two people"},
         ("POST", "/allergies/{allergy_id}/remove"): {"reason": "entered in error"},
         ("POST", "/problems/{problem_id}/end"): {"outcome": "mistake", "reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},

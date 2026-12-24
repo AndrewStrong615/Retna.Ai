@@ -32,6 +32,7 @@
 @media (pointer: coarse) { .ws .signscan .offer, .ws .scanask .allreads button, .ws .signscan .what > .link { min-height: 44px; } }
 /* Sign, and why it cannot be pressed, stay in sight when the window is taller than the screen. The window hangs from the top: a warning that comes in makes it longer and moves no button above it. */
 .ws .signfoot { position: sticky; bottom: -18px; margin: 0 0 -18px; padding: 10px 0 18px; background: var(--surface); } .ws .signfoot > p { margin: 0 0 10px; }
+.ws .signfoot .othercharts { max-height: 26vh; overflow-y: auto; }
 .ws .signrow { justify-content: flex-start; flex-direction: row-reverse; }
 .ws .scrim2:has(> [data-testid=sign-dialog]) { align-items: flex-start; padding-top: 7vh; } .ws .dlg2[data-testid=sign-dialog] { max-height: 90vh; }
 .ws .again { margin: 0 0 12px; } .ws .again p { margin: 4px 0 0; font-size: 14.5px; white-space: pre-wrap; }
