@@ -51,21 +51,21 @@ LONGEST = 1400      # pixels of a picture shown in the page; the original is a f
 
 def _loose(conn, pid) -> dict:
     """What was said at a visit and nobody has settled yet (open tasks of signing, also once "not done" sent them on to the physicians): a list that said nothing about it would read as "no allergy", or
-    as "keep taking it". An allergy is said for as long as its task is open: "nausea" on the chart does not answer "hives". A stop is over when no line of that medicine is left, nor one typed since
-    (a correction, "PF" to "Pred Forte", is a new line), unless a physician took the line off."""
+    as "keep taking it". An allergy is said for as long as its task is open: "nausea" on the chart does not answer "hives". A stop is over when no line of that medicine is left, nor one typed when
+    the staff took it off: a correction ("PF" to "Pred Forte") is a new line, and the old one is stopped."""
     out = {"allergies": [], "problems": [], "stops": []}
     kinds = {said_risks.ALLERGY_TASK: "allergies", said_risks.DISEASE_TASK: "problems", OPEN_STOP: "stops"}
     asked = audit.read(conn, "tasks", conn.execute("SELECT task_id, title, created_at FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE ANY(%s) ORDER BY created_at",
                                                    (pid, [f"{x}{t}%" for x in ("", "Not done: ") for t in kinds])).fetchall(), "task_id")
     lines = conn.execute("SELECT name, recorded_at FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall()
-    done = conn.execute("SELECT name, eye, sig, stopped_at FROM medications m JOIN users u ON u.user_id = m.stopped_by WHERE patient_id = %s AND u.role = 'provider'", (pid,)).fetchall()
+    staff = conn.execute("SELECT name, eye, sig, stopped_at FROM medications m JOIN users u ON u.user_id = m.stopped_by WHERE patient_id = %s AND u.role <> 'provider'", (pid,)).fetchall()
     for t in asked:
         title = t["title"].removeprefix("Not done: ")
         start = next(k for k in kinds if title.startswith(k))
         words = title.removeprefix(start)
         said = words.removeprefix(STOP).lower()
-        doctor = any(x["stopped_at"] > t["created_at"] and med_list.label(x).lower().startswith(said) for x in done)      # a physician took this very line off
-        if kinds[start] == "stops" and not any(not words.startswith(STOP) or x["recorded_at"] > t["created_at"] and not doctor or med_list.drugs(x["name"]) & med_list.drugs(said) or any(w in said for w in med_list.drugs(x["name"])) for x in lines):
+        off = [x["stopped_at"] for x in staff if x["stopped_at"] > t["created_at"] and med_list.label(x).lower().startswith(said)]      # when somebody of the staff took this very line off
+        if kinds[start] == "stops" and not any(not words.startswith(STOP) or any(abs(x["recorded_at"] - at) < dt.timedelta(hours=1) for at in off) or med_list.drugs(x["name"]) & med_list.drugs(said) or any(w in said for w in med_list.drugs(x["name"])) for x in lines):
             continue
         if words not in out[kinds[start]]:
             out[kinds[start]].append(words)

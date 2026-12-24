@@ -905,9 +905,13 @@ def test_a_corrected_spelling_does_not_answer_the_question(env, h):
     m = listed(env, h, pid, "medications", name="timolol 0.5%", eye="OU", sig="bid")
     visit(env, h, "Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: stop timolol. Return in 1 month.", pid=pid)
     owner(env, "UPDATE tasks SET title = replace(title, 'timolol', 'timilol') WHERE patient_id = %s", pid)
+    owner(env, "UPDATE medications SET name = 'timilol 0.5%%' WHERE med_id = %s", m["med_id"])
     listed(env, h, pid, "medications", name="timolol 0.5%", eye="OU", sig="bid")
     assert env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["technician"], json={"reason": "spelling corrected"}).status_code == 200
-    assert "timilol" in part(words(paper(env, h, pid)), "Not settled yet", "Problems")
+    t = words(paper(env, h, pid))
+    assert "timilol" in part(t, "Not settled yet", "Problems")
+    owner(env, "UPDATE medications SET recorded_at = now() + interval '3 hours' WHERE patient_id = %s AND status = 'active'", pid)      # typed at another time: no correction
+    assert "Not settled yet" not in words(paper(env, h, pid))
 
 
 def test_a_finding_taken_over_from_an_earlier_exam_says_so(env, h):
