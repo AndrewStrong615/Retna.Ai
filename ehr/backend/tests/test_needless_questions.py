@@ -16,6 +16,9 @@ from tests.test_phase1 import env, pytestmark  # noqa: F401
 VISITS = {x["name"]: x for x in json.loads((pathlib.Path(__file__).parent / "whole_visits.json").read_text(encoding="utf-8"))}
 ASKED = {
     "post-op week one": {"medications[prednisolone#1]"},                      # a taper with no eye said: the eye is the physician's to confirm
+    "diabetic retinopathy with DME": {"macula_od"},                           # the OCT thickness really is not in the note
+    # what a test measured is never written down by itself (test_results.py): one press puts the words into the note. Before, these four were lost without a question
+    **{k: {"findings[tests]"} for k in ("glaucoma on drops", "dry eye", "glaucoma suspect", "stable keratoconus")},
     "corneal ulcer, contact lens": {"orders[referral]"},                      # a referral "if not better" that nobody would otherwise see
     "self-corrected eye": {"orders[oculoplastics-for-biopsy-left#1]", "diagnoses[d49.2-os#1]"},      # "right, sorry, left lower lid"; a "lesion" may be anything
     "steroid responder": {"medications[prednisolone#1]", "diagnoses[h40.041-od#1]"},      # no eye said with the taper; "steroid response" can be the good kind

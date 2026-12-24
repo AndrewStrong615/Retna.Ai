@@ -508,7 +508,7 @@ def _mock(text):
             if shot not in procs:
                 procs.append(shot)
             continue
-        if (test_results.not_ours(s) or test_results.NO_BILL.search(s)) and re.search(r"\boct\b|fundus photo", low):      # an OCT from another clinic is not on our claim
+        if (test_results.not_ours(s) or test_results.NO_BILL.search(s) or test_results.NOT_DONE.search(s)) and re.search(r"\boct\b|fundus photo", low):      # an OCT from another clinic is not on our claim
             continue
         if re.search(r"\boct\b", low):
             nerve = re.search(r"nerve|rnfl|glaucoma", low)

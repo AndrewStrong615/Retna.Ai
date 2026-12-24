@@ -206,6 +206,27 @@ def test_an_unsure_or_partial_later_result_does_not_hide_the_earlier_one(new, ol
     assert (old, 1) in _kept((new, 2), (old, 1))
 
 
+@pytest.mark.parametrize("new", ["Gonioscopy in 2015 was open both eyes.", "Gonioscopy last year open both eyes.", "Last gonioscopy showed open angles both eyes.", "Gonioscopy open both eyes by history.", "Pachymetry measured in 2015 was 560 both eyes.", "Previous pachymetry 560 both eyes."])
+def test_an_old_value_told_today_does_not_hide_the_measured_one(new):
+    old = "Gonioscopy narrow both eyes." if "onio" in new else "Pachymetry 480 both eyes."
+    assert _kept((new, 2), (old, 1)) == [(new, 2), (old, 1)]
+
+
+@pytest.mark.parametrize("new", ["Gonioscopy left eye angle closure.", "Gonioscopy appositional closure right eye.", "NVA left eye.", "Gonioscopy shows neovascularization left eye.", "Gonioscopy left eye is now occluded.", "Gonioscopy plateau iris both eyes.", "Gonioscopy blood in the angle left eye."])
+def test_whatever_is_new_in_the_angle_stands_at_the_next_visits(new):
+    assert _kept((new, 2), ("Gonioscopy open both eyes.", 1))[0] == (new, 2)
+
+
+@pytest.mark.parametrize("late", ["Schedule LPI left eye, angle is narrow there.", "Return in 2 weeks instead since the left angle is closed.", "Order LPI, the left angle was closed on gonioscopy.", "Repeat pachymetry next visit, 520 was measured through a scar."])
+def test_a_plan_in_a_correction_does_not_hide_what_it_says(late):
+    assert (late, 9) in _kept(("Gonioscopy open both eyes. Pachymetry 520 both eyes.", 2, (late, 9)))
+
+
+@pytest.mark.parametrize("late, shown", [("Last visit's pachymetry was wrong, it belonged to another patient.", True), ("The old gonioscopy is wrong, angles are narrow.", True), ("Angles are narrow, not open.", True), ("Gonioscopy next visit.", False), ("Yes, gonioscopy was performed.", False)])
+def test_a_correction_written_at_a_later_visit_without_a_result(late, shown):
+    assert ((late, 9) in _kept((None, 2, (late, 9)), ("Gonioscopy open both eyes. Pachymetry 520 both eyes.", 1))) == shown
+
+
 def test_a_late_correction_of_an_old_visit_does_not_hide_a_newer_measurement():
     assert _kept(("Pachymetry 540 both eyes.", 3), ("Pachymetry 500 both eyes.", 2, ("Pachymetry was 505 both eyes.", 9))) == [("Pachymetry 540 both eyes.", 3)]
     assert _kept((None, 3, ("Pachymetry was 505 both eyes.", 9)), ("Pachymetry 500 both eyes.", 2)) == [("Pachymetry was 505 both eyes.", 9), ("Pachymetry 500 both eyes.", 2)]
@@ -236,7 +257,7 @@ def test_a_result_said_later_is_the_same_question():
 
 
 def test_long_and_odd_input_is_quick():
-    for text in ("Pachymetry 510 right, 515 left. " * 1300, "gonioscopy open " * 2500, "angle, " * 6000, "pachymetry " * 3600, "oct " * 10000, "a" * 40000):
+    for text in ("Pachymetry 510 right, 515 left. " * 1300, "gonioscopy open " * 2500, "angle, " * 6000, "pachymetry " * 3600, "oct " * 10000, "a" * 40000, "Pachymetry " + "5" * 30000, "schirmer, " + "4, right, " * 4000):
         T.pieces.cache_clear(); T._spoken.cache_clear()
         t = time.perf_counter()
         r = scribe.ScribeResult.model_validate(scribe.structure("x", {}).model_dump())
@@ -328,12 +349,37 @@ def test_two_values_or_an_impossible_one_in_the_box_are_asked_about():
 SENTENCES = json.loads((pathlib.Path(__file__).parent / "test_result_sentences.json").read_text())
 
 
+@pytest.mark.parametrize("said, line", [
+    ("schirmer, 4, right, 9, left, cornea, staining both eyes", "schirmer, 4, right, 9, left"), ("gonioscopy, open, right, closed, left, assessment, angle closure left eye", "gonioscopy, open, right, closed, left"),
+    ("pachymetry, 555, right eye, 470, left eye, assessment, glaucoma suspect", "pachymetry, 555, right eye, 470, left eye"), ("pachymetry, right eye, 510, left eye, 515, cornea clear", "pachymetry, right eye, 510, left eye, 515"),
+    ("Pachymetry. Right eye. 545. Left eye. 550.", "Pachymetry. Right eye 545. Left eye 550."), ("gonioscopy open both eyes plan return in a year", "gonioscopy open both eyes")])
+def test_speech_with_commas_only_keeps_both_eyes(said, line):
+    (x,), _ = T.lines(said, scribe.structure(said, {}).findings)
+    assert (x["eye"], x["words"]) == ("OU", line)
+
+
+def test_an_eye_that_may_belong_to_the_next_words_is_left_to_the_physician():
+    (x,), rest = T.lines("pachymetry 540, right eye, cornea clear", scribe.structure("x", {}).findings)
+    assert x["eye"] is None and x["eyes"] == ["OD", "OS"] and rest
+
+
+@pytest.mark.parametrize("said", ["Anterior chamber right eye shallow with narrow angles. Gonioscopy left eye narrow.", "Chamber right eye shallow with narrow angle. Gonioscopy narrow both eyes.", "Chamber right eye deep, angle open. Gonioscopy shows left eye open."])
+def test_the_box_of_one_eye_does_not_answer_for_the_other(said):
+    assert read(said)[0]
+
+
+@pytest.mark.parametrize("said, exam", [("FA not repeated today, retina flat both eyes.", "retina flat"), ("Ultrasound of the left eye shows no mass. Right eye nevus flat, 2 disc diameters.", "nevus flat"), ("B scan flat right eye. Left eye retinal tear at 2 o'clock.", "retinal tear"),
+                                        ("FA shows leakage right eye. Left eye retina detached inferiorly.", "retina detached"), ("Pachymetry 520 both eyes, corneal scar left eye.", "corneal scar"), ("Schirmer 5 right eye. Left eye corneal abrasion.", "corneal abrasion")])
+def test_the_exam_of_the_other_eye_said_beside_a_test_keeps_its_question(said, exam):
+    assert any(exam in i.message and i.code != T.CODE for i in scribe.review(scribe.structure(said, {}), said, {}))
+
+
 def test_a_plan_said_behind_a_result_is_no_part_of_it():
     assert read(f"{RESULT}, so if the pressure rises we treat.")[:2] == (RESULT + ".", [])
 
 
 def test_no_dictated_result_of_the_reviewers_is_lost_or_written_down_alone():
-    """1,500 dictations of three reviewers. Nothing stands in the note without a press, and no result is dropped in silence."""
+    """1,880 dictations of four reviewers. Nothing stands in the note without a press, and no result is dropped in silence."""
     lost = []
     for text in SENTENCES["results"]:
         r = scribe.structure(text, {})
