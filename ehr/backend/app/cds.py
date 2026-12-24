@@ -129,6 +129,7 @@ def known(drug: str) -> bool:
 
 
 _TOLERATED = re.compile(r"\b(?:tolerates|tolerated|tolerating|ok(?:ay)? with|fine with|can take|(?:is |was )?not allergic to|(?:denies|no|no known) (?:known )?allerg(?:y|ies) to|denies|without (?:any )?(?:problems?|issues?|reactions?)|ruled out|was not confirmed)\b", re.I)
+_NONE_TO = re.compile(r"^\W*(?:no|denies) (?:known )?(?:(?!except|but|besides|other)[\w-]+(?: or | and |/| )){1,5}allerg(?:y|ies)\W*$", re.I)      # "no iodine or latex allergy"
 _BADLY = re.compile(r"\b(?:not|never|cannot|can'?t|couldn'?t|didn'?t|doesn'?t|unable|poorly|badly|barely|hardly)\b(?! allergic)", re.I)
 
 
@@ -136,7 +137,7 @@ def _as_typed(substance: str) -> tuple[Read, Read]:
     """(what the patient reacts to, what the same line says is fine): "penicillin, tolerates Keflex", "cannot tolerate timolol"."""
     bad, fine = [], []
     for part in re.split(r"[,;.()\n]|\bbut\b|\b(?=tolerates\b)(?<!not )", substance or "", flags=re.I):
-        ok = None if _BADLY.search(part) else _TOLERATED.search(part)
+        ok = None if _BADLY.search(part) else _TOLERATED.search(part) or _NONE_TO.search(part)
         (fine if ok else bad).append(part)
     return read(" , ".join(bad)), read(" , ".join(fine))
 
@@ -159,10 +160,12 @@ def allergy_match(drug: str, substance: str, reaction: str | None = None, severi
     if not same and (_families(fine) & ours or fine.ingredients & d.ingredients):
         return "", ""
     if same:
-        hidden = sorted(x for x in same if x not in (drug or "").lower())
+        hidden = sorted(x for x in same if x not in (drug or "").lower() and x not in " ".join(_words(drug)))
         return "stop", f"it contains {' and '.join(hidden)}" if hidden and len(d.ingredients) > 1 else f"it is {hidden[0]}" if hidden else ""
     if d.unknown & s.unknown or (d.others & s.others) - _TOO_WIDE:
         return "stop", ""
+    if not (d.ingredients or s.ingredients or d.others or s.others or s.families) and f" {' '.join(_words(re.sub(r'[(:].*', '', substance or '')))} " in f" {' '.join(_words(drug))} " and len(re.sub(r"\W", "", substance or "")) > 2:
+        return "stop", ""                                                     # a drug that is not in the table, named the same: "5-FU", "tPA"
     typed = re.search(r"\(([^)]*)\)?|[-\u2013:] ([^,;]*)$", substance or "")                # "aspirin (GI upset)", "aspirin - nausea"
     said = str(reaction or "") or (typed and (typed[1] or typed[2])) or ""
     mild = bool(_NO_ALLERGY.fullmatch(said.strip())) and (severity or "").lower() != "severe"
@@ -223,6 +226,7 @@ def _disease_risk(m: dict, p: dict, problems: list[dict]) -> tuple[str, str]:
 _ONLY_STOPS = re.compile(r"\W*(?:please )?(?:stop(?:ped)?|discontinued?|d/?c'?d?|hold|held)(?: (?:it|this|using|taking|now|today|immediately|completely|for now|the|drops?|in|both|right|left|eyes?|od|os|ou|permanently))*(?: (?:due to|because of) [^,;.]*)?\W*", re.I)
 
 
+_ALLERGY = r"\b(?:allerg(?:y|ies|ic)|(?<!contrast )(?<!light )(?:hyper)?sensitivity|intolerance)"        # on the problem list: "Allergic to iodine", "Betadine sensitivity"
 _WHOSE = "; probably a relative's"        # said_risks._relative
 
 
@@ -247,8 +251,8 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
     """meds: drafts from this visit ({"name", "eye", "sig"}), or drugs given at it (also "given" and "label", drug_check.given). Returns [{id, severity, message, source}]."""
     out = []
     # an allergy that somebody wrote on the problem list: "Z88.2 Allergy status to sulfonamides", "Sulfa allergy"
-    allergies = [*allergies, *({"allergy_id": p.get("problem_id"), "substance": re.sub(r"\ballergy(?: status)?(?: to)?\b", "", p["description"], flags=re.I).strip(), "listed": True} for p in problems
-                               if p.get("status", "active") == "active" and re.search(r"\ballergy\b", p.get("description") or "", re.I) and not re.search(r"\b(?:no|denies|family)\b", p["description"], re.I))]
+    allergies = [*allergies, *({"allergy_id": p.get("problem_id"), "substance": re.sub(rf"{_ALLERGY}(?: status)?(?: to)?\b", "", p["description"], flags=re.I).strip(), "listed": True} for p in problems
+                               if p.get("status", "active") == "active" and re.search(rf"{_ALLERGY}\b", p.get("description") or "", re.I) and not re.search(r"\b(?:no|denies|family)\b", p["description"], re.I))]
     seen: dict[str, int] = {}
     for m in meds:
         name = m.get("name") or ""

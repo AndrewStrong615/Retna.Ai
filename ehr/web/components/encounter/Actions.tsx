@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { dialogOpen, noRepeat, setBusy } from "@/lib/keys";
-import { doneToday, drugsOpen } from "@/lib/encounter/treatments";
+import { doneToday, drugsOpen, warnsOf } from "@/lib/encounter/treatments";
 import { claimCodes } from "@/lib/encounter/model";
 import { DrugQuestion, setTreatment } from "@/components/Treatments";
 import { EyeB } from "./Header";
@@ -172,7 +172,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   // The sentences that name a drug stand above its buttons: a drug may be named because it was stopped, or for the other eye.
   const quotes = (n?.drug_quotes ?? []).map((q) => q.text);
   // A drug pressed above is checked at once: what is wrong with it is said here, not only that something is (backend/app/drug_check.py).
-  const warnings = w.rows.filter((x) => x.kind === "alert" && x.state === "open").map((x) => x.message);
+  const warnings = w.rows.filter((x) => x.kind === "alert" && x.state === "open"), aboveToo = warnings.every((x) => drugs.some((i) => warnsOf(x.id, rows[i].drug)));
   const isDone = (d: Due) => d.ids.every((x) => w.fulfil?.has(x));
   const fu = (w.enc.context?.recalls ?? []).filter((x: any) => w.fulfil?.has(x.recall_id));
   const [one, rest] = r.headline.split(/(?<=to resolve before signing)(?=:)/);   // one row: which kinds they are is said by the dots beside it, and read aloud
@@ -233,7 +233,8 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
           <div className="again" data-tablast><button className="link" aria-expanded={words} onClick={() => setWords(!words)} data-testid="sum-words">{words ? "Hide" : "Show"} assessment and plan</button>
             {words && <><p><b>Assessment:</b> {n.findings.assessment_text}</p><p><b>Plan:</b> {n.findings.plan_text || "none"}</p></>}</div>
           {r.recheck.length > 0 && <p className="muted small">The server will re-check {r.recheck.length} earlier problem{r.recheck.length > 1 ? "s" : ""}.</p>}
-          {!canSign && !submitting && !readsSaving() && <p className="warn" role="status" data-testid="dialog-blocked">{warnings.length > 0 ? <><b>Drug warning.</b> {warnings.join(". ")}. {asks && drugs.length ? "Choose another drug above, or go back to the note to keep it." : "Go back to the note to decide."}</> : <>Cannot sign yet: {r.headline}</>}{w.status === "failed" && <> {w.syncError?.message} <button className="link" onClick={() => w.flush()}>Try again</button></>}</p>}
+          <div className="signfoot">
+          {!canSign && !submitting && !readsSaving() && <p className="warn" role="status" data-testid="dialog-blocked">{warnings.length > 0 ? <><b>Drug warning.</b> {warnings.map((x) => x.message).join(". ")}. {asks > 0 && aboveToo ? "Choose another drug above, or go back to the note to keep it." : "Go back to the note to decide."}</> : <>Cannot sign yet: {r.headline}</>}{w.status === "failed" && <> {w.syncError?.message} <button className="link" onClick={() => w.flush()}>Try again</button></>}</p>}
           {why && <p className="warn" role="alert" data-testid="not-signed">{why}</p>}
           {/* Sign comes first in the Tab order (Tab, then Enter); row-reverse keeps it on the right */}
           <div className="row signrow">
@@ -248,6 +249,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             }} data-testid="confirm-sign" aria-disabled={!(ml || mlErr)}>{ml || mlErr ? chosenReads.n ? `Sign and save ${chosenReads.n} read${chosenReads.n > 1 ? "s" : ""}` : <>Sign {w.enc.first_name}&rsquo;s note</> : "Checking the chart…"}</button>
             <button onClick={() => setDlg(false)} onKeyDown={noRepeat} data-testid="sign-back">Back to note</button>
             <span className="muted small kbdhint" style={{ marginRight: "auto" }}>Tab to Sign, then Enter</span></div>
+          </div>
           </div>
         </Modal>)}
     </div>

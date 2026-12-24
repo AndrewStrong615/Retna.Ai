@@ -206,8 +206,9 @@ async function confirmAll(p) {
   const blocked = dialog.locator('[data-testid=dialog-blocked]'), warning = doc.locator('[data-testid=review-item][data-kind=alert]');
   check(await warning.count() === 0, 'a drug that was only named in the dictation warns about nothing: nobody said yet that it was given');
   await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await doc.waitForTimeout(800);
+  const at = async () => JSON.stringify(await dialog.locator('.ask button').evaluateAll((l) => l.map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)]; }))), stood = await at();
   await ask.locator('button', { hasText: 'aflibercept' }).first().click();
-  await blocked.locator('text=documented allergy to Eylea (swelling)').waitFor(); await shot(doc, 'treatments_drug_warning');
+  await blocked.locator('text=documented allergy to Eylea (swelling)').waitFor(); check(await at() === stood, 'the warning moves no button'); check(/Choose another drug above/.test(await blocked.innerText()), 'and says what can be done here'); await shot(doc, 'treatments_drug_warning');
   check(/Drug warning\. aflibercept \(Eylea\) given today, right eye: documented allergy to Eylea \(swelling\)/.test(await blocked.innerText()) && await doc.isDisabled('[data-testid=confirm-sign]'), 'the signing window says which drug and why, and Sign waits');
   await ask.locator('button', { hasText: 'faricimab' }).first().click(); await blocked.waitFor({ state: 'detached' });
   await doc.locator('[data-testid=confirm-sign]:not([disabled])').waitFor(); check(await blocked.count() === 0, 'another drug clears it');
@@ -215,5 +216,17 @@ async function confirmAll(p) {
   await warning.waitFor(); await shot(doc, 'treatments_drug_warning_note');
   await warning.locator('[data-testid=confirm-item]:not([disabled])').click(); await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
   check(/aflibercept/.test((await api(`/patients/${Q}`, { token: prov })).treatments[0].drug), 'the physician may keep it: one press on the note, then it is signed');
+  // iodine: asked about on the note, before any drug is chosen; the yes is about the iodine, so choosing the drug at signing does not ask again
+  const I = (await api('/patients?confirm_new=true', { token: prov, body: { first_name: 'Ida', last_name: 'Iod' + crypto.randomBytes(3).toString('hex'), dob: '1951-04-04' } })).patient_id;
+  await api(`/patients/${I}/allergies`, { token: tech, body: { substance: 'Betadine', reaction: 'hives' } });
+  const E9 = (await api('/encounters', { token: prov, body: { patient_id: I } })).encounter_id;
+  await api(`/encounters/${E9}/process`, { token: prov, body: { transcript: 'Macula subretinal fluid OD. Assessment: wet AMD OD. Injected Eylea OD today. Plan: return in 6 weeks.' } });
+  await doc.goto(`${WEB}/visit?id=${E9}`); await doc.waitForSelector('[data-testid=done-today]'); await warning.waitFor();
+  check(/Povidone-iodine, the usual antiseptic before an injection\s+Documented allergy to Betadine \(hives\)/.test(await warning.innerText()), 'an iodine allergy is said as soon as the note holds an injection');
+  await warning.locator('[data-testid=confirm-item]:not([disabled])').click(); await confirmAll(doc);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await doc.waitForTimeout(800);
+  await ask.locator('button', { hasText: 'aflibercept' }).first().click(); await doc.waitForTimeout(1500);
+  check(await blocked.count() === 0, 'the yes to the iodine warning stays when the drug is chosen'); await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
+
   await browser.close(); console.log(`ALL OK (${count} checks)`);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -229,6 +229,54 @@ def test_the_patients_own_illness_beside_a_relative_still_stops(said, drug):
     assert [a["severity"] for a in said_risks.alerts({"allergies": [], "problems": []}, said, [{"name": drug, "eye": "OU", "sig": "BID"}])] == ["stop"]
 
 
+CASES = json.loads((pathlib.Path(__file__).parent / "drugs_given_cases.json").read_text())
+
+
+def _case(drug, eye="OS", code="67028", said="", today=(), meds=(), listed=(), plan="", al=(), pr=()):
+    """One line of drugs_given_cases.json: what a drug injected into this eye (None: not chosen yet; eye "none": no injection) and these prescriptions raise."""
+    chart = lists(al, [p if isinstance(p, list) else (None, p, "NA") for p in pr], listed)
+    given = [] if eye == "none" else [Code(code=code, description="", modifiers=[SIDE[eye]])]
+    return drug_check.visit(chart, said, [MedDraft(name=n, eye=e, sig=s) for n, e, s in meds], given, [Detail(code=code, eye=x, drug=drug) for x in (("OD", "OS") if eye == "OU" else (eye,))] if given else [],
+                            [Diagnosis(code=c, description=d, eye=e) for c, d, e in today], plan, ADULT, DAY)
+
+
+def _right(want, found):
+    got = sorted(a["severity"] for a in found)
+    return ("stop" in got) if want == "stop+" else ("stop" not in got) if want == "-stop" else got == sorted(x for x in want.split(",") if x)
+
+
+def test_the_reviewers_cases_stay_right():
+    """Written by reviewers who tried to break it: allergies as people type them, consent talk, old and other eyes' infections, tapers. "gaps" are known and still wrong."""
+    wrong = [[want, drug, k, [a["message"] for a in found]] for want, drug, k in CASES["cases"] for found in [_case(drug, **k)] if not _right(want, found) or len({a["id"] for a in found}) < len(found)]
+    assert wrong == [] and len(CASES["cases"]) > 550
+    assert [c for c in CASES["gaps"] if _right(c[0], _case(c[1], **c[2]))] == [], "a gap was closed: move it to the cases"
+
+
+def test_one_allergy_and_both_eyes_is_one_warning():
+    (level, message), = inject(EYLEA, "OU", allergies=["Eylea"])
+    assert level == "stop" and "given today, both eyes" in message
+
+
+def test_two_diagnoses_with_one_code_have_names_of_their_own():
+    found = drug_check.visit(lists(), "", [], [Code(code="67028", description="", modifiers=["50"])], [Detail(code="67028", eye=e, drug=EYLEA) for e in ("OD", "OS")],
+                             [Diagnosis(code="H44.009", description="Endophthalmitis", eye=e) for e in ("OD", "OS")], "", ADULT, DAY)
+    assert len({a["id"] for a in found}) == len(found) == 2
+
+
+@pytest.mark.parametrize("said", ["Patient: My husband has asthma and so do I.\nDoctor: Start timolol.", "Patient: My father had heart failure. I got it as well.\nDoctor: Start timolol.",
+                                  "Here with his daughter. She reports a history of asthma. Start timolol.", "His wife interprets. She says heart failure. Start timolol.",
+                                  "Patient: My daughter has a cat. She knows I have asthma.\nDoctor: Start timolol."])
+def test_who_tells_it_is_not_who_has_it(said):
+    assert [a["severity"] for a in said_risks.alerts({"allergies": [], "problems": []}, said, [{"name": "timolol", "eye": "OU", "sig": "BID"}])] == ["stop"]
+
+
+def test_a_long_dictation_does_not_make_it_slow():
+    import time
+    start = time.process_time()
+    inject(EYLEA, said=("she was seen for uveitis in the left eye and we talked about it at length " * 300)[:20000])
+    assert time.process_time() - start < 5
+
+
 # ---------- the real routes ----------
 
 def test_the_drug_pressed_before_signing_stops_the_signature(env, h):
@@ -265,3 +313,20 @@ def test_a_pair_that_is_kept_still_tells_the_technician(env, h):
     r = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json={**body, "acknowledgements": confirm_items(refused.json()["detail"]["review"]["items"])})
     assert r.status_code == 200, r.text
     assert len(owner_rows(env, "SELECT title FROM tasks WHERE patient_id = %s AND title LIKE 'Alert overridden%%'", pid)) == 1
+
+
+def test_a_drug_the_technician_adds_later_is_checked_too(env, h):
+    """The physician signed without naming the drug: nobody could compare it. When it is filled in, a clash with the chart becomes the physician's urgent task."""
+    c = env["client"]
+    for allergy, tasks in (("Eylea", 1), ("latex", 0)):
+        eid, pid, _, body = new_visit(c, h, text="Macula OD subretinal fluid. Intravitreal injection OD today without complication. Assessment: wet AMD OD. Plan: return 6 weeks.")
+        assert c.post(f"/patients/{pid}/allergies", headers=h["technician"], json={"substance": allergy, "reaction": "swelling"}).status_code == 201
+        body["billing"]["procedures"] = [{"code": "67028", "description": "Intravitreal injection", "modifiers": ["RT"]}]
+        refused = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)
+        if refused.status_code != 200:
+            refused = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json={**body, "acknowledgements": confirm_items(refused.json()["detail"]["review"]["items"])})
+        assert refused.status_code == 200, refused.text
+        row, = owner_rows(env, "SELECT treatment_id FROM treatments WHERE encounter_id = %s", eid)
+        assert c.post(f"/treatments/{row['treatment_id']}/fill", headers=h["technician"], json={"drug": EYLEA}).status_code == 200
+        found = owner_rows(env, "SELECT role, urgent, detail FROM tasks WHERE patient_id = %s AND title LIKE 'Drug warning after the injection%%'", pid)
+        assert len(found) == tasks and all(t["role"] == "provider" and t["urgent"] and "documented allergy to Eylea (swelling)" in t["detail"] for t in found)

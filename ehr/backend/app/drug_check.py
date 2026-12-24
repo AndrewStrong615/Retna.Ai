@@ -17,7 +17,13 @@ from .treatments import NEEDS_DRUG, done
 
 ANTISEPTIC = {"name": "povidone-iodine", "eye": "NA", "sig": "", "given": True, "label": "Povidone-iodine, the usual antiseptic before an injection"}
 # An allergy to contrast dye or to shellfish is not one to iodine, but both are often written down as "iodine contrast", "shellfish (iodine)": a quiet line, no stop.
-_DYE = re.compile(r"(?=.*(?:contrast|dye|shellfish|seafood))(?:(?:iv|ct|iodine|iodinated|iodine-based|x-?ray|contrast|dyes?|media|material|agents?|shellfish|seafood)[\s()]*)+", re.I)
+_DYE = re.compile(r"\b(?:contrast|dyes?|shell ?fish|seafood|shrimps?|crabs?|lobsters?|prawns?|amiodarone)\b", re.I)
+_ON_THE_SKIN = re.compile(r"betadine|povidone|\bpv[pi]\b|topical|skin|prep|scrub|swab|wash|solution|antiseptic|eye ?drops?", re.I)
+_ONLY_IODINE = re.compile(r"\W*(?:iodine|iodides?)\b[^,;&]*", re.I)
+_SAID_DYE = re.compile(r"\biodin\w*(?:[ -](?:based|containing|iv|ct))* (?:contrast|dye)|\b(?:contrast|dye|shellfish)\W+(?:\w+ ){0,2}iodine", re.I)
+_TAPER = re.compile(r"\b(?:then|for (?:\d+|one|two|three|a|the)|x ?\d+|after|until|taper\w*|starting)\b", re.I)
+_ENDED = re.compile(r"\b(?:stop\w*|discontinu\w+|d/?c'?d?|on hold|held)\b", re.I)
+_INSTEAD = re.compile(r"\b(?:swap\w*|switch\w*|chang\w+|replac\w+|instead|in place of|rather than|fail\w*)\b", re.I)
 _KIND = {k: frozenset(x.strip() for x in names.split(",")) for k, names in labels.KINDS.items()}
 _COUNTS = diseases.INTO_THE_EYE | {"infected cornea", "corneal ulcer"}
 
@@ -36,12 +42,36 @@ def given(procedures, details) -> list[dict]:
     return out + [ANTISEPTIC] * bool(injected)
 
 
+def _not_iodine(a: dict) -> bool:
+    """Is this allergy one to contrast dye or shellfish ("IVP dye (iodine)", "shrimp"), and not also one to iodine itself ("iodine, shellfish")?"""
+    words = a.get("said") or a.get("substance") or ""
+    if _ON_THE_SKIN.search(words):
+        return False
+    if a.get("said"):
+        return bool(_SAID_DYE.search(words))
+    return bool(_DYE.search(words)) and not any(_ONLY_IODINE.fullmatch(x) and not _DYE.search(x) for x in re.split(r"[,;&]|\band\b|\bor\b", words))
+
+
+def _antiseptic(allergies: list[dict]) -> list[dict]:
+    """The allergies that count for povidone-iodine: without "tolerates Betadine" and without the dye of an angiogram (its caution runs the other way)."""
+    return [a for a in allergies if not re.search(r"(?<!not )(?<!never )(?<!cannot )(?<!can't )\b(?:tolerat\w+|ok(?:ay)? with|fine with) (?:\w+ )?(?:betadine|povidone)", a.get("substance") or "", re.I)
+            and not ("indocyanine" in (r := cds.read(a.get("substance") or "").ingredients) and "povidone iodine" not in r)]
+
+
+def filled_in(lists: dict, treatment: dict) -> list[str]:
+    """What a label rules out for a drug that was recorded after the signature (treatment_routes.fill_treatment)."""
+    if treatment["code"] not in NEEDS_DRUG:
+        return []
+    line = {"name": treatment["drug"], "eye": treatment["eye"], "sig": "", "given": True, "label": f"{treatment['drug']} given on {treatment['done_on']}"}
+    return [a["message"] for a in cds.alerts(lists["allergies"], lists["problems"], [line]) if a["severity"] == "stop"]
+
+
 def _todays(diagnoses, chart: list[dict]) -> list[dict]:
     """Today's diagnoses that matter for a drug put into the eye and that the problem list does not hold yet."""
     out = []
     for d in diagnoses:
-        p = {"problem_id": "today" + d.code.replace(".", ""), "code": d.code, "description": d.description, "eye": d.eye, "status": "active", "today": True}
-        if any(not any(g in diseases.groups(q) and diseases.eyes(p) <= diseases.eyes(q) for q in chart) for g in diseases.groups(p) & _COUNTS):
+        p = {"problem_id": "now" + d.code.replace(".", "") + {"OD": "r", "OS": "l", "OU": "b"}.get(d.eye, ""), "code": d.code, "description": d.description, "eye": d.eye, "status": "active", "today": True}
+        if not any(p["problem_id"] == q["problem_id"] and diseases.groups(p) == diseases.groups(q) for q in out) and any(not any(g in diseases.groups(q) and diseases.eyes(p) <= diseases.eyes(q) for q in chart) for g in diseases.groups(p) & _COUNTS):
             out.append(p)
     return out
 
@@ -55,16 +85,18 @@ def _kinds(name: str) -> dict[str, set]:
     return {k: has & names for k, names in _KIND.items() if has & names}
 
 
-def pairs(meds: list[dict], listed: list[dict]) -> list[dict]:
+def pairs(meds: list[dict], listed: list[dict], plan: str | None = None) -> list[dict]:
     """Prescriptions of this visit against each other and against the lines of the medication list that go on."""
+    instead = bool(_INSTEAD.search(plan or ""))                               # "Swap to Lumigan": the old line is not a second drug
     new = [{**m, "n": i} for i, m in enumerate(meds) if not cds.only_stops(m.get("sig")) and _kinds(m.get("name"))]
-    old = [{"name": r["name"], "eye": r.get("eye"), "med_id": str(r["med_id"]), "goes": r.get("goes")} for r in listed if _kinds(r["name"])]
+    old = [{"name": r["name"], "eye": r.get("eye"), "med_id": str(r["med_id"]), "goes": r.get("goes") or instead or _ENDED.search(r.get("sig") or "")} for r in listed if _kinds(r["name"])]
     out = []
     for a, b in [*combinations(new, 2), *((m, r) for m in new for r in old)]:
         ka, kb, where = _kinds(a["name"]), _kinds(b["name"]), " (on the medication list)" if "med_id" in b else ""
         found = [(level, why) for x, y, level, why, _ in labels.PAIRS if x in ka and y in kb or y in ka and x in kb]
         both = _eyes(a) & _eyes(b)
-        if not found and both and not b.get("goes"):
+        steps = "n" in b and cds.read(a["name"]).ingredients == cds.read(b["name"]).ingredients and _TAPER.search(f"{a.get('sig')} {b.get('sig')}") or "n" in b and _ENDED.search(f"{a.get('sig')} {b.get('sig')}")      # one drug, less and less of it; or one that ends
+        if not found and both and not b.get("goes") and not steps:
             found = [("info", why) for k, why, _ in labels.TWICE if k in ka and k in kb][:1]
             where += "" if len(both) == 2 else ", right eye" if "OD" in both else ", left eye"
         for level, why in found:
@@ -72,6 +104,21 @@ def pairs(meds: list[dict], listed: list[dict]) -> list[dict]:
             other = {k: b.get(k) for k in ("name", "eye", "sig", "med_id") if k in b}
             out.append({"id": f"cds:pair:{a['name'].lower().strip()[:40]}#{a['n']}:{b.get('med_id', b.get('n'))}", "severity": level, "message": f"{a['name']} with {b['name']}{where}: {why}",
                         "bound": {"med": line, "other": other, "rules": cds.RULES_VERSION, "why": why}, "source": f"medication list; {cds.RULES_VERSION}" if "med_id" in b else cds.RULES_VERSION})
+    return out
+
+
+def _one_per_drug(alerts: list[dict]) -> list[dict]:
+    """The same drug in both eyes and one allergy: one warning, not two."""
+    out, seen = [], {}
+    for a in alerts:
+        key = (a["id"].startswith("cds:allergy:"), a["bound"]["med"]["name"], a["id"].rsplit(":", 1)[-1]) if "bound" in a else (False,)
+        if key[0] and key in seen and seen[key]["bound"]["med"]["eye"] != a["bound"]["med"]["eye"]:
+            first = seen[key]
+            first["message"] = re.sub(r", (?:right|left) eye", ", both eyes", first["message"], count=1)
+            first["bound"] = {**first["bound"], "med": {**first["bound"]["med"], "eye": "OU", "label": re.sub(r", (?:right|left) eye", ", both eyes", first["bound"]["med"]["label"])}}
+            continue
+        seen.setdefault(key, a)
+        out.append(a)
     return out
 
 
@@ -96,16 +143,20 @@ def visit(lists: dict, said: str, medications, procedures, treatments, diagnoses
     if into:
         chart = lists["problems"] + _todays(diagnoses, lists["problems"])
         told = [p for p in problems if not any(p["group"] in diseases.groups(q) and diseases.eyes(p) <= diseases.eyes(q) for q in chart)]
-        ours = cds.alerts(lists["allergies"] + allergies, chart + told, into)
-        for a in ours:
-            if a["severity"] == "stop" and a["bound"]["med"] == ANTISEPTIC and _DYE.fullmatch((a["bound"]["record"].get("substance") or "").strip()):
-                a.update(severity="info", message=a["message"].split("; ")[0] + "; an allergy to contrast dye or shellfish is not one to povidone-iodine")
-        out += ours
+        everything = lists["allergies"] + allergies
+        ours = cds.alerts(everything, chart + told, [m for m in into if m != ANTISEPTIC])
+        out += _one_per_drug(ours)
+        for a in _antiseptic(everything):
+            for x in cds.alerts([a], [], [ANTISEPTIC]):
+                if x["severity"] == "stop" and _not_iodine(a):
+                    x.update(severity="info", message=x["message"].split("; ")[0] + "; an allergy to contrast dye or shellfish is not one to povidone-iodine")
+                out.append(x)
+        out += cds.alerts([], chart, [ANTISEPTIC])                            # "Allergic to iodine" typed on the problem list
     # A line that this note replaces, continues or stops is not a second drug; one that shares its drug with a new line is asked about at signing (med_list.questions).
     active = lists["medications"]
     changed = med_list.changes(active, medications, plan)
     ends = {c["old"]["med_id"] for c in changed if c["old"]} | {q["row"]["med_id"] for q in med_list.questions(active, changed, plan, medications)} | {r["med_id"] for r in med_list.same(active, medications)}
-    return out + pairs(meds, [{**r, "goes": r["med_id"] in ends} for r in active]) + ages(meds, born, day)
+    return out + pairs(meds, [{**r, "goes": r["med_id"] in ends} for r in active], plan) + ages(meds, born, day)
 
 
 def on_the_list(lists: dict, born: dt.date | None, day: dt.date) -> list[dict]:

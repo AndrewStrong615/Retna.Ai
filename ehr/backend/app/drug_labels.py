@@ -42,7 +42,7 @@ echothiophate | phospholine | | miotic, phospholine | | Phospholine Iodide
 aceclidine | vizz | | miotic | | Vizz
 prednisolone, pred, prednisolone acetate, prednisolone phosphate | pred forte, predforte, pred mild, omnipred, econopred, inflamase | corticosteroid | steroid drops | bak, sulfite | Pred Forte
 dexamethasone, dexameth, dex | maxidex, decadron, dextenza, dexycu | corticosteroid | steroid drops | bak | Maxidex
-dexamethasone implant | ozurdex | corticosteroid | into the eye, implant, ozurdex | | Ozurdex
+dexamethasone implant, dexamethasone intravitreal implant, dexamethasone 0 7 mg implant, dexamethasone 0 7 mg intravitreal implant, dexamethasone intravitreal, intravitreal dexamethasone, dex implant | ozurdex | corticosteroid | into the eye, implant, ozurdex | | Ozurdex
 difluprednate | durezol | corticosteroid | steroid drops | | Durezol
 loteprednol | lotemax, alrex, inveltys, eysuvis | corticosteroid | steroid drops | bak | Lotemax
 fluorometholone | fml, flarex | corticosteroid | steroid drops | bak | FML
@@ -83,7 +83,7 @@ bacitracin | ak tracin | | | | bacitracin ophthalmic
 gramicidin | | | | | Neosporin
 chloramphenicol | chloroptic | | | | chloramphenicol
 clindamycin | cleocin | | | | Cleocin
-vancomycin, vanco | vancocin | | | | vancomycin
+vancomycin, vanco | vancocin, vanc | | | | vancomycin
 rifampin | rifadin | | | | rifampin
 metronidazole | flagyl | | | | Flagyl
 linezolid | zyvox | | | | Zyvox
@@ -167,12 +167,12 @@ bupivacaine | marcaine | amide anesthetic | | | Marcaine
 mepivacaine | carbocaine | amide anesthetic | | | Carbocaine
 fluorescein | ak fluor, fluorescite | | | | AK-Fluor
 indocyanine, indocyanine green, icg | | iodide dye | | | indocyanine green
-povidone iodine, povidone, iodine, iodides | betadine | iodine | | | Betadine Ophthalmic
-aflibercept | eylea, pavblu, yesafili, opuviz, ahzantive, enzeevu | | into the eye, anti-vegf, not inflamed | | Eylea
+povidone iodine, povidone, iodine, iodides, pvp i, pvp iodine, pvi | betadine, beta dine, betadyne, betadene, iodone | iodine | | | Betadine Ophthalmic
+aflibercept | eylea, eydenzelt, eyelea, elyea, eyela, eylia, eylya, eilea, pavblu, yesafili, opuviz, ahzantive, enzeevu | | into the eye, anti-vegf, not inflamed | | Eylea
 ranibizumab | lucentis, byooviz, cimerli, susvimo | | into the eye, anti-vegf, inflamed with care | | Lucentis
-bevacizumab | avastin, mvasi, zirabev | | into the eye, anti-vegf, inflamed with care | | Avastin
-faricimab | vabysmo | | into the eye, anti-vegf, not inflamed | | Vabysmo
-brolucizumab | beovu | | into the eye, anti-vegf, not inflamed | | Beovu
+bevacizumab | avastin, avistan, avastan, avasten, avastine, mvasi, zirabev, lytenava, bevacizumab vikg | | into the eye, anti-vegf, inflamed with care | | Avastin
+faricimab | vabysmo, vabismo, vabysimo | | into the eye, anti-vegf, not inflamed | | Vabysmo
+brolucizumab | beovu, beovue, beouvu | | into the eye, anti-vegf, not inflamed | | Beovu
 pegcetacoplan | syfovre | | into the eye, not inflamed | | Syfovre
 avacincaptad | izervay | | into the eye, not inflamed | | Izervay
 verteporfin | visudyne | | | | Visudyne
@@ -206,6 +206,7 @@ mitomycin | mitosol | | | | Mitosol
 gabapentin | neurontin | | | | gabapentin
 amitriptyline | elavil | | | | amitriptyline
 phenelzine | nardil | | | | Nardil
+moclobemide | manerix, aurorix | | | | Manerix
 tranylcypromine | parnate | | | | Parnate
 isocarboxazid | marplan | | | | Marplan
 selegiline | eldepryl, zelapar, emsam | | | | selegiline
@@ -252,6 +253,15 @@ cais = acetazolamide + methazolamide + dorzolamide + brinzolamide
 cyclomydril = cyclopentolate + phenylephrine
 omidria = phenylephrine + ketorolac
 visine a = naphazoline + pheniramine
+tri moxi = triamcinolone + moxifloxacin
+dex moxi = dexamethasone + moxifloxacin
+anti vegf = aflibercept + ranibizumab + bevacizumab + faricimab + brolucizumab
+anti vegf injection = aflibercept + ranibizumab + bevacizumab + faricimab + brolucizumab
+anti vegf injections = aflibercept + ranibizumab + bevacizumab + faricimab + brolucizumab
+mao inhibitor = phenelzine + tranylcypromine
+mao inhibitors = phenelzine + tranylcypromine
+maoi = phenelzine + tranylcypromine
+maois = phenelzine + tranylcypromine
 """
 
 # Nothing to check: the label has no contraindication but the product itself.
@@ -265,7 +275,7 @@ punctal plug, punctal plugs, serum tears, autologous serum, lacrisert, eye wash,
 NOT_COMPARED = """metoprolol, atenolol, propranolol, carvedilol, bisoprolol, nadolol, clonidine, prednisone, methylprednisolone, hydrocortisone, clarithromycin, sulfadiazine, sulfasalazine, rifampin,
 metronidazole, linezolid, ivermectin, voriconazole, fluconazole, amphotericin, ibuprofen, naproxen, indomethacin, meloxicam, celecoxib, aspirin, acetaminophen, adalimumab, infliximab, chloroquine,
 hydroxychloroquine, diphenhydramine, hydroxyzine, diazepam, lorazepam, tramadol, oxycodone, hydrocodone, codeine, mannitol, glycerin, gabapentin, amitriptyline,
-phenelzine, tranylcypromine, isocarboxazid, selegiline, rasagiline, safinamide"""
+phenelzine, tranylcypromine, isocarboxazid, moclobemide, selegiline, rasagiline, safinamide"""
 
 # Words that say this bottle holds no benzalkonium, whatever the usual product does.
 NO_BAK = r"\b(?:pf|preservative free|preservativefree|nonpreserved|non preserved|unpreserved|without preservatives?|ocudose|alphagan|xelpros|iyuzeh|acuvail|omidria|ointment|oint|ung|tablets?|tabs?|capsules?|caps?|pills?|oral|mg(?! ml)|z pac?k|zithromax|levaquin|avelox|toradol|sprix|zyrtec|dextenza|dexycu|ozurdex|durysta|decadron|catapres|qlosi|travatan|idose|bactrim|septra|injection)\b"
@@ -359,7 +369,7 @@ RISKS = [
 # ---------- two drugs together, and age: a short list, not an interaction database ----------
 # Everything that is not here is not compared, and nothing on the screen says it was.
 KINDS = {
-    "MAO inhibitor": "phenelzine, tranylcypromine, isocarboxazid, selegiline, rasagiline, safinamide, linezolid",
+    "MAO inhibitor": "phenelzine, tranylcypromine, isocarboxazid, moclobemide, selegiline, rasagiline, safinamide, linezolid",
     "brimonidine": "brimonidine", "apraclonidine": "apraclonidine",
     "beta blocker drop": "timolol, levobunolol, carteolol, metipranolol, betaxolol",
     "prostaglandin drop": "latanoprost, latanoprostene, bimatoprost, travoprost, tafluprost",
