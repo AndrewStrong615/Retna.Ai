@@ -323,3 +323,59 @@ def test_the_same_numbers_from_the_technician_and_the_doctor_are_no_question(env
     assert sign(c, h, eid, body).status_code == 200                                                    # said without its name, and on file
     eid, _, _, body = visit(c, h, text="MRx OD -2.25 OS -1.75. Assessment: myopia both eyes. Plan: return 1 year.", tech={**tech, "refraction_od": "-2.25 add +2.00"})
     assert sign(c, h, eid, body).status_code == 200                                                    # the technician's line says more, and it is the one in the note
+
+
+M = "MRx OD -2.25 -0.50 x 90 20/20, OS -1.75 20/20."
+
+
+@pytest.mark.parametrize("said", [
+    f"{M} That refraction was her husband's.", f"{M} That was last year's refraction.", f"{M} Ignore that refraction.", f"{M} She did not tolerate the cylinder, sphere only.", f"{M} No cylinder in the final prescription.",
+    f"Here is last year's refraction. {M}", f"I am reading her old prescription. {M}", f"Outside optometry exam from March. {M}", f"{M} Patient is happy with these. She would like that. Not a contact wearer. Swap the eyes.",
+    "refraction right eye minus 2.25 left eye minus 1.75 cornea clear both eyes anterior chamber deep and quiet both eyes iris flat lens two plus nuclear sclerosis both eyes macula flat vessels normal periphery flat oh wait the glasses numbers are for the other eye."])
+def test_whatever_may_take_the_numbers_back_stands_on_the_card(said):
+    """The lines may be offered, but never without the words that speak against them (third review: "That was last year's refraction." was not shown)."""
+    ask = read(said + REST)[2]
+    odd = [x for x in ("husband", "last year", "Ignore", "tolerate", "No cylinder", "old prescription", "Outside", "Swap", "other eye") if x in said]
+    assert ask and all(x in str(ask) for x in odd)
+
+
+@pytest.mark.parametrize("said", [
+    "MRx right eye minus 2.25 minus 0.50 axis 90, no, axis 80, left eye minus 1.75.", "MRx right eye minus 2.25 minus 0.50 axis 90, sorry, axis 80, left eye minus 1.75.", "MRx right eye minus 2.25 minus 0.50 axis 90, make that 80, left eye minus 1.75.",
+    "MRx right eye minus 2.25 minus 0.50 axis 90, wait, 80, left eye minus 1.75.", "MRx OD -2.25 OS -1.75 add 2.50, no, 2.25.", "MRx OD -2.25 20/20, no, 20/30, OS -1.75 20/20.", "MRx right eye minus 2.25, left eye minus 2 no wait the other way around.",
+    "MRx right eye minus 2.25, left eye minus 1.75, swap those.", "MRx right eye minus 2.25, left eye minus 1.75, and those are reversed.", f"{M} Add 2.50. Cornea clear. Make the add 2.25.", f"{M} Add 2.50. Cornea clear. The add should be 2.25.",
+    f"{M} Eyes are backwards.", f"{M} Swap those, same for the pressures.", "Refraction shows a change of minus 0.50 in both eyes.", "Refraction shows an increase of minus 0.25 OU.", "Refraction more myopic by minus 0.75 in the right eye.",
+    "MRx right eye minus 2.25 minus 0.50 axis 90, left eye minus 2.50 with the same cylinder at 85.", "MRx OD -2.25 -0.50 x 90, OS -2.25, same cylinder and axis.", "Prism glasses, 4 base out in each eye.", "Glasses check: right lens minus 3.00, left lens minus 2.75."])
+def test_no_line_is_offered_beside_a_correction_or_a_change(said):
+    od, os, ask, offered = read(said + REST)
+    assert not od and not os and ask and not offered
+
+
+@pytest.mark.parametrize("said", ["MRx OD -2.25 -0.50 x 90, OS same.", "Refraction right eye -2.25 -0.50 x 90. Left eye the same.", "MRx OD -2.25 -0.50 x 90, same on the left.", "MRx OD -2.25 (cataract), OS -0.25 (IOL)."])
+def test_an_eye_that_was_named_is_not_lost_behind_the_other(said):
+    """One press files the right eye; the question stays until the left eye is written or the physician says to leave it."""
+    text = said + REST
+    _, _, ask, offered = read(text)
+    assert set(offered) == {"OD"} and "no line for OS" in str(ask)
+    note = scribe.structure(text, {}).findings.model_copy(update={"refraction_od": offered["OD"]})
+    assert "no line for OS" in str(R.questions(text, note)) and R.lines(text, note)[0] == []
+    assert not R.questions(text, note.model_copy(update={"refraction_os": "-1.75 sphere"}))
+
+
+@pytest.mark.parametrize("said", ["Motility minus 1 abduction right eye, minus 2 left eye.", "Lesion in the visual axis, 2 mm.", "Esotropia 10 prism diopters base out with glasses.", "MRx OD -2.25 OS -1.75. She should be seen in 1 year.", "MRx OD -2.25 20/20, OS prosthesis.", "MRx OD -2.25 20/20. Left eye NLP."])
+def test_no_reason_to_doubt(said):
+    ask, offered = read(said + REST)[2:]
+    assert offered and "(" not in str(ask).split("not in the note")[-1] if "MRx" in said else not ask
+
+
+@pytest.mark.parametrize("later", ["Refraction right eye minus 2.75 minus 0.50.", "Right eye 2.75 minus 0.75 axis 80.", "MRx OD 2.75 OS 2.00.", "Refraction minus 2.75.", "Autorefraction OD -2.75 OS -2.25.", "MRx OD -2.75.", "Add plus 2.50."])
+def test_words_added_after_the_press_are_not_answered_by_it(later):
+    """The numbers stand in the note by the physician's press; what is said afterwards was not on the screen then."""
+    def pressed(m):
+        m.findings.refraction_od, m.findings.refraction_os = "-2.25 -0.50 x 090 20/20", "-1.75 sphere 20/20"
+    base = f"Cornea OU clear. {M} Assessment: myopia OU. Plan: return 1 year."
+    def seen(words):                                                     # signing judges the glasses numbers on the note as it stands
+        _, mine, _, asked = add(words, base=base, edit=pressed)
+        assert mine.findings.refraction_od == "-2.25 -0.50 x 090 20/20"
+        return str([i.message for i in asked if i.code != R.CODE] + R.questions(base + "\n" + words, mine.findings))
+    assert later[:-1] in seen(later)
+    assert "MRx" not in seen("MRx OD -2.25 -0.50 x 90 20/20.")               # what the note holds already is no question
