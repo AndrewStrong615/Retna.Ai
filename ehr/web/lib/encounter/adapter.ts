@@ -1,11 +1,12 @@
 // The workspace's only door to the server. Existing endpoints only, through the existing api client (which keeps the
 // session, refresh and 401 handling). Nothing here is cached outside React state: no localStorage, no sessionStorage
 // (apart from the access token the api client already keeps), no logging of clinical content.
-import { api } from "@/lib/api";
+import { api, claim } from "@/lib/api";
 import { cannotBe, type Hours } from "@/lib/hours";
 import { diffContent, type Content } from "./drafts";
 import type { Note, Write } from "./model";
 import { givenToday } from "./treatments";
+import { nextUrgent, waitsFirst } from "@/lib/urgent";
 
 export const getEncounter = (id: string, background = false) => api(`/encounters/${id}`, { background });
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
@@ -66,6 +67,10 @@ export const signedText = (sent: Content | null, now: Content | null) => {
 };
 export const setGlasses = (id: string, body: { od?: string; os?: string; withdrawn?: boolean; reason: string; was: string | null; note_version: number }) => api(`/encounters/${id}/glasses`, { body });
 export const amend = (id: string, text: string) => api(`/encounters/${id}/amend`, { body: { text } });
-export const nextReady = (not: string) => api<any[]>("/encounters").then((rs) => rs.find((e) => e.encounter_id !== not && !e.left_unseen && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null);
+// After signing: the physician's own urgent patient first, wherever they are in the clinic (as on Today and in the sidebar), then whoever is ready.
+export const nextReady = (not: string) => api<any[]>("/encounters").then((all) => {
+  const rs = all.filter((e) => e.encounter_id !== not && !e.left_unseen && !["signed", "billed"].includes(e.status));
+  return nextUrgent(rs, claim("sub")) ?? rs.find((e) => e.intake_done_at && !waitsFirst(e)) ?? rs.find((e) => e.intake_done_at) ?? null;
+});
 
 // Saving the physician's edits on the server (physician-draft routes) lives in ./drafts.ts; it is detected at run time, not assumed.

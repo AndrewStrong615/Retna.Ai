@@ -161,8 +161,8 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   // the red "now" line goes before the first visit checked in after this moment
   const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
   // the patient waiting for THIS role (provider: intake done; technician: intake not done), longest-checked-in first
-  // (a physician's own urgent patient goes first, also while the technician still has them; not the one already open)
-  const urgent = me === "provider" ? nextUrgent(today.filter((e) => e.encounter_id !== openId), uid) : undefined;
+  // (a physician's own urgent patient goes first, also while the technician still has them, and for the technician one who came with urgent words; not the one already open)
+  const urgent = me === "provider" || tech ? nextUrgent(today.filter((e) => e.encounter_id !== openId && (!tech || waiting(e))), uid, tech) : undefined;
   const ringing = here === "/tasks" ? undefined : calls.find((c) => c.first);   // the server's order: whoever is on the phone, then patients who have come in or are booked for today
   const more = calls.filter((c) => c.first).length - 1;
   const next = urgent ?? (me === "provider" || me === "technician" ? today.find(tech ? waiting : (e) => ready(e) && !(waitsFirst(e) && e.encounter_id !== openId)) : undefined);
@@ -186,7 +186,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
             <b>{ringing.last_name}, {ringing.first_name}</b><span>{ringing.say}{more > 0 && <><br />and {more} more</>}</span><i aria-hidden="true">Open →</i></a>}</div>
         {next && next.encounter_id !== openId && here !== "/worklist" && (
           <a className={"upnext" + (next === urgent ? " urg" : "")} href={link(pathOf(next))} data-testid="side-next">
-            <small>{tech ? "Next for intake" : next === urgent ? "Urgent" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
+            <small>{next === urgent ? "Urgent" : tech ? "Next for intake" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
             <b>{next.last_name}, {next.first_name}</b><span>{next === urgent ? say(next.urgent) : next.chief_complaint || "visit"}</span><i aria-hidden="true">Open →</i>
           </a>)}
         {today.length > 0 && (
@@ -200,7 +200,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
                 <a href={link(pathOf(e))} className={"slot " + (e.encounter_id === openId ? "cur" : dotOf(e) === "done" ? "done" : "")}
                   aria-current={e.encounter_id === openId ? "page" : undefined}>
                   <span className="tm">{time(e.created_at)}</span>
-                  <span><b>{e.last_name}, {e.first_name}</b>{e.urgent ? <small className={waitsFirst(e) ? "urgt" : ""}>{say(e.urgent)}</small> : <small>{e.chief_complaint || stateOf(e)}</small>}</span>
+                  <span><b>{e.last_name}, {e.first_name}</b>{e.urgent ? <small className={waitsFirst(e) ? "urgt" : ""}>{say(e.urgent)}</small> : <small className={e.worry?.length ? "warn" : ""}>{e.worry?.[0] ?? (e.chief_complaint || stateOf(e))}</small>}</span>
                   <i className={"sdot " + dotOf(e)} title={stateOf(e)} aria-label={stateOf(e)} />
                 </a>
               </div>

@@ -1071,7 +1071,7 @@ def _their_patient(conn, encounter_id, user) -> str | None:
 
 class UrgentNoted(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    seen: list[str] = Field(min_length=1, max_length=4)   # the reasons as the physician read them
+    seen: list[str] = Field(min_length=1, max_length=20)   # the reasons as the physician read them
 
 
 @app.post("/encounters/{encounter_id}/urgent-noted", dependencies=[Depends(auth.require_role("provider"))])
@@ -1083,7 +1083,7 @@ def urgent_noted(encounter_id: UUID, body: UrgentNoted, user=Depends(auth.curren
     if doctor:
         raise HTTPException(403, f"This is {doctor}'s patient: only they can note it. Tell them.")
     if not urgent.note(conn, user, encounter_id, body.seen):
-        raise HTTPException(409, "measured again meanwhile: look at the visit once more")
+        raise HTTPException(409, "this has changed meanwhile: look at the visit once more")
     return {"ok": True}
 
 

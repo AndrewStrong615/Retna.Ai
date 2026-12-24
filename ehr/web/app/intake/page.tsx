@@ -10,7 +10,8 @@ import { ChartLists } from "@/components/ChartLists";
 import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
-import { say, whenFree } from "@/lib/urgent";
+import { measured, say, whenFree } from "@/lib/urgent";
+import { Told } from "@/components/UrgentLine";
 
 const FIELDS: [string, string, string][] = [
   ["va_sc", "VA uncorrected", "20/25-2, CF 3 ft, HM, LP"], ["va_cc", "VA corrected", "20/20-1 ..."],
@@ -49,8 +50,8 @@ export default function Intake() {
     const now = Object.fromEntries([...KEYS, ...EXTRA].map((k) => [k, (k === "chief_complaint" ? e : e.findings)?.[k]?.toString() ?? ""]));
     saved.current = Object.fromEntries(Object.entries(now).map(([k, x]) => [k, was[k] === UNKNOWN ? UNKNOWN : x]));   // only a save settles those
     if ((vNow.current.chief_complaint ?? "") === (was.chief_complaint ?? "")) reasonSeen.current = now.chief_complaint;   // the box takes it below
-    setEnc(e); setFiled(say(e.urgent));
-    if (MEASURED.every((k) => (vNow.current[k] ?? "") === (was[k] ?? ""))) heard(e.urgent?.reasons);   // nothing typed and unsaved: what is on file
+    const nums = measured(e.urgent); setEnc(e); setFiled(say({ reasons: nums }));
+    if (MEASURED.every((k) => (vNow.current[k] ?? "") === (was[k] ?? ""))) heard(nums);   // nothing typed and unsaved: what is on file
     else { askedFor.current = ""; setTimeout(() => askNow.current(), 0); }   // some boxes are typed, others may have changed on file: judged together
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
@@ -165,6 +166,7 @@ export default function Intake() {
             {k === "refraction" && enc.context.last_refraction?.[e] && <span className="src">Last time: {enc.context.last_refraction[e]} · {day(enc.context.last_refraction.on)}{enc.context.last_refraction.corrected ? `, ${enc.context.last_refraction.corrected}` : ""}{enc.context.last_refraction.amended ? ", note amended later" : ""}</span>}</label>))}
       </div></div>);
   const onFileNow = filed === say(hot);
+  const words = (enc.urgent?.reasons ?? []).filter((r: any) => !measured(enc.urgent).includes(r));   // what they came with
   // said before the drops, never refused; after them the pressure can no longer be taken first
   const noDrops = [...hot.reasons.filter((r) => r.field.startsWith("iop")).map((r) => r.text), ...(enc.context.before_drops ?? [])];
   const noIop = !v.dilation_time && !(v.iop_od ?? "").trim() && !(v.iop_os ?? "").trim();
@@ -185,6 +187,8 @@ export default function Intake() {
           <a className="btn" style={{ marginTop: 8 }} href={link("/tasks")}>Mark it done on the Tasks page</a>
         </div>)}
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      {!locked && words.length > 0 && <div className="urgline" style={{ margin: "0 0 14px" }} data-testid="urgent-words"><b>Urgent: {say({ reasons: words })}</b><span>{enc.urgent.noted_by ? `${enc.urgent.noted_by} has seen this.` : "On top of the doctor's list until they begin."}</span></div>}
+      {!locked && <Told e={enc} />}
       <label className="fld" style={{ marginBottom: 14 }}>Reason for visit
         <input value={v.chief_complaint ?? ""} maxLength={1000} placeholder="Ask the patient: what brings you in today?" disabled={locked} aria-label="Reason for visit" onChange={(ev) => type("chief_complaint", ev.target.value)} /></label>
       <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
@@ -192,7 +196,7 @@ export default function Intake() {
         <div className="callout r urgnow" role="alert" data-testid="urgent">
           <b>Urgent: {say(hot)}</b>
           <div>{!onFileNow ? <>Not sure? Measure again. If it is right, tell the doctor now.<span className="more"> Once saved, this patient stands on top of the doctor's list.</span></>
-            : enc.urgent?.noted_by && say(enc.urgent) === filed ? `${enc.urgent.noted_by} has seen this.` : <>Tell the doctor now.<span className="more"> This patient stands on top of the doctor's list.</span></>}</div>
+            : enc.urgent?.noted_by && say({ reasons: measured(enc.urgent) }) === filed ? `${enc.urgent.noted_by} has seen this.` : <>Tell the doctor now.<span className="more"> This patient stands on top of the doctor's list.</span></>}</div>
           {!onFileNow && <div className="row" style={{ marginTop: 8 }}><button className="primary mini" onClick={() => lock(() => save())}>Save now</button></div>}
         </div>)}
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes

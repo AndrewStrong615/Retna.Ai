@@ -1,4 +1,5 @@
-"""Measurements that must not wait in line, and what to say before dilating drops. No AI: today's numbers, compared with the signed visits before.
+"""Patients who must not wait in line, and what to say before dilating drops. No AI: today's numbers, compared with the signed visits before, and until the
+physician has begun also the words the patient came with (call_words.strongest) and a doctor's "come today" on the phone.
 
 THE LIMITS ARE OURS AND AN EYE DOCTOR MUST CONFIRM THEM BEFORE REAL USE. They stand here, in one place, to be changed; where they come from:
 - IOP_ABOVE: the College of Optometrists (UK), as quoted by LOCSU's Glaucoma Repeat Measures pathway (July 2025), asks for an urgent referral
@@ -16,6 +17,8 @@ import math
 import re
 
 from . import audit
+from .call_words import AFTER_TREATMENT, strongest, worrying
+from .scribe_review import sides
 
 IOP_ABOVE = 35
 LINES_LOST = 6
@@ -87,9 +90,9 @@ def reasons(f: dict | None, earlier: list[dict]) -> list[dict]:
     return out
 
 
-# What a physician has noted is kept as "iop_od=58" / "va_od=HM": per eye, however the vision was measured.
+# What a physician has noted is kept as "iop_od=58" / "va_od=HM": per eye, however the vision was measured. Words: "said=loss of vision, pain", "call <id>=today".
 def _what(field):
-    return field if field.startswith("iop") else "va" + field[-3:]
+    return "va" + field[-3:] if field.startswith("va_") else field
 
 
 def _keys(found):
@@ -98,9 +101,18 @@ def _keys(found):
 
 def _known(noted, found) -> bool:
     """Everything here was noted already, or is better than what was noted."""
-    size = lambda field, value: float(value) if field.startswith("iop") else _logmar(value)   # noqa: E731
     old = dict(x.split("=", 1) for x in noted or ())
-    return all((w := _what(r["field"])) in old and size(w, r["value"]) <= size(w, old[w]) for r in found)
+    words = {w for k, v in old.items() if not k.startswith(("iop", "va_")) for w in v.split(", ")}
+
+    def no_more(field, now):
+        if not field.startswith(("iop", "va_")):      # the same words, wherever they stand now: the technician types into the reason what was said on the phone
+            new = set(now.split(", "))
+            if "today" in new:
+                return old.get(field) == now
+            return new <= words and (not {"right eye", "left eye"} <= words or any(new == set(v.split(", ")) - {"today"} for v in old.values()))      # which complaint was whose eye is not kept
+        size = float if field.startswith("iop") else _logmar
+        return field in old and size(now) <= size(old[field])
+    return all(no_more(_what(r["field"]), r["value"]) for r in found)
 
 
 def _earlier(conn, visits):
@@ -126,23 +138,85 @@ def _judge(conn, encounter_id, f, earlier, own=True):
     return found
 
 
+COME_TODAY = 3            # days in which a doctor's "come today" (or a talk on the phone about the strongest words) still puts the patient first: called on Friday, here on Monday. Later it stands in colour. Ours, like the words
+
+# The words this patient came with, as long as the physician has not begun (no note yet; from then on they stand in it). A call belongs to the visit when its own booking is this visit, or when it came in the
+# two weeks before (the check-in, or the booking they came for) and nobody has seen them in between: a visit that same day with another doctor (a field test) does not count as seen.
+# Found through the patient, for whom there is an index.
+_WORDS = ("SELECT e.encounter_id, e.chief_complaint, EXISTS (SELECT 1 FROM treatments t WHERE t.patient_id = e.patient_id AND t.removed_at IS NULL AND t.done_on BETWEEN e.date_of_service - %(lately)s AND e.date_of_service) AS treated, "
+          "c.call_id, c.said, c.urgent, c.appointment_id, w.answer, d.full_name AS doctor, d.answered_at::date >= e.created_at::date - %(fresh)s AS fresh, w.answered_at::date >= e.created_at::date - %(fresh)s AS talked, "
+          "to_char(nullif(d.answered_at::date, e.created_at::date), ' on FMMon FMDD') AS day, to_char(nullif(c.taken_at::date, e.created_at::date), ' on FMMon FMDD') AS said_day, "
+          "EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = e.patient_id AND a.encounter_id = e.encounter_id AND a.appointment_id = c.appointment_id) AS own "
+          "FROM encounters e LEFT JOIN patient_calls c ON c.patient_id = e.patient_id "
+          "AND (EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = e.patient_id AND a.encounter_id = e.encounter_id AND a.appointment_id = c.appointment_id) OR c.taken_at > e.created_at - interval '14 days' "
+          "AND (c.taken_at < e.created_at OR EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = e.patient_id AND a.encounter_id = e.encounter_id AND a.created_at > c.taken_at)) "
+          "AND NOT EXISTS (SELECT 1 FROM encounters s WHERE s.patient_id = e.patient_id AND s.encounter_id <> e.encounter_id AND s.created_at > c.taken_at AND (s.provider_id = e.provider_id OR s.date_of_service < e.date_of_service) "
+          "AND s.status <> 'cancelled' AND (s.signed_at IS NOT NULL OR EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = s.encounter_id)))) "
+          "LEFT JOIN LATERAL (SELECT x.answer, x.answered_at FROM call_answers x WHERE x.call_id = c.call_id ORDER BY x.answer = 'refill', x.answered_at DESC LIMIT 1) w ON true "
+          "LEFT JOIN LATERAL (SELECT u.full_name, x.answered_at FROM call_answers x JOIN users u ON u.user_id = x.answered_by WHERE x.call_id = c.call_id AND x.answer = 'today' ORDER BY x.answered_at DESC LIMIT 1) d ON true "
+          "WHERE e.encounter_id = ANY(%(ids)s) AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) ORDER BY own DESC, c.taken_at")
+
+
+def _strong(text, treated) -> list[str]:
+    """The strongest words and the eyes named beside them: the same words about the other eye are news."""
+    why = strongest(text, treated)
+    return why + [{"OD": "right eye", "OS": "left eye"}[x] for x in sorted(sides(text))] if why else []
+
+
+def _words(conn, ids) -> dict:
+    """Per visit (reasons that put the patient first, worrying words that only stand out)."""
+    out, shown, settled = {}, [], set()
+    for r in conn.execute(_WORDS, {"ids": ids, "lately": AFTER_TREATMENT, "fresh": COME_TODAY}).fetchall():
+        reason, own = r["chief_complaint"] or "", _strong(r["chief_complaint"], r["treated"])
+        if r["encounter_id"] not in out:
+            out[r["encounter_id"]] = ([{"field": "said", "value": ", ".join(own), "text": ", ".join(own)}] if own else [],
+                                      [reason] if not own and worrying(reason, booked=True, treated=r["treated"]) else [])
+        first, worry = out[r["encounter_id"]]
+        if not r["call_id"] or r["answer"] == "mistake":
+            continue
+        said, strong, waits = r["said"].strip('"'), _strong(r["said"], r["treated"]), r["answer"] in (None, "callback", "again")
+        today = r["doctor"] and r["fresh"] and (waits or r["answer"] in ("today", "spoke"))
+        lifts = today or strong and (waits or r["answer"] == "spoke" and r["talked"])
+        if r["own"] and own and not lifts and r["answer"] != "today" and reason.strip('"').lower() == said.lower():      # it is the text of this booking, and a doctor has answered it: "this week", "use the drops"
+            first[:] = [x for x in first if x["field"] != "said"]
+            settled.add(r["encounter_id"])
+        own = [] if r["encounter_id"] in settled else own      # what was said in another call is then not answered with it
+        here = said.lower() in reason.lower() if r["own"] or r["encounter_id"] not in settled else False      # the reason of the visit says it already
+        here = here or strong and set(strong) <= set(own)
+        day, said_day = r["day"] or "", r["said_day"] or ""
+        quote = f'booked{said_day} for: "{said}"' if r["appointment_id"] else f'on the phone{said_day}: "{said}"'
+        if r["doctor"] and not today and r["answer"] in ("today", "spoke", "again", "callback"):
+            quote = f'{r["doctor"]} said "come today"{day}, {quote}'
+        if lifts and (today or not here):
+            first.append({"field": f"call {r['call_id']}", "value": ", ".join((["today"] if today else []) + strong),
+                          "text": (f'{r["doctor"]} said "come today"{day}' + ("" if here else f", {quote}")) if today else quote})
+        elif said and (strong or r["urgent"] and (waits or r["answer"] in ("today", "week", "booked", "refill"))) and not (here and own) and (reason if here else quote) not in worry:
+            worry.append(reason if here else quote)
+        else:
+            continue
+        shown.append(r)
+    audit.read(conn, "patient_calls", shown, "call_id")
+    return out
+
+
 def mark(conn, rows: list[dict], own=True) -> list[dict]:
     """Each open visit gets `urgent`: None, or {reasons, first, noted_by, noted_at}. first: it goes before everybody else, which ends when a
-    physician has noted these values or worse ones (POST /encounters/{id}/urgent-noted). Shown on lists and on the visit itself.
-    own=False: the caller shows (and logs) this visit's measurements itself."""
+    physician has noted these reasons or worse ones (POST /encounters/{id}/urgent-noted). And `worry`: words that stand out where they are shown and move nobody.
+    Shown on lists and on the visit itself. own=False: the caller shows (and logs) this visit's measurements itself."""
     ids = [e["encounter_id"] for e in rows if e["status"] in ("queued", "in-progress")]
     found = {f["encounter_id"]: f for f in conn.execute(
-        f"SELECT f.encounter_id, {', '.join('f.' + k for k in MEASURED)}, u.full_name AS noted_by FROM clinical_findings f JOIN encounters e USING (encounter_id, clinic_id) "
-        "LEFT JOIN users u ON u.user_id = e.urgent_noted_by WHERE f.encounter_id = ANY(%s)", (ids,)).fetchall()} if ids else {}
-    earlier = _earlier(conn, list(found)) if found else {}
+        f"SELECT e.encounter_id, {', '.join('f.' + k for k in MEASURED)}, u.full_name AS noted_by FROM encounters e LEFT JOIN clinical_findings f USING (encounter_id, clinic_id) "
+        "LEFT JOIN users u ON u.user_id = e.urgent_noted_by WHERE e.encounter_id = ANY(%s)", (ids,)).fetchall()} if ids else {}
+    found = {i: f for i, f in found.items() if f["noted_by"] or any(f[k] is not None for k in MEASURED)}
+    earlier, words = (_earlier(conn, list(found)), _words(conn, ids)) if ids else ({}, {})
     out = []
     for e in rows:
-        f, why = found.get(e["encounter_id"]), []
+        f, (why, worry) = found.get(e["encounter_id"]), words.get(e["encounter_id"], ([], []))
         if f:
-            why = _judge(conn, e["encounter_id"], f, earlier.get(e["encounter_id"], []), own)
+            why = _judge(conn, e["encounter_id"], f, earlier.get(e["encounter_id"], []), own) + why
         noted = _known(e["urgent_noted"], why)
-        out.append({**e, "urgent": {"reasons": why, "first": not noted, "noted_by": f["noted_by"] if noted else None,
-                                    "noted_at": e["urgent_noted_at"] if noted else None} if why else None})
+        out.append({**e, "worry": worry, "urgent": {"reasons": why, "first": not noted, "noted_by": f["noted_by"] if noted else None,
+                                                    "noted_at": e["urgent_noted_at"] if noted else None} if why else None})
     return out
 
 
@@ -153,10 +227,10 @@ def typed(conn, encounter_id, values: dict) -> list[dict]:
 
 
 def saved(conn, encounter_id) -> list[dict]:
-    """After a save (the visit is locked): what is urgent now. What is no longer urgent is no longer noted either, so that it is news if it returns."""
+    """After a save (the visit is locked): which measurements are urgent now. What is no longer urgent is no longer noted either, so that it is news if it returns (noted words stay noted)."""
     found = typed(conn, encounter_id, {})
     now = [_what(r["field"]) for r in found]
-    conn.execute("WITH k AS (SELECT array_agg(x) AS left_over FROM encounters e, unnest(e.urgent_noted) x WHERE e.encounter_id = %(e)s AND split_part(x, '=', 1) = ANY(%(now)s)) "
+    conn.execute("WITH k AS (SELECT array_agg(x) AS left_over FROM encounters e, unnest(e.urgent_noted) x WHERE e.encounter_id = %(e)s AND (split_part(x, '=', 1) = ANY(%(now)s) OR x !~ '^(iop|va)_')) "
                  "UPDATE encounters e SET urgent_noted = k.left_over, urgent_noted_by = CASE WHEN k.left_over IS NOT NULL THEN urgent_noted_by END, "
                  "urgent_noted_at = CASE WHEN k.left_over IS NOT NULL THEN urgent_noted_at END FROM k "
                  "WHERE e.encounter_id = %(e)s AND e.urgent_noted IS NOT NULL AND e.urgent_noted IS DISTINCT FROM k.left_over", {"e": encounter_id, "now": now})
