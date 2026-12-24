@@ -8,6 +8,8 @@ import { Msg, Shell } from "@/components/Shell";
 import { usd } from "@/components/Account";
 import { alsoThen, BookingTime, canBook, dayWords, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 import { TOLD } from "@/components/FollowUps";
+import { ToMove } from "@/components/ToMove";
+import { clinicClosed, closedDay, doctorAway, type Hours } from "@/lib/hours";
 import { LanguageChip } from "@/components/Language";
 import { PatientPicker, type Patient } from "@/components/PatientPicker";
 
@@ -27,6 +29,7 @@ export default function Schedule() {
   const [seen, setSeen] = useState<{ a: any; by: string } | null>(null);   // the doctor signed a visit today before this check-in: which visit is it?
   const asked = useRef(0);   // the newest request wins: a late answer never shows one day's rows under another date
   const shownDay = useRef(date); shownDay.current = date;   // the day on screen now, not the one when a button was pressed
+  const [hours, setHours] = useState<Hours | null>(null);
   const load = (n = ++asked.current, day = shownDay.current, background = false) => api(`/appointments?day=${day}`, { background }).then((r) => { if (n === asked.current) setGot({ day, rows: r }); })
     .catch((x) => { if (n === asked.current && !background) setMsg({ text: errText(x), cls: "bad" }); });
   useEffect(() => {
@@ -34,6 +37,7 @@ export default function Schedule() {
     const t = setInterval(() => void load(asked.current, shownDay.current, true), 20000);   // shows who the doctor is finished with
     return () => clearInterval(t);
   }, [date]);
+  useEffect(() => void api<Hours>("/clinic/hours", { background: true }).then(setHours).catch(() => {}), [got]);   // only for the words "closed" and "away" under the date
   useEffect(() => void api("/providers").then(setProviders).catch((x) => setMsg({ text: `The list of doctors did not load: ${errText(x)}`, cls: "bad" })), []);
   useEffect(() => setBooking((b) => (b && !b.provider ? { ...b, provider: own(b.p, !!b.move) } : b)), [providers]);   // the list came after the patient was chosen
 
@@ -44,7 +48,7 @@ export default function Schedule() {
     try {
       const r: any = b.move ? await api(`/appointments/${b.move}/move`, { body: { starts_at, provider_id } })
         : await api("/appointments" + (anyway ? "?confirm_second=true" : ""), { body: { patient_id: b.p.patient_id, provider_id, starts_at, reason: b.reason || undefined } });
-      setMsg({ text: `${b.move ? "Moved" : "Booked"} ${b.p.last_name}, ${b.p.first_name}: ${dayWords(b.at)} ${clock(starts_at)}${providers.length > 1 ? ` with ${providers.find((x) => x.user_id === provider_id)?.full_name}` : ""}.${r.late ? TOLD : ""}${alsoThen(r)}`, cls: r.also_then?.length ? "warn" : "ok" });
+      setMsg({ text: `${b.move ? "Moved" : "Booked"} ${b.p.last_name}, ${b.p.first_name}: ${dayWords(b.at)} ${clock(starts_at)}${providers.length > 1 ? ` with ${providers.find((x) => x.user_id === provider_id)?.full_name}` : ""}.${r.late ? TOLD : ""}${alsoThen(r)}`, cls: r.also_then?.length || r.unusual ? "warn" : "ok" });
       if (doctor && doctor !== provider_id) setDoctor(provider_id);   // the row just made is never hidden
       close(); setDate(b.at.slice(0, 10)); load();
     } catch (x: any) {
@@ -59,7 +63,8 @@ export default function Schedule() {
   const close = () => { setBooking(null); setAdding(false); setSecond(null); };
   const change = (b: typeof booking) => { setBooking(b); setSecond(null); };
   const edit = (x: Partial<NonNullable<typeof booking>>) => { setBooking((b) => b && { ...b, ...x }); setSecond(null); };
-  const move = (a: any) => { setMsg(null); setAdding(true); change({ p: a, at: local(new Date(a.starts_at)).slice(0, 16), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id }); };
+  // free: the day is closed or the doctor away, so the first free time after it is looked for
+  const move = (a: any, free = false) => { setMsg(null); setAdding(true); const at = local(new Date(a.starts_at)).slice(0, 16); change({ p: a, at: free ? `${at.slice(0, 10)}T09:00` : at, ...(free && { auto: "looking" as const }), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id }); };
   async function checkIn(a: any, was?: boolean) {
     setSeen(null);
     try {
@@ -76,10 +81,11 @@ export default function Schedule() {
   }
 
   const shift = (d: number) => { const x = new Date(date + "T12:00:00"); x.setDate(x.getDate() + d); setDate(local(x).slice(0, 10)); };
-  const dayName = new Date(date + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  const dayName = !date ? "No day chosen" : new Date(date + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
   // the clinic's doctors, and one who has left but still has patients that day
   const doctors = [...providers, ...rows.filter((a) => !providers.some((p) => p.user_id === a.provider_id)).map((a) => ({ user_id: a.provider_id, full_name: a.provider }))].filter((d, i, all) => all.findIndex((x) => x.user_id === d.user_id) === i);
   const shown = doctor ? rows.filter((a) => a.provider_id === doctor) : rows, several = doctors.length > 1;
+  const shut = hours && date ? [clinicClosed(hours, date) || (hours.hours && closedDay(hours, date, "")), ...providers.filter((d) => !doctor || doctor === d.user_id).map((d) => doctorAway(hours, date, d.user_id))].filter(Boolean) : [];
   const notActive = rows.filter((a) => a.insurance_active === false);
   const seenBy = (a: any) => a.status === "checked-in" && ["signed", "billed"].includes(a.visit_status);
   const left = (a: any) => { if (confirm(`Did ${a.first_name} ${a.last_name} leave without being seen? They go to the follow-ups to book. If anything was measured, the doctor still has the visit to finish or cancel.`)) mark(a, "left"); };
@@ -88,11 +94,12 @@ export default function Schedule() {
     <Shell crumb={<b>Schedule</b>} right={<><button className="mini" onClick={() => shift(-1)} aria-label="Previous day">‹</button>
       <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="datechip" aria-label="Day" />
       <button className="mini" onClick={() => shift(1)} aria-label="Next day">›</button></>}>
-      <div className="ph"><div><h1>Schedule</h1><div className="sub">{dayName} · {shown.length} appointment{shown.length === 1 ? "" : "s"}{shown.length < rows.length && ` of ${rows.length}`} · {shown.filter((a) => a.status === "checked-in").length} arrived</div></div>
+      <div className="ph"><div><h1>Schedule</h1><div className="sub">{dayName} · {shown.length} appointment{shown.length === 1 ? "" : "s"}{shown.length < rows.length && ` of ${rows.length}`} · {shown.filter((a) => a.status === "checked-in").length} arrived{shut.length > 0 && <b className="warn" data-testid="day-closed"> · {shut.join(" ")}</b>}</div></div>
         <div className="r row" style={{ flexWrap: "nowrap" }}>{(several || doctor) && <select aria-label="Doctor" value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>
           {doctors.map((d) => <option key={d.user_id} value={d.user_id}>{d.full_name}</option>)}{doctor && !doctors.some((d) => d.user_id === doctor) && <option value={doctor}>Nobody that day</option>}</select>}
           <button className="primary" disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book appointment"}</button></div></div>
       <Msg m={msg} />
+      <ToMove again={got} busy={busy || adding} onMove={(a) => move(a, true)} />
       {seen && <div className="callout" role="alert" style={{ marginBottom: 14 }}><b>{seen.by} has already seen {seen.a.first_name} {seen.a.last_name} today and signed the visit.</b>
         <div>Was that this appointment ({clock(seen.a.starts_at)}{seen.a.reason ? `, ${seen.a.reason}` : ""})?</div>
         <div className="row" style={{ marginTop: 10, gap: 8 }}><button className="mini" onClick={() => checkIn(seen.a, true)}>Yes, already seen</button>

@@ -341,6 +341,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const noted = (eid: string, transcript: string) => { if (kept(eid).words && isIn(kept(eid).words, transcript)) { keep(eid, ""); save(db); } };
 
   if (path === "/providers") return USERS.filter((u) => u.role === "provider");
+  if (path === "/clinic/hours") {   // the usual hours, closed on two holidays; entering others is not in the demo
+    const y = new Date().getFullYear();
+    return { hours: null, closures: [y, y + 1].flatMap((k) => [[`${k}-01-01`, "New Year's Day"], [`${k}-12-25`, "Christmas Day"]]).map(([d, label]) => ({ closure_id: d, provider_id: null, from_day: d, to_day: d, label })) };
+  }
+  if (path === "/appointments/to-move") return [];
 
   // patients + chart
   if (path === "/patients/search") {

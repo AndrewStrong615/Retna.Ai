@@ -30,18 +30,13 @@ export function FollowUps() {
   const act = async (path: string, body: any, ok: string) => {
     if (busy) return;
     setBusy(true);
-    try { const x = await api(path, { body }); setMsg({ text: ok + (x?.late ? TOLD : "") + alsoThen(x), cls: x?.also_then?.length ? "warn" : "ok" }); setOpen(null); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    try { const x = await api(path, { body }); setMsg({ text: ok + (x?.late ? TOLD : "") + alsoThen(x), cls: x?.also_then?.length || x?.unusual ? "warn" : "ok" }); setOpen(null); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     await load().catch((x) => setMsg({ text: errText(x), cls: "bad" }));
     setBusy(false);
   };
-  const start = (r: any, how: "book" | "close") => {
-    const next = ymd(new Date(Date.now() + 864e5));
-    let day = r.due_on > next ? r.due_on : next;
-    const friday = new Date(`${day}T12:00`);
-    friday.setDate(friday.getDate() - ({ 6: 1, 0: 2 }[friday.getDay()] ?? 0));   // due on a weekend: the Friday before, never later
-    if (ymd(friday) >= next) day = ymd(friday);
+  const start = (r: any, how: "book" | "close") => {   // from tomorrow on; BookingTime goes to the day it is due, or the nearest open one
     const provider = r.provider_id ?? providers[0]?.user_id ?? "";
-    setOpen({ id: r.recall_id, how, at: `${day}T09:00`, provider, reason: "", auto: "looking" });
+    setOpen({ id: r.recall_id, how, at: `${ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking" });
   };
   const today = ymd(new Date()), who = (r: any) => <a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a>;
   const late = (r: any, at: string) => r.late_after && at.slice(0, 10) > r.late_after;   // later than the plan can wait: the server tells the physicians
@@ -78,7 +73,7 @@ export function FollowUps() {
               ? act(`/recalls/${r.recall_id}/schedule`, { starts_at: new Date(open!.at).toISOString(), provider_id: open!.provider || undefined }, `Booked ${name(r)}, ${when(open!.at)}.`)
               : act(`/recalls/${r.recall_id}/close`, { reason: open!.reason }, `${name(r)}: follow-up closed.` + (r.encounter_id ? " The physicians were told." : "")); }}>
               {open!.how === "book" ? <>
-                <BookingTime autoFocus slot={open!} set={(x) => setOpen((o) => o && { ...o, ...x })} providers={providers} />
+                <BookingTime autoFocus due={r.due_on} limit={r.late_after} slot={open!} set={(x) => setOpen((o) => o && { ...o, ...x })} providers={providers} />
                 {late(r, open!.at) && <p className="sm warn" role="status" style={{ flexBasis: "100%", margin: 0 }}>The doctor wanted this visit by {r.due_on}. If no earlier day is possible, book it: the physicians will be told.</p>}
                 <button className="primary mini" disabled={busy || !canBook(open!)}>Book it</button></> : <>
                 <label style={{ flex: 1 }}>Why is no visit needed?<input autoFocus required minLength={3} maxLength={300} value={open!.reason} placeholder="e.g. moved away, declined" onChange={(e) => setOpen({ ...open!, reason: e.target.value })} /></label>

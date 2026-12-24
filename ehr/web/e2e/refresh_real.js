@@ -87,7 +87,7 @@ async function context(browser, { locks = true } = {}) {
     }).observe(document, { childList: true, subtree: true });
   });
   if (!locks) await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined }));
-  ctx.on('response', (r) => { if (r.url().includes('/api/')) log.push({ page: r.frame()?.page(), what: `${r.status()} ${new URL(r.url()).pathname}`, t: Date.now() }); });
+  ctx.on('response', (r) => { if (r.url().includes('/api/')) log.push({ page: r.frame()?.page(), what: `${r.status()} ${new URL(r.url()).pathname}`, t: Date.now(), asked: r.request().timing().startTime }); });
   ctx.on('page', (p) => { p.on('dialog', (d) => d.accept()); p.on('pageerror', (e) => errs.push(e.message)); });
   return { ctx, log };
 }
@@ -108,7 +108,10 @@ async function expectDown(tab, path, log, since, label) {
   await tab.waitForSelector('text=Cannot reach the server to check your session', { timeout: 25000 });
   check(new URL(tab.url()).pathname === path, `${label}: the tab stays on its page (not sent to sign-in)`);
   const main = await tab.locator('main').innerText();
-  const data = log.filter((e) => e.page === tab && e.t >= since && /^2\d\d /.test(e.what) && !e.what.endsWith('/api/auth/refresh'));
+  // an answer the OLD page had asked for before the outage may still arrive just after the reload began (6 of 60 tries); it is
+  // left out only when the browser itself says the request started earlier
+  const before = (e) => e.asked > 0 && e.asked < since;
+  const data = log.filter((e) => e.page === tab && e.t >= since && !before(e) && /^2\d\d /.test(e.what) && !e.what.endsWith('/api/auth/refresh'));
   check(!NAMES.some((n) => main.includes(n)) && !contentShown(log, tab, since) && data.length === 0,
     `${label}: no page content and no data received while the session is unconfirmed`);
 }
