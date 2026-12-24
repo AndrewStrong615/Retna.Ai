@@ -19,7 +19,7 @@ export function Told({ e }: { e: any }) {
   return told.length ? <p className="warn" data-testid="told">Before the visit, {told.join(" · ")}</p> : null;
 }
 
-const state = (u: any) => `${say(u)}|${u?.first ?? ""}`;
+const state = (e: any) => `${say(e.urgent)}|${e.urgent?.first ?? ""}|${(e.worry ?? []).join("|")}`;
 export function UrgentLine({ enc, provider, refresh }: { enc: any; provider: boolean; refresh: (background?: boolean) => unknown }) {
   const text = say(enc.urgent), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const now = useRef({ enc, refresh }); now.current = { enc, refresh };
@@ -27,7 +27,7 @@ export function UrgentLine({ enc, provider, refresh }: { enc: any; provider: boo
     const news = (ev: Event) => {
       const row = (ev as CustomEvent).detail.find((e: any) => e.encounter_id === now.current.enc.encounter_id);
       // (signed or cancelled in another window: not news of this kind)
-      if (row && ["queued", "in-progress"].includes(row.status) && state(row.urgent) !== state(now.current.enc.urgent)) now.current.refresh(true);
+      if (row && ["queued", "in-progress"].includes(row.status) && state(row) !== state(now.current.enc)) now.current.refresh(true);
     };
     addEventListener(VISITS, news);
     return () => removeEventListener(VISITS, news);

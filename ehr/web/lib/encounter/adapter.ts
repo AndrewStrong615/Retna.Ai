@@ -1,7 +1,7 @@
 // The workspace's only door to the server. Existing endpoints only, through the existing api client (which keeps the
 // session, refresh and 401 handling). Nothing here is cached outside React state: no localStorage, no sessionStorage
 // (apart from the access token the api client already keeps), no logging of clinical content.
-import { api } from "@/lib/api";
+import { api, claim } from "@/lib/api";
 import { cannotBe, type Hours } from "@/lib/hours";
 import { diffContent, type Content } from "./drafts";
 import type { Note, Write } from "./model";
@@ -68,10 +68,9 @@ export const signedText = (sent: Content | null, now: Content | null) => {
 export const setGlasses = (id: string, body: { od?: string; os?: string; withdrawn?: boolean; reason: string; was: string | null; note_version: number }) => api(`/encounters/${id}/glasses`, { body });
 export const amend = (id: string, text: string) => api(`/encounters/${id}/amend`, { body: { text } });
 // After signing: the physician's own urgent patient first, wherever they are in the clinic (as on Today and in the sidebar), then whoever is ready.
-export const nextReady = (not: string) => api<any[]>("/encounters").then(async (all) => {
+export const nextReady = (not: string) => api<any[]>("/encounters").then((all) => {
   const rs = all.filter((e) => e.encounter_id !== not && !e.left_unseen && !["signed", "billed"].includes(e.status));
-  const me = rs.some((e) => waitsFirst(e)) ? (await api<{ user_id: string }>("/auth/me", { background: true })).user_id : null;
-  return nextUrgent(rs, me) ?? rs.find((e) => e.intake_done_at && !waitsFirst(e)) ?? rs.find((e) => e.intake_done_at) ?? null;
+  return nextUrgent(rs, claim("sub")) ?? rs.find((e) => e.intake_done_at && !waitsFirst(e)) ?? rs.find((e) => e.intake_done_at) ?? null;
 });
 
 // Saving the physician's edits on the server (physician-draft routes) lives in ./drafts.ts; it is detected at run time, not assumed.
