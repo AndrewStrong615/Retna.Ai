@@ -10,6 +10,7 @@
 // Above it, for a physician only: their own visits from earlier days that were never signed, and those of a physician who no longer can (GET /encounters/unsigned).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
+import { LEFT_OUT } from "@/components/Demo";
 import { DemoReset, Shell } from "@/components/Shell";
 import { saidNone } from "@/components/ChartLists";
 import { LanguageChip } from "@/components/Language";
@@ -164,7 +165,7 @@ export default function Worklist() {
           })}
         </div>)}
       {rows && rows.length > 0 && <p className="wlfoot">{(me === "provider" || tech) && <span className="kh"><kbd>N</kbd> opens the next patient · <kbd>J</kbd> <kbd>K</kbd> move between visits</span>}
-        {DEMO && <><span style={{ marginLeft: "auto" }}>Demo data lives only in this browser.</span><DemoReset className="link" /></>}</p>}
+        {DEMO && <><span style={{ marginLeft: "auto" }}>Demo data lives only in this browser.</span><button className="link" onClick={() => alert(LEFT_OUT)}>What the demo leaves out…</button><DemoReset className="link" /></>}</p>}
     </Shell>
   );
 }

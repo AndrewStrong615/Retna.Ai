@@ -25,7 +25,7 @@ async function run(browser, [W, H]) {
   await page.locator('button:has-text("Start visit")').first().click();
   await page.waitForSelector('[data-testid=workspace]');
   const id = page.url().split('id=')[1];
-  await page.fill('textarea', 'Lids OU normal. Cornea OU clear. Assessment: dry eye syndrome OU. Plan: artificial tears OU qid. Return 3 months.');
+  await page.fill('textarea', 'Lids OU normal. Cornea OU clear. Assessment: dry eye syndrome OU. Plan: start artificial tears OU qid. Return 3 months.');
   await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review-title]');
   for (let i = 0; i < 12 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Confirm my correction")').count(); i++) {
     await page.locator('button:has-text("Confirm as dictated"), button:has-text("Confirm my correction")').first().click({ timeout: 3000 }).catch(() => {}); await sleep(400);
@@ -34,7 +34,7 @@ async function run(browser, [W, H]) {
 
   // the demo's own store: encounter status and how many signed note versions exist
   const state = () => page.evaluate((id) => {
-    const db = JSON.parse(localStorage.getItem('aetheris-demo-v2') || '{}');
+    const db = JSON.parse(localStorage.getItem('aetheris-demo-v3') || '{}');
     return { status: db.encounters?.find((e) => e.encounter_id === id)?.status, signed: (db.notes || []).filter((n) => n.encounter_id === id && n.kind === 'signed').length };
   }, id);
   const dialog = () => page.locator('[data-testid=sign-dialog]').count();

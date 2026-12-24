@@ -4,7 +4,9 @@
 // when focused, so the draft, not the dictation, has the space. Manual typing always works. A state is named only while something
 // is happening or went wrong; the elements keep their places in the page, so the text box is never rebuilt under the physician.
 import { useEffect, useRef, useState } from "react";
+import { ReadyDictations } from "@/components/Demo";
 import { Heard } from "@/components/Heard";
+import { DEMO } from "@/lib/api";
 import { mmss } from "@/lib/encounter/model";
 import { chartOf } from "@/lib/speech/open";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -63,6 +65,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       <label htmlFor="tx" className="sr">Dictation text</label>
       <textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
         placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
+      {DEMO && !w.note && !words && !live && <ReadyDictations onPick={w.setText} />}
       {dict.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
       {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}
       {!w.fromRecording && <Heard dict={dict} text={w.transcript} from={from} note={w.note} setText={w.setText} box={() => box.current} off={busy || signing} />}

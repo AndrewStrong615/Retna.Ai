@@ -4,6 +4,7 @@
 #   EHR web build    web typecheck + static demo build
 #   EHR browser e2e  the browser run of that build (one patient's day, with the safety failure cases), then the physician
 #                    workspace of the demo (demo_*.js, a second build with the workspace switched on)
+#   EHR demo = server    38 whole visits through the demo in a browser: the same notes, questions and codes as backend/app
 #   EHR real stack (…)  the production web server (`next start`) against FastAPI + Postgres, split into groups that run at the
 #                    same time, each with its own database (`matrix` below). EHR real-stack e2e = all groups passed. Every group
 #                    builds the new visit screen, except "old visit screen" (the scripts that open a visit, on the classic one).
@@ -134,6 +135,29 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: e2e-screenshots, path: /tmp/shots }
+  demo-visits:
+    name: EHR demo = server
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: ehr/web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - run: pip install "$(grep '^pydantic==' ../backend/requirements.txt)"   # all that backend/app needs for a note
+      - uses: actions/download-artifact@v4
+        with: { name: demo-site, path: /tmp/sites }
+      - run: bash e2e/install_browser.sh
+      - run: |
+          mkdir -p /tmp/site && ln -s /tmp/sites/demo-workspace /tmp/site/Retna.Ai
+          (cd /tmp/site && python3 -m http.server 8765 &) && sleep 1
+          E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_visits.js
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: demo-visits-screenshots, path: /tmp/shots }
   realstack:
     name: EHR real stack (${{ matrix.group }})
     needs: changes

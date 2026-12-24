@@ -12,7 +12,7 @@ const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const KEY = 'aetheris-demo-v2';
+const KEY = 'aetheris-demo-v3';
 
 (async () => {
   const browser = await chromium.launch();

@@ -367,7 +367,7 @@ button:disabled { cursor: not-allowed; }
 @media (max-width: 900px) { .side .find .lg { display: none; } .side .who button, .side a span { white-space: nowrap; } }
 /* fields scrolled into view (keyboard, "Go to first") stop clear of the sticky header and the floating sign bar */
 html { scroll-padding-top: 72px; scroll-padding-bottom: 120px; }
-.wlfoot { margin: 14px 2px 0; display: flex; gap: 8px; align-items: center; color: #9aa0ab; font-size: 12px; } .wlfoot button { font-size: 12px; min-height: 28px; }
+.wlfoot { margin: 14px 2px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: #9aa0ab; font-size: 12px; } .wlfoot button { font-size: 12px; min-height: 28px; white-space: nowrap; }
 @media (pointer: coarse) { .wlfoot .kh { display: none; } }
 /* tablet landscape / small laptop: the demo notice is a thin strip above everything (it used to float over the sidebar) */
 @media (min-width: 901px) and (max-width: 1299px) { .demo { position: static; width: auto; border: 0; border-radius: 0; text-align: center; font-size: 11.5px; padding: 3px 8px; } .side { height: calc(100vh - 22px); } }
@@ -415,3 +415,5 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 /* it must not lie over the box that is typed in next: moving on with Tab scrolls that box clear of it; on a phone it is two lines */
 html:has(.urgnow) { scroll-padding-bottom: 260px; }
 @media (max-width: 600px) { .urgnow { padding: 8px 12px; } .urgnow .more { display: none; } .urgnow .row { margin-top: 4px !important; } }
+/* public demo: the dictations that are ready to try */
+.ready { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 0; }
