@@ -314,6 +314,11 @@ def test_what_to_say_before_drops_is_on_the_visit(env, h):
     ("hit in eye while working with hammer", ["an injury or something in the eye"]), ("history of glaucoma sudden severe eye pain", ["pain"]), ("stable until sudden vision loss OD", ["loss of vision"]), ("prior RD OD sudden curtain OS", ["a curtain or shadow"]),
     ("vision in rt eye is just gone", ["loss of vision"]), ("IOP 17/55", ["an eye emergency by name"]), ("R.D. right eye", ["an eye emergency by name"]), ("perdió la visión de repente", ["loss of vision"]), ("le entró cemento en el ojo", ["an injury or something in the eye"]),
     ("vitrectomy 3 days ago, more pain", ["pain"]),
+    # a third: the history typed behind the complaint without a comma, weeks ago, a mother who is the patient, a follow-up that is none
+    ("sudden vision loss OD hx of diabetes", ["loss of vision"]), ("severe eye pain OD hx glaucoma", ["pain"]), ("severe pain s/p cataract surgery OD", ["pain"]), ("black curtain left eye started 2 weeks ago", ["a curtain or shadow"]),
+    ("lost vision left eye 2 weeks ago", ["loss of vision"]), ("mom lost vision in left eye, wants her checked", ["loss of vision"]), ("blind in left eye since last night, needs exam", ["loss of vision"]), ("ER f/u retinal detachment", ["an eye emergency by name"]),
+    ("glaucoma f/u lost vision in left eye", ["loss of vision"]), ("intense eye pain", ["pain"]), ("double vision started sunday", ["double vision"]), ("avastin yesterday, eye pain", ["pain"]),
+    ("no pain, vision loss OD today", ["loss of vision"]), ("no flashes, floaters, sudden curtain OD now", ["a curtain or shadow"]), ("denies pain, sudden loss of vision OD", ["loss of vision"]),
 ])
 def test_the_strongest_words(said, why):
     assert strongest(said) == why
@@ -328,9 +333,11 @@ def test_the_strongest_words(said, why):
     "no sudden vision loss, just blurry with old glasses", "no flashes no floaters no curtain", "flashes and floaters", "RD surgery today", "6 month f/u after retinal detachment", "works in chemical plant, annual", "can't see without my glasses, lost them today",
     # known for long, or harmless words that look like others
     "cataract eval, trouble seeing out of right eye", "wet AMD eval, 20/200 OS", "blind right eye, needs new rx", "acid reflux, eye exam", "on blood thinners, eyes watering", "asks which makeup remover is safe", "hay fever, itchy eyes", "stye, very painful",
-    "vitreous detachment follow up", "asks about pain relief after surgery", "no flashes/floaters/curtain", "curtain rod store owner, annual", "can't see 20/20 with new glasses", "scratched eye 3 days ago feels better"])
+    "vitreous detachment follow up", "asks about pain relief after surgery", "no flashes/floaters/curtain", "curtain rod store owner, annual", "can't see 20/20 with new glasses", "scratched eye 3 days ago feels better",
+    "LOV 2 days ago OD, wants copy of rx", "HST results from sleep clinic", "denies flashes, floaters, or curtain", "glaucoma check, denies flashes, floaters, curtain", "(-) flashes (-) floaters (-) curtain", "no flashes, floaters, or vision loss, just blurry x 2 days",
+    "lost readers yesterday, cant read", "broke glasses last night, trouble seeing", "on prednisone for GCA, eye check", "retinal tear s/p laser 2019, yearly", "T:wet amd inj OS, cant see well as usual", "T:dry eye discomfort"])
 def test_words_that_leave_everybody_in_their_place(said):
-    assert strongest(said) == []
+    assert strongest(said and said.removeprefix("T:"), bool(said) and said.startswith("T:")) == []
 
 
 def test_the_reviewers_ordinary_reasons_move_nobody():
@@ -341,10 +348,11 @@ def test_the_reviewers_ordinary_reasons_move_nobody():
 
 
 def test_a_second_reviewers_reasons():
-    """1,451 reasons of checked-in patients by two reviewers, sorted into first / colour / ordinary before anything was run. The numbers may only get better."""
+    """1,890 reasons of checked-in patients by three reviewers, sorted into first / colour / ordinary before anything was run. The numbers may only get better."""
     known = json.loads((pathlib.Path(__file__).parent / "here_sentences.json").read_text())
     first = {k: [s for s in known[k] if (strongest(s[2:], True) if s.startswith("T:") else strongest(s))] for k in known if k != "_"}
     assert len(first["second_first"]) >= 365 and len(first["second_colour"]) <= 4 and len(first["second_ordinary"]) <= 2, (len(first["second_first"]), first["second_colour"], first["second_ordinary"])
+    assert len(first["third_first"]) >= 229 and not first["third_colour"] and len(first["third_ordinary"]) <= 7, (len(first["third_first"]), first["third_colour"], first["third_ordinary"])
     silent = [s for s in known["first"] if s not in first["first"] and not worrying(s.removeprefix("T:"), booked=True, treated=s.startswith("T:"))]
     assert len(first["first"]) >= 339 and not first["colour"] and len(first["ordinary"]) <= 2 and len(silent) <= 1, (len(first["first"]), first["colour"], first["ordinary"], silent)
 
@@ -582,6 +590,46 @@ def test_noted_words_and_worse_ones(env, h):
     eid = _in(c, h, new_patient(c, desk), "sudden blurry vision left eye")
     assert reasons_of(c, h, eid) == ["change in vision, left eye"] and note(eid) == 200
     say(eid, "sudden blurry vision left eye, now cannot see anything")
+    assert row(c, h, eid)["urgent"]["first"]
+
+
+@pytest.mark.parametrize("what", ["booked", "week", "line"])
+def test_a_new_call_after_an_answered_booking(env, h, what):
+    """The booking says it and a doctor has answered it; then the patient calls that it is worse, and nobody answers: that call must not hide behind the first."""
+    c, desk = env["client"], h["frontdesk"]
+    pid = new_patient(c, desk)
+    a = _reason(c, desk, pid, "sudden loss of vision left eye").json()
+    _answered(env, c, h["provider"], c.get(f"/patients/{pid}", headers=desk).json()["calls"][0]["call_id"], what)
+    call(c, desk, pid, "sudden loss of vision left eye, now totally gone")
+    r = row(c, h, c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"])
+    assert r["urgent"]["first"] and [x["text"] for x in r["urgent"]["reasons"]] == ['on the phone: "sudden loss of vision left eye, now totally gone"']
+
+
+def test_a_refill_does_not_wipe_out_what_was_said(env, h):
+    c, desk = env["client"], h["frontdesk"]
+    pid = new_patient(c, desk)
+    cid = call(c, desk, pid, "right eye very red and sticky")["call_id"]
+    a = _reason(c, desk, pid, "check-up").json()
+    _answered(env, c, h["provider"], cid, "today")
+    owner_rows(env, "INSERT INTO call_answers (answer_id, clinic_id, call_id, answer, refills, answered_by, answered_at) SELECT gen_random_uuid(), clinic_id, call_id, 'refill', '[{\"line\": \"x\"}]', answered_by, now() FROM call_answers WHERE call_id = %s RETURNING 1", cid)
+    assert row(c, h, c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"])["urgent"]["first"]
+
+
+def test_come_today_never_takes_the_booking_s_own_words_away(env, h):
+    c, desk = env["client"], h["frontdesk"]
+    pid = new_patient(c, desk)
+    a = _reason(c, desk, pid, "sudden loss of vision left eye").json()
+    cid = c.get(f"/patients/{pid}", headers=desk).json()["calls"][0]["call_id"]
+    _answered(env, c, h["provider"], cid, "today")
+    _older(env, cid, 5)
+    assert row(c, h, c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk).json()["encounter"]["encounter_id"])["urgent"]["first"]
+
+
+def test_noted_with_both_eyes_does_not_hide_the_other_one(env, h):
+    c = env["client"]
+    eid = _in(c, h, new_patient(c, h["frontdesk"]), "sudden loss of vision left eye, severe pain right eye")
+    assert c.post(f"/encounters/{eid}/urgent-noted", headers=h["provider"], json={"seen": reasons_of(c, h, eid)}).status_code == 200 and not row(c, h, eid)["urgent"]["first"]
+    c.put(f"/encounters/{eid}/findings?confirm=true", headers=h["technician"], json={"chief_complaint": "now sudden loss of vision right eye too"})
     assert row(c, h, eid)["urgent"]["first"]
 
 

@@ -106,7 +106,10 @@ def _known(noted, found) -> bool:
 
     def no_more(field, now):
         if not field.startswith(("iop", "va_")):      # the same words, wherever they stand now: the technician types into the reason what was said on the phone
-            return set(now.split(", ")) <= words and (now != "today" or old.get(field) == now)
+            new = set(now.split(", "))
+            if "today" in new:
+                return old.get(field) == now
+            return new <= words and (not {"right eye", "left eye"} <= words or any(new == set(v.split(", ")) - {"today"} for v in old.values()))      # which complaint was whose eye is not kept
         size = float if field.startswith("iop") else _logmar
         return field in old and size(now) <= size(old[field])
     return all(no_more(_what(r["field"]), r["value"]) for r in found)
@@ -149,9 +152,9 @@ _WORDS = ("SELECT e.encounter_id, e.chief_complaint, EXISTS (SELECT 1 FROM treat
           "AND (c.taken_at < e.created_at OR EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = e.patient_id AND a.encounter_id = e.encounter_id AND a.created_at > c.taken_at)) "
           "AND NOT EXISTS (SELECT 1 FROM encounters s WHERE s.patient_id = e.patient_id AND s.encounter_id <> e.encounter_id AND s.created_at > c.taken_at AND (s.provider_id = e.provider_id OR s.date_of_service < e.date_of_service) "
           "AND s.status <> 'cancelled' AND (s.signed_at IS NOT NULL OR EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = s.encounter_id)))) "
-          "LEFT JOIN LATERAL (SELECT x.answer, x.answered_at FROM call_answers x WHERE x.call_id = c.call_id ORDER BY x.answered_at DESC LIMIT 1) w ON true "
+          "LEFT JOIN LATERAL (SELECT x.answer, x.answered_at FROM call_answers x WHERE x.call_id = c.call_id ORDER BY x.answer = 'refill', x.answered_at DESC LIMIT 1) w ON true "
           "LEFT JOIN LATERAL (SELECT u.full_name, x.answered_at FROM call_answers x JOIN users u ON u.user_id = x.answered_by WHERE x.call_id = c.call_id AND x.answer = 'today' ORDER BY x.answered_at DESC LIMIT 1) d ON true "
-          "WHERE e.encounter_id = ANY(%(ids)s) AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) ORDER BY c.taken_at")
+          "WHERE e.encounter_id = ANY(%(ids)s) AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) ORDER BY own DESC, c.taken_at")
 
 
 def _strong(text, treated) -> list[str]:
@@ -162,7 +165,7 @@ def _strong(text, treated) -> list[str]:
 
 def _words(conn, ids) -> dict:
     """Per visit (reasons that put the patient first, worrying words that only stand out)."""
-    out, shown = {}, []
+    out, shown, settled = {}, [], set()
     for r in conn.execute(_WORDS, {"ids": ids, "lately": AFTER_TREATMENT, "fresh": COME_TODAY}).fetchall():
         reason, own = r["chief_complaint"] or "", _strong(r["chief_complaint"], r["treated"])
         if r["encounter_id"] not in out:
@@ -174,18 +177,20 @@ def _words(conn, ids) -> dict:
         said, strong, waits = r["said"].strip('"'), _strong(r["said"], r["treated"]), r["answer"] in (None, "callback", "again")
         today = r["doctor"] and r["fresh"] and (waits or r["answer"] in ("today", "spoke"))
         lifts = today or strong and (waits or r["answer"] == "spoke" and r["talked"])
-        here = said.lower() in reason.lower() or strong and set(strong) <= set(own)      # the reason of the visit says it already
-        if r["own"] and own and not lifts and reason.strip('"').lower() == said.lower():      # it is the text of this booking, and a doctor has answered it: "this week", "use the drops"
+        if r["own"] and own and not lifts and r["answer"] != "today" and reason.strip('"').lower() == said.lower():      # it is the text of this booking, and a doctor has answered it: "this week", "use the drops"
             first[:] = [x for x in first if x["field"] != "said"]
-            own = []
+            settled.add(r["encounter_id"])
+        own = [] if r["encounter_id"] in settled else own      # what was said in another call is then not answered with it
+        here = said.lower() in reason.lower() if r["own"] or r["encounter_id"] not in settled else False      # the reason of the visit says it already
+        here = here or strong and set(strong) <= set(own)
         day, said_day = r["day"] or "", r["said_day"] or ""
         quote = f'booked{said_day} for: "{said}"' if r["appointment_id"] else f'on the phone{said_day}: "{said}"'
         if r["doctor"] and not today and r["answer"] in ("today", "spoke", "again", "callback"):
             quote = f'{r["doctor"]} said "come today"{day}, {quote}'
         if lifts and (today or not here):
-            first.append({"field": f"call {r['call_id']}", "value": "today" if today else ", ".join(strong),
+            first.append({"field": f"call {r['call_id']}", "value": ", ".join((["today"] if today else []) + strong),
                           "text": (f'{r["doctor"]} said "come today"{day}' + ("" if here else f", {quote}")) if today else quote})
-        elif said and (strong or r["urgent"] and (waits or r["answer"] in ("today", "week", "booked"))) and not (here and own) and (reason if here else quote) not in worry:
+        elif said and (strong or r["urgent"] and (waits or r["answer"] in ("today", "week", "booked", "refill"))) and not (here and own) and (reason if here else quote) not in worry:
             worry.append(reason if here else quote)
         else:
             continue
