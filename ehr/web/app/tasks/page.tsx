@@ -179,7 +179,8 @@ export default function Tasks() {
       <Msg m={msg} />
       {stale && <p className="bad" role="alert">Could not refresh the tasks: {stale}</p>}
       {!DEMO && doctor && <DoctorCalls answered={load} hold={!!open} />}
-      {fresh && open && <NewsBar up={doctor} onShow={show}>The tasks have changed</NewsBar>}
+      {fresh && open && (() => { const w = fresh.find((t) => t.task_id === open.id)?.wait, isNew = w && w !== rows.find((t) => t.task_id === open.id)?.wait;   // the open form is about a drug that the chart has just ruled out
+        return <NewsBar up={doctor} hot={!!isNew} onShow={show}>{isNew ? <b>WAIT, ask the doctor before it is called in. {w}</b> : "The tasks have changed"}</NewsBar>; })()}
       {silent(people.filter((x) => x.some((t) => t.urgent)), "Urgent and overdue with the staff")}
       {toRead(unread.filter((s) => s.urgent), "Urgent: images and reports to read")}
       {/* keys: moving the lists keeps what is being typed in them */}

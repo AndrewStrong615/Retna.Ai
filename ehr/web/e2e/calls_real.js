@@ -387,6 +387,10 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.getByRole('button', { name: `Come this week: Lia Marek${tag}` }).click();
   await answered.filter({ hasText: 'come this week, refill ordered: timolol 0.5% OU daily' }).waitFor();
   check(true, 'P12 corrected after a lost reply: the line names the refill that goes out all the same');
+  const H = await open(tec);   // another technician is on the phone with the pharmacy: the form is open when the asthma is written down
+  await H.goto(`${WEB}/tasks`);
+  await H.locator('.qlist .li').filter({ hasText: `Marek${tag}` }).getByRole('button', { name: /^Done… Refill not sent electronically/ }).first().click();
+  await H.locator('form input').first().fill('called in, CVS');
   await api(`/patients/${lia}/problems`, { token: T.tec, body: { description: 'Asthma', code: 'J45.909' } });
   await P.getByRole('button', { name: `Change the answer for Lia Marek${tag}` }).click();
   await P.getByTestId('ordered').filter({ hasText: 'bronchospasm' }).waitFor();
@@ -396,6 +400,10 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await warned.waitFor();
   check((await warned.innerText()).startsWith('WAIT, ask the doctor before it is called in.'), 'P12 asthma written down after the order: said beside the refill, and to the technician who is to call it in');
   await shot(X, '14_technician_wait');
+  await H.evaluate(() => dispatchEvent(new Event('focus')));
+  await H.getByTestId('new-calls').filter({ hasText: 'WAIT, ask the doctor before it is called in.' }).filter({ hasText: 'bronchospasm' }).waitFor({ timeout: 40000 });
+  check(await H.locator('form input').first().inputValue() === 'called in, CVS', 'P12 the asthma is written down while a technician closes the refill: the open form says WAIT, and keeps what was typed');
+  await shot(H, '15_technician_wait_form');
   await P.getByRole('button', { name: /^Leave the answer as it is/ }).click();
   const l2 = (await api(`/calls?call_id=${l1}`, { token: T.doc }))[0];
   await api(`/calls/${l1}/answer`, { token: T.doc2, body: { answer: 'line', words: 'Use tears.', was: l2.answer_id } });

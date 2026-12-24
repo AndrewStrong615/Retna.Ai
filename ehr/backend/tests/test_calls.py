@@ -541,7 +541,7 @@ def test_a_stopped_line_whose_refill_was_ordered(env, who):
         if sent:
             _close(c, tech, desk_tasks(c, tech, pid, "rx")[0], resolution="called in, CVS")
         assert c.post(f"/medications/{med['med_id']}/stop", headers=doc, json={"reason": "asthma attack"}).status_code == 200
-        assert [t["title"][:36] for t in desk_tasks(c, tech, pid, "rx")] == (["Tell the pharmacy it is stopped: tim"] if sent else [])
+        assert [t["title"][:36] for t in desk_tasks(c, tech, pid, "rx")] == (["Tell the pharmacy it is not wanted: "] if sent else [])
         if not sent:
             t, = desk_tasks(c, desk, pid)
             assert t["title"] == "Tell the patient: the refill does not come" and "the medicine was stopped" in t["detail"] and "asthma" not in t["detail"]
@@ -982,9 +982,122 @@ def at_a_visit(env, pid, med, sig=None, eye=None):
     from app.main import _task
     row = owner_rows(env, "SELECT m.*, (SELECT user_id FROM users WHERE role = 'provider' AND clinic_id = m.clinic_id AND disabled_at IS NULL LIMIT 1) AS doctor FROM medications m WHERE med_id = %s", med["med_id"])[0]
     user = {"sub": str(row["doctor"]), "clinic": str(row["clinic_id"]), "role": "provider"}
+    eid = owner_rows(env, "INSERT INTO encounters (clinic_id, patient_id, provider_id) VALUES (%s, %s, %s) RETURNING encounter_id", row["clinic_id"], pid, row["doctor"])[0]["encounter_id"]
     with db.scoped(user["clinic"], user["sub"]) as conn:
         plan = [{"old": row, "line": {"name": row["name"], "eye": row["eye"], "sig": sig}}] if sig else []
-        med_list.apply(conn, user, pid, None, plan, [] if plan else [(row, eye)], lambda line: "not-sent", lambda kind, title, side, role, detail: _task(conn, pid, None, kind, title, side, role, detail=detail))
+        med_list.apply(conn, user, pid, eid, plan, [] if plan else [(row, eye)], lambda line: "not-sent", lambda kind, title, side, role, detail: _task(conn, pid, eid, kind, title, side, role, detail=detail))
+
+
+def _active(c, who, pid):
+    return [m for m in c.get(f"/patients/{pid}", headers=who["provider"]).json()["medications"] if m["status"] == "active"]
+
+
+def _stop(c, who, med, why="asthma"):
+    assert c.post(f"/medications/{med['med_id']}/stop", headers=who["provider"], json={"reason": why}).status_code == 200
+
+
+@pytest.mark.parametrize("twice", [False, True])
+def test_changed_and_then_stopped_before_the_new_one_was_sent(env, who, twice):
+    """The bottle called in is what the pharmacy has. The new prescription, whose task said "cancel the old one", never goes out."""
+    c, tech = env["client"], who["technician"]
+    pid, med, cid, _ = order(c, who)
+    _close(c, tech, titled(c, tech, pid, "Refill", "rx"), resolution="called in, CVS")
+    at_a_visit(env, pid, med, sig="once a day")
+    if twice:
+        at_a_visit(env, pid, _active(c, who, pid)[0], sig="three times a day")
+        assert "it replaces: timolol 0.5% OU once a day, and before that: timolol 0.5% OU twice a day" in titled(c, tech, pid, "Prescription", "rx")["detail"]
+    _stop(c, who, _active(c, who, pid)[0])
+    t = titled(c, tech, pid, "Tell the pharmacy it is not wanted", "rx")
+    assert t["title"].endswith("twice a day") and "(called in, CVS)" in t["detail"] and "the medicine was stopped" in t["detail"]
+    assert "and before that: timolol 0.5% OU" in titled(c, tech, pid, "Tell the pharmacy it is stopped", "rx")["detail"]      # and what earlier visits had sent
+
+
+@pytest.mark.parametrize("more", [False, True])
+def test_one_eye_and_then_the_other(env, who, more):
+    """ "The other eye goes on, do not cancel" is not so any more."""
+    c, desk, doc, tech = env["client"], who["frontdesk"], who["provider"], who["technician"]
+    pid, med, cid, _ = order(c, who)
+    _close(c, tech, titled(c, tech, pid, "Refill", "rx"), resolution="called in, CVS")
+    if more:
+        answer(c, doc, call(c, desk, pid, "lost it", can_wait=True)["call_id"], "refill", refills=[want(med)])
+    at_a_visit(env, pid, med, eye="OD")
+    assert "the OS prescription goes on" in titled(c, tech, pid, "Tell the pharmacy it is stopped", "rx")["detail"]
+    _stop(c, who, _active(c, who, pid)[0])
+    rx = desk_tasks(c, tech, pid, "rx")
+    assert not [t for t in rx if "goes on" in t["detail"] or "WANTED" in t["detail"]]
+    assert "(called in, CVS)" in titled(c, tech, pid, "Tell the pharmacy it is not wanted", "rx")["detail"]
+    assert "may still have it for both eyes" in titled(c, tech, pid, "Tell the pharmacy it is stopped", "rx")["detail"]
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_line_listed_twice(env, who, sent):
+    """The copy, or the one the refill was ordered on, is taken off: the medicine goes on, and so does the refill."""
+    c, desk, tech = env["client"], who["frontdesk"], who["technician"]
+    for first in (False, True):
+        pid, med, cid, _ = order(c, who)
+        copy = c.post(f"/patients/{pid}/medications", headers=desk, json={"name": "timolol 0.5%", "eye": "OU", "sig": "twice a day"}).json()
+        assert med_list.label(copy) == want(med)["line"]
+        if sent:
+            _close(c, tech, titled(c, tech, pid, "Refill", "rx"), resolution="called in, CVS")
+        _stop(c, who, med if first else copy, "listed twice")
+        assert [t["title"] for t in desk_tasks(c, desk, pid)] == ["Tell the patient: the refill is ordered"]
+        assert not [t for t in desk_tasks(c, tech, pid, "rx") if t["title"].startswith("Tell the pharmacy")] and bool([t for t in desk_tasks(c, tech, pid, "rx")]) != sent
+        _stop(c, who, copy if first else med)      # the last one: now it is over
+        assert [t["title"] for t in desk_tasks(c, desk, pid)] == ["Tell the patient: the refill does not come"]
+
+
+def test_called_in_past_a_warning(env, who):
+    """The asthma was written down while the technician was on the phone: what they did counts, and the doctors hear of it at once."""
+    c, tech = env["client"], who["technician"]
+    pid, med, cid, _ = order(c, who)
+    _asthma(c, who, pid)
+    t = titled(c, tech, pid, "Refill", "rx")
+    r = c.post(f"/tasks/{t['task_id']}/done", headers=tech, json={"resolution": "called in, CVS"})
+    assert r.status_code == 200 and r.json()["status"] == "done" and "the doctors have been told" in r.json()["note"]
+    t = titled(c, who["provider"], pid, "Called in, but the chart speaks against it: timolol", "clinical")
+    assert t["urgent"] and "bronchospasm" in t["detail"] and "called in, CVS" in t["detail"]
+
+
+@pytest.mark.parametrize("end", ["not-done", "stopped", "back"])
+def test_a_refill_on_back_order(env, who, end):
+    """Told that it comes, on hold for two weeks and more, and then it does not: they hear of it. The two weeks count from the day it was called in."""
+    c, desk, tech = env["client"], who["frontdesk"], who["technician"]
+    pid, med, cid, _ = order(c, who)
+    _close(c, desk, desk_tasks(c, desk, pid)[0])
+    owner_rows(env, "UPDATE tasks SET created_at = created_at - interval '16 days', done_at = done_at - interval '16 days' WHERE patient_id = %s RETURNING 1", pid)
+    if end == "not-done":
+        _close(c, tech, titled(c, tech, pid, "Refill", "rx"), outcome="not-done", resolution="cannot get it")
+    elif end == "stopped":
+        _stop(c, who, med)
+    else:
+        _back(c, who, cid, med)
+    t, = desk_tasks(c, desk, pid)
+    assert t["title"] == "Tell the patient: the refill does not come"
+
+
+def test_what_the_technician_wrote_stays_with_the_doctors(env, who):
+    c, desk, tech = env["client"], who["frontdesk"], who["technician"]
+    pid, med, cid, _ = order(c, who)
+    _close(c, tech, titled(c, tech, pid, "Refill", "rx"), outcome="not-done", resolution="Dr. says no, she is HIV positive")
+    assert "HIV" not in str(c.get("/tasks", headers=desk).json()) + str(c.get(f"/patients/{pid}", headers=desk).json()) + str(c.get("/calls", headers=desk).json())
+    assert "HIV positive" in titled(c, who["provider"], pid, "Not done", "clinical")["detail"]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_two_technicians_and_one_refill(env, who, stopped):
+    """Ann: "CVS is closed". Bob, on the phone at that moment, had it taken by Walgreens: it is sent. Stopped since: it is not wanted."""
+    c, desk, tech = env["client"], who["frontdesk"], who["technician"]
+    pid, med, cid, _ = order(c, who)
+    t = titled(c, tech, pid, "Refill", "rx")
+    _close(c, tech, t, outcome="not-done", resolution="CVS closed")
+    if stopped:
+        _stop(c, who, med)
+    owner_rows(env, "UPDATE tasks SET done_at = done_at - interval '3 days', done_by = (SELECT user_id FROM users u WHERE u.clinic_id = tasks.clinic_id AND role = 'provider' LIMIT 1) WHERE task_id = %s RETURNING 1", t["task_id"])      # after a weekend
+    assert _close(c, tech, t, resolution="called in at Walgreens") == 200
+    assert bool(listed_any(c, who["provider"], pid)["ordered"]) != stopped
+    assert [x["title"][:36] for x in desk_tasks(c, tech, pid, "rx")] == (["Tell the pharmacy it is not wanted: "] if stopped else [])
+    assert [x["title"] for x in desk_tasks(c, desk, pid)] == [f"Tell the patient: the refill {'does not come' if stopped else 'is ordered'}"]
+    assert bool([x for x in desk_tasks(c, who["provider"], pid, "clinical") if x["title"].startswith("Not done")]) == stopped
 
 
 def test_changed_at_a_visit_and_then_stopped(env, who):

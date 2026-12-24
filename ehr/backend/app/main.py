@@ -1790,6 +1790,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
         raise HTTPException(409, "open the letter, print it and say how it went: that closes this task")
     if body.outcome == "done":
         calls.told(conn, user, t)
+        t = calls.called_in(conn, t)
     if body.outcome != "waiting":
         med_list.pharmacy_heard(conn, t)
     if body.outcome == "not-done":

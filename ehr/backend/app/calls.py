@@ -212,19 +212,31 @@ def _reason(message: str) -> str:
     return m[1].lower() if m else message.partition(": ")[2].split(" (said today")[0]
 
 
+def _against(conn, t: dict) -> str | None:
+    """What the chart says NOW against this refill (its task) that no doctor had before them when they ordered it."""
+    m = conn.execute("SELECT m.*, p.dob FROM medications m, patients p WHERE m.med_id = %s AND p.patient_id = %s", (t["refill_of"], t["patient_id"])).fetchone()
+    lists = {n: conn.execute(f"SELECT * FROM {n} WHERE patient_id = %s AND {on}", (t["patient_id"],)).fetchall()      # not an opened chart: the technician reads one sentence, in a list that is logged
+             for n, on in (("allergies", "removed_at IS NULL"), ("problems", "status = 'active'"), ("medications", "status = 'active'"))}
+    known = {_reason(x) for a in conn.execute("SELECT w.refills FROM call_answers w JOIN patient_calls c USING (call_id, clinic_id) WHERE c.patient_id = %s AND w.answered_at >= %s", (t["patient_id"], t["created_at"])).fetchall()
+             for r in a["refills"] if r["med_id"] == str(t["refill_of"]) for x in r["despite"]}
+    return " ".join(a["message"] for a in (_alerts(lists, m, m["dob"], db.today(conn), "") if m else []) if a["severity"] == "stop" and _reason(a["message"]) not in known) or None
+
+
 def wait(conn, tasks: list[dict]) -> None:
-    """Beside each refill that is still to be called in, `wait`: what the chart says against it NOW and no doctor had before them when they ordered it. Looked up with every reading of the list, so it holds
-    whatever way the allergy or the disease came onto the chart (typed, signed, joined charts), and it is over when that is."""
+    """Beside each refill that is still to be called in, `wait` (_against). Looked up with every reading of the list, so it holds whatever way the allergy or the disease came onto the chart (typed,
+    signed, joined charts), and it is over when that is."""
     for t in tasks:
-        if not t["refill_of"] or t["status"] != "open" or not t["title"].startswith("Refill"):
-            continue
-        m = conn.execute("SELECT m.*, p.dob FROM medications m, patients p WHERE m.med_id = %s AND p.patient_id = %s", (t["refill_of"], t["patient_id"])).fetchone()
-        lists = {n: conn.execute(f"SELECT * FROM {n} WHERE patient_id = %s AND {on}", (t["patient_id"],)).fetchall()      # not an opened chart: the technician reads one sentence, in a list that is logged
-                 for n, on in (("allergies", "removed_at IS NULL"), ("problems", "status = 'active'"), ("medications", "status = 'active'"))}
-        known = {_reason(x) for a in conn.execute("SELECT w.refills FROM call_answers w JOIN patient_calls c USING (call_id, clinic_id) WHERE c.patient_id = %s AND w.answered_at >= %s", (t["patient_id"], t["created_at"])).fetchall()
-                 for r in a["refills"] if r["med_id"] == str(t["refill_of"]) for x in r["despite"]}
-        new = [a["message"] for a in (_alerts(lists, m, m["dob"], db.today(conn), "") if m else []) if a["severity"] == "stop" and _reason(a["message"]) not in known]
-        t["wait"] = " ".join(new) or None
+        if t["refill_of"] and t["status"] == "open" and t["title"].startswith("Refill"):
+            t["wait"] = _against(conn, t)
+
+
+def called_in(conn, t: dict) -> dict:
+    """The technician closes a refill as sent although the chart speaks against it (perhaps the asthma was written down while they were on the phone): the doctors hear of it at once."""
+    if not t["refill_of"] or not t["title"].startswith("Refill") or not (why := _against(conn, t)):
+        return t
+    _task(conn, t["patient_id"], None, "clinical", f"Called in, but the chart speaks against it: {med_list.refilled(t)}"[:300], t["eye"], "provider", due=db.today(conn), urgent=True,
+          detail=f"{why} Closed as sent: {t['resolution']}. Stop the medicine on the chart if it must not be used (the pharmacy and the patient are then told), or close this.")
+    return {**t, "note": f"Closed as sent, and the doctors have been told, because the chart speaks against it: {why} Ask one now."}
 
 
 class Refill(BaseModel):
@@ -428,13 +440,16 @@ def held(conn, t: dict, check_on: dt.date):
         raise HTTPException(422, "try again within 3 days")
 
 
+NOT_ORDERED = "it could not be ordered; the doctors are asked"
+
+
 def not_reached(conn, user, t: dict, said: str):
     """The task is closed as not done: a call goes back to the doctors; a refill that was not called in is not on its way (main.task_done tells the doctors)."""
     who = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"]
     if t["kind"] == "call" and t["call_id"]:
         reopen(conn, user, t["call_id"], f"{who}: not reached or not done. {said}" + (f" The patient does not know yet: {t['detail'].split(chr(10) + 'Number:')[0]}" if t["news"] else ""))
     elif t["refill_of"] and t["title"].startswith("Refill"):
-        conn.execute("UPDATE tasks SET refill_off = %s WHERE task_id = %s", (f"it could not be ordered ({said}); the doctors are asked", t["task_id"]))
+        conn.execute("UPDATE tasks SET refill_off = %s WHERE task_id = %s", (NOT_ORDERED, t["task_id"]))      # what the technician wrote may name a disease: the doctors read it, the front desk does not
         med_list.refill_news(conn, user, t["patient_id"])
 
 
@@ -442,13 +457,19 @@ def sent_after_all(conn, user, task_id, said: str) -> dict | None:
     """The technician had the pharmacy on the phone while the refill was taken back: it is there now, so it is closed as sent, and the pharmacy has to hear that it is not wanted.
     Ordered again meanwhile: then this was that one."""
     t = conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE task_id = %s AND status = 'cancelled' AND kind = 'rx' AND refill_off IS NOT NULL AND starts_with(title, 'Refill') "
-                     "AND done_by <> %s AND done_at > now() - interval '1 day' AND (role = %s OR %s = 'admin') RETURNING *", (user["sub"], said, task_id, user["sub"], user["role"], user["role"])).fetchone()
+                     "AND done_by <> %s AND done_at > now() - interval '14 days' AND (role = %s OR %s = 'admin') RETURNING *", (user["sub"], said, task_id, user["sub"], user["role"], user["role"])).fetchone()
     if not t:
         return None
     if again := conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE patient_id = %s AND refill_of = %s AND kind = 'rx' AND status = 'open' AND starts_with(title, 'Refill') RETURNING *",
                              (user["sub"], said, t["patient_id"], t["refill_of"])).fetchone():
         conn.execute("UPDATE tasks SET status = 'cancelled', resolution = 'ordered again: the later one was sent' WHERE task_id = %s", (task_id,))
-        return {**again, "note": "The doctor had taken this refill back and ordered it again meanwhile: it counts as sent now, nothing more to do."}
+        return {**again, "note": called_in(conn, again).get("note") or "The doctor had taken this refill back and ordered it again meanwhile: it counts as sent now, nothing more to do."}
+    if t["refill_off"] == NOT_ORDERED and conn.execute("SELECT 1 FROM medications WHERE med_id = %s AND status = 'active'", (t["refill_of"],)).fetchone():      # nobody took it back: a colleague had only failed to send it
+        t = conn.execute("UPDATE tasks SET refill_off = NULL WHERE task_id = %s RETURNING *", (task_id,)).fetchone()
+        conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE patient_id = %s AND kind = 'clinical' AND status = 'open' AND title = %s",
+                     (user["sub"], f"called in after all: {said}"[:500], t["patient_id"], f"Not done: {t['title']}"[:300]))
+        med_list.refill_news(conn, user, t["patient_id"])
+        return {**t, "note": called_in(conn, t).get("note") or "A colleague had closed this refill as not done meanwhile: it counts as sent now, and the patient is told that it comes."}
     conn.execute("UPDATE tasks SET cancel_at_pharmacy = true WHERE task_id = %s", (task_id,))
     med_list.refill_news(conn, user, t["patient_id"])
     return {**t, "note": f"This refill is not wanted any more: {t['refill_off']}. It is at the pharmacy now, so there is a new task: tell the pharmacy."}
