@@ -36,10 +36,12 @@ guillermo memo|harold hal harry|henry hank harry|ignacio nacho|james jim jimmy j
 joseph joe joey|joshua josh|judith judy|kenneth ken kenny|lawrence larry|leonard leo len lenny|margaret maggie meg peggy marge|maria ma|mary molly polly|matthew matt|michael mike mick|nancy nan
 nicholas nick|pamela pam|patricia pat patty tricia trish|patrick pat|peter pete|philip phillip phil|raymond ray|rebecca becky|richard rich rick dick|robert bob rob bobby robbie bert|roberto beto
 ronald ron ronnie|saint st|samuel sam|sandra sandy|stephen steven steve|susan sue suzanne|theodore ted|theresa teresa terry terri|thomas tom tommy|timothy tim|victoria vicky|vincent vince|walter walt
-william wm bill will billy willie liam""".replace("\n", "|").split("|") if g]
+william wm bill will billy willie liam|antonio tony|arthur art|beverly bev|bradley brad|clifford cliff|douglas doug|eduardo lalo|enrique kike|gabriel gabriella gabrielle gabe|gertrude trudy|isabel isabella bella
+jacob jake|jacqueline jackie|manuel manny|marjorie margie|martha marty|mildred millie|nathan nathaniel nate|rosemary rosie|russell russ|sarah sally sadie|stephanie steph|veronica ronnie|virginia ginny|zachary zack zach""".replace("\n", "|").split("|") if g]
 
 TITLES = set("mr mrs ms miss dr".split())
 SUFFIXES = set("jr sr ii iii iv".split())
+UNNAMED = set("baby boy girl twin triplet newborn infant bb bg".split())       # a newborn before it has a name: Twin A is not Twin B
 LABELS = set("dob born birthday tel phone cell".split())
 _ALIKE = str.maketrans("øłđı", "oldi", " \t'’‘`´ʻʼ.,-‐‑–")
 _BETWEEN = re.compile(r"[\s,;:/()\[\]{}\"“”.&*#+|<>=!‐‑–-]+")
@@ -258,6 +260,11 @@ def ten(phone) -> str:
     return d[:10] if len(d) >= 10 else d if len(d) == 7 else ""
 
 
+def same_phone(a, b) -> bool:
+    a, b = ten(a), ten(b)
+    return bool(a and b) and a[-min(len(a), len(b)):] == b[-min(len(a), len(b)):]       # written down without the area code
+
+
 def alike(a: dict, b: dict) -> tuple[int, str]:
     """How much speaks for these two being one person, and why, in words for the front desk; (0, "") = no reason to ask. a, b: first_name, last_name, dob, phone.
     One thing in common is ordinary (a family shares a name and a phone, in a clinic of thousands someone shares the birthday), so two are needed. A name one letter
@@ -267,7 +274,7 @@ def alike(a: dict, b: dict) -> tuple[int, str]:
     if swapped > min(first, last):
         first = last = swapped
     day = 2 if a["dob"] == b["dob"] else 1 if b["dob"] in slips(a["dob"]) else 0
-    phone = bool(ten(a["phone"]) and ten(a["phone"]) == ten(b["phone"]))
+    phone = same_phone(a["phone"], b["phone"])
     if not ((day == 2 and (first or last or phone)) or (day == 1 and ((first and last) or phone)) or (phone and first) or (first == last == 2)):
         return 0, ""
     says = ["same name" if first == last == 2 else "nearly the same name" if first and last else "same first name" if first == 2 else "same last name" if last == 2 else "",
@@ -286,10 +293,32 @@ def same_names(a: dict, b: dict) -> bool:
 
 
 def one_person(a: dict, b: dict) -> bool:
-    """Two charts that exist: do they look like one person's? Stricter than alike(): both names, and the birthday (one slip only if the names are the same); or a married name: birthday, phone and first name."""
-    names = _names(a, b)
-    return bool(a["dob"] == b["dob"] and (min(names) or ten(a["phone"]) and ten(a["phone"]) == ten(b["phone"]) and _name(a["first_name"], b["first_name"]))
-                or names == (2, 2) and b["dob"] in slips(a["dob"]))
+    """Two charts that exist: do they look like one person's? Stricter than alike(): the birthday, at most one slip away, and both names; a slip needs the same names or the same phone, another last name
+    (married) the same phone and first name. Boy and girl twins (Paul and Paula) are two people, and so are Twin A and Twin B."""
+    same = a["dob"] == b["dob"]
+    if not same and b["dob"] not in slips(a["dob"]):
+        return False
+    names, phone = _names(a, b), same_phone(a["phone"], b["phone"])
+    if min(names) < 2 and ({a["sex"], b["sex"]} == {"M", "F"} or UNNAMED & {*_words(a["first_name"])[0], *_words(b["first_name"])[0]}):
+        return False
+    return min(names) == 2 or bool(min(names) and (same or phone)) or phone and _name(a["first_name"], b["first_name"]) >= (1 if same else 2)
+
+
+def doubles(faces: list[dict]) -> list[tuple]:
+    """The pairs of charts among these that look like one person's, in the order they come. Compared are only charts that share a birthday, both names or a phone: every two would take minutes."""
+    groups, found = {}, {}
+    for f in faces:
+        first, last = ({"".join(w), "".join(x for x in w if len(x) > 1)} - {""} for w in (_words(f["first_name"])[0], _words(f["last_name"])[0]))
+        for key in {f["dob"], *(tuple(sorted((x, y))) for x in first for y in last), ten(f["phone"])[-7:]} - {""}:
+            groups.setdefault(key, []).append(f)
+    for key, group in groups.items():
+        if isinstance(key, str) and len(group) > 50:       # the number of a nursing home, or 555-0100
+            continue
+        for n, a in enumerate(group):
+            for b in group[n + 1:]:
+                if a["patient_id"] != b["patient_id"] and (a["patient_id"], b["patient_id"]) not in found and one_person(a, b):
+                    found[(a["patient_id"], b["patient_id"])] = found[(b["patient_id"], a["patient_id"])] = min(a["n"], b["n"])
+    return sorted({tuple(sorted(p)): n for p, n in found.items()}, key=lambda p: (found[p], p))
 
 
 def near(conn, who: dict, besides: dict | None = None) -> list[dict]:

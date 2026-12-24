@@ -289,6 +289,38 @@ def test_who_is_recognized(env, h):
     assert [p for p in env["client"].get("/chart-doubles", headers=h["frontdesk"]).json() if {a, third} == {q["patient_id"] for q in p}]
 
 
+def test_who_is_recognized_with_a_slip_a_nickname_or_a_short_phone_number(env, h):
+    name = lambda: "Zq" + uuid.uuid4().hex[:7].translate(str.maketrans("0123456789", "ghijklmnop"))      # noqa: E731
+    phone = "555-010-7711"
+
+    def pair(first, second, n=None):
+        n = n or name()
+        a, b = (register(env, h, **{"last_name": n, "dob": "1948-03-05", **x})["patient_id"] for x in (first, second))
+        seen = {[str(o["patient_id"]) for o in chart(env, h, x)["other_charts"]] == [str(y)] for x, y in ((a, b), (b, a))}
+        listed = any({a, b} == {q["patient_id"] for q in p} for p in env["client"].get("/chart-doubles", headers=h["frontdesk"]).json())
+        assert seen == {listed}, (first, second)         # the line on both charts and the list say the same
+        return listed
+    n = name()
+    assert pair({"first_name": "Robert J"}, {"first_name": "Robert", "dob": "1948-05-03"})
+    assert pair({"first_name": "Robert"}, {"first_name": n, "last_name": "Robert", "dob": "1948-03-06"}, n)
+    assert pair({"first_name": "Mrs. Rosa"}, {"first_name": "Rosa", "dob": "1948-03-06"})
+    assert pair({"first_name": "Jacob"}, {"first_name": "Jake"})
+    assert pair({"first_name": "Robert", "phone": phone}, {"first_name": "Bob", "dob": "1948-05-03", "phone": phone})
+    assert pair({"first_name": "Rosa", "phone": phone}, {"first_name": "Rosa", "last_name": name(), "phone": "010-7711"})
+    assert not pair({"first_name": "Robert"}, {"first_name": "Bob", "dob": "1948-05-03"})             # nothing but a nickname and a birthday that is not the same
+    assert not pair({"first_name": "Paul", "sex": "M"}, {"first_name": "Paula", "sex": "F"})
+    assert not pair({"first_name": "Twin A"}, {"first_name": "Twin B"})
+
+
+def test_a_chart_that_was_another_persons_by_mistake_is_not_that_person(env, h):
+    a, b = two(env, h)
+    x = chart(env, h, b)
+    was = {k: x[k] for k in ("first_name", "last_name", "dob", "sex")}
+    new = {"first_name": "Oluwaseun", "last_name": "Q" + uuid.uuid4().hex[:6], "dob": "1981-11-30", "sex": was["sex"]}
+    assert env["client"].post(f"/patients/{b}/correct", headers=h["frontdesk"], json={**new, "reason": "registered under the wrong name", "confirm": True, "was": was}).status_code == 200
+    assert chart(env, h, a)["other_charts"] == chart(env, h, b)["other_charts"] == []
+
+
 def test_twins_are_asked_about(env, h):
     for x, y in (("Jayden", "Hayden"), ("Daniel", "Danielle")):
         a, b = two(env, h, {"first_name": x}, {"first_name": y})

@@ -57,17 +57,17 @@ def _apart(a: str, b: str) -> str:
     return f"EXISTS (SELECT 1 FROM charts_apart n WHERE n.chart_a IN {with_joined(a)} AND n.chart_b IN {with_joined(b)} OR n.chart_a IN {with_joined(b)} AND n.chart_b IN {with_joined(a)})"
 
 
-# Every chart as often as it has or had a name: the married name has the maiden name on file, and the chart joined into it.
-FACES = ("(SELECT patient_id, first_name, last_name, dob, phone, name_key FROM patients UNION ALL SELECT p.patient_id, f.first_name, f.last_name, f.dob, p.phone, plain_name(f.first_name) || ' ' || plain_name(f.last_name) "
-         "FROM former_identities f JOIN patients p USING (patient_id))")
+# Every chart as often as it has or had a name: the married name has the maiden name on file, and the chart joined into it. Not a name and birthday that were both wrong: another person's, typed by mistake.
+FACES = ("(SELECT patient_id, first_name, last_name, dob, sex, phone FROM patients UNION ALL SELECT p.patient_id, f.first_name, f.last_name, f.dob, p.sex, p.phone "
+         "FROM former_identities f JOIN patients p USING (patient_id) WHERE f.dob = p.dob OR plain_name(f.first_name) = plain_name(p.first_name) OR plain_name(f.last_name) = plain_name(p.last_name))")
 
 
 def others(conn, p: dict, role: str) -> list[dict]:
     """Charts that look like the same person's, with what no check of this chart knows about. Read for one line: nobody has opened those charts (audit.a_line)."""
     pid = p["patient_id"]
     mine = conn.execute(f"SELECT * FROM {FACES} f WHERE patient_id = %s", (pid,)).fetchall()
-    like = conn.execute(f"SELECT * FROM {FACES} f WHERE patient_id <> %(p)s AND (dob = ANY(%(d)s) OR name_key = ANY(%(n)s)) AND NOT {_apart('f.patient_id', '%(p)s::uuid')}",
-                        {"p": pid, "d": [m["dob"] for m in mine], "n": [m["name_key"] for m in mine]}).fetchall()
+    like = conn.execute(f"SELECT * FROM {FACES} f WHERE patient_id <> %(p)s AND dob = ANY(%(d)s) AND NOT {_apart('f.patient_id', '%(p)s::uuid')}",
+                        {"p": pid, "d": list({d for m in mine for d in (m["dob"], *patients.slips(m["dob"]))})}).fetchall()
     found = list({b["patient_id"] for b in like if any(patients.one_person(a, b) for a in mine)})
     if not found:
         return []
@@ -102,9 +102,7 @@ def mixed_up(conn, pid, role: str) -> str | None:
 @app.get("/chart-doubles", dependencies=[Depends(auth.require_role(*DESK))])
 def doubles(conn=conn_for):
     """Pairs of charts that look like one person each, for a quiet moment at the front desk. At most 50."""
-    pair = "SELECT a.patient_id AS a, b.patient_id AS b, a.first_name, a.last_name, a.dob, a.phone, b.first_name AS first2, b.last_name AS last2, b.dob AS dob2, b.phone AS phone2 FROM faces a JOIN faces b ON {} AND a.patient_id < b.patient_id"
-    rows = conn.execute(f"WITH faces AS MATERIALIZED {FACES} {pair.format('a.dob = b.dob')} UNION {pair.format('a.name_key = b.name_key')} ORDER BY last_name, first_name, a, b").fetchall()
-    pairs = list(dict.fromkeys((r["a"], r["b"]) for r in rows if patients.one_person(r, {"first_name": r["first2"], "last_name": r["last2"], "dob": r["dob2"], "phone": r["phone2"]})))
+    pairs = patients.doubles(conn.execute(f"SELECT row_number() OVER (ORDER BY last_name, first_name, patient_id) AS n, * FROM {FACES} f ORDER BY n").fetchall())
     pairs = [(x["a"], x["b"]) for x in conn.execute(f"SELECT a, b FROM unnest(%s::uuid[], %s::uuid[]) WITH ORDINALITY x (a, b, n) WHERE NOT {_apart('x.a', 'x.b')} ORDER BY n LIMIT 50", ([a for a, _ in pairs], [b for _, b in pairs])).fetchall()]
     who = {r["patient_id"]: r for r in audit.read(conn, "patients", conn.execute(f"SELECT {patients.ROW} FROM patients p WHERE p.patient_id = ANY(%s)", ([i for x in pairs for i in x],)).fetchall(), "patient_id")}
     return [[who[a], who[b]] for a, b in pairs]
