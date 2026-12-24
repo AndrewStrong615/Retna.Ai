@@ -12,11 +12,12 @@ export const mayJoin = () => !DEMO && ["frontdesk", "admin"].includes(role() ?? 
 export const speaks = (c: any): string => (c.language || c.needs_interpreter ? `${c.language ?? "language not asked"}, ${c.needs_interpreter ? "interpreter needed" : c.needs_interpreter === false ? "no interpreter" : "interpreter not asked"}` : "");
 export const SEX: Record<string, string> = { M: "male", F: "female", U: "not recorded" };
 
-/** What no check of this chart knows: said in one line, with the other chart one press away. `mixed`: this chart was joined with another person's by mistake, and nobody has gone through its lists since. */
+/** What no check of this chart knows: said in one line, with the other chart one press away. `mixed`: this chart was joined with another person's by mistake, and nobody has gone through its lists since.
+ *  `short`, in the signing window: no longer than a few lines, whatever there is to say; the whole of it stands on the page behind it. */
 export function OtherChart({ pid, rows, mixed, short }: { pid: string; rows?: any[]; mixed?: string | null; short?: boolean }) {
   const eye = (r: any) => (r.eye && r.eye !== "NA" ? <> {EYE(r.eye)}</> : null);
   const list = (x: any[], one: (r: any) => React.ReactNode) => x.map((r, i) => <span key={i}>{i > 0 && ", "}{one(r)}</span>);
-  return <>{mixed && <div className="alert warn" data-testid="mixed-up" style={{ whiteSpace: "pre-line" }}>{mixed}{"\n"}<span className="muted">This stands here until a technician has gone through the lists with the patient.</span></div>}
+  return <>{mixed && <div className="alert warn" data-testid="mixed-up" style={{ whiteSpace: "pre-line" }}>{short ? mixed.split("\n")[0] : mixed}{"\n"}<span className="muted">{short && mixed.includes("\n- ") ? `${mixed.split("\n- ").length - 1} entries are listed on the page. ` : ""}This stands here until a technician has gone through the lists with the patient.</span></div>}
     {(rows ?? []).map((o) => { const says = [
       o.allergies.length > 0 && <b>allergy to {list(o.allergies, (a) => a.substance + (a.reaction ? ` (${a.reaction})` : ""))}</b>,
       o.mentioned?.length > 0 && <b>an allergy was mentioned there, not confirmed: {o.mentioned.join(", ")}</b>,

@@ -40,7 +40,7 @@ def leads_on(conn, patient_id: str | None):
     j = conn.execute("SELECT j.kept, p.first_name, p.last_name FROM chart_joins j JOIN patients p ON p.patient_id = j.kept WHERE j.other = %s AND j.undone_at IS NULL", (pid,)).fetchone()
     if j:
         audit.read(conn, "patients", [j], "kept")
-        raise HTTPException(409, {"code": "joined", "was": str(pid), "joined_into": str(j["kept"]), "message": f"This chart was joined with another chart of {j['first_name']} {j['last_name']}: use that one. If you were saving something, it was not saved."})
+        raise HTTPException(409, {"code": "joined", "was": str(pid), "joined_into": str(j["kept"]), "message": f"This chart was joined with another chart of {j['first_name']} {j['last_name']}: use that one, and look there whether what you were saving is on it."})
 
 
 def joins(conn, patient_id) -> list[dict]:

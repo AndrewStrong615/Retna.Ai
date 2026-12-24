@@ -578,3 +578,156 @@ def test_the_line_tells_what_was_mentioned_and_why_a_medicine_was_stopped(env, h
     assert env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["provider"], json={"reason": "short of breath"}).status_code == 200
     [o] = chart(env, h, a)["other_charts"]
     assert o["mentioned"] == ["sulfa"] and [(x["name"], x["reason"]) for x in o["stopped"]] == [("timolol 0.5%", "short of breath")]
+
+
+# ---------- third review ----------
+
+def close(env, h, t, outcome="done", resolution="called in"):
+    r = env["client"].post(f"/tasks/{t['task_id']}/done", headers=h[t["role"]], json={"outcome": outcome, "resolution": resolution})
+    assert r.status_code == 200, r.text
+
+
+def test_a_visit_that_came_from_ones_own_booking_goes_back(env, h):
+    """Booked before the charts were joined, checked in and signed while they were; and one booked for the follow-up of such a visit."""
+    c = env["client"]
+    a, b = two(env, h)
+    soon = lambda n: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=n)).isoformat()      # noqa: E731
+    booked = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": b, "starts_at": soon(2), "reason": "dry eye", "provider_id": doctor(env)}).json()["appointment_id"]
+    j = joined(env, h, a, b)
+    first = c.post(f"/appointments/{booked}/check-in", headers=h["frontdesk"]).json()["encounter"]["encounter_id"]
+    sign(env, h, first, CATARACT)
+    again = c.post(f"/appointments/{book(env, h, rows(env, 'recalls', a)[0], at=soon(1))}/check-in", headers=h["frontdesk"], params={"seen": False}).json()["encounter"]["encounter_id"]
+    sign(env, h, again, "Assessment: dry eye OU. Plan: return 1 year.", [TIMOLOL], [ASTHMA])
+    assert separate(env, h, j).status_code == 200
+    assert {str(e["encounter_id"]) for e in rows(env, "encounters", b)} == {first, again} and not rows(env, "encounters", a)
+    assert [s for s, _ in alerts(env, h, visit(env, h, b), "timolol 0.5%")] and active(env, b) == ["twice a day"] and not active(env, a)
+    assert "Asthma" in active(env, b, "problems", "description") and "Asthma" not in active(env, a, "problems", "description")
+
+
+def test_of_a_visit_nobody_knows_whose_it_was_everything_is_named_and_diseases_stand_on_both(env, h):
+    a, b = two(env, h)
+    for p in (a, b):
+        add(env, h, p, "medications", **TIMOLOL)
+    j = joined(env, h, a, b)
+    sign(env, h, visit(env, h, a), "Assessment: dry eye OU. Plan: stop timolol both eyes. Start latanoprost both eyes at bedtime. Return 1 year.", [{"name": "latanoprost 0.005%", "eye": "OU", "sig": "at bedtime"}], [ASTHMA])
+    assert separate(env, h, j).status_code == 200
+    for p in (a, b):
+        assert "Asthma" in active(env, p, "problems", "description")
+        assert "latanoprost 0.005% OU at bedtime: written at the visit of" in told(env, p) and "timolol 0.5% OU twice a day: stopped or changed at the visit of" in told(env, p) and "Asthma" in told(env, p)
+    assert any(s == "stop" for s, _ in alerts(env, h, visit(env, h, b), "timolol 0.5%"))
+
+
+def test_an_allergy_that_was_said_is_asked_about_again_when_only_the_other_person_had_it_on_the_list(env, h):
+    a, b = two(env, h)
+    sign(env, h, visit(env, h, b), "Patient is allergic to sulfa. " + CATARACT)
+    add(env, h, a, "allergies", substance="sulfa")
+    said = lambda p: [t["status"] for t in rows(env, "tasks", p) if "sulfa" in t["title"]]      # noqa: E731
+    j = joined(env, h, a, b)
+    add(env, h, a, "allergies", substance="latex")
+    assert said(a) == ["done"]
+    assert separate(env, h, j).status_code == 200
+    assert said(b) == ["open"]
+    add(env, h, b, "allergies", substance="sulfa")
+    assert said(b) == ["done"]
+
+
+STOPPED = "Assessment: dry eye OU. Plan: stop timolol both eyes. Return 1 year."
+
+
+def test_a_prescription_goes_on_when_it_was_the_other_person_who_stopped_it(env, h):
+    for called_in in (False, True):
+        a, b = two(env, h)
+        sign(env, h, visit(env, h, b), "Assessment: dry eye OU. Plan: Timolol 0.5% both eyes twice a day. Return 1 year.", [TIMOLOL])
+        if called_in:
+            close(env, h, next(t for t in rows(env, "tasks", b) if t["kind"] == "rx"))
+        v = visit(env, h, a)
+        j = joined(env, h, a, b)
+        sign(env, h, v, STOPPED)
+        assert separate(env, h, j).status_code == 200
+        assert active(env, b) == ["twice a day"] and not active(env, a)
+        [rx] = [t for t in rows(env, "tasks", b) if t["title"].startswith("Prescription not sent")]
+        assert rx["status"] == ("done" if called_in else "open")
+        assert ("If the pharmacy was told to stop it, tell them that it goes on." in told(env, b)) == called_in
+        assert told(env, b).count("timolol") == 1      # said once
+
+
+@pytest.mark.parametrize("own, then", [({"name": "Timolol 0.5%", "sig": "Twice a day"}, []), ({"name": "timolol 0.25%", "sig": "once a day"}, ["once a day"])])
+def test_a_stop_reaches_the_own_line_in_other_letters_and_asks_about_a_similar_one(env, h, own, then):
+    a, b = two(env, h)
+    add(env, h, a, "medications", **TIMOLOL)
+    add(env, h, b, "medications", eye="OU", **own)
+    v = visit(env, h, b)
+    j = joined(env, h, a, b)
+    if then:       # only the line of the other person was stopped
+        [m] = [m for m in rows(env, "medications", a) if m["name"] == "timolol 0.5%"]
+        n = env["client"].post(f"/encounters/{v}/process", headers=h["provider"], json={"transcript": STOPPED}).json()
+        body = {k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+        ml = env["client"].post(f"/encounters/{v}/medication-list", headers=h["provider"], json={"medications": [], "plan_text": body["findings"]["plan_text"], "orders": body["orders"], "follow_up": body["follow_up"]}).json()
+        body["medication_list"] = {"shown": ml["shown"], "answers": [{"med_id": q["med_id"], "stop": q["med_id"] == str(m["med_id"])} for q in ml["questions"]]}
+        assert sign_confirming(env["client"], h["provider"], v, body).status_code == 200
+    else:
+        sign(env, h, v, STOPPED)
+    assert separate(env, h, j).status_code == 200
+    assert active(env, a) == ["twice a day"] and active(env, b) == then
+    assert ("On this chart stands timolol 0.25% OU once a day: ask whether that is meant." in told(env, b)) == bool(then)
+
+
+def test_what_is_left_of_a_drop_stopped_for_one_eye_is_not_given_to_the_other_person(env, h):
+    c = env["client"]
+    a, b = two(env, h)
+    add(env, h, b, "medications", **TIMOLOL)
+    v = visit(env, h, a)
+    j = joined(env, h, a, b)
+    n = c.post(f"/encounters/{v}/process", headers=h["provider"], json={"transcript": "Assessment: dry eye OU. Plan: stop timolol right eye. Return 1 year."}).json()
+    body = {k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    ml = c.post(f"/encounters/{v}/medication-list", headers=h["provider"], json={"medications": body["medications"], "plan_text": body["findings"]["plan_text"], "orders": body["orders"], "follow_up": body["follow_up"]}).json()
+    body["medication_list"] = {"shown": ml["shown"], "answers": [{"med_id": q["med_id"], "stop": True, "eye": "OD"} for q in ml["questions"]]}
+    assert sign_confirming(c, h["provider"], v, body).status_code == 200
+    assert active(env, a, key="eye") == ["OS"]
+    assert separate(env, h, j).status_code == 200
+    assert active(env, b, key="eye") == ["OU"] and not active(env, a) and "timolol 0.5% OS" in told(env, a)
+
+
+def test_a_claim_with_the_other_persons_authorization_waits_for_the_biller(env, h, queue):
+    a, b = two(env, h, {"insurance_payer_id": "DEMO1", "insurance_member_id": "AAA1"}, {"insurance_payer_id": "DEMO1", "insurance_member_id": "BBB2"})
+    number = env["client"].post(f"/patients/{b}/prior-auths", headers=h["biller"], json={"cpt_code": "67028", "eye": "OD", "drug": "faricimab"}).json()["auth_number"]
+    v = visit(env, h, a)
+    j = joined(env, h, a, b, insurer="kept")
+    sign(env, h, v, "Macula OD subretinal fluid. Intravitreal injection of faricimab OD done today without complication. Assessment: wet AMD OD. Plan: return in 4 weeks.")
+    claim = lambda: owner_rows(env, "SELECT * FROM billing_claims WHERE encounter_id = %s", v)[0]      # noqa: E731
+    assert claim()["prior_auth_number"] == number
+    assert separate(env, h, j).status_code == 200
+    assert claim()["clearinghouse_status"] == "review" and f"{number} on this claim is another person's" in claim()["status_detail"]
+    assert [t["role"] for t in rows(env, "tasks", a) if t["title"] == "This claim has another person's prior authorization"] == ["biller"]
+
+
+def test_a_closed_claim_that_went_to_the_wrong_insurer_is_named_and_one_that_went_to_the_right_one_is_not(env, h, queue, tmp_path):
+    c = env["client"]
+    a, b = two(env, h, {"insurance_payer_id": "DEMO1", "insurance_member_id": "AAA1"}, {"insurance_payer_id": "DEMO2", "insurance_member_id": "BBB2"})
+    mine, others = visit(env, h, a), visit(env, h, b)
+    j = joined(env, h, a, b, insurer="kept")
+    for v in (mine, others):
+        sign(env, h, v, CATARACT)
+    worker.run_once(CountingHouse(tmp_path))
+    [sent] = owner_rows(env, "SELECT * FROM billing_claims WHERE encounter_id = %s", others)
+    with psycopg.connect(env["owner"]) as own:
+        own.execute("UPDATE billing_claims SET clearinghouse_status = 'rejected' WHERE claim_id = %s", (sent["claim_id"],))
+    assert c.post(f"/claims/{sent['claim_id']}/close", headers=h["biller"], json={"reason": "given up"}).status_code == 200
+    c.patch(f"/patients/{a}", headers=h["frontdesk"], json={"insurance_payer_id": "DEMO3", "insurance_member_id": "NEW1"})       # a new insurer since
+    assert separate(env, h, j).status_code == 200
+    wrong = lambda p: [t for t in rows(env, "tasks", p) if t["title"] == "This claim went to another person's insurance"]      # noqa: E731
+    assert len(wrong(b)) == 1 and not wrong(a)
+
+
+def test_what_a_visit_confirmed_or_closed_is_not_written_or_opened_again(env, h):
+    a, b = two(env, h)
+    add(env, h, a, "problems", code="H40.1131", description="POAG mild", eye="OU")
+    v = visit(env, h, a)
+    j = joined(env, h, a, b)
+    sign(env, h, v, "Assessment: dry eye OU. Plan: return 1 year. Order OCT macula OU.", codes=[{"code": "H40.1130", "description": "POAG, stage unspecified", "eye": "OU"}])
+    [order] = [t for t in rows(env, "tasks", a) if t["kind"] == "order"]
+    close(env, h, order, "not-done", "patient declined")
+    before = sorted(active(env, a, "problems", "description"))
+    assert separate(env, h, j).status_code == 200
+    assert sorted(active(env, a, "problems", "description")) == before
+    assert [t["status"] for t in rows(env, "tasks", a) if t["kind"] == "order"] == ["cancelled"]

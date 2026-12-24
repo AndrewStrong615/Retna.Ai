@@ -97,6 +97,8 @@ async function confirmAll(p) {
   await front.locator('[data-testid=which-insurer] label', { hasText: 'AETNA' }).click(); await shot(front, 'side-by-side');
   check(/DEMO1, then will be AETNA/.test(await table.innerText()) && /M1, then will be W77/.test(await table.innerText()), 'the table says which insurance will stand there');
   await techPage.goto(`${WEB}/intake?id=${visitB}`); await techPage.locator('[data-testid=other-chart]').waitFor();      // open at the technician's when the charts are joined
+  const money = await as(mail.desk, /schedule/); await money.goto(`${WEB}/patient?id=${B}`); await money.locator('[data-testid=account]').waitFor();      // and at the desk, where somebody is paying
+  await money.locator('text=Edit details').first().click(); await money.locator('[data-testid=details]').waitFor();
   await joinB.click(); await front.waitForURL((u) => u.pathname === '/patient' && u.search.includes(A));
 
   // ---------- one chart ----------
@@ -117,6 +119,13 @@ async function confirmAll(p) {
   await press(); await allergies.locator('.item', { hasText: 'iodine' }).waitFor();
   check((await api(`/patients/${A}`, { token: doctor })).allergies.length === 2, 'an allergy typed on a page from before is saved on the chart that stayed');
   check(await techPage.locator('[data-testid=other-chart]').count() === 0, 'and that chart is shown');
+  await money.locator('[data-testid=details] label', { hasText: 'First name' }).locator('input').fill('Rosalind');
+  await money.locator('[data-testid=details] input[list=why-corrected]').fill('misspelled'); await money.locator('[data-testid=details] button:has-text("Save")').click();
+  await money.locator('[data-testid=details]', { hasText: 'was joined with another chart' }).waitFor();
+  check((await api(`/patients/${A}`, { token: desk })).first_name === 'Rosa', 'a name corrected on a page from before is not written on the other chart unseen');
+  await money.locator('[data-testid=account] button:has-text("Record payment")').click(); await money.locator('[data-testid=payment-form] input[type=number]').fill('25');
+  await money.locator('[data-testid=payment-form] button:has-text("Save")').click(); await money.locator('[data-testid=balance]', { hasText: 'paid ahead $25.00' }).waitFor();
+  check((await api(`/patients/${A}/account`, { token: desk })).payments.length === 1 && await money.locator('[data-testid=payment-form]').count() === 0, 'a payment taken on it is saved once and shown as saved');
   check(!left.length, 'nobody was asked whether to leave a page on which everything was done');
 
   // ---------- and back ----------
@@ -129,6 +138,11 @@ async function confirmAll(p) {
   check(!/iodine/.test(await joined.innerText()), 'the front desk is told what is theirs to sort out');
   await eye.goto(`${WEB}/visit?id=${visitB}`); await eye.locator('[data-testid=mixed-up]').waitFor(); await shot(eye, 'mixed-up');
   check(/iodine/.test(await eye.locator('[data-testid=mixed-up]').innerText()) && await eye.locator('[data-testid=allergies]', { hasText: 'iodine' }).count() > 0, 'also to the doctor, on the visit of the other one, until a technician has asked');
+  // the signing window on a small tablet: what stands there never pushes Sign or the questions out of sight
+  await api(`/encounters/${visitB}/process`, { token: doctor, body: { transcript: 'IOP 14 OD, 15 OS. Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor, return in 1 year.' } });
+  await eye.setViewportSize({ width: 1024, height: 700 }); await eye.reload(); await confirmAll(eye); await eye.locator('[data-testid=review-sign]:not([disabled])').click();
+  const foot = eye.locator('[data-testid=sign-dialog] .signfoot'); await foot.locator('[data-testid=mixed-up]').waitFor(); await shot(eye, 'mixed-up-signing');
+  check(/entries are listed on the page/.test(await foot.innerText()) && !/iodine/.test(await foot.innerText()) && (await foot.boundingBox()).height < 330, 'the signing window says it in short'); await eye.keyboard.press('Escape');
   check((await api(`/patients/${B}`, { token: doctor })).allergies.length === 2 && await front.locator('[data-testid=other-chart]').count() === 0, 'and two people are not called one again');
   // from the chart, by searching for the other one; the server's question about "two people" needs its own yes
   await front.locator('text=Join with another chart').click(); await front.fill('[aria-label="Search patients"]', 'Rosa ' + last);

@@ -178,9 +178,11 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const d = data?.detail;
-    // Two charts of one person were joined while this page was open: what is being saved goes to the one that stayed, instead of being lost. (Not the changed details of a
-    // chart, PATCH: they are looked at beside the other chart's first; and not the join itself.)
-    if (d?.code === "joined" && !opts.raw && (opts.method ?? (opts.body ? "POST" : "GET")) === "POST" && !/\/(join|apart)$/.test(path)) {
+    // Two charts of one person were joined while this page was open: what is being saved goes to the one that stayed, instead of being lost, and what the page reads after that
+    // comes from there too (else a payment that was saved looks lost, and is taken twice). Not the changed name or details of a chart (/correct, PATCH): they are looked at
+    // beside the other chart's first; not the join itself; and not the chart as a whole, whose page moves to the one that stayed.
+    const how = opts.method ?? (opts.body ? "POST" : "GET");
+    if (d?.code === "joined" && !opts.raw && !/\/(join|apart|correct)\b/.test(path) && (how === "POST" || how === "GET" && path.startsWith(`/patients/${d.was}/`))) {
       const there = (x: string) => x.replaceAll(d.was, d.joined_into), again = opts.body ? there(JSON.stringify(opts.body)) : undefined;
       if (there(path) !== path || again !== JSON.stringify(opts.body)) return api<T>(there(path), { ...opts, body: again ? JSON.parse(again) : undefined });
     }

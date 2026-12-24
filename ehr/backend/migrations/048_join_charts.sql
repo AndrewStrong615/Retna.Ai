@@ -193,7 +193,7 @@ END $$;
 -- It was the wrong person: what came from the other chart goes back, with everything written since on its visits. What the kept chart had of its own stays there, whatever visit it was used at.
 -- What else was written since stays on the kept chart; separate_charts.py names it to the people who must sort it out.
 CREATE FUNCTION chart_separate(p_join uuid, p_reason text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE j chart_joins; t record; visits uuid[];
+DECLARE j chart_joins; t record; visits uuid[]; more uuid[];
 BEGIN
   SELECT * INTO j FROM chart_joins WHERE join_id = p_join AND clinic_id = current_clinic() FOR UPDATE;
   IF j.join_id IS NULL OR j.undone_at IS NOT NULL THEN
@@ -204,13 +204,21 @@ BEGIN
     RAISE EXCEPTION 'another chart was joined after this one: separate that one first' USING ERRCODE = 'check_violation';
   END IF;
   visits := ARRAY(SELECT jsonb_array_elements_text(j.moved -> 'encounters')::uuid);
+  -- ... and the visits since that came from its own bookings: one it had already, or one made for its follow-ups (which such a visit can have made).
+  LOOP
+    more := ARRAY(SELECT DISTINCT e.encounter_id FROM encounters e JOIN appointments a ON a.encounter_id = e.encounter_id LEFT JOIN recalls r ON r.recall_id = a.recall_id
+                  WHERE e.patient_id = j.kept AND e.encounter_id <> ALL (visits) AND NOT coalesce(j.had -> 'encounters', '[]') ? e.encounter_id::text AND NOT coalesce(j.had -> 'appointments', '[]') ? a.appointment_id::text
+                    AND (coalesce(j.moved -> 'appointments', '[]') ? a.appointment_id::text OR coalesce(j.moved -> 'recalls', '[]') ? a.recall_id::text OR r.encounter_id = ANY (visits)));
+    EXIT WHEN more = '{}';
+    visits := visits || more;
+  END LOOP;
   UPDATE patients SET joined_into = NULL WHERE patient_id = j.other;
   UPDATE chart_joins SET moving = pg_current_xact_id() WHERE join_id = p_join;
   SET CONSTRAINTS imaging_studies_encounter_id_patient_id_clinic_id_fkey DEFERRED;
   FOR t IN SELECT * FROM chart_tables() LOOP
     EXECUTE format('UPDATE %I x SET patient_id = $1 WHERE x.patient_id = $2 AND (x.%2$I::text IN (SELECT jsonb_array_elements_text($3)) OR x.%2$I::text NOT IN (SELECT jsonb_array_elements_text($5)) AND (%3$s))', t.tab, t.key,
                    CASE t.tab
-                     WHEN 'encounters' THEN 'false'
+                     WHEN 'encounters' THEN 'x.encounter_id = ANY($4)'
                      WHEN 'patient_payments' THEN 'x.voids::text IN (SELECT jsonb_array_elements_text($3)) OR x.for_claim IN (SELECT claim_id FROM billing_claims WHERE encounter_id = ANY($4))'
                      -- a new booking: where the visit it became is, else where the follow-up is that it was made for
                      WHEN 'appointments' THEN 'x.encounter_id = ANY($4) OR x.encounter_id IS NULL AND x.recall_id IN (SELECT recall_id FROM recalls WHERE encounter_id = ANY($4) OR recall_id::text IN (SELECT jsonb_array_elements_text($6 -> ''recalls'')))'
