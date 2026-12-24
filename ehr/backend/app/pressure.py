@@ -116,7 +116,7 @@ def goals(conn, patient_id, visit=None, shown=()):
         "WHERE e.patient_id = %(p)s AND e.encounter_id IS DISTINCT FROM %(e)s::uuid AND e.status IN ('signed', 'billed') AND (%(day)s::date IS NULL OR e.date_of_service <= %(day)s) "
         "AND e.signed_at < coalesce(%(at)s, 'infinity'::timestamptz) ORDER BY e.date_of_service, e.signed_at",
         {"p": patient_id, "e": e["encounter_id"], "day": e["date_of_service"], "at": e["signed_at"]}).fetchall()
-    notes = conn.execute("SELECT note_id, encounter_id, content->>'text' AS text, created_at, created_at::date AS day FROM notes WHERE kind = 'amendment' AND encounter_id = ANY(%s) "
+    notes = conn.execute("SELECT note_id, encounter_id, content->>'text' AS text, created_at, created_at::date AS day FROM notes WHERE kind = 'amendment' AND NOT content ? 'glasses' AND encounter_id = ANY(%s) "
                          "AND created_at < coalesce(%s, 'infinity'::timestamptz)", ([r["encounter_id"] for r in rows], e["signed_at"])).fetchall()
     amended = {n["encounter_id"]: max(m["created_at"] for m in notes if m["encounter_id"] == n["encounter_id"]) for n in notes}
     target_in = {r["encounter_id"]: said(f"{r['assessment_text'] or ''}\n{r['plan_text'] or ''}") for r in rows}

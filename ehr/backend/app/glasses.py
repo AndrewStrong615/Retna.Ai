@@ -8,6 +8,7 @@ After signing the row stays. The signing physician can add a corrected one, with
 written, the page does not print it until the physician has said that it still stands: nobody can tell from words alone whether "OD and OS were swapped" is about it.
 """
 import datetime as dt
+import hashlib
 import re
 from typing import Annotated
 from uuid import UUID
@@ -19,8 +20,10 @@ from . import audit, refraction
 from .textcheck import required_text
 
 VALID_DAYS = 365                  # from the day of the exam. Some states allow two years for glasses; one is allowed everywhere
-# Words that may be a glasses power, in a plan or a letter. Too many on purpose: it only decides whether one more sentence stands beside them
-POWERS = re.compile(r"(?<![\w.])[+\-\u2212\u2013]\s?\d|\b(?:plus|minus|plano|sphere|cylinder|diopters?)\b", re.I)
+# Words that may be a glasses power, in a plan or a letter: quarter steps with or without a sign (not a percentage, a dose or decibels), "minus 2", "plano". It decides whether a sentence about them
+# stands beside, and whether a letter that has gone is sent again
+POWERS = re.compile(r"(?<![\d.])\d{1,2}\.(?:00|25|50|75)(?!\d|\s*(?:%|percent|mm|m[gl]\b|db\b))|(?<![\w.])[+\-\u2212\u2013]\s?\d{1,2}(?:\.5)?(?![\d.%]|\s*(?:db|weeks?|months?|days?|years?|times|mm|m[gl])\b)"
+                    r"|\b(?:plus|minus)\s+(?:\d|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b|point\b|half\b)|\bplano\b", re.I)
 Line = Annotated[str, AfterValidator(refraction.tidy)]
 
 
@@ -81,8 +84,13 @@ def write(conn, user, encounter_id, exam_day, od: str, os: str, reason: str | No
                         (encounter_id, Jsonb(eye(od)), Jsonb(eye(os)), exam_day + dt.timedelta(days=VALID_DAYS), user["sub"], reason)).fetchone()
 
 
+def plain(e: dict) -> dict:
+    """The stored numbers of one eye without what says nothing: rows from before migration 047 have "cyl": 0."""
+    return {k: v for k, v in e.items() if k in ("sph", "prism", "balance") or k == "add" and v or k in ("cyl", "axis") and e.get("cyl")}
+
+
 def withdraw(conn, user, row: dict, reason: str) -> dict:
-    od, os = ({k: v for k, v in row[e].items() if k in ("sph", "add", "prism", "balance") or k in ("cyl", "axis") and row[e].get("cyl")} for e in ("od", "os"))      # older rows say "cyl": 0
+    od, os = plain(row["od"]), plain(row["os"])
     return conn.execute("INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, expires_on, written_by, reason, withdrawn) SELECT current_clinic(), encounter_id, 'glasses', %s, %s, least(%s, date_of_service + 365), %s, %s, true FROM encounters WHERE encounter_id = %s RETURNING *",
                         (Jsonb(od), Jsonb(os), row["expires_on"], user["sub"], reason, row["encounter_id"])).fetchone()
 
@@ -139,7 +147,7 @@ def last(conn, visit) -> dict | None:
     now = {**was, "amended": held(conn, row)}
     if row["withdrawn"]:
         return {**now, "od": line(row["od"]), "os": line(row["os"]), "corrected": "the prescription was withdrawn later"}
-    if row["reason"] and (row["od"], row["os"]) != tuple(signed_eye(was[k]) for k in ("od", "os")):
+    if row["reason"] and (plain(row["od"]), plain(row["os"])) != tuple(signed_eye(was[k]) for k in ("od", "os")):
         return {**now, "od": line(row["od"]), "os": line(row["os"]), "corrected": "corrected after signing"}
     return now
 
@@ -175,22 +183,31 @@ def sheet(conn, e, day, today, shown=True) -> tuple[dict | None, list[str]]:
     now = standing(conn, e, row, today)
     before = conn.execute("SELECT od, os FROM prescriptions WHERE encounter_id = %s AND kind = 'glasses' AND rx_id <> %s", (e["encounter_id"], row["rx_id"])).fetchall()
     f = conn.execute("SELECT refraction_od, refraction_os FROM clinical_findings WHERE encounter_id = %s", (e["encounter_id"],)).fetchone() or {}
-    moved = any((x["od"], x["os"]) != (row["od"], row["os"]) for x in [*before, {"od": signed_eye(f.get("refraction_od")), "os": signed_eye(f.get("refraction_os"))}])
+    mine = (plain(row["od"]), plain(row["os"]))
+    moved = any((plain(x["od"]), plain(x["os"])) != mine for x in before) or (signed_eye(f.get("refraction_od")), signed_eye(f.get("refraction_os"))) != mine
     # numbers that must not be used stand nowhere on this page, not even in its data
     eyes = None if now["state"] else [["Right eye (OD)", *_cells(row["od"])], ["Left eye (OS)", *_cells(row["os"])]]
-    return ({"state": now["state"], "visit": now["visit"] and str(now["visit"]), "eyes": eyes, "until": day(row["expires_on"]), "written": day(row["created_at"].date()) if row["reason"] else None, "replaces": bool(before), "moved": moved, "notes": row["notes"]},
+    return ({"state": now["state"], "key": hashlib.sha256(repr([sorted(x.items()) for x in mine]).encode()).hexdigest()[:12], "visit": now["visit"] and str(now["visit"]), "eyes": eyes, "until": day(row["expires_on"]), "written": day(row["created_at"].date()) if row["reason"] else None, "replaces": bool(before), "moved": moved, "notes": row["notes"]},
             [_WHY[now["state"]].format(on=now["on"] and day(now["on"]))] if now["state"] else [])
 
 
-def in_hand(conn, encounter_id, told=True) -> list | None:
-    """The numbers the patient has from this visit's pages. A page without the sheet takes nothing back, one that says "withdrawn" does. told: what the front desk was asked to tell them counts too."""
-    eyes = None
-    for r in conn.execute("SELECT content -> 'glasses' AS g FROM visit_summaries WHERE encounter_id = %s AND (kind = 'printed' OR %s) ORDER BY made_at", (encounter_id, told)):
+def in_hand(conn, encounter_id, told=True) -> str | None:
+    """Which numbers (`key`) the patient has on paper from this visit and may still use. Only a printed sheet gives them any. "Withdrawn" and "there is a newer one" take them back, printed or (told) said on the
+    phone; a page that lacks the sheet because the note was corrected takes nothing back."""
+    key = None
+    for r in conn.execute("SELECT kind, content -> 'glasses' AS g FROM visit_summaries WHERE encounter_id = %s AND (kind = 'printed' OR %s) ORDER BY made_at", (encounter_id, told)):
         g = r["g"] or {}
-        eyes = g.get("eyes") or (None if g.get("state") == "withdrawn" else eyes)
-    return eyes
+        key = None if g.get("state") in ("withdrawn", "newer") else g["key"] if g.get("eyes") and r["kind"] == "printed" else key
+    return key
 
 
-def news(have: list | None, now: dict | None) -> bool:
-    """Does the page of this visit say something else about glasses than what the patient has? Held, expired or measured again: nobody knows yet that their paper is wrong."""
-    return bool(now) and (bool(now["eyes"]) and now["eyes"] != have or now["state"] == "withdrawn" and bool(have))
+def news(have: str | None, now: dict | None) -> bool:
+    """Has the patient to hear something about the glasses of this visit? Not while it is held: nobody knows yet that their paper is wrong."""
+    if not now or now["state"] in ("held", "unsigned"):
+        return False
+    return now["key"] != have if now["state"] is None else bool(have) and (now["state"] == "withdrawn" or now["key"] != have)
+
+
+def visits(conn, patient_id) -> list:
+    """Every visit of this patient with a glasses prescription: when one is changed or withdrawn, an older one may count again."""
+    return [r["encounter_id"] for r in conn.execute("SELECT DISTINCT r.encounter_id FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s AND r.kind = 'glasses' AND e.status IN ('signed', 'billed')", (patient_id,))]

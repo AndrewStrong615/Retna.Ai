@@ -440,7 +440,7 @@ def _visit(conn, e, user) -> dict:
     encounter_id = e["encounter_id"]
     studies = conn.execute("SELECT s.study_id, s.kind, s.eye, s.read_revision FROM imaging_studies s WHERE s.encounter_id = %s AND EXISTS (SELECT 1 FROM imaging_instances i "
                            "WHERE i.study_id = s.study_id AND i.status = 'stored') ORDER BY s.created_at", (encounter_id,)).fetchall() if e["status"] != "cancelled" else []
-    notes = conn.execute("SELECT DISTINCT ON (kind) note_id, version, kind, transcript, content FROM notes WHERE encounter_id = %s ORDER BY kind, version DESC", (encounter_id,)).fetchall()
+    notes = conn.execute("SELECT DISTINCT ON (kind) note_id, version, kind, transcript, content FROM notes WHERE encounter_id = %s AND NOT (kind = 'amendment' AND content ? 'glasses') ORDER BY kind, version DESC", (encounter_id,)).fetchall()
     audit.read(conn, "notes", notes, "note_id")
     audit.read(conn, "imaging_studies", studies, "study_id")
     by = {n["kind"]: n for n in notes if not (n["content"] or {}).get("redacted")}  # words of a recording the patient took back are never offered

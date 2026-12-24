@@ -375,7 +375,7 @@ def _ask_first(conn, task_id, said: str) -> None:
                  {"a": _ASK, "t": task_id, "d": f"The correction of the note says: \u201c{_words(said)}\u201d Ask the physician whether this letter should go."})
 
 
-def note_corrected(conn, encounter_id, text: str = "") -> None:
+def note_corrected(conn, encounter_id, text: str = "", why: str = "A treatment was taken off the chart.") -> None:
     """The signed note was amended (`text`), or a treatment of it was taken off the chart as wrong. A letter that has not gone shows it by itself; for one that has gone, a
     corrected letter goes out. The letters are locked first: one being recorded as gone at this moment is either refused (it is out of date) or corrected here.
     An amendment can also ask for a letter to somebody who has none, or take back one that has not gone; whatever else touches a letter holds them all."""
@@ -416,7 +416,7 @@ def note_corrected(conn, encounter_id, text: str = "") -> None:
         if gone["sent_at"] and not any(r["task_status"] != "cancelled" for r in after):
             task = write(conn, pid, encounter_id, {"key": gone["recipient"], "label": gone["label"], "named": gone["named"], "said": gone["said"], "name": gone["to_name"]}, corrects=gone)
             if doubt or after and not any(same(gone, a) for a in new):                               # the last corrected one was closed as not sent: perhaps because it was not to go
-                _ask_first(conn, task, doubt or text or "A treatment was taken off the chart.")
+                _ask_first(conn, task, doubt or text or why)
     there = [r for r in live if r not in back]
     for a in every:
         if a["key"] == "other letter" or any(same(r, a) for r in there) or a["key"] == "letter" and there:
@@ -431,13 +431,13 @@ EXAM = [("lids", "Lids"), ("conjunctiva", "Conjunctiva"), ("cornea", "Cornea"), 
 EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 
 
-GLASSES_CHANGED = "the glasses prescription was changed. Any glasses numbers below no longer count."
+GLASSES_CHANGED = "the glasses prescription was changed. Any glasses numbers in this letter no longer count."
 
 
-def names_glasses(signed: dict) -> bool:
-    """Do the words of this signed note that a letter repeats name a glasses power?"""
-    f = signed.get("findings") or {}
-    return bool(glasses.POWERS.search(" ".join(str(x) for x in (f.get("assessment_text"), f.get("plan_text"), signed.get("follow_up")) if x)))
+def names_glasses(conn, encounter_id) -> bool:
+    """Do the words that a letter repeats, of the signed note or of a correction, name a glasses power?"""
+    c = [r["content"] for r in conn.execute("SELECT content FROM notes WHERE encounter_id = %s AND (kind = 'signed' OR kind = 'amendment' AND NOT content ?| ARRAY['billing_codes', 'glasses'])", (encounter_id,))]
+    return any(glasses.POWERS.search(str(x)) for n in c for x in ((n.get("findings") or {}).get("assessment_text"), (n.get("findings") or {}).get("plan_text"), n.get("follow_up"), n.get("text")) if x)
 
 
 def compose(conn, letter) -> dict:
@@ -450,7 +450,7 @@ def compose(conn, letter) -> dict:
                          "ORDER BY version", (letter["encounter_id"],)).fetchall()
     audit.read(conn, "notes", notes, "note_id")
     c = next(n for n in notes if n["kind"] == "signed")["content"]
-    named = names_glasses(c)                                                 # a changed glasses prescription matters only to a letter that names powers, and there without the numbers
+    named = names_glasses(conn, letter["encounter_id"])                                                 # a changed glasses prescription matters only to a letter that names powers, and there without the numbers
     notes = [n for n in notes if n["kind"] == "signed" or "glasses" not in n["content"] or named and n["content"]["glasses"] != "none"]
     given = audit.read(conn, "treatments", conn.execute("SELECT treatment_id, name, eye, drug FROM treatments WHERE encounter_id = %s AND removed_at IS NULL ORDER BY recorded_at, name, eye",
                                                         (letter["encounter_id"],)).fetchall(), "treatment_id")      # as on the chart: a drug the staff filled in since, not one taken off as wrong

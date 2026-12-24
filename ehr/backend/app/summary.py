@@ -515,7 +515,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     if due:
         tell.append("A return visit is not booked yet. Book it first, then print: the page will show the day and time.")
     tell += about_glasses
-    if (page["glasses"] or {}).get("moved") and glasses.POWERS.search(f"{plan} {back}"):
+    if (page["glasses"] or {}).get("moved") and glasses.POWERS.search(f"{plan} {back} {fixes}"):
         tell.append("The glasses prescription was changed after the visit, and the doctor's words on the page still name glasses numbers. Show the patient that only the prescription sheet counts.")
     if re.search(r"\[[A-Z]{3,}\]", f"{plan} {back} {fixes}"):
         tell.append("A date, name or number is hidden in the doctor's words (in square brackets). Write it on the paper by hand.")
@@ -539,14 +539,14 @@ def _alone(conn, patient_id) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('summary ' || %s, 0))", (str(patient_id),))
 
 
-def look(clinic, user, patient_id, encounters=(), corrected=False, signed=None) -> None:
+def look(clinic, user, patient_id, encounters=(), corrected=False, signed=None, glasses_of=()) -> None:
     """Something on the chart was corrected, added or stopped, and is saved: does the paper the patient has say otherwise? Then the front desk calls them. Runs right after the request, in a transaction of its own: a fault
     here must never undo a physician's correction, and its locks cannot close a circle with the claim's. A page printed at this moment is refused (it is out of date) or found here.
-    `encounters`: visits whose own page may be wrong now; `corrected`: a note was; `signed`: the visit that was signed just now."""
+    `encounters`: visits whose own page may be wrong now; `corrected`: a note was; `signed`: the visit that was signed just now; `glasses_of`: visits whose glasses prescription may count again or no more."""
     try:
         with db.scoped(clinic, user) as conn:
             _alone(conn, patient_id)
-            _look(conn, patient_id, {str(x) for x in encounters}, corrected, signed)
+            _look(conn, patient_id, {str(x) for x in encounters}, corrected, signed, {str(x) for x in glasses_of})
     except Exception as exc:
         log.error("take-home page not checked: %s", logsafe.error(exc))
         with db.scoped(clinic, user) as conn:
@@ -554,7 +554,7 @@ def look(clinic, user, patient_id, encounters=(), corrected=False, signed=None) 
                 _desk(conn, patient_id, signed or next(iter(encounters), None), "The chart was changed after a page had been printed, and the page could not be checked. Open it, compare it with the paper the patient has, and tell them what is different.")
 
 
-def _look(conn, patient_id, encounters, corrected, signed) -> None:
+def _look(conn, patient_id, encounters, corrected, signed, glasses_of=frozenset()) -> None:
     newest = conn.execute(_NEWEST, (patient_id,)).fetchone()
     # what the patient holds in their hands: the last page that had a list of medicines (None: only one of an older visit, printed after the newer one)
     had = conn.execute("SELECT s.content, e.date_of_service FROM visit_summaries s JOIN encounters e USING (encounter_id, clinic_id) WHERE s.patient_id = %s AND s.content->>'newer_visit' IS NULL ORDER BY s.made_at DESC LIMIT 1",
@@ -566,12 +566,14 @@ def _look(conn, patient_id, encounters, corrected, signed) -> None:
     newest = str(newest["encounter_id"])
     as_used = lambda page: {(m["name"], m["eye"], m["how"], m["status"] == "Stop") for m in page["medicines"]}
     pages = []                                                               # one call to the patient is enough, whatever else it changes; but glasses stand on the page of their own visit
-    for eid in [newest, *sorted(encounters - {newest})]:
+    calling = conn.execute("SELECT 1 FROM tasks WHERE patient_id = %s AND title = %s AND status = 'open' LIMIT 1", (patient_id, OUT_OF_DATE)).fetchone()
+    for eid in [newest, *sorted(encounters - {newest}), *sorted(glasses_of - encounters - {newest})]:
         was = conn.execute("SELECT content FROM visit_summaries WHERE encounter_id = %s ORDER BY made_at DESC LIMIT 1", (eid,)).fetchone()      # what was printed, or what the desk was told since
         now, _ = compose(conn, _visit(conn, eid), shown=False)
         if was:
             both = not now["newer_visit"] and not was["content"]["newer_visit"]
-            news = not pages and _medical(now, both) != _medical(was["content"], both) or glasses.news(glasses.in_hand(conn, eid), now["glasses"])
+            same = lambda: calling and now["glasses"] and all((was["content"].get("glasses") or {}).get(k) == now["glasses"][k] for k in ("key", "state"))      # the desk is on it already
+            news = not pages and (eid == newest or eid in encounters) and _medical(now, both) != _medical(was["content"], both) or glasses.news(glasses.in_hand(conn, eid), now["glasses"]) and not same()
         else:                                                                # nobody printed the newest page: the patient still follows the one before
             news = not pages and eid == newest and bool(had) and (corrected and bool(now["corrections"]) or any((m["was"] or "").endswith("after this visit") for m in now["medicines"])
                                       or str(signed) == newest and had["date_of_service"] == _visit(conn, eid)["date_of_service"] and as_used(now) != as_used(had["content"]))

@@ -926,9 +926,9 @@ def context(conn, e) -> dict:
     # what a physician corrected after signing belongs to that visit's note: without it the next visit repeats the error
     amended = audit.read(conn, "notes", conn.execute("SELECT note_id, encounter_id, content, created_at FROM notes WHERE kind = 'amendment' AND encounter_id = ANY(%s) ORDER BY version",
                                                      ([p["encounter_id"] for p in prev],)).fetchall(), "note_id")
-    prev = [{**p, "amendments": [{"text": n["content"].get("text"), "at": n["created_at"]} for n in amended if n["encounter_id"] == p["encounter_id"]]} for p in prev]
+    prev = [{**p, "amendments": [{"text": n["content"].get("text"), "at": n["created_at"], "glasses": "glasses" in n["content"]} for n in amended if n["encounter_id"] == p["encounter_id"]]} for p in prev]
     # the numbers alone of all these visits, for the small lines in the eye cards (web/lib/encounter/trend.ts); the notes of the last three
-    trend = [{k: p[k] for k in ("encounter_id", "date_of_service", *MEASURED)} | {"amended": bool(p["amendments"])} for p in prev]
+    trend = [{k: p[k] for k in ("encounter_id", "date_of_service", *MEASURED)} | {"amended": any(not a["glasses"] for a in p["amendments"])} for p in prev]
     audit.read(conn, "encounters", prev, "encounter_id")
     goals = pressure.goals(conn, pid, e, shown={p["encounter_id"] for p in prev})
     prev = prev[:3]

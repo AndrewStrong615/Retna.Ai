@@ -325,10 +325,9 @@ def test_a_newer_prescription_makes_no_paper_wrong(env, h):
     printed(c, h, eid)
     signed(c, h, pid=pid)
     assert not page(c, h, eid)["printed"]["out_of_date"] or page(c, h, eid)["content"]["newer_visit"]
-    old, new = [["Right eye (OD)", "-1.00"]], [["Right eye (OD)", "-2.00"]]
-    say = lambda have, state, eyes=None: glasses.news(have, {"state": state, "eyes": eyes})
-    assert not any(say(old, s) for s in ("newer", "again", "expired", "held", "unsigned")) and not say(old, None, old) and not say(None, "withdrawn") and not glasses.news(old, None)
-    assert say(old, None, new) and say(None, None, new) and say(old, "withdrawn")
+    say = lambda have, state, key: glasses.news(have, {"state": state, "key": key})
+    assert not any(say("a", s, "a") for s in (None, "newer", "again", "expired", "held", "unsigned")) and not say(None, "withdrawn", "a") and not say(None, "newer", "a") and not glasses.news("a", None)
+    assert say("a", None, "b") and say(None, None, "b") and say("a", "withdrawn", "a") and say("a", "newer", "b") and not say("a", "held", "b")
 
 
 def test_numbers_that_were_corrected_or_withdrawn_stand_on_no_paper(env, h):
@@ -458,7 +457,8 @@ def test_numbers_in_the_plan_do_not_count_after_a_correction(env, h):
     assert "no longer count" in read() and "7.75" not in read()
 
 
-@pytest.mark.parametrize("text, powers", [("New glasses OD -2.25", True), ("minus 2 both eyes", True), ("plano", True), ("Return in 1-2 weeks.", False), ("Continue latanoprost at bedtime.", False)])
+@pytest.mark.parametrize("text, powers", [("New glasses OD -2.25", True), ("minus 2 both eyes", True), ("plano", True), ("OD-2.25-0.50x090, OS-1.75", True), ("right 2.25 myopic", True), ("minus two and a quarter", True), ("OD -2 sphere", True), ("-2.5 both eyes", True), ("Return in 1-2 weeks.", False), ("Continue latanoprost at bedtime.", False),
+                                          ("Continue latanoprost plus timolol 0.25%.", False), ("VF MD -4.5 dB", False), ("VF MD -4.25 dB, target 18", False), ("Avastin 1.25 mg OD", False), ("return in 3-4 months", False), ("glare 20/40-2", False)])
 def test_words_that_may_be_a_power(text, powers):
     assert bool(glasses.POWERS.search(text)) is powers
 
@@ -514,3 +514,79 @@ def test_a_glasses_correction_asks_nobody_about_the_drug(env, h):
     assert change(c, h, eid, od="-3.00 sphere", os=OS).status_code == 201
     with psycopg.connect(env["owner"], row_factory=psycopg.rows.dict_row) as conn:
         assert charges._amendments(conn, eid) == []
+
+
+@pytest.mark.parametrize("between", ["closed", "printed"])
+def test_still_right_after_a_call_that_had_no_sheet_to_give(env, h, between):
+    """Corrected, then held: the desk opened a page without a sheet, phoned and closed the task. The patient still has the old numbers."""
+    c = env["client"]
+    eid, pid = signed(c, h)
+    printed(c, h, eid)
+    assert change(c, h, eid, od="-3.00 sphere", os=OS).status_code == 201 and len(desk(env, pid)) == 1
+    assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "No letter to PCP."}).status_code == 201
+    if between == "printed":
+        printed(c, h, eid)
+    close_desk(env, c, h, pid)
+    assert change(c, h, eid, od="-3.00 sphere", os=OS, reason="still right").status_code == 201
+    assert len(desk(env, pid)) == 1
+    printed(c, h, eid)
+    close_desk(env, c, h, pid)
+    assert c.post(f"/patients/{pid}/medications", headers=h["provider"], json={"name": "Vitamin D"}).status_code == 201 and not desk(env, pid)      # they have it now
+
+
+def test_written_after_a_page_without_it_then_held(env, h):
+    c = env["client"]
+    eid, pid, body = ready(c, h)
+    assert sign_confirming(c, h["provider"], eid, body).status_code == 200
+    printed(c, h, eid)
+    assert change(c, h, eid, od=OD, os=OS).status_code == 201 and len(desk(env, pid)) == 1
+    assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "No letter to PCP."}).status_code == 201
+    close_desk(env, c, h, pid)
+    assert change(c, h, eid, od=OD, os=OS, reason="still right").status_code == 201 and len(desk(env, pid)) == 1
+
+
+def test_an_older_one_that_was_corrected_beside_a_newer_one(env, h):
+    """The patient has the older paper with wrong numbers; the newer one was never printed. And the older one counts again when the newer one is withdrawn and it is confirmed."""
+    c = env["client"]
+    a, pid = signed(c, h)
+    printed(c, h, a)
+    b, _ = signed(c, h, pid=pid)
+    assert change(c, h, a, od="-3.00 sphere", os=OS).status_code == 201
+    assert len(desk(env, pid)) == 1 and page(c, h, a)["printed"]["out_of_date"]
+    close_desk(env, c, h, pid)
+    assert change(c, h, b, withdrawn=True).status_code == 201                                  # corrected after b was signed: a counts again, with numbers they never had
+    [t] = desk(env, pid)
+    assert str(t["encounter_id"]) == a
+
+
+def test_an_ordinary_correction_that_names_other_numbers(env, h):
+    c = env["client"]
+    eid, _ = signed(c, h, text=TEXT + " Letter to primary care.")
+    assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "Glasses right eye should be -2.75."}).status_code == 201
+    assert change(c, h, eid, od="-3.25 sphere add +2.00", os=OS).status_code == 201
+    p = page(c, h, eid)
+    assert p["content"]["glasses"]["moved"] and any("only the prescription sheet counts" in t for t in p["tell"])
+    [l] = [x for x in c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"]]
+    assert "no longer count" in c.get(f"/letters/{l['letter_id']}", headers=h["frontdesk"]).text
+
+
+def test_the_same_numbers_with_a_cylinder_of_zero_are_no_change(env, h):
+    c = env["client"]
+    eid, _, body = ready(c, h, lines=("-2.00 sphere", "-1.00 sphere"))
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("SET session_replication_role = replica")
+        conn.execute("INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, expires_on) SELECT clinic_id, encounter_id, 'glasses', '{\"sph\": -2.0, \"cyl\": 0.0}', '{\"sph\": -1.0, \"cyl\": 0.0}', current_date + 300 FROM encounters WHERE encounter_id = %s", (eid,))
+    assert sign_confirming(c, h["provider"], eid, {**body, "glasses": {"od": "-2.00 sphere", "os": "-1.00 sphere", "on": None}}).status_code == 200
+    n = lambda: len(owner_rows(env, "SELECT 1 FROM notes WHERE encounter_id = %s", eid))
+    before = n()
+    assert change(c, h, eid, od="-2.00 sphere", os="-1.00 sphere", reason="still right").status_code == 201
+    assert n() == before and not page(c, h, eid)["content"]["glasses"]["moved"]
+
+
+def test_a_word_about_glasses_marks_no_other_number_as_corrected(env, h):
+    c = env["client"]
+    eid, pid, body = ready(c, h, tech={"iop_od": 18, "iop_os": 17})
+    assert sign_confirming(c, h["provider"], eid, body).status_code == 200
+    assert change(c, h, eid, withdrawn=True, reason="none needed").status_code == 201
+    ctx = c.get(f"/encounters/{new_visit(c, h, TEXT, pid=pid)[0]}", headers=h["provider"]).json()["context"]
+    assert not ctx["trend"][0]["amended"] and ctx["previous"][0]["amendments"] and not ctx["last_refraction"]["amended"]

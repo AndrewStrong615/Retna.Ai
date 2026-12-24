@@ -833,7 +833,7 @@ def as_written(typed: str | None) -> str | None:
 def last(conn, visit) -> dict | None:
     """The newest signed glasses measurements before this visit: {"encounter_id", "on", "od", "os", "amended"}."""
     row = conn.execute(
-        "SELECT e.encounter_id, e.patient_id, e.date_of_service, f.refraction_od, f.refraction_os, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment') AS amended "
+        "SELECT e.encounter_id, e.patient_id, e.date_of_service, f.refraction_od, f.refraction_os, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment' AND NOT n.content ? 'glasses') AS amended "
         "FROM encounters e JOIN clinical_findings f USING (encounter_id) WHERE e.patient_id = %(p)s AND e.encounter_id <> %(e)s AND e.status IN ('signed', 'billed') "
         "AND (f.refraction_od IS NOT NULL OR f.refraction_os IS NOT NULL) AND (e.date_of_service < %(day)s OR (e.date_of_service = %(day)s AND e.signed_at < coalesce(%(at)s, now()))) "
         "ORDER BY e.date_of_service DESC, e.signed_at DESC NULLS LAST LIMIT 1", {"p": visit["patient_id"], "e": visit["encounter_id"], "day": visit["date_of_service"], "at": visit["signed_at"]}).fetchone()

@@ -28,13 +28,13 @@ def set_glasses(encounter_id: UUID, body: glasses.Corrected, background: Backgro
     if not body.withdrawn and e["date_of_service"] + dt.timedelta(days=glasses.VALID_DAYS) < db.today(conn):
         raise HTTPException(409, "the eyes were measured more than a year ago: a prescription from then has expired, measure again")
     signed = conn.execute("SELECT refraction_od AS od, refraction_os AS os FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
-    before = (now["od"], now["os"]) if now and not now["withdrawn"] else None if now else tuple(glasses.signed_eye(x) for x in (signed.get("od"), signed.get("os")))
+    before = (glasses.plain(now["od"]), glasses.plain(now["os"])) if now and not now["withdrawn"] else None if now else tuple(glasses.signed_eye(x) for x in (signed.get("od"), signed.get("os")))
     if body.withdrawn or (glasses.eye(body.od), glasses.eye(body.os)) != before:      # other numbers than the note's: the note says so too, on the chart, at the next visit and on the patient's page
         text = "Glasses prescription withdrawn: do not use it." if body.withdrawn else f"{'New glasses prescription' if now and now['withdrawn'] else 'Glasses prescription'}: right eye {body.od}, left eye {body.os}."
         # `glasses`: letters and the patient's page leave these numbers out: the sheet alone says what counts
         _amendment(conn, user, encounter_id, {"text": text, "glasses": "withdrawn" if body.withdrawn else "corrected"})
-        if letters.names_glasses(left_open):                               # a letter that has gone names the old numbers: a corrected one follows
-            letters.note_corrected(conn, encounter_id)
+        if letters.names_glasses(conn, encounter_id):                      # a letter that has gone names the old numbers: a corrected one follows
+            letters.note_corrected(conn, encounter_id, why="The glasses prescription was changed.")
     row = glasses.withdraw(conn, user, now, body.reason) if body.withdrawn else glasses.write(conn, user, encounter_id, e["date_of_service"], body.od, body.os, body.reason)
-    background.add_task(summary.look, user["clinic"], user["sub"], e["patient_id"], [encounter_id], corrected=True)
+    background.add_task(summary.look, user["clinic"], user["sub"], e["patient_id"], [encounter_id], corrected=True, glasses_of=glasses.visits(conn, e["patient_id"]))
     return row
