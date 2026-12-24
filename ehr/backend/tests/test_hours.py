@@ -141,7 +141,7 @@ def test_a_holiday_is_named_until_it_is_entered(env, h, clinic):
     assert day("Thanksgiving Day") == thanks and book(c, h, patient(c, h, "Goose"), doc, thanks)["unusual"] == words
     assert listed(c, h) == {}
     close(c, h, {"from_day": thanks, "label": "Thanksgiving Day"})
-    assert day("Thanksgiving Day") is None and len(listed(c, h)) == 2      # they heard that it is a holiday, not that the clinic is closed
+    assert day("Thanksgiving Day") > thanks and len(listed(c, h)) == 2      # they heard that it is a holiday, not that the clinic is closed
 
 
 def test_every_reason_is_told_and_kept_apart(env, h, clinic):
@@ -281,10 +281,11 @@ def test_holidays_are_offered_until_entered(env, h, clinic):
     c = clinic
     off = c.get("/clinic/hours", headers=h["admin"]).json()["holidays"]
     names = {x["name"] for x in off}
+    assert max(x["day"] for x in off) > str(dt.date.today() + dt.timedelta(days=730))      # a return visit in two years is kept off them as well
     assert {"Thanksgiving Day", "Memorial Day", "Labor Day"} <= names and all(dt.date.fromisoformat(x["day"]).weekday() < 5 for x in off)
     pick = next(x for x in off if x["name"] == "Thanksgiving Day")
     r = close(c, h, {"from_day": pick["day"], "label": pick["name"]})
-    assert "Thanksgiving Day" not in {x["name"] for x in r.json()["holidays"]}
+    assert pick in off and pick not in r.json()["holidays"]
     assert r.json()["closures"][0]["label"] == "Thanksgiving Day"
 
 
@@ -320,6 +321,43 @@ def test_a_follow_up_booked_on_a_closed_day_says_so(env, h, clinic):
     a = c.post(f"/recalls/{r['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": f"{day}T09:00:00Z"})
     assert a.status_code == 201 and a.json()["unusual"] == "The clinic is closed that day (Staff day)."
     assert listed(c, h) == {}
+
+
+def test_a_follow_up_knows_how_long_it_can_wait(env, h, clinic):
+    """The last day the doctor's return visit can wait goes with it: into the signing window, onto the day's list and onto "call and move"."""
+    c, doc = clinic, doctor(env)
+    eid, pid, _, body = new_visit(c, h, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return tomorrow for pressure check, then return 4 weeks.")
+    asked = c.post(f"/encounters/{eid}/medication-list", headers=h["provider"], json={"medications": [], "plan_text": body["findings"]["plan_text"], "follow_up": body["follow_up"]}).json()
+    assert sign(c, h, eid, body).status_code == 200
+    mine = [r for r in c.get("/recalls", headers=h["frontdesk"]).json() if r["encounter_id"] == eid]
+    assert len(mine) == 2 and asked["returns"] == [{k: r[k] for k in ("due_on", "late_after")} for r in mine]      # the window says what signing then does
+    soon = mine[0]
+    at = lambda n: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=n)).strftime("%Y-%m-%dT10:00:00Z")
+    a = c.post(f"/recalls/{soon['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": at(1)}).json()
+    other = book(c, h, patient(c, h, "Plain"), doc, at(1)[:10], "11:00")
+    day = {x["appointment_id"]: x["late_after"] for x in c.get(f"/appointments?day={at(1)[:10]}", headers=h["frontdesk"]).json()}
+    assert day[a["appointment_id"]] == soon["late_after"] == soon["due_on"] and day[other["appointment_id"]] is None      # nobody ordered that one
+    close(c, h, {"from_day": at(1)[:10], "label": "Water damage"})
+    row = listed(c, h)
+    assert [row[a["appointment_id"]][k] for k in ("due_on", "late_after")] == [soon["due_on"], soon["late_after"]] and row[other["appointment_id"]]["late_after"] is None
+
+
+@pytest.mark.parametrize("closed,said", [
+    (lambda doc, d: [{"from_day": d(0), "to_day": d(9), "provider_id": doc}], 10),
+    (lambda doc, d: [{"from_day": d(1), "to_day": d(4), "provider_id": doc}, {"from_day": d(5), "to_day": d(9), "provider_id": doc}, {"from_day": d(10)}], 11),   # two absences and a closed day in a row are one
+    (lambda doc, d: [{"from_day": d(2), "to_day": d(9), "provider_id": doc}], None),      # leaves later: still here to decide
+    (lambda doc, d: [{"from_day": d(0), "to_day": d(2), "label": "Water damage"}], None)])  # the clinic, not the doctor
+def test_a_late_booking_says_when_its_doctor_is_away(env, h, clinic, closed, said):
+    c, doc = clinic, doctor(env)
+    d = lambda n: dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=n)
+    eid, pid, _, body = new_visit(c, h, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return tomorrow for pressure check.")
+    assert sign(c, h, eid, body).status_code == 200
+    [r] = [r for r in c.get("/recalls", headers=h["frontdesk"]).json() if r["encounter_id"] == eid]
+    put(c, h, days=[["08:00", "18:00"]] * 7)      # weekends too: today can be any day of the week
+    assert close(c, h, *closed(doc, d)).status_code in (200, 201)
+    assert c.post(f"/recalls/{r['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": f"{d(3)}T10:00:00Z"}).json()["late"]
+    [t] = [t for t in c.get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid]
+    assert t["urgent"] and ("is away" in t["detail"]) == bool(said) and (not said or f"who ordered it, is away until {d(said)}: a doctor who is here must decide." in t["detail"])
 
 
 @pytest.mark.parametrize("zone,utc", [("America/Chicago", "03:00"), ("Pacific/Kiritimati", "23:00")])

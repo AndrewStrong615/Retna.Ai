@@ -6,6 +6,14 @@
     "labor": {"hours": null, "closures": [{"closure_id": "l", "provider_id": null, "from_day": "2027-09-06", "to_day": "2027-09-06", "label": "Labor Day"}]},
     "short": {"hours": {"days": [null, ["09:00", "17:00"], ["09:00", "17:00"], ["09:00", "10:00"], ["09:00", "17:00"], ["09:00", "17:00"], null], "lunch": null, "minutes": {"D1": 90}}, "closures": []},
     "long": {"hours": null, "closures": [{"closure_id": "y", "provider_id": null, "from_day": "2026-12-18", "to_day": "2026-12-28", "label": null}]},
+    "ulcer": {
+      "hours": {"days": [null, ["08:00", "17:00"], ["08:00", "17:00"], ["08:00", "17:00"], ["08:00", "17:00"], ["08:00", "17:00"], null], "lunch": null, "minutes": {}},
+      "closures": [
+        {"closure_id": "u", "provider_id": null, "from_day": "2026-12-25", "to_day": "2026-12-25", "label": "Christmas Day"},
+        {"closure_id": "v", "provider_id": "D1", "provider": "Dr. One", "from_day": "2026-12-28", "to_day": "2026-12-31", "label": null},
+        {"closure_id": "w", "provider_id": "D1", "provider": "Dr. One", "from_day": "2027-01-06", "to_day": "2027-01-15", "label": null}],
+      "holidays": [{"day": "2027-01-01", "name": "New Year's Day"}, {"day": "2027-01-18", "name": "Martin Luther King Jr. Day"}, {"day": "2027-10-11", "name": "Columbus Day"}]
+    },
     "full": {
       "hours": {"days": [null, ["08:30", "17:00"], ["08:30", "17:00"], ["08:30", "12:00"], ["08:30", "17:00"], ["08:30", "16:00"], ["00:15", "12:30"]], "lunch": ["12:00", "13:00"], "minutes": {"D2": 45}},
       "closures": [
@@ -59,9 +67,13 @@
   ],
   "returns_about": "clinic, due, first possible day, doctor, the last day it can wait (or null), wanted",
   "returns": [
-    ["none", "2026-12-26", "2026-12-22", "D1", null, "2026-12-25"],
-    ["none", "2026-12-27", "2026-12-22", "D1", "2026-12-28", "2026-12-25"],
-    ["none", "2026-12-26", "2026-12-22", "D1", "2026-12-28", "2026-12-25"],
+    ["none", "2026-12-26", "2026-12-22", "D1", null, "2026-12-24"],
+    ["none", "2026-12-27", "2026-12-22", "D1", "2026-12-28", "2026-12-24"],
+    ["none", "2026-12-26", "2026-12-22", "D1", "2026-12-28", "2026-12-24"],
+    ["none", "2026-12-25", "2026-12-25", "D1", "2026-12-25", "2026-12-28"],
+    ["none", "2027-07-05", "2027-07-01", "D1", "2027-07-06", "2027-07-06"],
+    ["ulcer", "2026-12-25", "2026-12-25", "D1", "2026-12-25", "2027-01-04"],
+    ["ulcer", "2027-01-18", "2026-12-25", "D2", "2027-01-20", "2027-01-19"],
     ["none_closed", "2026-12-26", "2026-12-22", "D1", null, "2026-12-24"],
     ["none_closed", "2026-12-25", "2026-12-25", "D1", "2026-12-25", "2026-12-28"],
     ["none_closed", "2026-12-20", "2026-12-25", "D1", "2026-12-22", "2026-12-28"],
@@ -81,5 +93,33 @@
     ["short", "2026-12-26", "2026-12-20", "D1", "2026-12-28", "2026-12-25"],
     ["short", "2026-12-27", "2026-12-20", "D1", "2026-12-28", "2026-12-28"],
     ["short", "2026-12-23", "2026-12-20", "D1", null, "2026-12-22"]
+  ],
+  "offers_about": "clinic, due, first possible day, doctor (D1, D2 and D3 work there), the last day it can wait, the lines offered: [] when the day is simply filled in",
+  "offers": [
+    ["ulcer", "2026-12-25", "2026-12-25", "D1", "2026-12-25", [["2026-12-28", "D2"], ["2027-01-04", "D1"]]],
+    ["ulcer", "2026-12-25", "2026-12-25", "D2", "2026-12-25", []],
+    ["ulcer", "2027-01-07", "2027-01-07", "D1", "2027-01-10", [["2027-01-07", "D2"], ["2027-01-19", "D1"]]],
+    ["ulcer", "2027-01-07", "2026-12-25", "D1", "2027-01-10", []],
+    ["ulcer", "2027-01-07", "2026-12-25", "D1", null, []],
+    ["ulcer", "2027-01-01", "2027-01-01", "D2", "2027-01-01", [["2027-01-01", "D2"], ["2027-01-04", "D2"]]],
+    ["ulcer", "2027-01-18", "2027-01-16", "D1", "2027-01-18", [["2027-01-18", "D1"], ["2027-01-19", "D1"]]],
+    ["ulcer", "2027-01-15", "2027-01-14", "D1", "2027-01-15", [["2027-01-15", "D2"], ["2027-01-19", "D1"]]],
+    ["ulcer", "2027-10-11", "2027-10-05", "D1", "2027-10-12", []],
+    ["ulcer", "2026-11-01", "2026-12-24", "D1", "2026-11-05", []],
+    ["ulcer", "2026-11-01", "2026-12-29", "D1", "2026-11-05", [["2026-12-29", "D2"], ["2027-01-04", "D1"]]],
+    ["none", "2026-12-26", "2026-12-26", "D1", "2026-12-26", []]
+  ],
+  "cannot_about": "clinic, due, the last day it can wait, today, the physician who signs, what the signing window says",
+  "cannot": [
+    ["ulcer", "2026-12-25", "2026-12-25", "2026-12-24", "D1", "Tomorrow: the clinic is closed (Christmas Day). You are here again on Mon, Jan 4, Dr. Two on Mon, Dec 28."],
+    ["ulcer", "2026-12-25", "2026-12-25", "2026-12-24", "D2", "Tomorrow: the clinic is closed (Christmas Day). You are here again on Mon, Dec 28."],
+    ["ulcer", "2027-01-06", "2027-01-06", "2027-01-05", "D1", "Tomorrow: you are away. You are here again on Tue, Jan 19, Dr. Two on Wed, Jan 6."],
+    ["ulcer", "2027-01-09", "2027-01-09", "2027-01-08", "D1", "Tomorrow: the clinic is closed on Saturdays and you are away. You are here again on Tue, Jan 19, Dr. Two on Mon, Jan 11."],
+    ["ulcer", "2027-01-01", "2027-01-01", "2026-12-31", "D2", "Tomorrow: it is New Year's Day, not marked as closed. You are here again on Mon, Jan 4."],
+    ["ulcer", "2027-01-11", "2027-01-12", "2027-01-05", "D1", "Mon, Jan 11: you are away. You are here again on Tue, Jan 19, Dr. Two on Mon, Jan 11."],
+    ["ulcer", "2027-01-07", "2027-01-10", "2026-12-24", "D1", ""],
+    ["ulcer", "2027-04-07", "2027-04-30", "2026-12-24", "D1", ""],
+    ["ulcer", "2026-12-01", "2026-12-01", "2027-01-04", "D1", ""],
+    ["none", "2026-12-26", "2026-12-26", "2026-12-25", "D1", "Tomorrow: it is a Saturday. You are here again on Mon, Dec 28."]
   ]
 }
