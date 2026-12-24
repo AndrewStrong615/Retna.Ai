@@ -712,13 +712,16 @@ def ask(patient_id: UUID, body: AskedIn, user=Depends(auth.current_user), conn=c
 class StopMedication(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: required_text(3, 300)
+    mistake: bool = False      # typed into the wrong chart, never this patient's: a copy of the record leaves it out
 
 
 @app.post("/medications/{med_id}/stop", dependencies=[Depends(auth.require_role("provider", "technician", "admin"))])
 def stop_medication(med_id: UUID, background: BackgroundTasks, body: StopMedication | None = None, user=Depends(auth.current_user), conn=conn_for):
     """Off the list, with who, when and why. The physician sees it at the next visit (context "stopped_medications")."""
     conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM medications WHERE med_id = %s) FOR NO KEY UPDATE", (med_id,))   # not while a visit is being signed (/sign)
-    m = med_list.stop(conn, user, med_id, body.reason if body else None)
+    if body and body.mistake and conn.execute("SELECT 1 FROM medications WHERE med_id = %s AND encounter_id IS NOT NULL", (med_id,)).fetchone():
+        raise HTTPException(409, "this medicine was prescribed at a visit here: stop it instead")
+    m = med_list.stop(conn, user, med_id, body.reason if body else None, mistake=bool(body and body.mistake))
     if not m:
         raise HTTPException(409, "medication not found or already stopped")
     med_list.tell_pharmacy(m, lambda kind, title, eye, role, detail: _task(conn, m["patient_id"], m["encounter_id"], kind, title, eye, role, detail=detail))

@@ -203,7 +203,7 @@ def test_what_was_taken_off_as_a_mistake_is_not_in_it(env, h):
     p = listed(env, h, pid, "problems", description="Myasthenia gravis")
     assert c.post(f"/problems/{p['problem_id']}/end", headers=h["provider"], json={"outcome": "mistake", "reason": "other patient"}).status_code == 200
     m = listed(env, h, pid, "medications", name="pilocarpine 1%", eye="OD", sig="qid")
-    assert c.post(f"/medications/{m['med_id']}/stop", headers=h["technician"], json={"reason": "wrong chart"}).status_code == 200
+    assert c.post(f"/medications/{m['med_id']}/stop", headers=h["technician"], json={"reason": "wrong chart", "mistake": True}).status_code == 200
     t0 = listed(env, h, pid, "treatments", name="Cataract surgery", eye="OD", done_on="2020-01-02")[0]
     assert c.post(f"/treatments/{t0['treatment_id']}/remove", headers=h["provider"], json={"reason": "other patient"}).status_code == 200
     said = call(c, h["frontdesk"], pid, "Lost her contact lens")
@@ -453,13 +453,20 @@ def test_a_bill_shows_what_was_decided_not_a_change_that_was_given_up(env, h, tm
 def test_a_medicine_of_another_person_and_one_that_was_stopped_for_a_reason(env, h):
     c = env["client"]
     pid = register(env, h)["patient_id"]
-    stop = lambda m, who, why: c.post(f"/medications/{m['med_id']}/stop", headers=h[who], json={"reason": why})      # noqa: E731
+    stop = lambda m, who, why, **k: c.post(f"/medications/{m['med_id']}/stop", headers=h[who], json={"reason": why, **k})      # noqa: E731
     wrong = listed(env, h, pid, "medications", name="methotrexate 15 mg", eye="NA", sig="weekly")
     backdate(env, "medications", "med_id", wrong["med_id"], "recorded_at = now() - interval '1 day'")
-    assert stop(wrong, "technician", "wrong chart, belongs to another patient").status_code == 200
+    assert stop(wrong, "technician", "wrong chart, belongs to another patient", mistake=True).status_code == 200
     assert stop(listed(env, h, pid, "medications", name="prednisolone 1%", eye="OD", sig="qid"), "provider", "pressure went up").status_code == 200
     t = words(paper(env, h, pid))
     assert "methotrexate" not in t and "prednisolone 1% right eye qid" in t and state(env, h, pid)["copies"][0]["contents"]["slips"] == 1
+    # the reason alone hides nothing, whatever it says: only the person who takes it off knows
+    assert stop(listed(env, h, pid, "medications", name="Lumigan", eye="OU", sig="qhs"), "technician", "Duplicate with new Rx, entered wrong eye by mistake").status_code == 200
+    eid, _ = visit(env, h, "Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: start prednisolone 1% qid OS. Return in 1 month.", pid=pid)
+    [rx] = owner_rows(env, "SELECT med_id FROM medications WHERE encounter_id = %s", eid)
+    assert stop(rx, "provider", "never took it", mistake=True).status_code == 409 and stop(rx, "provider", "never took it").status_code == 200      # what a visit prescribed was this patient's
+    t = words(paper(env, h, pid))
+    assert "Lumigan" in t and "Duplicate with new Rx" in t and "never took it" in t and "methotrexate" not in t
 
 
 def test_every_read_of_the_doctor_is_in_it(env, h):
@@ -614,10 +621,10 @@ def test_nobody_writes_another_name_or_day_into_the_list(env, h):
 def test_a_reaction_to_a_medicine_is_not_taken_for_a_mistake(env, h):
     c = env["client"]
     pid = register(env, h)["patient_id"]
-    for name, who, why in (("prednisolone 1%", "provider", "used it six times a day by mistake, pressure 42: steroid responder"), ("bromfenac", "technician", "red, itchy eye: allergic reaction"),
-                           ("brimonidine 0.2%", "technician", "finished the bottle"), ("digoxin", "technician", "Entered by mistake"), ("warfarin", "provider", "mistake")):
+    for name, who, why, off in (("prednisolone 1%", "provider", "used it six times a day by mistake, pressure 42: steroid responder", False), ("bromfenac", "technician", "red, itchy eye: allergic reaction", False),
+                           ("brimonidine 0.2%", "technician", "finished the bottle", False), ("digoxin", "technician", "another patient's", True), ("warfarin", "provider", "typed here by me", True)):
         m = listed(env, h, pid, "medications", name=name, eye="OD", sig="qid")
-        assert c.post(f"/medications/{m['med_id']}/stop", headers=h[who], json={"reason": why}).status_code == 200
+        assert c.post(f"/medications/{m['med_id']}/stop", headers=h[who], json={"reason": why, "mistake": off}).status_code == 200
     t = part(words(paper(env, h, pid)), "Medicines", "Problems")
     for piece in ("steroid responder", "bromfenac right eye", "allergic reaction", "finished the bottle", "2 medicines that had been put on this list by mistake are not shown"):
         assert piece in t, (piece, t)
@@ -762,12 +769,6 @@ def test_nobody_without_a_name_writes_a_copy_down_as_given(env, h):
 
 # ---------- what a fourth reviewer found ----------
 
-def test_why_a_medicine_was_taken_off_in_the_words_of_the_staff():
-    """A reviewer's reasons: another person's medicine must not be in the copy, a real one must."""
-    told = json.loads((Path(__file__).parent / "slip_reasons.json").read_text())
-    assert [x for x in told["mistake"] if not record_copy.slip(x)] == [] and [x for x in told["real"] if record_copy.slip(x)] == [] and not record_copy.slip(None)
-
-
 def test_a_reminder_sent_on_as_not_done_is_still_said(env, h):
     c = env["client"]
     pid = register(env, h)["patient_id"]
@@ -781,7 +782,32 @@ def test_a_reminder_sent_on_as_not_done_is_still_said(env, h):
     assert c.post(f"/medications/{m['med_id']}/stop", headers=h["provider"], json={"reason": "asthma"}).status_code == 200
     listed(env, h, pid, "allergies", substance="sulfa")
     t = words(paper(env, h, pid))
-    assert "Not settled yet:" not in t and "not settled yet whether it belongs" not in t and not state(env, h, pid)["tell"]
+    assert "Not settled yet:" not in t and "not settled yet whether it belongs" in t and len(state(env, h, pid)["tell"]) == 1      # an allergy is said until its task is closed
+
+
+# ---------- what a fifth reviewer found ----------
+
+def test_a_stop_that_nobody_settled_is_said_however_the_line_is_written(env, h):
+    c = env["client"]
+    pid = register(env, h)["patient_id"]
+    m = listed(env, h, pid, "medications", name="timolol 0.5%", eye="OU", sig="bid")
+    long = listed(env, h, pid, "medications", name="prednisolone acetate 1% ophthalmic suspension shaken well before every use", eye="OD", sig="one drop " + "then less " * 18)
+    visit(env, h, "Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: stop timolol. Stop prednisolone. Return in 1 month.", pid=pid)
+    listed(env, h, pid, "medications", name="Timolol 0.5%", eye="OU", sig="once daily")
+    assert c.post(f"/medications/{m['med_id']}/stop", headers=h["technician"], json={"reason": "uses it once daily, line corrected"}).status_code == 200
+    t = part(words(paper(env, h, pid)), "Not settled yet", "Problems")
+    assert "timolol 0.5% OU bid" in t and "prednisolone acetate 1%" in t
+    assert c.post(f"/medications/{long['med_id']}/stop", headers=h["provider"], json={"reason": "finished"}).status_code == 200
+    t = part(words(paper(env, h, pid)), "Not settled yet", "Problems")
+    assert "timolol" in t and "is it stopped? prednisolone" not in t
+
+
+def test_hives_are_not_hidden_behind_nausea(env, h):
+    pid = register(env, h)["patient_id"]
+    listed(env, h, pid, "allergies", substance="ciprofloxacin", reaction="nausea")
+    visit(env, h, "Patient says Cipro gave her hives. Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Return in 1 month.", pid=pid)
+    [t] = owner_rows(env, "SELECT title FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE 'Allergy mentioned%%'", pid)
+    assert "not settled yet whether it belongs" in part(words(paper(env, h, pid)), "Allergies", "Medicines") and state(env, h, pid)["tell"]
 
 
 def test_a_double_line_ended_as_a_mistake_says_nothing_about_the_diagnosis(env, h):

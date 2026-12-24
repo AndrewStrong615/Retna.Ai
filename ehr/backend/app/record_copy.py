@@ -44,42 +44,28 @@ CLAIMS = {"paid": "decided by the insurer", "denied": "refused by the insurer", 
           "rejected": "sent to the insurer, but it could not be processed yet", "error": "sent to the insurer, but it could not be processed yet"}
 PAID = {"payment": "Payment", "refund": "Money given back"}
 LENS = {"brand": "", "sph": "sphere", "cyl": "cylinder", "axis": "axis", "add": "add", "bc": "base curve", "dia": "diameter"}
-# A medicine whose ENTRY was the mistake (another person's, a slip of the hand) is left out and counted; one that was really taken is shown, with the reason why it was taken off.
-# Staff type that reason freely, so: words for a wrong entry, and none that say it was taken after all. In doubt it is shown. tests/slip_reasons.json holds both kinds.
-_ENTRY = r"(?:enter|typ|add|list|chart|record|document|select|import|click|pick)ed|put|written|chosen"
-_WRONG = re.compile(r"\b(?:wrong|incorrect|another|other|different|diff) (?:chart|patient|pt|person|record|mrn|name|list)\b|\bsome(?:one|body) else'?s\b|\b(?:for|to|of|on|under) some(?:one|body) else\b|\bbelongs? (?:to|in|on)\b|\bmix(?:ed)?[- ]up\b"
-                    r"|\bnot (?:hers|his|theirs|(?:her|his|their|this|the|our) (?:med\w*|drugs?|drops?|patient|pt)\b)|\b(?:husband|wife|spouse|partner|mother|father|mom|dad|sister|brother|son|daughter|roommate)'?s? (?:med\w*|drugs?|drops?|pills?|list|bottle)\b"
-                    r"|\btypo\b|\bmisspel\w+|\bduplicate\b(?! (?:therapy|treatment|med|drug|class))|\b(?:listed|entered) twice\b|\b(?:typing|entry|charting|documentation|clerical|input) (?:error|mistake)\b|\b(?:error|mistake) in (?:the )?(?:entry|charting)\b"
-                    rf"|\b(?:{_ENTRY})\b(?: \w+){{0,5}} (?:by|in) (?:mistake|error|accident)\b|\b(?:mistaken|erroneous|accidental|wrong|incorrect)(?:ly|ous)? (?:{_ENTRY}|entry)\b|\b(?:{_ENTRY}) (?:mistaken|erroneous|accidental|wrong|incorrect)ly\b"
-                    rf"|\bwrong (?:one|drug|med\w*|drops?)(?: was)? (?:{_ENTRY})\b|\b(?:{_ENTRY}) (?:the )?wrong\b|^\W*(?:(?:it|this|that) )?(?:was )?(?:an? |my |by |in )?(?:mistake|error|err|oops)\b(?:\W+(?:sorry|delete|deleted|remove|removed))?\W*$|^\W*delete\W+error\W*$", re.I)
-_NEVER = re.compile(r"\b(?:never|not|didn'?t|doesn'?t|isn'?t|denies|no)\b(?: \w+){0,2}? (?:took|taken?|taking|us(?:e|ed|ing)|prescribed|given)\b", re.I)
-_TAKEN = re.compile(r"\b(?:took|taken?|taking|us(?:e|ed|es|ing)|bottles?|burn\w*|itch\w*|rash|hives|react\w*|allerg\w*|side effects?|swell\w*|finished|ran out|overdos\w*|gave|gives?|given|shar\w+|dos(?:e|es|ing)|directions?|sig|strength|bid|tid|qid|qd|qhs|od|os|ou|manag\w+|prescri\w+"
-                    r"|advi[cs]e|assistance|hospital|pharmacy|pressure|iop|pulse|bradycardia|stopped by|said stop|still|continues|replaced|switched|changed|re-?entered|surgery|infect\w*|course|diagnosis|glaucoma|confused|expensive|denied|insurance)\b", re.I)
 OPEN_STOP, STOP = "Medication list: ", "is it stopped? "      # tasks from signing: the plan may stop a line of the list and nobody has said so yet (main.sign, separate_charts)
 TURNS = dict.fromkeys(map(ord, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))      # invisible signs that turn the rest of a line round
 LONGEST = 1400      # pixels of a picture shown in the page; the original is a file of its own beside it
 
 
-def slip(reason) -> bool:
-    """Does this reason say that the medicine was never this patient's?"""
-    said = (reason or "").replace("\u2019", "'")
-    return bool(_WRONG.search(said)) and not _TAKEN.search(_NEVER.sub(" ", said))
-
-
 def _loose(conn, pid) -> dict:
-    """What was said at a visit and is not settled yet (tasks of signing, also once "not done" sent them on to the physicians): a list that said nothing about it would read as "no allergy", or as
-    "keep taking it". What the chart has settled meanwhile is left out, whoever still has to close the task."""
+    """What was said at a visit and nobody has settled yet (open tasks of signing, also once "not done" sent them on to the physicians): a list that said nothing about it would read as "no allergy", or
+    as "keep taking it". An allergy is said for as long as its task is open: "nausea" on the chart does not answer "hives". A stop is over when no line of that medicine is left, however it is written."""
     out = {"allergies": [], "problems": [], "stops": []}
-    ask = audit.read(conn, "tasks", conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE ANY(%s) ORDER BY created_at", (pid, [f"{x}{t}%" for x in ("", "Not done: ") for t in (said_risks.ALLERGY_TASK, said_risks.DISEASE_TASK, OPEN_STOP)])).fetchall(), "task_id")
-    if ask:
-        lists = {"allergies": conn.execute("SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NULL", (pid,)).fetchall(), "problems": conn.execute("SELECT * FROM problems WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall()}
-        lines = {med_list.label(m) for m in conn.execute("SELECT name, eye, sig FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall()}
-    for t in ask:
+    kinds = {said_risks.ALLERGY_TASK: "allergies", said_risks.DISEASE_TASK: "problems", OPEN_STOP: "stops"}
+    asked = audit.read(conn, "tasks", conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE ANY(%s) ORDER BY created_at",
+                                                   (pid, [f"{x}{t}%" for x in ("", "Not done: ") for t in kinds])).fetchall(), "task_id")
+    names = [m["name"] for m in conn.execute("SELECT name FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall()]
+    for t in asked:
         title = t["title"].removeprefix("Not done: ")
-        kind, words = next((k, title.removeprefix(x)) for k, x in (("allergies", said_risks.ALLERGY_TASK), ("problems", said_risks.DISEASE_TASK), ("stops", OPEN_STOP)) if title.startswith(x))
-        settled = words.startswith(STOP) and words.removeprefix(STOP) not in lines if kind == "stops" else said_risks.recorded(title, lists)
-        if not settled and words not in out[kind]:
-            out[kind].append(words)
+        start = next(k for k in kinds if title.startswith(k))
+        words = title.removeprefix(start)
+        said = words.removeprefix(STOP).lower()
+        if kinds[start] == "stops" and not any(not words.startswith(STOP) or med_list.drugs(n) & med_list.drugs(said) or any(w in said for w in med_list.drugs(n)) for n in names):
+            continue
+        if words not in out[kinds[start]]:
+            out[kinds[start]].append(words)
     return out
 
 
@@ -131,8 +117,8 @@ def gather(conn, pid, since: dt.date | None) -> dict:
         words = [w for w in x["reads"] if w["kind"] == "read"]
         x["words"] = [w for w in words if w["image_revision"] >= off.get(x["study_id"], {"r": 0})["r"]]
         x["withheld"] = len(words) > len(x["words"])
-    slips = [m["med_id"] for m in meds if m["status"] != "active" and not m["encounter_id"] and not m["stopped_encounter"] and slip(m["stopped_reason"])]      # typed in with no visit behind it
-    taken_back = {x["call_id"] for x in conn.execute("SELECT call_id, done_at FROM tasks WHERE patient_id = %s AND kind = 'rx' AND call_id IS NOT NULL AND refill_off IS NOT NULL", (pid,)).fetchall() if new(of_day(x["done_at"]))}
+    slips = [m["med_id"] for m in meds if m["status"] != "active" and m["mistake"]]      # another person's, or a slip of the hand: whoever took it off pressed so. What a visit prescribed stays
+    taken_back = {x["call_id"] for x in conn.execute("SELECT call_id FROM tasks WHERE patient_id = %s AND kind = 'rx' AND call_id IS NOT NULL AND refill_off IS NOT NULL", (pid,)).fetchall()}      # nobody wrote down on which day: so it is said whatever the day is
     return {"patient": p, "clinic": clinic, "today": db.today(conn), "since": since, "people": {u["user_id"]: u["full_name"] for u in staff}, "visits": visits, "notes": notes, "joins": join_charts_of(conn, pid),
             "former": conn.execute("SELECT DISTINCT f.first_name, f.last_name, f.dob FROM former_identities f JOIN patients p USING (patient_id) WHERE patient_id = %s AND (f.first_name, f.last_name, f.dob) IS DISTINCT FROM (p.first_name, p.last_name, p.dob)", (pid,)).fetchall(),
             "allergies": chart["allergies"](), "asked": chart["asked"](), "said": _loose(conn, pid), "wrong": wrong,
@@ -222,7 +208,8 @@ def _visit(d, v) -> str:
     part = lambda title, lines: f"<h4>{e(title)}</h4>{_lines(lines)}" if lines else ""      # noqa: E731
     words = lambda title, text: f"<h4>{e(title)}</h4><p class='words'>{e(text)}</p>" if text else ""      # noqa: E731
     def gone(x):      # a diagnosis that was taken back later as a mistake: the note stays as it was signed, and says so
-        same = lambda w: (w["code"], w["eye"] or "NA") == (x["code"], x.get("eye") or "NA")      # noqa: E731
+        one = x.get("eye") if x.get("eye") in ("OD", "OS") else None      # a line for both eyes, or for no eye, is about each of them
+        same = lambda w: w["code"] == x["code"] and (not one or w["eye"] not in ("OD", "OS") or w["eye"] == one)      # noqa: E731
         t = next((w for w in d["wrong"] if same(w) and w["encounter_id"] and w["ended_at"] > v["signed_at"]), None)      # not a second line that somebody had typed by hand
         t = None if any(map(same, d["problems"])) else t
         return f": taken off the list of problems on {day(of_day(t['ended_at']))}, it was a mistake" if t else ""

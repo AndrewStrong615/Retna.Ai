@@ -209,7 +209,7 @@ def _goes_on(conn, m: dict, whose, user, here: str) -> str:
     # stopped for one eye: what was written for the other eye stands on the other person's list. It was not prescribed there (that is told again in _signed_again)
     for r in conn.execute("SELECT med_id FROM medications WHERE patient_id = %s AND encounter_id = %s AND status = 'active' AND (name, sig) IS NOT DISTINCT FROM (%s, %s) AND %s = 'OU' AND eye IN ('OD', 'OS') "
                           "AND %s LIKE 'stopped for the %%'", (whose, m["stopped_encounter"], m["name"], m["sig"], m["eye"], m["stopped_reason"])).fetchall():
-        med_list.stop(conn, user, r["med_id"], "it was another person's: two charts had been joined by mistake")
+        med_list.stop(conn, user, r["med_id"], "it was another person's: two charts had been joined by mistake", mistake=True)
     own = conn.execute("SELECT e.date_of_service, n.content FROM notes n JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s AND n.kind = 'signed' AND n.created_at > %s ORDER BY n.created_at DESC",
                        (m["patient_id"], m["stopped_at"])).fetchall()
     drug = med_list.drugs(m["name"])

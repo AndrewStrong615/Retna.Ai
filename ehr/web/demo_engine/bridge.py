@@ -175,10 +175,10 @@ class Db:
         if q.startswith(("UPDATE tasks SET refill_o", "UPDATE tasks SET cancel_at_pharmacy")):      # refills ordered on the phone (calls.py): the demo has no calls
             return []
         if q.startswith("UPDATE medications SET status = 'stopped'"):
-            by, why, visit, new, med = args
+            by, why, visit, new, mistake, med = args
             rows = [m for m in v["medications"] if m["med_id"] == med]
             v["medications"] = [m for m in v["medications"] if m["med_id"] != med]
-            table, change = "medications", {"status": "stopped", "stopped_at": dt.datetime.now(dt.timezone.utc), "stopped_by": by, "stopped_reason": why, "stopped_encounter": visit, "replaced_by": new}
+            table, change = "medications", {"status": "stopped", "stopped_at": dt.datetime.now(dt.timezone.utc), "stopped_by": by, "stopped_reason": why, "stopped_encounter": visit, "replaced_by": new, "mistake": mistake}
         elif q.startswith("UPDATE medications SET encounter_id = %s, source = %s, erx_status = %s, name = %s, sig = %s WHERE med_id"):      # the same line listed twice: the other one takes the prescription
             *new, med = args
             table, rows, change = "medications", [m for m in v["medications"] if m["med_id"] == med], dict(zip(("encounter_id", "source", "erx_status", "name", "sig"), new))

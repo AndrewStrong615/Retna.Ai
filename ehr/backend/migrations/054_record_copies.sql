@@ -37,6 +37,8 @@ END $$;
 CREATE TRIGGER "00_chart_joined" BEFORE INSERT OR UPDATE ON record_copies FOR EACH ROW EXECUTE FUNCTION chart_joined();
 CREATE TRIGGER given_is_final BEFORE UPDATE ON record_copies FOR EACH ROW EXECUTE FUNCTION record_copy_final();
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON record_copies FOR EACH ROW EXECUTE FUNCTION audit_write('copy_id');
+-- A medicine that was never this patient's (typed into the wrong chart) is left out of a copy. Only a person can say so: the reason is free text, and every list of words read it wrongly.
+ALTER TABLE medications ADD COLUMN mistake boolean NOT NULL DEFAULT false, ADD CONSTRAINT medication_mistake_is_off CHECK (status = 'stopped' OR NOT mistake);
 ALTER TABLE record_copies ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant ON record_copies USING (clinic_id = current_clinic()) WITH CHECK (clinic_id = current_clinic());
 -- made_by and made_at cannot be written: they are the caller and the moment

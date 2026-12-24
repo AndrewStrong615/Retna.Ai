@@ -103,6 +103,13 @@ async function confirmAll(p) {
   t.once('dialog', (d) => d.accept('burns, she quit'));
   await t.locator('.lists .item', { hasText: 'brimonidine' }).locator('button', { hasText: 'Stop' }).click();
   await t.locator('.lists .item.struck', { hasText: 'burns, she quit' }).waitFor();
+  // typed into the wrong chart: a button of its own, because no reading of the reason can tell it from a real stop
+  await api(`/patients/${P}/medications`, { token: tech, body: { name: 'digoxin', eye: 'NA', sig: 'daily' } }); await t.reload();
+  t.once('dialog', (d) => d.accept("another patient's"));
+  await t.locator('.lists .item', { hasText: 'digoxin' }).locator('button', { hasText: 'Entered by mistake' }).click();
+  await t.locator('.lists .item.struck', { hasText: 'digoxin' }).waitFor();
+  const off = (await api(`/patients/${P}`, { token: tech })).medications;
+  check(off.find((m) => m.name === 'digoxin').mistake === true && off.find((m) => /brimonidine/.test(m.name) && m.status === 'stopped').mistake === false, 'a medicine of another patient is told apart from one that was stopped');
   const E2 = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Return 1 year.');
   await doc.goto(`${WEB}/visit?id=${E2}`); await doc.waitForSelector('[data-testid=ctx-stopped]');
   check(/brimonidine[\s\S]*burns, she quit/.test(await doc.locator('[data-testid=ctx-stopped]', { hasText: 'brimonidine' }).innerText()), 'the next visit shows what was stopped and why');
@@ -182,7 +189,7 @@ async function confirmAll(p) {
   check(await chart.getByRole('button', { name: 'Edit treatments' }).count() === 1, 'nothing typed: nothing asked');
   const cataract = doc.locator('.lists .item', { hasText: 'H25.12' }); doc.once('dialog', (d) => d.accept('cataract removed elsewhere'));
   await cataract.locator('button', { hasText: 'Resolved' }).click(); await doc.locator('.lists .item.struck', { hasText: 'cataract removed elsewhere' }).waitFor();
-  await shut.click(); check(!/removed elsewhere/.test(await chart.innerText()) && await chart.locator('summary', { hasText: /1 ended/ }).count() === 1 && (await chart.innerText()).match(/Stopped: (.*)/)[1].split(/, | · /).sort().join() === '1 changed,brimonidine OU,latanoprost OD,latanoprost OU,timolol 0.5% OU', 'read again: what has ended is folded, not gone, and a stopped drug keeps its name and eye, one that was only changed is not called stopped');
+  await shut.click(); check(!/removed elsewhere/.test(await chart.innerText()) && await chart.locator('summary', { hasText: /1 ended/ }).count() === 1 && (await chart.innerText()).match(/Stopped: (.*)/)[1].split(/, | · /).sort().join() === '1 changed,1 entered by mistake,brimonidine OU,latanoprost OD,latanoprost OU,timolol 0.5% OU', 'read again: what has ended is folded, not gone, and a stopped drug keeps its name and eye, one that was only changed is not called stopped');
   await doc.setViewportSize({ width: 390, height: 844 }); check(await doc.evaluate(() => document.documentElement.scrollWidth) <= 390, 'a phone shows the whole width'); await doc.setViewportSize({ width: 1440, height: 900 });
   if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_page.png', fullPage: true });
   const E7 = await visit('Lens OS clear. Assessment: dry eye OU. Plan: Return 1 year.');
