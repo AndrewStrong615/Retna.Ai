@@ -119,10 +119,19 @@ async function signIn(browser, seeded) {
   await f.getByText('The print window was opened.').waitFor();
   check(await f.getByTestId('copy').count() === 4 && await f.getByTestId('copy').nth(1).getByLabel('Given to').inputValue() === 'Granddaughter Paola', 'a typed name is not lost, and stays with its copy');
 
+  // ---- also a name that is typed while the next copy is being made
+  await f.getByTestId('copy').nth(1).getByLabel('Given to').fill('Hanna ' + last);      // as it was offered: nothing typed yet
+  await f.route('**/record-copies', async (r) => { if (r.request().method() === 'POST') await new Promise((x) => setTimeout(x, 1500)); await r.continue(); });
+  await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.getByTestId('copy').nth(1).getByLabel('Given to').fill('Grandson Teo'); await f.waitForFunction(() => window.printed === 3);
+  await f.getByText('The print window was opened.').waitFor(); await f.unroute('**/record-copies');
+  check(await f.getByTestId('copy').count() === 5 && await f.getByTestId('copy').nth(2).getByLabel('Given to').inputValue() === 'Grandson Teo', 'a name typed while the next copy is made is not lost');
+  await f.getByLabel('From a day on').check(); await f.getByLabel('From this day on').fill('0202-01-01');
+  check(await f.getByRole('button', { name: 'Print', exact: true }).isDisabled(), 'a year that is still being typed makes no copy'); await f.getByLabel('The whole record').check();
+
   // ---- an answer that ends in the middle is no copy
   await f.route('**/record-copies', async (r) => { if (r.request().method() !== 'POST') return r.continue(); const a = await r.fetch(); await r.fulfill({ response: a, body: (await a.body()).subarray(0, 2000) }); });
   await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.getByText('did not arrive whole').waitFor();
-  check(await f.evaluate(() => window.printed) === 2 && await paper.evaluate((x) => x.childElementCount) === 0, 'a copy that was cut off on the way is not printed'); await f.unroute('**/record-copies');
+  check(await f.evaluate(() => window.printed) === 3 && await paper.evaluate((x) => x.childElementCount) === 0, 'a copy that was cut off on the way is not printed'); await f.unroute('**/record-copies');
 
   // ---- a chart that was joined into another one: its address leads to the one that stayed, and the copy is made from there
   const other = (await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Hanna', last_name: last, dob: '1948-02-11' } })).patient_id;

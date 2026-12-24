@@ -97,16 +97,16 @@ def test_a_whole_chart_is_in_it(env, h):
     listed(env, h, pid, "problems", description="Asthma")
     listed(env, h, pid, "treatments", name="Intravitreal injection", eye="OD", done_on="2025-03-01", drug="Eylea")
     eid, _ = visit(env, h, SAY + " Order visual field OU.", pid=pid, tech={"va_cc_od": "20/40", "va_cc_os": "20/25", "iop_od": 17, "iop_os": 19})
-    owner(env, "UPDATE medications SET status = 'stopped', stopped_at = now(), stopped_by = (SELECT user_id FROM users WHERE email = 'technician@demo.example'), stopped_reason = 'STAFF REMARK', encounter_id = %s WHERE med_id = %s", eid, old["med_id"])
+    owner(env, "UPDATE medications SET status = 'stopped', stopped_at = now(), stopped_by = (SELECT user_id FROM users WHERE email = 'technician@demo.example'), stopped_reason = 'burned too much', encounter_id = %s WHERE med_id = %s", eid, old["med_id"])
     assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "The cataract is in the left eye only."}).status_code == 201
     said = call(c, h["frontdesk"], pid, "Itchy right eye since Monday")
     assert answer(c, h["provider"], said["call_id"], "line", words="Cold compresses are fine.").status_code < 300
     t = words(paper(env, h, pid))
-    for piece in ("Ines Marchetti", "born March 5, 1948", "4 Elm Street", "555-0142", "sulfa (hives)", "latanoprost 0.005% both eyes qhs", "ketorolac 0.5% left eye qid", "Asthma", "Vision with correction 20/40 20/25", "Eye pressure (mmHg) 17 19",
+    for piece in ("Ines Marchetti", "born March 5, 1948", "4 Elm Street", "555-0142", "sulfa (hives)", "latanoprost 0.005% both eyes qhs", "ketorolac 0.5% left eye qid", "burned too much", "Asthma", "Vision with correction 20/40 20/25", "Eye pressure (mmHg) 17 19",
                   "Lens", "2+ nuclear sclerosis", "Assessment cataract OS", "Correction, added on", "The cataract is in the left eye only.", "isual field", "Intravitreal injection right eye Eylea", "Itchy right eye since Monday", "Cold compresses are fine.",
                   "Codes of this visit", "92012", "Bills and payments", "It holds the whole record.", "End of the copy"):
         assert piece in t, (piece, t)
-    assert "STAFF REMARK" not in t and "None" not in t.replace("None are", "") and "null" not in t and "{" not in t
+    assert "None" not in t.replace("None are", "") and "null" not in t and "{" not in t
 
 
 def owner(env, q, *args):
@@ -246,15 +246,17 @@ def test_from_a_day_on(env, h):
     c = env["client"]
     eid, pid = visit(env, h, "Lens OS 1+ nuclear sclerosis. Assessment: early cataract OS. Plan: monitor.")
     owner(env, "ALTER TABLE encounters DISABLE TRIGGER USER")
-    owner(env, "UPDATE encounters SET date_of_service = '2024-02-03' WHERE encounter_id = %s", eid)
+    owner(env, "UPDATE encounters SET date_of_service = '2024-02-03', signed_at = '2024-02-03T20:00Z' WHERE encounter_id = %s", eid)
     owner(env, "ALTER TABLE encounters ENABLE TRIGGER USER")
     listed(env, h, pid, "allergies", substance="sulfa")
-    listed(env, h, pid, "treatments", name="Laser iridotomy", eye="OD", done_on="2023-05-01")
+    t0 = listed(env, h, pid, "treatments", name="Laser iridotomy", eye="OD", done_on="2023-05-01")[0]
+    backdate(env, "treatments", "treatment_id", t0["treatment_id"], "recorded_at = '2024-02-03T20:00Z'")
+    backdate(env, "billing_claims", "encounter_id", eid, "created_at = '2024-02-03T20:00Z'")
     visit(env, h, pid=pid)
     whole, late = words(paper(env, h, pid)), words(paper(env, h, pid, since="2025-01-01"))
     assert "early cataract" in whole and "February 3, 2024" in whole and "iridotomy" in whole
     assert "early cataract" not in late and "2024" not in late and "iridotomy" not in late and "sulfa" in late and "It holds what happened or was written down on January 1, 2025 or later" in late
-    assert make(env, h, pid, since="2999-01-01").status_code == 422
+    assert make(env, h, pid, since="2999-01-01").status_code == make(env, h, pid, since="0202-01-01").status_code == 422
     assert [x["since"] for x in state(env, h, pid)["copies"]] == ["2025-01-01", None]
 
 
@@ -298,7 +300,7 @@ def test_a_picture_taken_off_while_it_is_copied_does_not_go_out(env, h, monkeypa
         assert c.post(f"/imaging/instances/{i['instance_id']}/remove", headers=h["provider"], json={"reason": "photo of somebody else"}).status_code == 200
         return data
     monkeypatch.setattr(storage.backend(), "get", meanwhile)
-    assert "taken off the chart while" in make(env, h, pid).failed and not state(env, h, pid)["copies"]
+    assert "was changed while the copy was being made" in make(env, h, pid).failed and not state(env, h, pid)["copies"]
 
 
 # ---------- on file ----------
@@ -380,8 +382,9 @@ def test_from_a_day_on_holds_what_was_written_since_about_older_visits(env, h):
     eid, pid = visit(env, h, "Lens OS 1+ nuclear sclerosis. Assessment: early cataract OS. Plan: monitor.")
     s = study(c, h, pid)
     i = up(c, h, s["study_id"], png(5), "image/png", eye="OD").json()
-    backdate(env, "encounters", "encounter_id", eid, "date_of_service = '2024-02-03'")
+    backdate(env, "encounters", "encounter_id", eid, "date_of_service = '2024-02-03', signed_at = '2024-02-03T20:00Z'")
     backdate(env, "imaging_studies", "study_id", s["study_id"], "study_at = '2024-02-03T15:00Z', created_at = '2024-02-03T15:00Z'")
+    backdate(env, "imaging_instances", "study_id", s["study_id"], "created_at = '2024-02-03T15:00Z'")
     t = words(paper(env, h, pid, since="2026-01-01"))
     assert "early cataract" not in t and "Photo of the retina" not in t
     assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "It was the RIGHT eye."}).status_code == 201
@@ -477,7 +480,8 @@ def test_an_answer_to_the_biller_is_no_correction_and_what_was_given_here_is_not
     assert r.status_code == 200, r.text
     assert "Eylea, lot LOT77" in words(paper(env, h, pid))
     owner(env, "INSERT INTO notes (clinic_id, encounter_id, version, kind, content, created_by) SELECT clinic_id, encounter_id, 90, 'amendment', %s::jsonb, provider_id FROM encounters WHERE encounter_id = %s", json.dumps({"text": "Yes, bill it, you asked me twice.", "billing_codes": []}), eid)
-    assert "asked me twice" not in words(paper(env, h, pid))
+    t = words(paper(env, h, pid))
+    assert "asked me twice" in part(t, "About the bill, written on", "Treatments at") and "Correction, added" not in t and "(see the correction)" not in t
     [t0] = owner_rows(env, "SELECT treatment_id FROM treatments WHERE encounter_id = %s", eid)
     assert c.post(f"/treatments/{t0['treatment_id']}/remove", headers=h["provider"], json={"reason": "wrong drug, typed again"}).status_code == 200
     listed(env, h, pid, "treatments", name="Intravitreal injection", eye="OS", done_on=str(dt.date.today()), drug="Vabysmo")
@@ -533,7 +537,7 @@ def test_a_picture_that_cannot_be_shown_or_is_damaged_keeps_nobody_from_the_reco
     for bad in (b"", photo[:300], b"<html>gateway</html>"):      # storage answers, but not with what was stored
         with monkeypatch.context() as m:
             m.setattr(storage.backend(), "get", lambda key, bad=bad: bad)
-            assert list(unzip(make(env, h, pid, "file"))) == ["record.html"]
+            assert list(unzip(make(env, h, pid, "file"))) == ["pictures/001_missing.txt", "record.html"]
             assert "This picture is missing here" in words(paper(env, h, pid))
         assert state(env, h, pid)["copies"][0]["contents"]["missing"] == 1
 
@@ -599,3 +603,153 @@ def test_nobody_writes_another_name_or_day_into_the_list(env, h):
         conn.execute("UPDATE record_copies SET given_to = 'Her', given_how = 'in person', given_by = %s, given_at = '2019-01-01' WHERE copy_id = %s", (boss["user_id"], cid))
     [row] = owner_rows(env, "SELECT given_by, given_at > now() - interval '1 minute' AS now FROM record_copies WHERE copy_id = %s", cid)
     assert row == {"given_by": me, "now": True}
+
+
+# ---------- what a third reviewer found: what is left out must not look like "there is none" ----------
+
+def test_a_reaction_to_a_medicine_is_not_taken_for_a_mistake(env, h):
+    c = env["client"]
+    pid = register(env, h)["patient_id"]
+    for name, who, why in (("prednisolone 1%", "provider", "used it six times a day by mistake, pressure 42: steroid responder"), ("bromfenac", "technician", "red, itchy eye: allergic reaction"),
+                           ("brimonidine 0.2%", "technician", "finished the bottle"), ("digoxin", "technician", "Entered by mistake"), ("warfarin", "provider", "mistake")):
+        m = listed(env, h, pid, "medications", name=name, eye="OD", sig="qid")
+        assert c.post(f"/medications/{m['med_id']}/stop", headers=h[who], json={"reason": why}).status_code == 200
+    t = part(words(paper(env, h, pid)), "Medicines", "Problems")
+    for piece in ("steroid responder", "bromfenac right eye", "allergic reaction", "finished the bottle", "2 medicines that had been put on this list by mistake are not shown"):
+        assert piece in t, (piece, t)
+    assert "digoxin" not in t and "warfarin" not in t
+
+
+def test_an_allergy_that_nobody_entered_yet_is_said(env, h):
+    eid, pid = visit(env, h, "Allergic to sulfa. Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor.")
+    t = part(words(paper(env, h, pid)), "Allergies", "Medicines")
+    assert "sulfa" in t and "nobody at the clinic has entered it" in t and "None are written down" not in t
+    tell = " ".join(state(env, h, pid)["tell"])
+    assert "allergy that was mentioned" in tell and "sulfa" not in tell      # the desk is not shown what it is
+    listed(env, h, pid, "allergies", substance="sulfa")
+    t = part(words(paper(env, h, pid)), "Allergies", "Medicines")
+    assert "sulfa" in t and "nobody at the clinic" not in t and not state(env, h, pid)["tell"]
+
+
+def test_a_medicine_the_plan_may_have_stopped_is_not_shown_as_settled(env, h):
+    pid = register(env, h)["patient_id"]
+    listed(env, h, pid, "medications", name="timolol 0.5%", eye="OU", sig="bid")
+    visit(env, h, "Lens OS 2+ nuclear sclerosis. Assessment: cataract OS, asthma attack from the drops. Plan: stop timolol. Return in 1 month.", pid=pid)
+    t = words(paper(env, h, pid))
+    assert "Not settled yet" in part(t, "Medicines", "Problems") and "timolol 0.5% OU bid" in part(t, "Not settled yet", "Problems")
+    assert "Not settled when the visit was signed, whether the plan stops it: timolol 0.5% OU bid" in t
+    tell = " ".join(state(env, h, pid)["tell"])
+    assert "stopped one of the medicines" in tell and "timolol" not in tell
+
+
+def test_a_diagnosis_taken_back_as_a_mistake_says_so_in_the_visit(env, h):
+    c = env["client"]
+    eid, pid = visit(env, h, "Optic nerve OD cup 0.8. Assessment: primary open angle glaucoma OD, severe stage. Plan: monitor.")
+    [p] = c.get(f"/patients/{pid}", headers=h["provider"]).json()["problems"]
+    assert "it was a mistake" not in words(paper(env, h, pid))
+    assert c.post(f"/problems/{p['problem_id']}/end", headers=h["provider"], json={"outcome": "mistake", "reason": "wrong diagnosis"}).status_code == 200
+    backdate(env, "encounters", "encounter_id", eid, "date_of_service = '2024-02-03', signed_at = '2024-02-03T20:00Z'")
+    for since in (None, str(dt.date.today())):
+        assert f"({p['code']}): taken off the list of problems on" in words(paper(env, h, pid, since=since))
+
+
+def test_the_older_contact_lens_prescription_is_not_the_good_one(env, h):
+    c = env["client"]
+    pid = register(env, h)["patient_id"]
+    for sph in (2.0, 4.0):
+        eid, _, _, body = new_visit(c, h, SAY, pid=pid)
+        r = c.post(f"/encounters/{eid}/prescriptions", headers=h["provider"], json={"kind": "contacts", "od": {"sph": sph, "bc": 8.6, "dia": 14.2}, "os": {"sph": sph, "bc": 8.6, "dia": 14.2}})
+        assert r.status_code == 201, r.text
+        assert sign_confirming(c, h["provider"], eid, body).status_code == 200
+    t = part(words(paper(env, h, pid)), "Glasses and contact lens", "Bills")
+    new, old = t.index("+4.00"), t.index("+2.00")
+    assert new < old and "until" in t[new:old] and "there is a newer one" in t[old:] and "until" not in t[old:]
+
+
+def test_words_about_a_scan_whose_pictures_are_all_gone_are_not_missing_in_silence(env, h):
+    c = env["client"]
+    eid, pid = visit(env, h)
+    s = study(c, h, pid)
+    i = up(c, h, s["study_id"], png(5), "image/png", eye="OD").json()
+    assert c.put(f"/imaging/{s['study_id']}", headers=h["provider"], json={"interpretation": "Disc hemorrhage.", "image_revision": i["image_revision"]}).status_code == 200
+    assert c.post(f"/imaging/instances/{i['instances'][0]['instance_id']}/remove", headers=h["provider"], json={"reason": "blurred"}).status_code == 200
+    t = words(paper(env, h, pid))
+    assert "hemorrhage" not in t and "Earlier words of the doctor are not in this copy" in t and "All its pictures were taken off the chart." in t and "No doctor's words are on file" not in t
+
+
+def test_from_a_day_on_holds_what_was_only_written_down_since(env, h):
+    """Signed late, a treatment told today, an answer given today, a treatment taken back today, a picture added today, a bill decided today."""
+    c, today = env["client"], str(dt.date.today())
+    old = "date_of_service = '2024-02-03', signed_at = '2024-02-03T20:00Z'"
+
+    def aged(say, sets=old):
+        eid, pid = visit(env, h, say)
+        backdate(env, "encounters", "encounter_id", eid, sets)
+        backdate(env, "billing_claims", "encounter_id", eid, "created_at = '2024-02-03T20:00Z'")
+        return eid, pid
+    late = lambda pid: words(paper(env, h, pid, since=today))      # noqa: E731
+    eid, pid = aged("Lens OS 1+ nuclear sclerosis. Assessment: early cataract OS. Plan: monitor.", "date_of_service = '2024-02-03'")
+    assert "early cataract" in late(pid)
+    eid, pid = aged("Lens OS 1+ nuclear sclerosis. Assessment: early cataract OS. Plan: monitor.")
+    assert "early cataract" not in late(pid) and "Bills and payments" not in late(pid)
+    listed(env, h, pid, "treatments", name="Laser iridotomy", eye="OD", done_on="2023-05-01")
+    assert "iridotomy" in late(pid)
+    said = call(c, h["frontdesk"], pid, "Drops burn")
+    backdate(env, "patient_calls", "call_id", said["call_id"], "taken_at = '2024-02-04T15:00Z'")
+    assert "Drops burn" not in late(pid)
+    assert answer(c, h["provider"], said["call_id"], "line", words="Stop the drops at once.").status_code == 201
+    assert "Drops burn" in late(pid) and "Stop the drops at once." in late(pid)
+    s = study(c, h, pid)
+    assert up(c, h, s["study_id"], png(5), "image/png", eye="OD").status_code == 201
+    backdate(env, "imaging_studies", "study_id", s["study_id"], "study_at = '2024-02-03T15:00Z', created_at = '2024-02-03T15:00Z'")
+    assert "Photo of the retina" in late(pid)
+    owner(env, "UPDATE billing_claims SET clearinghouse_status = 'paid', paid_amount = 60, patient_responsibility = 40, adjustment = 0, posted_at = now() WHERE encounter_id = %s", eid)
+    t = late(pid)
+    assert "Bills and payments" in t and "$40.00" in part(t, "Bills and payments", "End of the copy") and "Still to pay" in t and "early cataract" not in t
+
+
+def test_what_changes_while_it_is_copied_ends_the_copy_and_so_does_a_closed_account(env, h, monkeypatch):
+    c = env["client"]
+    eid, pid = visit(env, h)
+    s = study(c, h, pid)
+    assert up(c, h, s["study_id"], jpeg(41), "image/jpeg", eye="OD").status_code == 201
+    a = listed(env, h, pid, "allergies", substance="penicillin")
+    real, reads = storage.backend().get, lambda: owner_rows(env, "SELECT count(*) AS n FROM audit_logs WHERE action = 'READ' AND table_name = 'allergies' AND record_id = %s", str(a["allergy_id"]))[0]["n"]
+    before = reads()
+    assert make(env, h, pid).copy_id and reads() == before + 1      # looking twice is one reading in the log
+
+    def while_it_runs(do):
+        def get(key):
+            monkeypatch.setattr(storage.backend(), "get", real)
+            do()
+            return real(key)
+        monkeypatch.setattr(storage.backend(), "get", get)
+        return make(env, h, pid)
+    assert "was changed while" in while_it_runs(lambda: c.post(f"/allergies/{a['allergy_id']}/remove", headers=h["technician"], json={"reason": "other patient"})).failed
+    assert make(env, h, pid).copy_id
+    assert "ession" in while_it_runs(lambda: owner(env, "UPDATE auth_sessions SET revoked_at = now(), revoke_reason = 'logout' WHERE user_id = (SELECT user_id FROM users WHERE email = 'frontdesk@demo.example') AND revoked_at IS NULL")).failed
+    assert len(owner_rows(env, "SELECT 1 FROM record_copies WHERE patient_id = %s", pid)) == 2
+
+
+def test_a_file_with_missing_pictures_is_never_silent(env, h):
+    c = env["client"]
+    eid, pid = visit(env, h)
+    s = study(c, h, pid)
+    for k in range(3):
+        assert up(c, h, s["study_id"], jpeg(50 + k), "image/jpeg", eye="OD").status_code == 201
+    for f in owner_rows(env, "SELECT object_key FROM imaging_instances WHERE study_id = %s", s["study_id"]):
+        storage.backend().delete(f["object_key"])
+    from app import record_copy as rc
+    got = make(env, h, pid, "file")
+    assert [n for n in unzip(got) if n.endswith("_missing.txt")] == ["pictures/001_missing.txt", "pictures/002_missing.txt", "pictures/003_missing.txt"]
+    assert rc.e("Rosa\u202e123") == "Rosa123"      # a sign that turns the rest of the line round
+
+
+def test_nobody_without_a_name_writes_a_copy_down_as_given(env, h):
+    from app import db
+    eid, pid = visit(env, h)
+    cid = make(env, h, pid).copy_id
+    clinic, me = owner_ids(env)
+    with pytest.raises(psycopg.errors.CheckViolation), db.scoped(clinic, me) as conn:
+        conn.execute("SELECT set_config('app.user_id', '', true)")
+        conn.execute("UPDATE record_copies SET given_to = 'Her', given_how = 'in person', given_by = %s, given_at = '2019-01-01' WHERE copy_id = %s", (me, cid))

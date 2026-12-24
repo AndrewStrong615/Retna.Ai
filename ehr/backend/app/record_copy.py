@@ -16,6 +16,7 @@ import base64
 import datetime as dt
 import hashlib
 import io
+import json
 import re
 import zipfile
 from html import escape
@@ -28,7 +29,7 @@ from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import audit, auth, coding, db, glasses, imaging, join_charts, letters, logsafe, pressure, storage
+from . import audit, auth, coding, config, db, glasses, imaging, join_charts, letters, logsafe, pressure, said_risks, storage
 from .main import FRONT, _chart, app, conn_for
 from .textcheck import required_text
 
@@ -43,8 +44,11 @@ CLAIMS = {"paid": "decided by the insurer", "denied": "refused by the insurer", 
           "rejected": "sent to the insurer, but it could not be processed yet", "error": "sent to the insurer, but it could not be processed yet"}
 PAID = {"payment": "Payment", "refund": "Money given back"}
 LENS = {"brand": "", "sph": "sphere", "cyl": "cylinder", "axis": "axis", "add": "add", "bc": "base curve", "dia": "diameter"}
-# a medicine that was never this patient's: whoever took it off the list said so
-SLIP = re.compile(r"\b(?:(?:wrong|another|other|different) (?:chart|patient|person)|some(?:one|body) else|mistake\w*|(?:in|by) error|typo|never (?:took|taken|used|had))\b", re.I)
+# a medicine that was never this patient's: whoever took it off the list said so. "Used it six times a day by mistake" is no such thing: the list entry has to be the mistake
+SLIP = re.compile(r"\b(?:wrong|another|other|different) (?:chart|patient|person)\b|\bsome(?:one|body) else'?s?\b|\btypo\b|\b(?:enter|typ|add|list|chart|record)ed (?:\w+ ){0,3}(?:by|in) (?:mistake|error)\b"
+                  r"|^\W*(?:by |in |a |my )?(?:mistake|error|mistaken entry)\W*$", re.I)
+OPEN_STOP = "Medication list: "      # tasks from signing: the plan may stop a line of the list and nobody has said so yet (main.sign, separate_charts)
+TURNS = dict.fromkeys(map(ord, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))      # invisible signs that turn the rest of a line round
 LONGEST = 1400      # pixels of a picture shown in the page; the original is a file of its own beside it
 
 
@@ -71,18 +75,23 @@ def gather(conn, pid, since: dt.date | None) -> dict:
     audit.read(conn, "patients", [p], "patient_id")
     clinic = conn.execute("SELECT name, address_line, city, state, zip, phone FROM clinics WHERE clinic_id = current_clinic()").fetchone()
     chart, new = _chart(conn, pid), lambda d: since is None or d is None or d >= since      # a day nobody knows is not a reason to leave something out
-    staff = conn.execute("SELECT user_id, full_name, role FROM users").fetchall()
+    staff = conn.execute("SELECT user_id, full_name FROM users").fetchall()
+    signed = {e["encounter_id"]: e for e in chart["encounters"]() if e["status"] in ("signed", "billed")}      # before the notes: one that is signed at this moment has its note then
     notes, scripts = {}, chart["prescriptions"]()
     for n in sorted(chart["notes"](), key=lambda n: n["version"]):
-        if "billing_codes" not in (n["content"] or {}):      # the physician's answer to the biller: letters.py leaves it out too
-            notes.setdefault(n["encounter_id"], []).append(n)
-    # "from a day on": what happened or was written down since. A correction made today of an old visit brings that visit with it.
-    signed = {e["encounter_id"]: e for e in chart["encounters"]() if e["status"] in ("signed", "billed")}
-    since_then = {k for k, e in signed.items() if new(e["date_of_service"]) or any(n["kind"] == "amendment" and new(of_day(n["created_at"])) for n in notes.get(k, [])) or any(x["encounter_id"] == k and new(of_day(x["created_at"])) for x in scripts)}
+        notes.setdefault(n["encounter_id"], []).append(n)
+    meds, problems, given = chart["medications"](), chart["problems"](), chart["treatments"]()
+    wrong = [x for x in problems if x["status"] == "mistake"]
+    # "from a day on": what happened or was written down since. A visit signed late, or an old one that was corrected today, or of which something was taken back today, is in it.
+    lately = {x["encounter_id"] for x, d in [*((n, n["created_at"]) for v in notes.values() for n in v if n["kind"] == "amendment"), *((x, x["created_at"]) for x in scripts), *((t, t["removed_at"]) for t in given if t["removed_at"]),
+                                            *((x, x["ended_at"]) for x in wrong)] if new(of_day(d))}
+    since_then = {k for k, e in signed.items() if new(e["date_of_service"]) or new(of_day(e["signed_at"])) or k in lately}
     visits = [e for k, e in signed.items() if k in since_then]
     ours = lambda x: x["encounter_id"] in since_then      # noqa: E731
-    meds, problems, given = chart["medications"](), chart["problems"](), chart["treatments"]()
-    studies = [x for x in imaging.studies(conn, "s.patient_id = %s", (pid,)) if any(map(new, (_taken(x), of_day(x["created_at"]), *(of_day(w["reviewed_at"]) for w in x["reads"]))))]
+    for x in scripts:      # glasses have their own rules (glasses.standing); of two contact lens prescriptions from different visits the older one says that there is a newer one
+        if x["kind"] != "glasses" and any(y["kind"] == x["kind"] and y["encounter_id"] != x["encounter_id"] and y["encounter_id"] in signed and y["created_at"] > x["created_at"] and not y["withdrawn"] for y in scripts):
+            x["standing"] = {"state": "newer"}
+    studies = [x for x in imaging.studies(conn, "s.patient_id = %s", (pid,)) if any(map(new, (_taken(x), of_day(x["created_at"]), *(of_day(w["reviewed_at"]) for w in x["reads"]), *(of_day(i["created_at"]) for i in x["instances"]))))]
     keys = {i["instance_id"]: i for i in conn.execute("SELECT i.instance_id, i.object_key, i.preview_key, i.sha256 FROM imaging_instances i JOIN imaging_studies s USING (study_id) WHERE s.patient_id = %s AND i.status = 'stored'", (pid,)).fetchall()}
     # the last time a picture was taken off or replaced: words written before were (also) about a picture that is not here any more, perhaps another person's
     off = {x["study_id"]: x["r"] for x in conn.execute("SELECT r.study_id, max(r.revision) AS r FROM imaging_revisions r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = %s AND r.change IN ('removed', 'replaced') GROUP BY 1", (pid,)).fetchall()}
@@ -91,29 +100,30 @@ def gather(conn, pid, since: dt.date | None) -> dict:
         words = [w for w in x["reads"] if w["kind"] == "read"]
         x["words"] = [w for w in words if w["image_revision"] >= off.get(x["study_id"], 0)]
         x["withheld"] = len(words) > len(x["words"])
-    slips, doctors = [], {u["user_id"] for u in staff if u["role"] == "provider"}
-    for m in meds:      # typed in with no visit behind it, and taken off as a mistake, or by the staff on the same day: perhaps from another person's chart
-        if m["status"] != "active" and not m["encounter_id"] and not m["stopped_encounter"] and (SLIP.search(m["stopped_reason"] or "") or m["stopped_by"] not in doctors and of_day(m["recorded_at"]) == of_day(m["stopped_at"])):
-            slips.append(m["med_id"])
+    slips = [m["med_id"] for m in meds if m["status"] != "active" and not m["encounter_id"] and not m["stopped_encounter"] and SLIP.search(m["stopped_reason"] or "")]      # typed in with no visit behind it, perhaps from another person's chart
+    # what was said at a visit and is not settled yet: a list that says nothing about it would read as "no allergy", or as "keep taking it"
+    loose = audit.read(conn, "tasks", conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND status = 'open' AND (starts_with(title, %s) OR starts_with(title, %s) OR starts_with(title, %s)) ORDER BY created_at",
+                                                   (pid, said_risks.ALLERGY_TASK, said_risks.DISEASE_TASK, OPEN_STOP)).fetchall(), "task_id")
+    after = lambda start: [x["title"].removeprefix(start) for x in loose if x["title"].startswith(start)]      # noqa: E731
     return {"patient": p, "clinic": clinic, "today": db.today(conn), "since": since, "people": {u["user_id"]: u["full_name"] for u in staff}, "visits": visits, "notes": notes, "joins": join_charts_of(conn, pid),
             "former": conn.execute("SELECT DISTINCT f.first_name, f.last_name, f.dob FROM former_identities f JOIN patients p USING (patient_id) WHERE patient_id = %s AND (f.first_name, f.last_name, f.dob) IS DISTINCT FROM (p.first_name, p.last_name, p.dob)", (pid,)).fetchall(),
-            "allergies": chart["allergies"](), "asked": chart["asked"](),
+            "allergies": chart["allergies"](), "asked": chart["asked"](), "said": {"allergies": after(said_risks.ALLERGY_TASK), "problems": after(said_risks.DISEASE_TASK), "stops": after(OPEN_STOP)}, "wrong": wrong,
             "medications": [m for m in meds if m["status"] == "active"],
             "earlier": [m for m in meds if m["status"] != "active" and new(of_day(m["stopped_at"])) and m["med_id"] not in slips], "slips": len(slips),
             "problems": [x for x in problems if x["status"] == "active"], "over": [x for x in problems if x["status"] in ("resolved", "replaced") and new(of_day(x["ended_at"]))],
             "targets": audit.read(conn, "iop_targets", conn.execute("SELECT t.target_id, t.eye, t.mmhg, t.set_at, u.full_name AS by FROM iop_targets t JOIN users u ON u.user_id = t.set_by WHERE t.patient_id = %s ORDER BY t.eye, t.set_at DESC", (pid,)).fetchall(), "target_id"),
-            "treatments": [t for t in given if not t["removed_at"] and (ours(t) or new(t["done_on"]))], "taken_off": [t for t in given if t["removed_at"] and t["encounter_id"]],
+            "treatments": [t for t in given if not t["removed_at"] and (ours(t) or new(t["done_on"]) or new(of_day(t["recorded_at"])))], "taken_off": [t for t in given if t["removed_at"] and t["encounter_id"]],
             "prescriptions": [x for x in scripts if ours(x)],
-            "studies": [x for x in studies if x["instances"] or x["words"] and not x["image_revision"]],      # a read with no picture ever stored (made on the machine itself) is a finding too
+            "studies": [x for x in studies if x["instances"] or x["words"] or x["withheld"]],      # a read with no picture ever stored (made on the machine itself) is a finding too; and one whose pictures are all gone is not left out in silence
             "letters": audit.read(conn, "letters", conn.execute("SELECT letter_id, to_name, sent_at, how, content, corrects FROM letters WHERE patient_id = %s AND sent_at IS NOT NULL AND (%s::date IS NULL OR sent_at::date >= %s) ORDER BY sent_at DESC",
                                                                 (pid, since, since)).fetchall(), "letter_id"),
-            "calls": [c for c in chart["calls"]() if new(of_day(c["taken_at"])) and not any(a["answer"] == "mistake" for a in c["answers"])],      # a mistake: another patient's call
+            "calls": [c for c in chart["calls"]() if any(map(new, (of_day(c["taken_at"]), *(of_day(a["answered_at"]) for a in c["answers"])))) and not any(a["answer"] == "mistake" for a in c["answers"])],      # a mistake: another patient's call
             # what came of an order or a referral is often written down in one place only: where the staff or the doctor closed it
-            "results": [t for t in audit.read(conn, "tasks", conn.execute("SELECT task_id, title, eye, status, resolution, done_at FROM tasks WHERE patient_id = %s AND status <> 'open' AND resolution IS NOT NULL AND (kind IN ('order', 'referral') OR kind = 'clinical' AND role = 'provider' "
+            "results": [t for t in audit.read(conn, "tasks", conn.execute("SELECT task_id, title, eye, status, resolution, done_at FROM tasks WHERE patient_id = %s AND status <> 'open' AND resolution IS NOT NULL AND NOT starts_with(resolution, 'out of date: ') AND (kind IN ('order', 'referral') OR kind = 'clinical' AND role = 'provider' "
                                                                           "AND title ~ '^(Read the (result|report)|No report|Not done|Still waiting):') ORDER BY done_at DESC", (pid,)).fetchall(), "task_id") if new(of_day(t["done_at"]))],
             "booked": audit.read(conn, "appointments", conn.execute("SELECT a.appointment_id, a.starts_at, u.full_name AS doctor FROM appointments a JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status = 'scheduled' AND a.starts_at >= now() ORDER BY a.starts_at", (pid,)).fetchall(), "appointment_id"),
             "recalls": audit.read(conn, "recalls", conn.execute("SELECT recall_id, due_on, reason FROM recalls WHERE patient_id = %s AND status IN ('due', 'scheduled') ORDER BY due_on", (pid,)).fetchall(), "recall_id"),
-            **_money(conn, pid, list(since_then), new)}
+            **_money(conn, pid, since_then, new)}
 
 
 def join_charts_of(conn, pid) -> list:
@@ -125,13 +135,22 @@ def _taken(s) -> dt.date | None:
     return of_day(s["study_at"] or s["study_local"] or s["date_of_service"] or s["created_at"])
 
 
+def _print(d) -> str:
+    """What the copy was made from, to compare it with the chart when the copy is ready. How long a call has waited changes by itself, names of the staff are not the patient's record,
+    and a payment or a booking of this minute is no reason to begin a long copy again: the page says of which day its numbers are."""
+    calls = [{k: c[k] for k in ("call_id", "said", "taken_at", "answers", "ordered")} for c in d["calls"]]
+    notes = [n for v in d["visits"] for n in d["notes"][v["encounter_id"]]]
+    return json.dumps({**d, "calls": calls, "notes": notes, **dict.fromkeys(("people", "bills", "payments", "balance", "booked"))}, default=str, sort_keys=True)
+
+
 def _money(conn, pid, ids, new) -> dict:
     """Per signed visit the bill that counts (else the newest one), what the insurers paid and what is the patient's part; and what the patient paid."""
-    bills = conn.execute("SELECT x.claim_id, x.encounter_id, e.date_of_service, x.cpt_codes, x.total_charges, x.clearinghouse_status, x.closed_at, x.self_pay_amount, x.frequency_code, x.paid_amount, s.claim_id AS counts, s.share, s.written_off, s.second_paid, s.waiting, "
+    bills = conn.execute("SELECT x.claim_id, x.encounter_id, e.date_of_service, x.cpt_codes, x.total_charges, x.clearinghouse_status, x.closed_at, x.self_pay_amount, x.frequency_code, x.paid_amount, s.claim_id AS counts, s.share, s.written_off, s.second_paid, s.waiting, x.created_at, x.posted_at, (SELECT max(posted_at) FROM second_claims WHERE encounter_id = e.encounter_id) AS second_at, "
                          # a newer version of the bill that nobody has decided or given up yet
                          "b.claim_id <> x.claim_id AND b.closed_at IS NULL AND b.clearinghouse_status NOT IN ('paid', 'denied') AS changing "
                          "FROM encounters e JOIN billing_claims b USING (encounter_id, clinic_id) LEFT JOIN visit_shares s ON s.encounter_id = e.encounter_id JOIN billing_claims x ON x.claim_id = coalesce(s.claim_id, b.claim_id) "
-                         "WHERE e.patient_id = %s AND e.encounter_id = ANY(%s) AND b.superseded_at IS NULL ORDER BY e.date_of_service DESC, b.created_at DESC", (pid, ids)).fetchall()
+                         "WHERE e.patient_id = %s AND e.status IN ('signed', 'billed') AND b.superseded_at IS NULL ORDER BY e.date_of_service DESC, b.created_at DESC", (pid,)).fetchall()
+    bills = [b for b in bills if b["encounter_id"] in ids or b["changing"] or any(b[k] and new(of_day(b[k])) for k in ("created_at", "posted_at", "second_at", "closed_at"))]
     # an entry that was taken back, and what took it back, are a slip of the pen; what the clinic does not charge stands beside its bill
     paid = conn.execute("SELECT y.payment_id, y.kind, y.amount, y.method, y.taken_at FROM patient_payments y WHERE y.patient_id = %s AND y.kind NOT IN ('void', 'writeoff') AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id) "
                         "ORDER BY y.taken_at DESC", (pid,)).fetchall()
@@ -143,7 +162,7 @@ def _money(conn, pid, ids, new) -> dict:
 # Every value goes through e(): the text is escaped where it is put in, and nothing else writes into the page.
 
 def e(value) -> str:
-    return escape("" if value is None else str(value).replace("\0", ""), quote=True)
+    return escape("" if value is None else str(value).translate(TURNS).replace("\0", ""), quote=True)
 
 
 def _table(head, rows) -> str:
@@ -173,18 +192,22 @@ def _visit(d, v) -> str:
         names = {}
     part = lambda title, lines: f"<h4>{e(title)}</h4>{_lines(lines)}" if lines else ""      # noqa: E731
     words = lambda title, text: f"<h4>{e(title)}</h4><p class='words'>{e(text)}</p>" if text else ""      # noqa: E731
+    def gone(x):      # a diagnosis that was taken back later as a mistake: the note stays as it was signed, and says so
+        t = next((w for w in d["wrong"] if (w["code"], w["eye"] or "NA") == (x["code"], x.get("eye") or "NA") and w["ended_at"] > v["signed_at"]), None)
+        return f": taken off the list of problems on {day(of_day(t['ended_at']))}, it was a mistake" if t else ""
     return ("<article class='visit'>" + f"<h3>Visit on {e(day(v['date_of_service']))}</h3><p class='by'>Signed by {e(d['people'].get(v['provider_id'], 'the physician'))} on {e(day(of_day(v['signed_at'])))}.</p>"
             + words("Reason for the visit", v["chief_complaint"])
-            + "".join(f"<div class='fix'><h4>Correction, added on {e(day(of_day(n['created_at'])))} by {e(d['people'].get(n['created_by'], 'the physician'))}</h4><p class='words'>{e(n['content'].get('text'))}</p></div>"
+            + "".join(f"<div class='fix'><h4>{'About the bill, written' if 'billing_codes' in n['content'] else 'Correction, added'} on {e(day(of_day(n['created_at'])))} by {e(d['people'].get(n['created_by'], 'the physician'))}</h4><p class='words'>{e(n['content'].get('text'))}</p></div>"
                       for n in d["notes"][v["encounter_id"]] if n["kind"] == "amendment")
             + (_table(("", "Right eye", "Left eye"), rows) if rows else "")
             + "".join(words(label, x) for label, x in whole)
-            + part("Diagnoses", [called + ("" if EYES.get(x.get("eye"), "") in called else eye(x["eye"])) + f" ({x['code']})" for x in billing.get("icd10_codes") or [] for called in [x.get("description") or names.get(x["code"]) or "Diagnosis"]])
+            + part("Diagnoses", [called + ("" if EYES.get(x.get("eye"), "") in called else eye(x["eye"])) + f" ({x['code']})" + gone(x) for x in billing.get("icd10_codes") or [] for called in [x.get("description") or names.get(x["code"]) or "Diagnosis"]])
             + part("Codes of this visit", [" ".join(x for x in ("-".join((p["code"], *(p.get("modifiers") or []))), p.get("description")) if x) for p in [*([billing["visit_code"]] if billing.get("visit_code") else []), *(billing.get("procedures") or []), *(billing.get("diagnostics") or [])]])
             + part("Treatments at this visit", [t["name"] + eye(t["eye"]) + (f": {_drug(t)}" if t["drug"] else "") for t in d["treatments"] if t["encounter_id"] == v["encounter_id"]]
                    + [f"{t['name']}{eye(t['eye'])}: taken off the chart on {day(of_day(t['removed_at']))}, although it is among the codes of this visit" for t in d["taken_off"] if t["encounter_id"] == v["encounter_id"]])
             + part("Prescribed at this visit", [m["name"] + eye(m.get("eye")) + (f": {m['sig']}" if m.get("sig") else "") for m in c.get("medications") or []])
-            + part("Medicines changed or stopped at this visit", [f"{x['from']} was changed to {x['to']}" for x in meds.get("changed") or []] + [f"Stopped: {x['was']}{eye(x.get('eye'))}" for x in meds.get("stopped") or []])
+            + part("Medicines changed or stopped at this visit", [f"{x['from']} was changed to {x['to']}" for x in meds.get("changed") or []] + [f"Stopped: {x['was']}{eye(x.get('eye'))}" for x in meds.get("stopped") or []]
+                   + [f"Not settled when the visit was signed, whether the plan stops it: {x}" for x in meds.get("unanswered") or []] + [f"Not settled when the visit was signed, which medicine is meant: {x}" for x in meds.get("unclear") or []])
             + part("Tests and referrals ordered", [o["title"] + eye(o.get("eye")) for o in c.get("orders") or []])
             + words("Next visit", c.get("follow_up")) + "</article>")
 
@@ -255,7 +278,9 @@ def _pictures(d, paper: bool, keep):
             out.append("<p>A picture was added after that, and the doctor has written nothing about it yet.</p>")
         if s["withheld"]:
             out.append("<p>Earlier words of the doctor are not in this copy: they were also about a picture that was taken off or replaced since. Ask the clinic about them.</p>")
-        elif not s["words"]:
+        if not s["instances"] and s["image_revision"]:
+            out.append("<p>All its pictures were taken off the chart.</p>")
+        elif not s["words"] and not s["withheld"]:
             out.append("<p>No doctor's words are on file for this one yet.</p>")
         for i in s["instances"]:
             n["pictures"] += 1
@@ -266,6 +291,8 @@ def _pictures(d, paper: bool, keep):
             except storage.ObjectMissing:
                 n["missing"] += 1
                 out.append(f"<p class='fix'><b>This picture is missing here ({e(label)}).</b> Its file could not be read when this copy was made. Ask the clinic for it.</p>")
+                if not paper:
+                    keep(f"pictures/{n['pictures']:03d}_missing.txt", b"This picture could not be read when this copy was made. Ask the clinic for it.\n")      # also a sign of life: a silent answer is cut off
                 yield
                 continue
             if not paper:
@@ -325,15 +352,19 @@ def write(d: dict, paper: bool, keep):
         "<h1>Copy of the medical record</h1>",
         f"<p><b>{e(p['first_name'])} {e(p['last_name'])}</b>, born {e(day(p['dob']))}{e({'F': ', female', 'M': ', male'}.get(p['sex'], ''))}</p>",
         f"<p>Made on {e(day(d['today']))}. " + (f"It holds what happened or was written down on {e(day(d['since']))} or later, and the lists of allergies, medicines and problems as they are now." if d["since"] else "It holds the whole record.") + "</p>",
-        "<p>Not in it: the notes of visits that the doctor has not signed yet or that were cancelled, drafts and dictations, things that were filed here by mistake and taken off, notes between the staff, past bookings, and the letters exchanged with insurers. "
+        "<p>Not in it: the notes of visits that the doctor has not signed yet or that were cancelled, drafts and dictations, things that were filed here by mistake and taken off, the staff's own tasks, past bookings, and the letters exchanged with insurers. "
         "If you think that something is missing or wrong, tell the clinic.</p>",
         "<p class='by'>Short forms: OD right eye, OS left eye, OU both eyes; qd, bid, tid, qid once, twice, three times, four times a day; qhs at bedtime; prn as needed.</p>",
         _section("On file about you", "<table><tbody>" + "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in details) + "</tbody></table>" if details else ""),
         _section("Allergies", _lines(" ".join(x for x in (a["substance"], a["reaction"] and f"({a['reaction']})", a["severity"]) if x) for a in d["allergies"]) if d["allergies"]
-                 else f"<p>{'The patient said that there are none.' if none else 'None are written down.'}</p>"),
+                 else "" if d["said"]["allergies"] else f"<p>{'The patient said that there are none.' if none else 'None are written down.'}</p>",
+                 d["said"]["allergies"] and "<p><b>Said at a visit, and nobody at the clinic has entered it on the list yet:</b></p>" + _lines(d["said"]["allergies"])),
         _section("Medicines", _table(("Medicine", "Eye", "How to use it", "On the list since"), [(m["name"], on_eye(m), m["sig"], day(of_day(m["recorded_at"]))) for m in d["medications"]]) if d["medications"] else "<p>None are on the list.</p>",
-                 "<h3>Earlier medicines</h3>" + _table(("Medicine", "Eye", "How it was used", "On the list from", "until"), [(m["name"], on_eye(m), m["sig"], day(of_day(m["recorded_at"])), day(of_day(m["stopped_at"]))) for m in d["earlier"]]) if d["earlier"] else ""),
+                 d["said"]["stops"] and "<p><b>Not settled yet: a doctor's plan may have stopped or changed one of these. Ask the clinic before you go on with it:</b></p>" + _lines(d["said"]["stops"]),
+                 "<h3>Earlier medicines</h3>" + _table(("Medicine", "Eye", "How it was used", "On the list from", "until", "Why it was taken off"), [(m["name"], on_eye(m), m["sig"], day(of_day(m["recorded_at"])), day(of_day(m["stopped_at"])), m["stopped_reason"]) for m in d["earlier"]]) if d["earlier"] else "",
+                 d["slips"] and f"<p>{'One medicine' if d['slips'] == 1 else f'{d['slips']} medicines'} that had been put on this list by mistake {'is' if d['slips'] == 1 else 'are'} not shown.</p>"),
         _section("Problems", _table(("Problem", "Eye", "Code", "On the list since"), [(x["description"], on_eye(x), x["code"], day(of_day(x["recorded_at"]))) for x in d["problems"]]) if d["problems"] else "<p>None are on the list.</p>",
+                 d["said"]["problems"] and "<p><b>Said at a visit, and nobody at the clinic has entered it on the list yet:</b></p>" + _lines(d["said"]["problems"]),
                  "<h3>Earlier problems</h3>" + _table(("Problem", "Eye", "Code", "Ended"), [(x["description"], on_eye(x), x["code"], day(of_day(x["ended_at"])) + (", replaced by a new line" if x["status"] == "replaced" else "")) for x in d["over"]]) if d["over"] else ""),
         _section("Measurements", _table(("Visit", *(f"{label}, {side}" for k, label in PAIRS[:3] for side in ("right", "left"))), rows) if (rows := _numbers(d)) else "",
                  "<h3>Target pressure</h3>" + _lines(f"{day(of_day(t['set_at']))}, {EYES[t['eye']]}: " + (f"{t['mmhg']} mmHg" if t["mmhg"] is not None else "no target any more") + f", set by {t['by']}" for t in d["targets"]) if d["targets"] else ""),
@@ -350,7 +381,7 @@ def write(d: dict, paper: bool, keep):
                  _table(("Visit", "Codes", "Charge", "Paid by insurance", "Your part", "Where it stands"), [(day(b["date_of_service"]), ", ".join("-".join((x["code"], *(x.get("modifiers") or []))) for x in b["cpt_codes"]), money(b["total_charges"]),
                          money((b["paid_amount"] or 0) + (b["second_paid"] or 0)) if b["clearinghouse_status"] == "paid" else "", money(b["share"]) + (f", of which {money(b['written_off'])} is not charged" if b["written_off"] else ""), state(b)) for b in d["bills"]]) if d["bills"] else "",
                  _table(("Day", "", "Amount", "How"), [(day(of_day(y["taken_at"])), PAID.get(y["kind"], y["kind"]), money(abs(y["amount"])), kinds.get(y["method"], "another way")) for y in d["payments"]]) if d["payments"] else "",
-                 (f"<p><b>{'Still to pay' if d['balance'] > 0 else 'Paid ahead'} on {e(day(d['today']))}: {money(abs(d['balance']))}</b>{' (all visits and payments together, also the earlier ones that are not in this copy)' if d['since'] else ''}</p>" if d["balance"] else "") if d["bills"] or d["payments"] else ""),
+                 (f"<p><b>{'Still to pay' if d['balance'] > 0 else 'Paid ahead'} on {e(day(d['today']))}: {money(abs(d['balance']))}</b>{' (all visits and payments together, also the earlier ones that are not in this copy)' if d['since'] else ''}</p>" if d["balance"] else "")),
         f"<footer><p>End of the copy of the record of {e(p['first_name'])} {e(p['last_name'])}. {e(c['name'])}, {e(day(d['today']))}.</p></footer>"))
     return f"<div class='rec'><style>{STYLE}</style>{page}</div>", {"visits": len(d["visits"]), "letters": len(d["letters"]), "slips": d["slips"], **n}
 
@@ -362,7 +393,7 @@ def _numbers(d) -> list[tuple]:
         f = next(n for n in reversed(note) if n["kind"] == "signed")["content"].get("findings") or {}
         found = [f.get(f"{k}_{side}") for k, _ in PAIRS[:3] for side in ("od", "os")]
         if any(x not in (None, "") for x in found):
-            rows.append((day(v["date_of_service"]) + (" (see the correction)" if any(n["kind"] == "amendment" for n in note) else ""), *found))
+            rows.append((day(v["date_of_service"]) + (" (see the correction)" if any(n["kind"] == "amendment" and "billing_codes" not in n["content"] for n in note) else ""), *found))
     return rows
 
 
@@ -387,6 +418,12 @@ def record_copies(patient_id: UUID, user=Depends(auth.require_role(*FRONT)), con
     audit.read(conn, "patients", [p], "patient_id")
     tell = [f"The visit of {day(v['date_of_service'])} is not signed yet and will not be in the copy." for v in audit.read(conn, "encounters", conn.execute(
         "SELECT encounter_id, date_of_service FROM encounters WHERE patient_id = %s AND status NOT IN ('signed', 'billed', 'cancelled') ORDER BY date_of_service", (patient_id,)).fetchall(), "encounter_id")]
+    loose = [t["title"] for t in audit.read(conn, "tasks", conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND status = 'open' AND (starts_with(title, %s) OR starts_with(title, %s))",
+                                                                        (patient_id, said_risks.ALLERGY_TASK, OPEN_STOP)).fetchall(), "task_id")]
+    if any(t.startswith(said_risks.ALLERGY_TASK) for t in loose):      # what it is stands in the technicians' tasks: not for this screen
+        tell.append("An allergy that was mentioned at a visit is not on the chart yet. The copy says so. Better: have a technician enter it first.")
+    if any(t.startswith(OPEN_STOP) for t in loose):
+        tell.append("Nobody has settled yet whether the doctor's plan stopped one of the medicines. The copy says so. Better: have a technician settle it first.")
     if join_charts.mixed_up(conn, patient_id, user["role"]):
         tell.insert(0, "This chart was joined with another person's by mistake, and nobody has gone through it since. Have that done first: the copy could hold something of the other person.")
     if join_charts.others(conn, p, user["role"]):
@@ -437,9 +474,10 @@ class _Out:
 @app.post("/patients/{patient_id}/record-copies")
 def make_copy(patient_id: UUID, body: CopyIn, request: Request, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Write the copy and hand it back while it is written: a file (the page, and every picture as it was stored) or the page to print. How it ended stands in its last words (above)."""
-    if body.since and body.since > db.today(conn):
-        raise HTTPException(422, "the first day is in the future")
+    if body.since and not dt.date(1900, 1, 1) <= body.since <= db.today(conn):
+        raise HTTPException(422, "the first day is in the future" if body.since.year > 1900 else "write the year with four digits")
     d, paper = gather(conn, patient_id, body.since), body.form == "paper"
+    d["print"] = _print(d)
     return StreamingResponse(_leave(d, body, user, request), media_type="text/html; charset=utf-8" if paper else "application/zip",
                              headers={"X-Content-Type-Options": "nosniff", **({"Content-Security-Policy": "sandbox"} if paper else {"Content-Disposition": 'attachment; filename="record.zip"'})})
 
@@ -483,12 +521,15 @@ def _on_file(d, body, user, contents, out) -> UUID:
     """The copy is ready: write down that it was made, unless what it was made from has changed in a way that must not go out."""
     pid = d["patient"]["patient_id"]
     with db.scoped(user["clinic"], user["sub"]) as conn:
+        if conn.execute("SELECT session_check(%s, %s, %s, %s, false, make_interval(secs => %s)) AS why", (user["sid"], user["sub"], user["clinic"], user["role"], config.SESSION_ACTIVITY_WRITE_SECONDS)).fetchone()["why"]:
+            raise HTTPException(401, auth.SESSION_ENDED)      # signed out, or the account was closed, meanwhile
         here = conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR KEY SHARE", (pid,)).fetchone()      # waits for a join or separation under way
         if not here or join_charts_of(conn, pid) != d["joins"]:
             raise HTTPException(409, "This chart was joined with another one, or separated from it, while the copy was being made. So no copy was made. Open the patient's page again and make it from there.")
-        if conn.execute("SELECT 1 FROM unnest(%s::uuid[]) x (id) WHERE NOT EXISTS (SELECT 1 FROM imaging_instances i WHERE i.instance_id = x.id AND i.status = 'stored')",
-                        ([i["instance_id"] for s in d["studies"] for i in s["instances"]],)).fetchone():
-            raise HTTPException(409, "A picture was taken off the chart while the copy was being made, so no copy was made. Try again.")
+        with conn.transaction(force_rollback=True):      # the chart once more, only to compare: this reading shows nobody anything new, so its log lines go again
+            same = _print(gather(conn, pid, body.since)) == d["print"]
+        if not same:
+            raise HTTPException(409, "Something on the chart was changed while the copy was being made, so no copy was made. Make it again.")
         return conn.execute("INSERT INTO record_copies (patient_id, form, since, asked_by, asked_name, contents, sha256) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING copy_id",
                             (pid, body.form, body.since, body.asked_by, body.asked_name, Jsonb(contents), out.sha.hexdigest())).fetchone()["copy_id"]
 

@@ -29,7 +29,7 @@ BEGIN
   IF OLD.given_at IS NOT NULL THEN
     RAISE EXCEPTION 'this copy has already been recorded as given' USING ERRCODE = 'check_violation';
   END IF;
-  IF current_app_user() IS NOT NULL AND NEW.given_at IS NOT NULL THEN      -- whoever writes it down, now: nobody else's name and no other day
+  IF NEW.given_at IS NOT NULL THEN      -- whoever writes it down, now: nobody else's name and no other day (and nobody at all without a user: the check above)
     NEW.given_by := current_app_user(); NEW.given_at := clock_timestamp();
   END IF;
   RETURN NEW;

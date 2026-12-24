@@ -36,8 +36,6 @@ export default function RecordPage() {
   }, []);
   const make = async (form: "file" | "paper") => {
     if (busy) return;
-    // the name typed for the copy before this one stays: that copy may already be in somebody's hands
-    const open = giving && (to !== first.current || how !== "in person");
     setBusy(form); setMsg(null); wipe();
     try {
       await load();      // also renews an access token that has run out, which this plain fetch cannot
@@ -59,6 +57,8 @@ export default function RecordPage() {
         window.print();
       }
       const x = await load().catch(() => null), c = x?.copies.find((k: any) => k.copy_id === made)?.contents ?? {};
+      // a name typed for the copy before this one stays, also one typed while this one was made: that copy may already be in somebody's hands
+      const t = typed.current, open = t.giving && (t.to !== first.current || t.how !== "in person");
       if (!open) offer(made, who === "patient" ? person(x ?? s) : name);
       const bad = c.missing ? `${c.missing === 1 ? "One picture" : `${c.missing} pictures`} could not be read and ${c.missing === 1 ? "is" : "are"} missing in this copy. The copy says so. Tell the administrator. ` : "";
       const warn = (form === "paper" && c.reports ? `${c.reports === 1 ? "One document or picture" : `${c.reports} documents or pictures`} cannot be printed with this page. Give the patient the file too. ` : "")
@@ -68,6 +68,9 @@ export default function RecordPage() {
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     setBusy("");
   };
+  const typed = useRef({ giving, to, how });
+  typed.current = { giving, to, how };
+  const early = since !== null && since < "1900";      // no day yet, or a year that is still being typed
   // opens the line under one copy, with the name of who asked for it
   const offer = (copy: string, to: string) => { first.current = to; setGiving(copy); setTo(to); setHow("in person"); };
   const give = async (copy: string) => {
@@ -90,12 +93,12 @@ export default function RecordPage() {
           <fieldset><legend>What</legend>
             <label className="pick"><input type="radio" name="what" checked={since === null} onChange={() => setSince(null)} /> The whole record</label>
             <label className="pick"><input type="radio" name="what" checked={since !== null} onChange={() => setSince("")} /> From a day on</label>
-            {since !== null && <input type="date" aria-label="From this day on" value={since} max={s.today} onChange={(e) => setSince(e.target.value)} />}</fieldset>
+            {since !== null && <input type="date" aria-label="From this day on" value={since} min="1900-01-01" max={s.today} onChange={(e) => setSince(e.target.value)} />}</fieldset>
           <div className="who"><label>Who asked for it<select value={who} onChange={(e) => setWho(e.target.value)}>{Object.entries(WHO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
             {who !== "patient" && <label>Their name<input value={name} maxLength={200} onChange={(e) => setName(e.target.value)} /></label>}</div>
           {HINT[who] && <p className="warn">{HINT[who]}</p>}
-          <div className="acts"><button type="button" className="primary" disabled={!!busy || unnamed || since === ""} onClick={() => void make("file")}>{busy === "file" ? "Making the file..." : "Save as a file"}</button>
-            <button type="button" disabled={!!busy || unnamed || since === ""} onClick={() => void make("paper")}>{busy === "paper" ? "Making the pages..." : "Print"}</button></div>
+          <div className="acts"><button type="button" className="primary" disabled={!!busy || unnamed || early} onClick={() => void make("file")}>{busy === "file" ? "Making the file..." : "Save as a file"}</button>
+            <button type="button" disabled={!!busy || unnamed || early} onClick={() => void make("paper")}>{busy === "paper" ? "Making the pages..." : "Print"}</button></div>
           <p className="muted sm">The file holds the page and every picture as it was taken. It has no password: do not e-mail it.</p>
         </form>
         <Msg m={msg} />
