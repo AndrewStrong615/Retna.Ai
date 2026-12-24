@@ -333,7 +333,7 @@ def test_a_newer_prescription_makes_no_paper_wrong(env, h):
     ("P:a1", "held:b2", False), ("P:a1", "withdrawn:a2", True), ("P:none", "withdrawn:a2", False), ("P:a1", "newer:a1", False), ("P:a1", "newer:b2", True), ("P:a1", "expired:a1", False), ("P:a1", "again:a1", False),
     ("P:a1 T:b2", "b2", False), ("P:a1 T:b2", "b3", True), ("P:a1 T:b2 T:held:b2", "b3", True), ("P:a1 T:b2 T:held:b2", "withdrawn:b3", True), ("P:a1 T:b2 T:held:b2", "newer:b2", True), ("P:a1 T:b2 P:held:b2", "b3", True), ("P:a1 T:b2 P:b2", "b3", False), ("P:a1 T:b2", "a3", True),
     ("P:a1 T:held:a1", "a2", False), ("P:a1 T:withdrawn:a2", "withdrawn:a2", False), ("P:a1 T:withdrawn:a2", "a3", True), ("P:a1 T:withdrawn:a2 T:a3", "withdrawn:a3", True), ("P:a1 T:withdrawn:a2 T:a3", "a3", False),
-    ("P:a1 T:newer:b2", "withdrawn:b2", True), ("P:a1 T:newer:b2", "b2", True), ("P:a1 B:a1", "a2", True), ("P:a1 B:held:a1", "a2", True), ("P:a1 P:newer:a1", "a2", True), ("P:a1 B:a1 P:a1", "a1", False), ("B:a1", "a2", True), ("P:again:a1", "withdrawn:a1", False)])
+    ("P:a1 T:newer:b2", "withdrawn:b2", True), ("P:a1 T:newer:b2", "b2", True), ("P:a1 B:a1", "a2", True), ("P:a1 B:held:a1", "a2", True), ("P:a1 P:newer:a1", "a2", True), ("P:a1 T:withdrawn:a2 T:a3 T:held:a3", "a4", True), ("P:a1 T:withdrawn:a2 T:a3 T:held:a3", "withdrawn:a4", True), ("P:a2 B:a1", "a2", True), ("P:a1 B:a1 P:a1", "a1", False), ("B:a1", "a2", True), ("P:again:a1", "withdrawn:a1", False)])
 def test_who_has_to_hear_of_it(before, now, call):
     def sheet(t):
         state, _, n = t.rpartition(":")
@@ -602,3 +602,32 @@ def test_a_word_about_glasses_marks_no_other_number_as_corrected(env, h):
     assert change(c, h, eid, withdrawn=True, reason="none needed").status_code == 201
     ctx = c.get(f"/encounters/{new_visit(c, h, TEXT, pid=pid)[0]}", headers=h["provider"]).json()["context"]
     assert not ctx["trend"][0]["amended"] and ctx["previous"][0]["amendments"] and not ctx["last_refraction"]["amended"]
+
+
+def test_told_not_to_use_it_and_it_counts_again(env, h):
+    c = env["client"]
+    eid, pid = signed(c, h)
+    printed(c, h, eid)
+    assert change(c, h, eid, withdrawn=True).status_code == 201
+    close_desk(env, c, h, pid)                                       # "do not use it"
+    assert change(c, h, eid, od=OD, os=OS).status_code == 201
+    assert desk(env, pid) and page(c, h, eid)["printed"]["out_of_date"]      # the same numbers as on the paper, but the patient believes they do not count
+    assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "It was withdrawn by mistake."}).status_code == 201
+    close_desk(env, c, h, pid)                                       # held: there was nothing to tell
+    assert change(c, h, eid, od=OD, os=OS).status_code == 201 and desk(env, pid)
+
+
+def test_the_older_glasses_count_again_a_second_time(env, h):
+    c = env["client"]
+    first, pid = signed(c, h)
+    printed(c, h, first)
+    second, _ = signed(c, h, pid=pid)
+    printed(c, h, second)
+    assert change(c, h, second, withdrawn=True).status_code == 201
+    assert change(c, h, first, od=OD, os=OS).status_code == 201
+    printed(c, h, first)
+    assert change(c, h, second, od="-3.25 sphere", os=OS).status_code == 201
+    printed(c, h, second)
+    close_desk(env, c, h, pid)
+    assert change(c, h, second, withdrawn=True).status_code == 201
+    assert desk(env, pid)[0]["detail"].count("visit on") == 2        # both pages: the one that does not count any more and the one that does again

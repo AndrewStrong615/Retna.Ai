@@ -191,10 +191,10 @@ def sheet(conn, e, day, today, shown=True) -> tuple[dict | None, list[str]]:
             [_WHY[now["state"]].format(on=now["on"] and day(now["on"]))] if now["state"] else [])
 
 
-def pages(conn, e, told=True) -> list[dict]:
-    """What this patient's pages said about glasses, in the order they were printed or (told) the front desk was asked to tell them: `own` of the visit `e`, `later` of a later one."""
+def pages(conn, e) -> list[dict]:
+    """What this patient's pages said about glasses, in the order they were printed or (`told`) the front desk was asked to tell them: `own` of the visit `e`, `later` of a later one."""
     return conn.execute("SELECT s.kind, s.encounter_id = %s AS own, (v.date_of_service, v.signed_at) > (%s, %s) AS later, s.content -> 'glasses' AS g FROM visit_summaries s JOIN encounters v USING (encounter_id, clinic_id) "
-                        "WHERE s.patient_id = %s AND (s.kind = 'printed' OR %s) ORDER BY s.made_at", (e["encounter_id"], e["date_of_service"], e["signed_at"], e["patient_id"], told)).fetchall()
+                        "WHERE s.patient_id = %s ORDER BY s.made_at", (e["encounter_id"], e["date_of_service"], e["signed_at"], e["patient_id"])).fetchall()
 
 
 def news(before: list[dict], now: dict | None) -> bool:
@@ -209,14 +209,15 @@ def news(before: list[dict], now: dict | None) -> bool:
         if not r["own"]:
             replaced = replaced or r["later"] and x["state"] in (None, "held")
         elif x["state"] is None:
-            paper, said, rx, replaced = x["key"] if r["kind"] == "printed" else paper, x["key"], x["rx"], False
+            paper, said, rx, replaced = x.get("key") if r["kind"] == "printed" else paper, x.get("key"), x.get("rx"), False
         elif x["state"] in ("held", "unsigned"):                             # the task they were called for named no numbers any more: only the paper is sure
-            said, rx = said and paper, None
+            said, rx = said and (paper or said), None
         elif x["state"] != "none":
             replaced = replaced or x["state"] == "newer"
-            said, rx = None if x["state"] == "withdrawn" or said is None else x["key"], None
+            said, rx = None if x["state"] == "withdrawn" or said is None else x.get("key"), None
+            paper = None if x["state"] == "withdrawn" else paper               # they were told not to use it: from then on it is no paper that counts
     if now["state"] is None:
-        return rx != now["rx"] and (replaced or any(r["own"] for r in before) and (paper != now["key"] or said != now["key"]))      # a page of this visit that was never printed will have the sheet
+        return replaced or rx != now["rx"] and any(r["own"] for r in before) and (paper != now["key"] or said != now["key"])      # a page of this visit that was never printed will have the sheet
     return said is not None and (now["state"] == "withdrawn" or said != now["key"])
 
 
