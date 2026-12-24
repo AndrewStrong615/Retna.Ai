@@ -248,7 +248,7 @@ def _right(want, found):
 def test_the_reviewers_cases_stay_right():
     """Written by reviewers who tried to break it: allergies as people type them, consent talk, old and other eyes' infections, tapers. "gaps" are known and still wrong."""
     wrong = [[want, drug, k, [a["message"] for a in found]] for want, drug, k in CASES["cases"] for found in [_case(drug, **k)] if not _right(want, found) or len({a["id"] for a in found}) < len(found)]
-    assert wrong == [] and len(CASES["cases"]) > 1500
+    assert wrong == [] and len(CASES["cases"]) > 2200
     assert [c for c in CASES["gaps"] if _right(c[0], _case(c[1], **c[2]))] == [], "a gap was closed: move it to the cases"
 
 
