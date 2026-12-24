@@ -22,7 +22,8 @@ export function ClinicHours() {
   const [m, setM] = useState<M>(null);         // about the hours
   const [mOff, setMOff] = useState<M>(null);   // about closed days
   const [busy, setBusy] = useState(false);
-  const chosen = (h?.holidays ?? []).filter((d) => ticked.includes(d.day));   // one that was entered meanwhile is no longer a holiday to tick
+  const year = ymd(new Date(Date.now() + 365 * 864e5)), holidays = (h?.holidays ?? []).filter((d) => d.day <= year);   // those after it only keep a return visit off that day
+  const chosen = holidays.filter((d) => ticked.includes(d.day));   // one that was entered meanwhile is no longer a holiday to tick
   const show = (x: Hours) => { setH(x); setF(x.hours ?? USUAL); };
   useEffect(() => void Promise.all([api<Hours>("/clinic/hours"), api<Doctor[]>("/providers")]).then(([x, d]) => { show(x); setDocs(d); }).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
   const edited = !!h && JSON.stringify(f) !== JSON.stringify(h.hours ?? USUAL), half = !!(off.from || off.to || off.label || chosen.length);
@@ -76,9 +77,9 @@ export function ClinicHours() {
         {!off.who && <label>Called (optional)<input maxLength={60} value={off.label} placeholder="e.g. Christmas Eve" onChange={(e) => setOff({ ...off, label: e.target.value })} /></label>}
         <div><button className="primary mini" disabled={busy}>Add</button></div>
       </form>
-      {!!h.holidays?.length && <details open={!h.closures.some((c) => !c.provider_id)} style={{ marginTop: 14 }}><summary>US holidays of the next twelve months</summary>
+      {!!holidays.length && <details open={!h.closures.some((c) => !c.provider_id)} style={{ marginTop: 14 }}><summary>US holidays of the next twelve months</summary>
         <p className="muted sm">Tick the ones on which your clinic is closed.</p>
-        <div style={{ display: "grid", gap: 6 }}>{h.holidays.map((d) => <label key={d.day} className="row" style={{ gap: 8 }}><input type="checkbox" checked={ticked.includes(d.day)} onChange={(e) => setTicked(e.target.checked ? [...ticked, d.day] : ticked.filter((x) => x !== d.day))} />{d.name}, {dateWords(d.day)}</label>)}</div>
+        <div style={{ display: "grid", gap: 6 }}>{holidays.map((d) => <label key={d.day} className="row" style={{ gap: 8 }}><input type="checkbox" checked={ticked.includes(d.day)} onChange={(e) => setTicked(e.target.checked ? [...ticked, d.day] : ticked.filter((x) => x !== d.day))} />{d.name}, {dateWords(d.day)}</label>)}</div>
         <button type="button" className="primary mini" style={{ marginTop: 10 }} disabled={busy || !chosen.length} onClick={close}>Close on the ticked days</button></details>}
       <Msg m={mOff} /></>}
       {!h && <Msg m={m} />}

@@ -2,6 +2,7 @@
 // session, refresh and 401 handling). Nothing here is cached outside React state: no localStorage, no sessionStorage
 // (apart from the access token the api client already keeps), no logging of clinical content.
 import { api } from "@/lib/api";
+import { cannotBe, type Hours } from "@/lib/hours";
 import { diffContent, type Content } from "./drafts";
 import type { Note, Write } from "./model";
 import { givenToday } from "./treatments";
@@ -22,7 +23,9 @@ export const billingCodes = () => api<BillingCodes>("/billing-codes");
 export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounters/${id}/check-meds`, { body: { medications: n.medications, ...givenToday(n) } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
-  same: string[]; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; glasses?: GlassesOffer | null; not_prescribed?: Write[] };      // not_prescribed: drugs the plan tells the patient to use and nothing prescribes
+  same: string[]; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; glasses?: GlassesOffer | null;
+  returns?: { due_on: string; late_after: string }[]; cannotBe?: string[];   // the return visits signing books; what is wrong with them while the patient is still here
+  not_prescribed?: Write[] };   // drugs the plan tells the patient to use and nothing prescribes
 // The glasses numbers signing can make a prescription of (backend/app/glasses.py), and the eyes whose number only the technician has written. null: none for both eyes.
 export type GlassesOffer = { od: string; os: string; technician: string[] };
 export type GlassesSeen = { od: string; os: string; on: boolean | null };      // on: write it, none today, not answered
@@ -30,7 +33,15 @@ export type GlassesSeen = { od: string; os: string; on: boolean | null };      /
 export type Letter = { key: string; label: string; name: string | null; said: string | null; off: boolean; why: "note" | "dictation" | "new" };
 export type LettersSeen = { shown: string[]; on: string[] };
 export type MedListSeen = { shown: string[]; answers: { med_id: string; stop: boolean; eye: "OD" | "OS" | null }[]; unclear_settled: boolean };
-export const medList = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null, follow_up: n.follow_up ?? null, orders: n.orders, refraction_od: n.findings.refraction_od || null, refraction_os: n.findings.refraction_os || null } });
+const medLines = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null, follow_up: n.follow_up ?? null, orders: n.orders, refraction_od: n.findings.refraction_od || null, refraction_os: n.findings.refraction_os || null } });
+// With it: is the clinic closed, or this physician away, when the patient is wanted back? Looked up beside it and never waited for longer than 3 seconds.
+export async function medList(id: string, n: Note, me: string): Promise<MedList> {
+  const soon = <T,>(path: string) => Promise.race([api<T>(path), new Promise<null>((r) => setTimeout(() => r(null), 3000))]).catch(() => null);
+  const [x, h, doctors] = await Promise.all([medLines(id, n), soon<Hours>("/clinic/hours"), soon<{ user_id: string; full_name: string }[]>("/providers")]);
+  const today = new Date().toLocaleDateString("en-CA");
+  return { ...x, cannotBe: h ? (x.returns ?? []).map((r) => cannotBe(h, r.due_on, r.late_after, today, me, doctors ?? [])).filter(Boolean)
+    : x.returns?.length ? ["Could not check whether the clinic is open then."] : [] };
+}
 export const sign = (id: string, body: unknown) => api(`/encounters/${id}/sign`, { body });
 // A signature whose answer never arrived (no connection, or a gateway or server error) may still have been stored. Ask, giving a slow server a
 // moment: "signed", "cancelled", "open" (nothing signed) or "unknown" (the server does not answer). A visit can only be signed once, so signing again is safe.

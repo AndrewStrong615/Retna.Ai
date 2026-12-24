@@ -106,7 +106,7 @@ export function ActionBar({ w, onOpenNext, onWrite }: { w: E; onOpenNext: () => 
     // The scans come at the same moment: a window opened right after the note was made said "Nothing was said about this scan", because the words were still on their way.
     // Asked when the list is here, not at opening: opening reads the chart again, which can fetch the words anew.
     const id = w.enc.encounter_id, until = performance.now() + 4000, at = (then: () => void) => scansHere(id, Math.max(0, until - performance.now())).then(() => { clearTimeout(slow); if (on) then(); });
-    medList(id, w.note).then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setMl(x); }), () => at(() => setMlErr(true)));
+    medList(id, w.note, w.enc.provider_id).then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   const signNow = () => {
@@ -119,7 +119,7 @@ export function ActionBar({ w, onOpenNext, onWrite }: { w: E; onOpenNext: () => 
   // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length + (ml.not_prescribed?.length ?? 0)) && !ml.glasses && !ml.letters?.some((l) => l.off || l.why !== "note")) signNow();   // the question about glasses, or a letter the note does not ask for, is seen first
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length + (ml.not_prescribed?.length ?? 0)) && !ml.glasses && !ml.cannotBe?.length && !ml.letters?.some((l) => l.off || l.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, is seen first
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
@@ -229,7 +229,7 @@ export function ActionBar({ w, onOpenNext, onWrite }: { w: E; onOpenNext: () => 
               {ml?.not_prescribed?.map((x, i, all) => <div key={i} data-testid="not-prescribed" data-tablast>In the plan, not prescribed: {all.some((y, j) => j !== i && y.words === x.words) && <b>{x.name} </b>}“{x.words}” <button className="link" onClick={() => { setDlg(false); onWrite(x); }} aria-label={`Write the prescription for ${x.name}: ${x.words}`}>Write it</button></div>)}
             </dd></>}
             {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
-            <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
+            <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{ml?.cannotBe?.map((x) => <div key={x} className="warn" data-testid="sum-away">{x}</div>)}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
             {!!ml?.letters?.length && <><dt>Letter</dt><dd data-testid="sum-letters" data-tablast>{ml.letters.map((l) => { const on = lettersOn.includes(l.key), who = `To ${l.label}${l.name && l.name !== l.label ? ` (${l.name})` : ""}`; return <div key={l.key}>{on ? who : <s>{who}</s>}{" "}
               <span className="muted small">· {on ? l.why === "new" ? "new referring doctor, the front desk prints it" : "the front desk prints it" : l.key === "other letter" ? <>this app writes to doctors only{l.said && <>: <q>{l.said}</q></>}</> : l.off && l.why === "dictation" ? "dictated, but not in this note" : l.off ? <>not written: <q>{l.said}</q></> : "will not be written"}</span>{" "}
               {l.key !== "other letter" && <button className="link" aria-label={`${on ? "Take off" : "Write"} the letter to ${l.label}`} onKeyDown={noRepeat} onClick={(e) => { if (e.detail < 2) setLettersOn(on ? lettersOn.filter((k) => k !== l.key) : [...lettersOn, l.key]); }}>{on ? "Take it off" : "Write it"}</button>}</div>; })}</dd></>}
