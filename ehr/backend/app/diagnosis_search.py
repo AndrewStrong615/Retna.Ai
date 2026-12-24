@@ -17,7 +17,7 @@ import re
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth, coding, diagnoses, treatments
+from . import auth, coding, diagnoses, problem_list, treatments
 from . import scribe_review as sr
 from .main import app
 from .scribe import ICD, Diagnosis
@@ -584,10 +584,51 @@ def for_words(q: str, assessment: str = "", n: int = 9) -> list[Diagnosis]:
     return list({r.code: r for r in rows}.values())[:n]
 
 
+# ---- the patient's problem list: the stage that is known already ----
+# a code that says no stage (or not which kind), and the codes on the list that say the same with it
+_KINDS_OF = {"H40.9": re.compile(r"H40[1-6]"), "H35.30": re.compile(r"H353[12]"), "E11.319": re.compile(r"E113[2-5]"), "E11.311": re.compile(r"E113[2-5]"), "E10.319": re.compile(r"E103[2-5]"), "E10.311": re.compile(r"E103[2-5]")}
+_MOVED = re.compile(r"\b(?:worse\w*|progress(?:ed|ing|ion|es)|advanc(?:ed|ing)|new|newly|improv\w+|resolv\w+|regress\w+|converted|now|early|mild|moderate|severe|end[- ]stage|proliferative|active|inactive|indeterminate)\b", I)
+
+
+def from_chart(found: list[Diagnosis], named: int, assessment: str, problems: list[Diagnosis]) -> tuple[list[Diagnosis], int, list[str]]:
+    """(the codes, how many the assessment names, which of them stand on the problem list). "Open angle glaucoma, stable" is the stage that is on the
+    list: that code is offered first, for the eyes named today. Not when today's words name a stage or a change; nothing is filed without a press."""
+    names, first, known = _list()[0], [], []
+    said = _spoken(assessment[:3000])
+    for d in found[:named]:
+        stage, kinds = problem_list._stage(d.code, d.eye), _KINDS_OF.get(d.code)
+        if any(p.code == d.code and (p.eye == d.eye or d.eye == "NA") for p in problems):
+            known.append(d.code)
+        if not (kinds or stage and stage[2] == "0") or _MOVED.search(re.sub(r"\bno (?:\w+ )?(?:progression|worsening)\b|\bnot (?:progress\w+|worse\w*)\b", " ", said, flags=I)):
+            first.append(d)
+            continue
+        wanted, mine = {"OD", "OS"} & ({d.eye} if d.eye in ("OD", "OS") else {"OD", "OS"} if d.eye == "OU" else sr.sides(said) or {"OD", "OS"}), []
+        for p in problems:
+            was, at = problem_list._stage(p.code, p.eye), 6 if p.code.startswith("E") else 5
+            if not was or was[2] in ("0", "4") or not (kinds.match(p.code.replace(".", "")) if kinds else was[0] == stage[0]) \
+                    or d.code[-2:] == "11" and p.code.replace(".", "")[5] != "1":              # "with macular edema" was said, and the list says without
+                continue
+            both = wanted & ({"OD", "OS"} if was[1] == "OU" else {was[1]})
+            if not both:
+                continue
+            code = p.code
+            if was[1] == "OU" and len(both) == 1:                               # on the list for both eyes, today said of one: that eye's code
+                bare = code.replace(".", "")
+                code = f"{bare[:3]}.{bare[3:at]}{'12'[both == {'OS'}]}{bare[at + 1:]}"
+            if code in names and code not in {x.code for x in mine}:
+                mine.append(Diagnosis(code=code, description=names[code], eye=was[1] if len(both) == 2 or was[1] != "OU" else next(iter(both))))
+        known += [x.code for x in mine]
+        first += [*mine, d]
+    rows = list({r.code: r for r in [*first, *found[named:]]}.values())
+    top = sum(1 for r in rows if r.code in {x.code for x in first})
+    return rows[:max(len(found), top)], top, [c for c in dict.fromkeys(known)]
+
+
 class Ask(BaseModel):
     model_config = ConfigDict(extra="forbid")
     q: str = Field("", max_length=200)                       # what was typed; empty = the best matches for the assessment
     assessment: str = Field("", max_length=20000)
+    problems: list[Diagnosis] = Field([], max_length=100)    # the patient's active problem list, as the screen shows it
 
 
 @app.post("/diagnosis-codes", dependencies=[Depends(auth.require_role("provider"))])
@@ -597,8 +638,8 @@ def diagnosis_codes(body: Ask) -> dict:
     if body.q.strip():
         codes = for_words(body.q, body.assessment)
         return {"codes": codes, "named": len(codes)}
-    codes, named = for_assessment(body.assessment)
-    return {"codes": codes, "named": named}
+    codes, named, known = from_chart(*for_assessment(body.assessment), body.assessment, body.problems)
+    return {"codes": codes, "named": named, "on_list": known}
 
 
 VISIT = {"92002": "Eye exam, new patient, focused", "92004": "Eye exam, new patient, full", "92012": "Eye exam, established patient, focused", "92014": "Eye exam, established patient, full",

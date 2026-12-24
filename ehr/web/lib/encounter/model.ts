@@ -38,7 +38,7 @@ export function carry(transcript: string, made: string, now: string): string {
 }
 /** A line of the plan that nobody is told about (backend/app/plan_lines.py), and the order one press makes of it: the staff get it as a task at signing. */
 export type PlanTask = { words: string; kind: string; who: string; eye: string };
-export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: { code: string; description: string }; tasks?: PlanTask[] };
+export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: { code: string; description: string }; tasks?: PlanTask[] } & Unchanged;
 /** Per quoted sentence of a "not in the draft" item (backend/app/own_words.py): its own part of the sentence, the eye that stands in that part, and advice of the
  *  same sentence nobody else asks about ("warm compresses twice a day"), which goes into the plan with it. */
 export type Own = { words: string; eye: string; also?: string };
@@ -54,7 +54,9 @@ export const saidAll = (t: string): boolean => [...t.matchAll(/(?:^|[.;,:\n]|\be
   !/\b(last|previous|prior|earlier|old|per|yesterday|ago|er|emergency|urgent|hospital|outside|mother|father|brother|sister|notes?|visit)\b/i.test(t.slice(0, m.index + 1).split(/[.;\n](?=\s|$)/).pop()!)
   && /\b(plan|return|follow[- ]?up|come back|back in|recheck|see (?:her|him|them|you)|start|stop|continue)\b/i.test(t.slice(m.index + m[0].length)));
 /** One finding the server understood in dictated words (backend/app/said_findings.lines), word for word as it would be filed. eye null: the physician picks one of `eyes` (said: its sentence, when that names an eye). */
-export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string; said?: string; instead?: string | null };
+export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string; said?: string; instead?: string | null; since?: string };
+/** "Exam unchanged" was said: the exam the lines come from, and what of it is not offered, with the reason (backend/app/unchanged.py). A line with `since` is that exam's, described on that day. */
+export type Unchanged = { last?: { on: string; provider: string } | null; out?: { structure: string; eye: "OD" | "OS" | "OU"; why: string; was: string | null }[] };
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;
 export type Note = {
@@ -137,6 +139,7 @@ export const BLOCKING = ["uncertain", "contradiction", "unsupported", "lateralit
 // says they belong, unchanged and visible for editing; the server then reviews the result like any other edit. A lost finding is
 // not copied (the words may hold a spoken correction): the physician writes it.
 export const NOT_IN_DRAFT = "not_in_draft";
+export const UNCHANGED = "findings[unchanged]";      // "exam same as last visit" was said
 export const TESTS = "test_results";      // what tests measured, in the physician's own words, one text for both eyes (backend/app/test_results.py)
 export const TEST_DONE = "test_done";     // a test done today that is not on the claim
 /** One press puts that test on the claim. */

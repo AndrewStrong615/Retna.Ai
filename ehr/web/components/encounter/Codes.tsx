@@ -14,12 +14,13 @@ type E = ReturnType<typeof useEncounter>;
  *  code, another press gives it back. The rows cannot be pressed while they are being replaced, so a press never lands on a row that just moved. */
 export function DxPick({ w, id }: { w: E; id: string }) {
   const { note, editable } = w, said = note?.findings.assessment_text ?? "";
-  const [q, setQ] = useState(""), [got, setGot] = useState<{ key: string; codes: Diagnosis[]; named: number } | null>(null), [failed, setFailed] = useState(false), [again, setAgain] = useState(0);
-  const key = JSON.stringify([q.trim(), said.trim()]), empty = !q.trim() && !said.trim();
+  const [q, setQ] = useState(""), [got, setGot] = useState<{ key: string; codes: Diagnosis[]; named: number; on_list?: string[] } | null>(null), [failed, setFailed] = useState(false), [again, setAgain] = useState(0);
+  const problems: Diagnosis[] = (w.enc?.context?.problems ?? []).filter((p: any) => p.code && icdFormatOk(p.code)).slice(0, 60).map((p: any) => ({ code: p.code, description: p.description ?? "", eye: p.eye ?? "NA" }));
+  const key = JSON.stringify([q.trim(), said.trim(), problems.map((p) => p.code)]), empty = !q.trim() && !said.trim();
   useEffect(() => {
     if (empty) return;
     let live = true;
-    const t = setTimeout(() => diagnosisCodes(q.trim(), said).then((r) => { if (live) { setGot({ ...r, key }); setFailed(false); } }, () => { if (live) setFailed(true); }), 200);
+    const t = setTimeout(() => diagnosisCodes(q.trim(), said, problems).then((r) => { if (live) { setGot({ ...r, key }); setFailed(false); } }, () => { if (live) setFailed(true); }), 200);
     return () => { live = false; clearTimeout(t); };
   }, [key, again]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!note) return null;
@@ -32,7 +33,7 @@ export function DxPick({ w, id }: { w: E; id: string }) {
   const press = (d: Diagnosis) => { const on = has(d); w.upd((n) => { const rest = n.billing.icd10_codes.filter((c) => c.code !== d.code); return { ...n, billing: { ...n.billing, icd10_codes: on ? rest : rest.length < n.billing.icd10_codes.length ? n.billing.icd10_codes.map((c) => c.code === d.code ? d : c) : [...rest, d] } }; }); };
   // the second half of a double click is no press of its own
   const row = (d: Diagnosis) => <li key={d.code}><button className="dxrow" aria-pressed={has(d)} disabled={!editable || !fresh && d !== mine} onKeyDown={noRepeat} onClick={(e) => { if (e.detail < 2) press(d); }} data-testid="dx-offer" data-code={d.code}>
-    <span className="tick" aria-hidden="true">{has(d) ? "✓" : "+"}</span><span className="what"><b className="code">{d.code}</b> {d.description}</span>{d.eye !== "NA" && <EyeB eye={d.eye} />}</button></li>;
+    <span className="tick" aria-hidden="true">{has(d) ? "✓" : "+"}</span><span className="what"><b className="code">{d.code}</b> {d.description}{got?.on_list?.includes(d.code) && <span className="muted small"> · on the problem list</span>}</span>{d.eye !== "NA" && <EyeB eye={d.eye} />}</button></li>;
   // Enter takes a code only when there is no doubt which one: a code of the list was typed, or one row is left. Typed faster than the list answers, it waits for it.
   const exact = !fresh || !q.trim() ? undefined : rows.find((r) => r.code.replace(".", "") === q.trim().toUpperCase().replace(".", "")), sure = exact ?? (fresh && q.trim() && rows.length === 1 && !mine ? rows[0] : null);
   const enter = useRef("");

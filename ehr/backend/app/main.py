@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -970,6 +970,7 @@ def context(conn, e) -> dict:
     trend = [{k: p[k] for k in ("encounter_id", "date_of_service", *MEASURED)} | {"amended": any(not a["glasses"] for a in p["amendments"])} for p in prev]
     audit.read(conn, "encounters", prev, "encounter_id")
     goals = pressure.goals(conn, pid, e, shown={p["encounter_id"] for p in prev})
+    exam = unchanged.last_exam(conn, prev)
     prev = prev[:3]
     # Open follow-ups (due, or booked). The one this visit was booked from is marked, so the screen can suggest it (also when
     # the doctor started before the front desk checked the booking in: check_in joins the two; with two bookings today, neither);
@@ -995,7 +996,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
+    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -1397,7 +1398,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         encounter_id=encounter_id, source_version=draft["version"], working_revision=wd["revision"] if live_wd else None,
         ai=ai, masked=masked, on_file=on_file, findings=body.findings, billing=body.billing, orders=body.orders,
         medications=body.medications, follow_up=body.follow_up, stops=alerts, acks=acks, legacy_ids=legacy,
-        carried=review_protocol.carried(draft["content"]), on_list=active)
+        carried=review_protocol.carried(draft["content"]), on_list=active, last=unchanged.on_file(conn, e, masked))
     r = rv["r"]
     if rv["open"]:
         raise HTTPException(422, {"code": "review_required", "problems": review_protocol.problems(rv["open"]),
@@ -1454,6 +1455,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     content = {"findings": {k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in signed.items()
                             if k not in ("encounter_id", "clinic_id", "updated_at") and v is not None},
                "provenance": r["provenance"], "corrections": r["corrections"],
+               "unchanged": rv["unchanged"],                        # findings taken over from the last exam, with the day they were described
                "acknowledged": [{"id": i["item_id"], "message": i["message"], "binding": rv["accepted"][i["item_id"]]}
                                 for i in rv["items"] if i["item_id"] in rv["accepted"]],
                "billing": body.billing.model_dump(), "orders": [o.model_dump() for o in body.orders],

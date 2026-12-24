@@ -95,7 +95,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, cds, charges, coding, db, diagnosis_search, drug_check, imaging, letters, main, med_list, physician_drafts, problem_list, said_risks, scribe, signing  # noqa: E402
+from app import additions, audit, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, main, med_list, physician_drafts, problem_list, said_risks, scribe, signing, unchanged  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -215,6 +215,8 @@ audit.read = lambda conn, table, rows, key: rows
 imaging.sweep = lambda conn: None
 letters.wanted = lambda *a: []
 main._glasses = lambda *a: None
+unchanged.history = lambda conn, e, audit: (conn.v["exams"], conn.v["given"])      # the earlier signed visits, as lib/demo.ts keeps them
+join_charts.mixed_up = lambda *a: None                    # one patient, one chart
 db.today = lambda conn: conn.v["today"]
 
 # ---------- what lib/demo.ts may ask ----------
@@ -249,7 +251,7 @@ def _sign(conn, visit, body, user):
             problems.append({"code": d.code, "description": d.description, "eye": d.eye, "replaces": [p["problem_id"] for p in old], "ended_reason": f"signed as {d.code} on {dos}"})
             on_list = [p for p in on_list if p not in old] + [{**problems[-1], "status": "active", "problem_id": None}]
     changed = signing.list_diff([ai.visit_code, *ai.procedures, *ai.diagnostics], [b.visit_code, *b.procedures, *b.diagnostics], lambda c: c.code)
-    return {"fulfilled": x["fulfilled"], "acknowledged": list(x["rv"]["accepted"]), "overridden": [why for item, why in x["stop_acked"].items() if ":given:" not in item], "corrections": x["r"]["corrections"],
+    return {"fulfilled": x["fulfilled"], "acknowledged": list(x["rv"]["accepted"]), "overridden": [why for item, why in x["stop_acked"].items() if ":given:" not in item], "corrections": x["r"]["corrections"], "unchanged": x["rv"]["unchanged"],
             "tasks": tasks, "problems": problems, "confirmed": confirmed, "met": _met(conn, {**x["lists"], "problems": on_list}),
             "unanswered": [{"label": label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]} for q in x["unanswered"]], "unclear": x["unclear"],
             "reminders": said_risks.reminders(*said_risks.not_on_chart({**x["lists"], "problems": on_list}, x["masked"])),

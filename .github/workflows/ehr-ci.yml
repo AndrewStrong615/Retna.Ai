@@ -182,7 +182,7 @@ jobs:
           - { group: records, scripts: front_desk_real.js hours_real.js imaging_real.js visit_words_real.js words_saved_real.js new_tab_real.js speech_questions_real.js exam_lines_real.js privacy_real.js access_real.js urgent_real.js calls_real.js buttons_real.js }
           - { group: old visit screen, screen: old, scripts: recalls_real.js imaging_real.js lost_answer_real.js unsigned_real.js arrivals_real.js visit_words_real.js words_saved_real.js new_tab_real.js speech_questions_real.js encounter_real.js }
           - { group: workspace, screen: default, scripts: encounter_real.js scans_real.js trends_real.js add_words_real.js refraction_real.js test_results_real.js }
-          - { group: workspace signing, scripts: encounter_readiness_real.js codes_real.js missed_treatment_real.js plan_tasks_real.js prescribe_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
+          - { group: workspace signing, scripts: encounter_readiness_real.js codes_real.js missed_treatment_real.js unchanged_real.js plan_tasks_real.js prescribe_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
           - { group: workspace drafts, scripts: encounter_combined.js }
           # a recording is spoken into the page; the only group with the real speech model
           - { group: speech, speech: '1', scripts: speech_real.js }

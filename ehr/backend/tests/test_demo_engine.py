@@ -439,6 +439,29 @@ def test_glasses_measurements(both):
     same(both, "glasses", story)
 
 
+def test_the_patient_who_comes_back_unchanged(both):
+    def story(a):
+        pid, eid = new_visit(a, {"problems": [("H40.1132", "Primary open-angle glaucoma, bilateral, moderate stage", "OU")]})
+        _, body = draft(a, eid, "Cornea clear both eyes. Lens 2+ nuclear sclerosis right eye. Macula flat both eyes. Cup to disc 0.6 both eyes. Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 4 months.", [MILD])
+        first = sign(a, eid, body)[-1][0]
+        _, eid = new_visit(a, pid=pid)
+        _, body = draft(a, eid, "Exam unchanged from last visit except cup to disc right eye 0.7. Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 4 months.", [MILD])
+        r = ok(a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, "source_draft_version": 1, "content": {k: body[k] for k in NOTE[1:]}, "review_decisions": [], "request_id": str(uuid.uuid4())}))
+        item = next(i for i in r["review"]["items"] if i["field"] == "findings[unchanged]")
+        item["last"].pop("provider")                              # the demo's physician has another name
+        for x in item["lines"]:
+            for e in ("od", "os") if x["eye"] == "OU" else (x["eye"].lower(),):
+                body["findings"][f"{x['structure']}_{e}"] = x["words"]
+        ok(a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 1, "source_draft_version": 1, "content": {k: body[k] for k in NOTE[1:]}, "review_decisions": [], "request_id": str(uuid.uuid4())}))
+        done = sign(a, eid, {**body, "working_revision": 2})[-1]
+        _, eid = new_visit(a, pid=pid)
+        c = ok(a("provider", "GET", f"/encounters/{eid}"))["context"]["last_exam"]
+        return first, item, done[0], {k: c[k] for k in ("findings", "since", "amended")}, ok(a("provider", "POST", "/diagnosis-codes", {"assessment": "primary open angle glaucoma both eyes", "problems": [{"code": "H40.1132", "description": "", "eye": "OU"}]}))
+    same(both, "comes back unchanged", story)
+    last = story(both[0])
+    assert last[1]["lines"] and last[2] == 200 and last[3]["since"]["cornea_od"] and "optic_nerve_od" not in last[3]["since"] and last[4]["codes"][0]["code"] == "H40.1132"
+
+
 def test_words_added_to_an_edited_note(both):
     def story(a):
         first = "Cornea clear both eyes. Lens OD 2+ NS. Assessment: glaucoma suspect OU. Plan: continue latanoprost. Return in 6 months."

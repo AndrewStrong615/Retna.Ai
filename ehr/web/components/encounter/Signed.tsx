@@ -9,6 +9,7 @@ import { EYE } from "@/components/Shell";
 import { SignedTreatments } from "@/components/Treatments";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { SignedGlasses } from "./Glasses";
+import { dateWords } from "@/lib/time";
 import { EyeB } from "./Header";
 import "./signing.css";
 
@@ -19,7 +20,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
   useEffect(() => askBeforeLeaving(() => amend.trim() ? "Your amendment is not saved yet. Leave and lose it?" : ""), [amend]);
   const note = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
   const c = note?.content, measured = new Set(MEASURED.map(([k]) => k));
-  const val = (k: string, e: string) => isEmpty(f[`${k}_${e}`]) ? <span className="muted">{measured.has(k) ? "not recorded" : "not examined"}</span> : <>{f[`${k}_${e}`]}{k === "iop" && " mmHg"}</>;
+  const val = (k: string, e: string) => isEmpty(f[`${k}_${e}`]) ? <span className="muted">{measured.has(k) ? "not recorded" : "not examined"}</span> : <>{f[`${k}_${e}`]}{k === "iop" && " mmHg"}{c?.unchanged?.[`${k}_${e}`] && <span className="muted small since">unchanged since {dateWords(c.unchanged[`${k}_${e}`])}</span>}</>;
   return (
     <section className="card" aria-label="Signed note" data-testid="signed-note">
       <h2>Signed note {note && <span className="muted">version {note.version} · {new Date(note.created_at).toLocaleString()}</span>}</h2>
