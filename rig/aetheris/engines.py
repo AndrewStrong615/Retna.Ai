@@ -423,7 +423,7 @@ class RigEngine:
         ps, t0 = self.ps, time.perf_counter()
         name = ps.next_free(self.frames_dir, print_id)
         stage("capture")
-        cap = None
+        cap = frame = None
         try:
             if auto or self.burst > 1:
                 # the flash + a burst; the sharpness is measured inside the calibrated circle (where crop.py cuts)
@@ -433,6 +433,7 @@ class RigEngine:
                                                   n=max(1, self.burst), region=region,
                                                   mode="auto" if auto else "manual", t_lock=t_lock,
                                                   subject=print_id)
+                frame = cap.pop("image")             # the photo just saved: no need to read it back
             else:
                 path, = self.capture.do_shoot(self.cam, self.lights, self.settings, self.frames_dir, name,
                                               subject=print_id)
@@ -444,7 +445,7 @@ class RigEngine:
         stage("prepare")
         try:
             measured = ps.measure_frame(path, self.model, self.bundle, self.site["calib"], self.keep,
-                                        on_prepared=lambda img: stage("analyse", img))
+                                        on_prepared=lambda img: stage("analyse", img), frame=frame)
         except Exception as e:                       # e.g. a frame of another size than the calibration
             raise EngineError("Could not read the photo", f"{name}: {e}")
         row, = ps.answer_rows([measured], self.bundle, self.site, eye)

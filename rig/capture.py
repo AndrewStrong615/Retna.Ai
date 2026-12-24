@@ -72,6 +72,8 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fast_retina                  # noqa: E402  (save_png: Alejandro's C++, Pillow when not built)
 import light_safety                 # noqa: E402  (rig/light_safety.py: dose budget, watchdogs, light log)
 from light_safety import LightRefused  # noqa: E402,F401  (callers catch capture.LightRefused)
 
@@ -484,8 +486,8 @@ def do_shoot(cam, lights, settings_path, out_dir, name, repeat=1, settle_s=0.3, 
                 img, md = cam.image()
             finally:
                 lights.only(None)                        # light off even if the capture failed
-            # compress_level 1: lossless and fast on the Pi (PNG compression level never changes pixels)
-            img.save(path, compress_level=1)
+            # lossless and fast on the Pi (how a PNG is packed never changes its pixels)
+            fast_retina.save_png(img, path)
             warn = differences(asked, md)
             log.writerow([fname, time.strftime("%Y-%m-%d %H:%M:%S"), os.path.basename(settings_path),
                           asked["ExposureTime"], asked["AnalogueGain"], *asked["ColourGains"],
@@ -603,7 +605,7 @@ def do_burst(cam, lights, settings_path, out_dir, name, n=BURST, region=None, mo
         if end:
             end()
     _, kept, img, md = best
-    img.save(path, compress_level=1)
+    fast_retina.save_png(img, path)
     warn = differences(asked, md)
     log_path = os.path.join(out_dir, "capture_log.csv")
     new_log = not os.path.exists(log_path)
@@ -616,7 +618,8 @@ def do_burst(cam, lights, settings_path, out_dir, name, n=BURST, region=None, mo
         log.writerow([os.path.basename(path), time.strftime("%Y-%m-%d %H:%M:%S"), os.path.basename(settings_path),
                       asked["ExposureTime"], asked["AnalogueGain"], *asked["ColourGains"], asked["LensPosition"],
                       md.get("ExposureTime"), md.get("AnalogueGain"), md.get("LensPosition"), "; ".join(warn)])
-    info = {"mode": mode, "n": len(sharp), "n_asked": n, "kept": kept, "ms_flash": 1000 * (t_done - t_on), "sharpness": sharp, "dropped": dropped,
+    # "image": the kept frame itself, so the caller need not read the big file back
+    info = {"image": img, "mode": mode, "n": len(sharp), "n_asked": n, "kept": kept, "ms_flash": 1000 * (t_done - t_on), "sharpness": sharp, "dropped": dropped,
             "settings_reported": ok_settings, "ms_lock_to_light": 1000 * (t_on - t_lock),
             "ms_light_to_first": 1000 * (t_first - t_on), "ms_burst": 1000 * (t_done - t_first),
             "ms_lock_to_first": 1000 * (t_first - t_lock)}

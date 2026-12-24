@@ -70,6 +70,7 @@ from PIL import Image
 from sklearn.metrics import roc_auc_score
 from torch.utils.data import DataLoader, Dataset
 
+import fast_retina  # Alejandro's C++ for wauc(), scikit-learn when not built
 from data import make_transforms
 from model import build_model
 from train import CumulativeLogitLoss, pick_threshold, save_predictions, sens_spec, write_json
@@ -336,7 +337,8 @@ def bootstrap_rows(patients, n_boot, seed):
 
 
 def wauc(sick, score, w=None):
-    return float(roc_auc_score(sick, score, sample_weight=w))
+    fast = fast_retina.auc(sick, score, w)            # src/retinafast.cpp when it is built; else scikit-learn
+    return fast if fast is not None else float(roc_auc_score(sick, score, sample_weight=w))
 
 
 def adabn_scores(model, paths, halves, tf, device, args):

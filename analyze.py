@@ -44,6 +44,8 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score, roc_curve
 
+import fast_retina  # Alejandro's C++ for auc(), scikit-learn when not built
+
 REFERABLE_FROM = 2
 GRADE_NAMES = {0: "none", 1: "mild", 2: "moderate", 3: "severe", 4: "proliferative"}
 
@@ -77,7 +79,8 @@ def bootstrap_weights(patients, n_boot, seed):
 
 
 def auc(sick, score, weight=None):
-    return float(roc_auc_score(sick, score, sample_weight=weight))
+    fast = fast_retina.auc(sick, score, weight)       # src/retinafast.cpp when it is built; else scikit-learn
+    return fast if fast is not None else float(roc_auc_score(sick, score, sample_weight=weight))
 
 
 def sens_spec(sick, referred, weight=None):
