@@ -12,6 +12,7 @@ import { inOrder, lastTime, offer, type ScanWords } from "@/lib/encounter/scans"
 import { useReturn } from "@/lib/useReturn";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks } from "@/components/Imaging";
 import "./scans.css";
+import { TryAgain } from "@/components/TryAgain";
 
 export type Scans = { encounter_id: string; transcript: string; note: number; mine: boolean; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
 export const SCANS_CHANGED = "aetheris:scans";   // unreadScans has a new count: heard by components/encounter/ScanHint.tsx
@@ -204,8 +205,8 @@ export function VisitScans({ encounterId, onPatient }: { encounterId: string; on
   const reload = () => Promise.all([load(), images()]);
   useReturn(() => void reload());
   // a failed refresh is said above the scans; the scans and what was typed stay
-  const Err = (err || werr) && <p className="bad" role="alert">{err || werr} <button onClick={() => void reload()}>Try again</button></p>;
-  if (!w || !d) return Err || <p className="muted">Loading…</p>;
+  const Err = <TryAgain what={w && d ? "The scans below may be out of date." : "The scans could not be loaded."} err={err || werr} again={reload} />;
+  if (!w || !d) return err || werr ? Err : <p className="muted">Loading…</p>;
   const here = d.studies.filter((s: any) => s.encounter_id === encounterId), open = new Set(w.studies.map((s) => s.study_id));
   const other = here.filter((s: any) => !open.has(s.study_id) && !["current", "resolved_no_images"].includes(s.read_status));   // to be read again, or without a picture
   const read = here.length > 0 && here.every((s: any) => ["current", "resolved_no_images"].includes(s.read_status));

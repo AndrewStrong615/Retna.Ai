@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { days, dayWith, holiday, nextOpen, notFilled, oddTime, offers, opening, places, plusDays, visitMinutes, type Hours, type Offer } from "@/lib/hours";
 import { clock } from "@/lib/time";
+import { TryAgain } from "@/components/TryAgain";
 
 // at: YYYY-MM-DDTHH:MM here. auto: the time is not typed: "looking" for a free one (nothing can be booked yet), or found and still "ours"
 export type Slot = { at: string; provider: string; auto?: "looking" | "ours" };
@@ -33,11 +34,12 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
   const tomorrow = plusDays(ymd(new Date()), 1), first = from < tomorrow ? from : tomorrow, want = due && (besides && from <= (limit ?? from) ? from : due), onward = roll && !due;
   const [again, setAgain] = useState(0), afresh = () => { setAsked(0); setLists({}); setAgain(again + 1); };      // another doctor, or a line pressed after the phone call: who is booked is read again
   const [offered, setOffered] = useState<Offer[]>([]), [chosen, setChosen] = useState<Offer | null>(null);
-  useEffect(() => void api<Hours>("/clinic/hours").then(setH).catch(() => setH({ hours: null, closures: [], failed: true })), []);
-  const read = (days: string[], on: () => boolean) => void Promise.all(days.map((x) => api<any[]>(`/appointments?day=${x}`).then((r) => [x, r], () => [x, null]))).then((got) => { if (on()) setLists((l) => ({ ...l, ...Object.fromEntries(got) })); });
+  const readHours = () => api<Hours>("/clinic/hours").then(setH).catch(() => setH({ hours: null, closures: [], failed: true }));
+  useEffect(() => void readHours(), []);
+  const read = (days: string[], on: () => boolean) => Promise.all(days.map((x) => api<any[]>(`/appointments?day=${x}`).then((r) => [x, r], () => [x, null]))).then((got) => { if (on()) setLists((l) => ({ ...l, ...Object.fromEntries(got) })); });
   useEffect(() => {
     if (!/^20\d\d-/.test(date)) return;   // a year still being typed
-    let on = true; read([date], () => on);
+    let on = true; void read([date], () => on);
     return () => { on = false; };
   }, [date, again]);
   const [asked, setAsked] = useState(0);
@@ -55,7 +57,7 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
       if (!chosen && limit && !h.failed && (own.day > limit || own.full) && !providers.length) return;      // who else could see the patient is not known yet
       const found = chosen || h.failed ? [] : offers(search, due, first, slot.provider, providers.map((p) => p.user_id), limit, want);
       const unread = [own, ...found].map((x) => x.day).filter((day) => lists[day] === undefined);
-      if (unread.length && Object.keys(lists).length < 60) { let on = true; read([...new Set(unread)], () => on); return () => { on = false; }; }
+      if (unread.length && Object.keys(lists).length < 60) { let on = true; void read([...new Set(unread)], () => on); return () => { on = false; }; }
       if (found.length) { setOffered(found); return set({ at: "", auto: "ours" }); }
       return set({ at: free(own.day, own.provider) ?? spots(own.day, own.provider)[0] ?? `${own.day}T${opening(h, own.day)}`, auto: lists[own.day] ? "ours" : undefined });
     }
@@ -84,12 +86,13 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
       {offered.map((o) => { const n = days(due!, o.day), off = holiday(h, o.day);
         return <button key={o.day + o.provider} type="button" aria-pressed={chosen === o && !!slot.auto} onClick={() => { afresh(); setChosen(o); choose({ provider: o.provider, at: `${o.day}T09:00`, auto: "looking" }); }}>
           {dayWords(`${o.day}T12:00`)} with {who(o.provider)} <span className="muted">· {o.day <= limit! ? "in time" + (o.full ? ", but that day is full" : "") : `${n} day${n === 1 ? "" : "s"} late`}{off && `. ${off} Ask first.`}</span></button>; })}</div>}
-    {slot.provider && (h?.failed || !isNaN(d.getTime())) && <p className={"sm booked-then " + (same.length || over || failed || odd || h?.failed ? "warn" : "muted")} role="status" data-testid="booked-then" style={{ flexBasis: "100%", margin: 0 }}>
+    {slot.provider && (h?.failed || !isNaN(d.getTime())) && <div className={"sm booked-then " + (same.length || over || failed || odd || h?.failed ? "warn" : "muted")} role="status" data-testid="booked-then" style={{ flexBasis: "100%", margin: 0 }}>
       {slot.auto === "looking" ? !due || providers.length ? "Looking for the first free time…" : "Waiting for the list of doctors…" : <>
         {slot.auto === "ours" && h && date !== start && !offered.length && (want ? `${dayWords(`${start}T12:00`)}: ${notFilled(h, start, slot.provider) || "no free time."} ` : `First free time after ${dayWords(`${from}T12:00`)}${notFilled(h, from, slot.provider) ? `. ${notFilled(h, from, slot.provider)}` : " (no free time)."} `)}
         {known && `${d.toLocaleDateString([], { weekday: "long" })}, ${n === 0 ? "nothing else booked" : `${n} already booked`} with this provider.`}
-        {failed && "Could not check who already has this time."}
-        {same.length > 0 && ` ${same.map((a) => `${a.first_name} ${a.last_name} has ${clock(a.starts_at)}`).join(", ")}.`}{over && ` ${over}`}{odd && <b> {odd}</b>}{h?.failed && " Could not check the opening hours."}</>}</p>}
+        {same.length > 0 && ` ${same.map((a) => `${a.first_name} ${a.last_name} has ${clock(a.starts_at)}`).join(", ")}.`}{over && ` ${over}`}{odd && <b> {odd}</b>}
+        {/* looked up again: the time that stands above stays, only what is said about it changes */}
+        <TryAgain what={[failed && "Could not check who already has this time.", h?.failed && "Could not check the opening hours."].filter(Boolean).join(" ")} err={failed || h?.failed ? "You can book all the same." : ""} again={() => Promise.all([h?.failed && readHours(), failed && read([date], () => true)])} /></>}</div>}
     {late && <p className="sm warn booked-then" role="status" style={{ flexBasis: "100%", margin: 0 }}>The doctor wanted this visit by {dayWords(`${due}T12:00`)}. If no earlier day is possible, book it: the physicians will be told.</p>}
   </>;
 }

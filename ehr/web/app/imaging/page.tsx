@@ -8,6 +8,7 @@ import { day, Msg, Shell } from "@/components/Shell";
 import { VisitScans, type Scans } from "@/components/ScanReads";
 import { CLOSED } from "@/components/CancelVisit";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks, when } from "@/components/Imaging";
+import { TryAgain } from "@/components/TryAgain";
 
 // /imaging?visit=<encounter id>: every unread scan of one visit, each beside the last one, one button to save the reads.
 export default function Imaging() {
@@ -29,6 +30,7 @@ function Visit({ id }: { id: string }) {
 function Viewer() {
   const [s, setS] = useState<any>(null);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState("");   // why it could not be loaded
   const [text, setText] = useState("");
   // A save refused because the images changed meanwhile: what changed, and whether the provider has re-reviewed the
   // images now shown. The typed text is never cleared by a refused save.
@@ -41,8 +43,8 @@ function Viewer() {
   const loadSeq = useRef(0), busy = useRef(false);
   const load = (): Promise<boolean> => {
     const mine = ++loadSeq.current;
-    return api(`/imaging/${qs("id")}`).then((v) => { if (mine !== loadSeq.current) return false; setS(v); return true; })
-      .catch((x) => { if (mine === loadSeq.current) setMsg({ text: errText(x), cls: "bad" }); return false; });
+    return api(`/imaging/${qs("id")}`).then((v) => { if (mine !== loadSeq.current) return false; setS(v); setLost(""); return true; })
+      .catch((x) => { if (mine === loadSeq.current) setLost(errText(x)); return false; });
   };
   useEffect(() => {
     if (DEMO) { setMsg({ text: "Imaging needs the real server; it is not part of this browser demo.", cls: "warn" }); return; }
@@ -59,7 +61,7 @@ function Viewer() {
       // "recorded" is shown only once the page shows what the server now holds (new read, history, image revision). If the refresh fails,
       // the save is still reported as stored, but the page says it is out of date instead of looking finished.
       const fresh = await load();
-      setMsg(fresh ? { text: done, cls: "ok" } : { text: done.replace(/\.$/, "") + " on the server, but this page could not refresh. Reload before saving again.", cls: "warn" });
+      setMsg(fresh ? { text: done, cls: "ok" } : { text: done.replace(/\.$/, "") + " on the server, but this page could not refresh. Press Try again before saving again.", cls: "warn" });
     } catch (x: any) {
       if (x?.detail?.code === "images_changed") { setChanged(x.detail); setMsg(null); await load(); }   // refresh the images, keep the text
       else { setMsg({ text: errText(x), cls: "bad" }); if (x?.status === 409) await load(); }
@@ -67,7 +69,8 @@ function Viewer() {
   }
   const saveRead = () => review(`/imaging/${s.study_id}`, "PUT", { interpretation: text.trim() }, "Read recorded.");
   const resolve = () => review(`/imaging/${s.study_id}/resolve-no-images`, "POST", { reason: reason.trim() }, "Study closed without a read.");
-  if (!s) return <Shell><Msg m={msg} />{!msg && <p className="muted">Loading...</p>}</Shell>;
+  const again = <TryAgain what={s ? "This page may be out of date." : "The scan could not be loaded."} err={lost} again={load} />;
+  if (!s) return <Shell><Msg m={msg} />{!msg && !lost && <p className="muted">Loading...</p>}{again}</Shell>;
   const p = s.patient;
   const nr = (v: any) => (v === null || v === undefined || v === "" ? <span className="muted">not recorded</span> : v);
   const rows: [string, any][] = [
@@ -97,7 +100,7 @@ function Viewer() {
         <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{KINDS[s.kind] ?? s.kind} · <EyeTag eye={s.eye} /></h1>
           <div className="sub">{p.last_name}, {p.first_name} · DOB {p.dob} · {studyDate(s)}{s.source_device ? ` · ${s.source_device}` : ""} · filed by {s.created_by_name ?? "unknown"} {when(s.created_at)}</div></div>
           <div className="r"><a className="btn" href={link(`/patient?id=${p.patient_id}`)}>Chart</a></div></div>
-        <Msg m={msg} />
+        <Msg m={msg} />{again}
         {!s.storage.production_ready && <p className="callout" style={{ margin: "0 0 12px" }}>Development image storage ({s.storage.backend}): not for real patients</p>}
         <h2 className="sr">Images</h2>
         {s.instances.length === 0 && <p className="muted">No images in this study yet.</p>}

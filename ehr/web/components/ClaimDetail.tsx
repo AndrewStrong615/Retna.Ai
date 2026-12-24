@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
 import { usd } from "@/components/Account";
+import { TryAgain } from "@/components/TryAgain";
 
 export const codeText = (r: any) => (r.cpt_codes ?? []).map((c: any) => [c.code, ...c.modifiers].join("-") + (c.units > 1 ? ` x${c.units}` : "")).join(" · ");
 const dxText = (r: any) => (r.icd10_codes ?? []).map((d: any) => d.code).join(" · ");
@@ -13,13 +14,14 @@ export const CORRECTABLE = ["review", "rejected", "error", "denied", "paid"];
 
 export function ClaimDetail({ id, edit, onDone, onChange, onClose }: { id: string; edit: boolean; onDone: (text: string) => void; onChange: () => void; onClose: () => void }) {
   const [c, setC] = useState<any>(null);
-  const [err, setErr] = useState("");
-  const load = () => api(`/claims/${id}`).then(setC).catch((x) => setErr(errText(x)));
+  const [err, setErr] = useState(""), [lost, setLost] = useState("");   // lost: why the claim could not be loaded
+  const load = () => api(`/claims/${id}`).then((x) => { setC(x); setLost(""); }).catch((x) => setLost(errText(x)));
   useEffect(() => void load(), [id]);
   const late = async (old: string) => { setErr(""); try { await api(`/claims/${old}/remit`, { method: "POST" }); } catch (x) { setErr(errText(x)); } await load(); };
-  if (!c) return <p className={err ? "bad" : "muted"} role={err ? "alert" : undefined}>{err || "Loading the claim…"}</p>;
+  const again = <TryAgain what={c ? "The claim below may be out of date." : "The claim could not be loaded."} err={lost} again={load} />;
+  if (!c) return <>{!lost && <p className="muted">Loading the claim…</p>}{again}</>;
   return (
-    <div className="box" data-testid="claim-detail">
+    <div className="box" data-testid="claim-detail">{again}
       <h2>Claim history<span className="r"><button className="mini" onClick={onClose}>Close</button></span></h2>
       <ol style={{ margin: "0 0 12px", paddingLeft: 20 }}>
         {c.versions.map((v: any) => (

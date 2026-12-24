@@ -7,6 +7,7 @@ import { billing, ClaimDetail, codeText, CORRECTABLE, sentence, StillWaiting, ta
 import { Msg, Shell } from "@/components/Shell";
 import { usd } from "@/components/Account";
 import { SecondClaims } from "@/components/SecondClaims";
+import { TryAgain } from "@/components/TryAgain";
 
 const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad", denied: "bad", error: "bad", review: "warn", pending: "warn", queued: "warn", submitting: "warn" };
 
@@ -17,9 +18,12 @@ const settled = (r: any, x: string) => (!r.no_insurer && x.startsWith("no insura
 export default function Claims() {
   const [rows, setRows] = useState<any[]>([]), [seconds, setSeconds] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState(""), [lostSeconds, setLostSeconds] = useState(""), [known, setKnown] = useState(false);   // known: the list has come at least once
   const [tab, setTab] = useState<number | null>(null);
   const [open, setOpen] = useState<{ id: string; edit: boolean; wait?: boolean } | null>(null);
-  const load = (background = false) => Promise.all([api("/claims", { background }).then(setRows), !DEMO && billing() && api("/second-claims", { background }).then(setSeconds)]).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  const loadRows = (background = false) => api("/claims", { background }).then((x) => { setRows(x); setLost(""); setKnown(true); }).catch((x) => setLost(errText(x)));
+  const loadSeconds = async (background = false) => { if (!DEMO && billing()) await api("/second-claims", { background }).then((x) => { setSeconds(x); setLostSeconds(""); }).catch((x) => setLostSeconds(errText(x))); };
+  const load = (background = false) => Promise.all([loadRows(background), loadSeconds(background)]);
   // Every 5 s while a claim is just going out, else once a minute: the list holds every unpaid claim, and each read is audited.
   const moving = rows.some((r) => ["pending", "queued", "submitting"].includes(r.clearinghouse_status) && Date.now() - Date.parse(r.next_attempt_at ?? r.created_at) < 120000);
   useEffect(() => void load(), []);
@@ -28,7 +32,7 @@ export default function Claims() {
   const act = async (id: string, what: string, said = `${what} done`, body?: any) => {
     setBusy(id);
     try { await api(`/claims/${id}/${what}`, { method: "POST", body }); setMsg({ text: `Claim ${id.slice(0, 8)}: ${said}`, cls: "ok" }); await load(); }
-    catch (x) { setMsg({ text: errText(x), cls: "bad" }); if ((x as any)?.status === 409) await api("/claims").then(setRows).catch(() => {}); }   // it changed meanwhile: show how it stands, below the reason
+    catch (x) { setMsg({ text: errText(x), cls: "bad" }); if ((x as any)?.status === 409) await loadRows(); }   // it changed meanwhile: show how it stands, below the reason
     setBusy("");
   };
   const show = (id: string, edit: boolean, wait = false) => { setTab(t); setOpen((o) => ({ id, edit: edit || (o?.id === id && o.edit), wait: wait || (o?.id === id && !!o.wait) })); };   // stay on this tab, and never close a half-filled form
@@ -49,8 +53,10 @@ export default function Claims() {
   const mine = rows.filter((r) => (billing() ? r.attention : r.can_answer)).length + seconds.filter((s) => s.attention).length;
   return (
     <Shell crumb={<b>Claims</b>} right={<span className="chipl">Test clearinghouse · nothing sent to payers</span>}>
-      <div className="ph"><div><h1>Claims</h1><div className="sub">${unpaid.toFixed(2)} not paid yet · {mine} need{mine === 1 ? "s" : ""} you</div></div>{billing() && <a className="r btn" href={link("/claims/prices")}>Prices</a>}</div>
+      <div className="ph"><div><h1>Claims</h1><div className="sub">{known ? `$${unpaid.toFixed(2)} not paid yet · ${mine} need${mine === 1 ? "s" : ""} you` : !lost && "Loading..."}</div></div>{billing() && <a className="r btn" href={link("/claims/prices")}>Prices</a>}</div>
       <Msg m={msg} />
+      <TryAgain what={known ? "The claims below may be out of date." : "The claims could not be loaded."} err={lost} again={() => loadRows()} />
+      <TryAgain what="The claims to second insurers could not be loaded." err={lostSeconds} again={() => loadSeconds()} />
       <SecondClaims rows={seconds} done={(m) => { setMsg(m); return load(); }} />
       <div className="tabs" role="tablist">{GROUPS.map(([l, f], k) => <button key={l} role="tab" aria-selected={t === k} className={t === k ? "on" : ""} onClick={() => setTab(k)}>{l}<b>{rows.filter(f).length}</b></button>)}</div>
       <div style={{ overflowX: "auto" }}><table>

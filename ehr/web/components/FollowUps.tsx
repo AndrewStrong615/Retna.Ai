@@ -8,6 +8,7 @@ import { Msg } from "@/components/Shell";
 import { LanguageChip } from "@/components/Language";
 import { days } from "@/lib/hours";
 import { alsoThen, BookingTime, canBook, ymd, type Doctor, type Slot } from "@/components/BookingTime";
+import { TryAgain } from "@/components/TryAgain";
 
 const when = (s: string) => `${new Date(s).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} ${clock(s)}`;
 const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelled", "checked-in": "Seen, follow-up left open,", left: "Left without being seen" };
@@ -22,17 +23,16 @@ export function FollowUps() {
   const [open, setOpen] = useState<Slot & { id: string; how: "book" | "close"; reason: string; n: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
-  const load = () => Promise.all([api("/recalls"), api("/appointments?unresolved=true")]).then(([r, a]) => { setRows(r); setPast(a); });
-  useEffect(() => {
-    load().catch((x) => setMsg({ text: errText(x), cls: "bad" }));
-    api("/providers").then(setProviders).catch((x) => setMsg({ text: `The list of doctors did not load: ${errText(x)}`, cls: "bad" }));
-  }, []);
+  const [lost, setLost] = useState(""), [noDoctors, setNoDoctors] = useState("");   // why the lists, or the doctors, could not be loaded
+  const load = () => Promise.all([api("/recalls"), api("/appointments?unresolved=true")]).then(([r, a]) => { setRows(r); setPast(a); setLost(""); }).catch((x) => setLost(errText(x)));
+  const loadDoctors = () => api("/providers").then((x) => { setProviders(x); setNoDoctors(""); }).catch((x) => setNoDoctors(errText(x)));
+  useEffect(() => { void load(); void loadDoctors(); }, []);
   // One request at a time; the list is read again afterwards, also when the server refused (someone else was faster).
   const act = async (path: string, body: any, ok: string) => {
     if (busy) return;
     setBusy(true);
     try { const x = await api(path, { body }); setMsg({ text: ok + (x?.late ? TOLD : "") + alsoThen(x), cls: x?.also_then?.length || x?.unusual ? "warn" : "ok" }); setOpen(null); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
-    await load().catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+    await load();
     setBusy(false);
   };
   const start = (r: any, how: "book" | "close") => {   // from tomorrow on; BookingTime goes to the day it is due, or the nearest open one
@@ -48,6 +48,8 @@ export function FollowUps() {
       <h2 id="fu-h">Follow-ups to book</h2>
       <p className="muted sm">From signed plans and missed appointments. Each stays here until it is booked, or closed with a reason.</p>
       <Msg m={msg} />
+      <TryAgain what={rows ? "The follow-ups below may be out of date." : "The follow-ups could not be loaded."} err={lost} again={load} />
+      <TryAgain what="The list of doctors did not load." err={noDoctors} again={loadDoctors} />
       {past.length > 0 && <div className="qlist" style={{ marginBottom: 12 }} data-testid="unresolved">
         <div className="grp">What happened to these appointments? <em>{past.length}</em></div>
         {past.map((a) => <div key={a.appointment_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{who(a)}</b> <LanguageChip p={a} />
@@ -58,7 +60,7 @@ export function FollowUps() {
       </div>}
       <div className="qlist">
         {rows?.length === 0 && <p className="empty">Every follow-up is booked.</p>}
-        {rows === null && !msg && <p className="empty">Loading…</p>}
+        {rows === null && !lost && <p className="empty">Loading…</p>}
         {rows?.map((r) => (
           <div key={r.recall_id} className="li" style={{ flexWrap: "wrap" }}>
             <div style={{ flex: "1 1 260px", minWidth: 0 }}><b>{who(r)}</b> · {r.reason || "follow-up"} <LanguageChip p={r} />

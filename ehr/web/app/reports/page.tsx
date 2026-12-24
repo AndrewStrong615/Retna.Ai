@@ -3,13 +3,15 @@
 import { useEffect, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { Shell } from "@/components/Shell";
+import { TryAgain } from "@/components/TryAgain";
 
 const pct = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(Number(x) * 100)}%`);
 export default function Reports() {
   const [m, setM] = useState<any>(null);
   const [err, setErr] = useState("");
-  useEffect(() => void api("/reports/metrics").then(setM).catch((x) => setErr(errText(x))), []);
-  if (!m) return <Shell title="Reports">{err ? <p className="bad">{err}</p> : <p className="muted">Loading...</p>}</Shell>;
+  const load = () => api("/reports/metrics").then(setM).catch((x) => setErr(errText(x)));
+  useEffect(() => void load(), []);
+  if (!m) return <Shell title="Reports">{!err && <p className="muted">Loading...</p>}<TryAgain what="The reports could not be loaded." err={err} again={load} /></Shell>;
   const v = m.visits;
   const tiles: [string, string, string][] = [
     ["Signed visits", String(v.signed), `last ${m.days} days`],

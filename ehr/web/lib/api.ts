@@ -155,38 +155,95 @@ export function detailText(d: any): string {
 // background: a request the page makes on its own (a poll). The server does not count it as the person working, so a
 // screen left open does not keep the session alive past the idle timeout.
 // raw: a file sent as the request body as it is (imaging uploads), with its Content-Type `type`.
-export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: string; background?: boolean; raw?: Blob; type?: string; headers?: Record<string, string>; signal?: AbortSignal } = {}, retried = false): Promise<T> {
-  const bearer = opts.auth ?? token();
-  if (DEMO) return demoApi(path, opts.method ?? (opts.body ? "POST" : "GET"), opts.body, bearer).catch((e) => {
+type Opts = { method?: string; body?: unknown; auth?: string; background?: boolean; raw?: Blob; type?: string; headers?: Record<string, string>; signal?: AbortSignal };
+
+// Weak wireless. A READ that got no answer, or a server fault (5xx), is asked again by itself, twice within a few seconds; one that stays silent
+// is given up instead of hanging. 401, 403, 404, 409 ... are answers: asked once. A SAVE is never sent twice from here, whatever happens: it may
+// have arrived, and the pages that save have their own rules for a lost answer (afterLostAnswer). Everything that is not surely a read is a save.
+// These POST routes only look something up; backend/tests/test_asked_again.py proves for each that it changes nothing but the access log.
+const LOOKS_UP = /^\/(patients\/search|diagnosis-codes|imaging\/instances\/[^/]+\/links|patients\/[^/]+\/calls\/check|encounters\/[^/]+\/(check-meds|medication-list|urgent-check))$/;
+const AGAIN_MS = [600, 1800];     // the waits before the second and the third try
+const SILENCE_MS = 10000;         // nothing heard for so long, also in the middle of an answer: this try is over. A slow answer that still arrives is not cut
+const LAST_START_MS = 12000;      // no new try after that, so a dead connection is said after about 20 s
+const methodOf = (o: Opts) => o.method ?? (o.body || o.raw ? "POST" : "GET");
+const isRead = (path: string, o: Opts) => methodOf(o) === "GET" || (methodOf(o) === "POST" && !o.raw && LOOKS_UP.test(path));
+const NO_ANSWER = "The server did not answer. Check the wireless connection.", FAULT = "The server had a problem.";
+
+export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
+  if (DEMO) return demoApi(path, opts.method ?? (opts.body ? "POST" : "GET"), opts.body, opts.auth ?? token()).catch((e) => {
     if (e.message === "not signed in" && location.pathname !== BASE + "/") go("/");
     throw e;
   });
-  const res = await fetch("/api" + path, {
-    method: opts.method ?? (opts.body || opts.raw ? "POST" : "GET"),
+  if (!isRead(path, opts)) return ask<T>(path, opts);
+  // every try of one read carries the same number: in the access log they are one look at the chart (audit.py)
+  const start = Date.now(), number = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+  for (let n = 0; ; n++) {
+    try { return await ask<T>(path, opts, number); }
+    catch (x: any) {
+      const lost = !x?.status || x.status >= 500;
+      if (!lost || x.signIn || opts.signal?.aborted || n === AGAIN_MS.length || Date.now() - start > LAST_START_MS) throw x;
+      await new Promise((r) => setTimeout(r, AGAIN_MS[n] * (0.75 + Math.random() / 2)));   // not all tablets of a clinic at the same moment
+      if (opts.signal?.aborted) throw opts.signal.reason;
+    }
+  }
+}
+
+/** Fetches a read and its whole answer, giving up after SILENCE_MS without a sign of life. */
+async function fetchRead(url: string, init: RequestInit): Promise<{ res: Response; data: any }> {
+  const stop = new AbortController(), theirs = init.signal, leave = () => stop.abort(theirs!.reason);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const alive = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), SILENCE_MS); };
+  if (theirs?.aborted) leave(); else theirs?.addEventListener("abort", leave);
+  alive();
+  try {
+    const res = await fetch(url, { ...init, signal: stop.signal });
+    alive();
+    let text = "";
+    if (res.body) for (const from = res.body.getReader(), words = new TextDecoder(); ;) {
+      const { done, value } = await from.read();
+      if (done) { text += words.decode(); break; }
+      alive(); text += words.decode(value, { stream: true });
+    }
+    let data = null;
+    try { data = JSON.parse(text); } catch (x) { if (res.ok) throw x; }   // an answer cut off on its way, or the sign-in page of a guest network, is no answer
+    return { res, data };
+  } catch {
+    if (theirs?.aborted) throw theirs.reason;
+    throw new Error(NO_ANSWER);   // without a status, like every request that got no answer
+  } finally { clearTimeout(timer); theirs?.removeEventListener("abort", leave); }
+}
+
+// One request (and once more after a refreshed sign-in). number: it is a read, see api().
+async function ask<T>(path: string, opts: Opts, number?: string, retried = false): Promise<T> {
+  const bearer = opts.auth ?? token(), url = "/api" + path;
+  const init: RequestInit = {
+    method: methodOf(opts),
     headers: { "Content-Type": opts.raw ? opts.type ?? "application/octet-stream" : "application/json", "X-Requested-With": "aetheris",
-      ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(opts.headers ?? {}) },
+      ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(number ? { "X-Aetheris-Read": number } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(opts.headers ?? {}) },
     body: opts.raw ?? (opts.body ? JSON.stringify(opts.body) : undefined), signal: opts.signal,
-  });
+  };
+  const read = number ? await fetchRead(url, init) : null, res = read?.res ?? await fetch(url, init);
   if (res.status === 401 && opts.auth === undefined && typeof window !== "undefined" && !onLogin()) {
     // refused with an older token than the one this tab holds by now (this answer came after a refresh): just ask again
     const newer = !!token() && token() !== bearer;
     const fresh = retried ? false : newer || await refreshSession();
-    if (fresh) return api<T>(path, opts, !newer);   // one retry after a refresh; asking again with a newer token does not use it up
-    if (fresh === null) throw Object.assign(new Error("The server could not be reached. Try again shortly."), { status: 503 });
+    if (fresh) return ask<T>(path, opts, number, !newer);   // one retry after a refresh; asking again with a newer token does not use it up
+    if (fresh === null) throw Object.assign(new Error("The server could not be reached. Try again shortly."), { status: 503, signIn: true });   // the refresh has its own waiting time and rules: asked again by a person only
     return sessionEnded();
   }
-  const data = await res.json().catch(() => null);
+  const data = read ? read.data : await res.json().catch(() => null);
   if (!res.ok) {
     const d = data?.detail;
     // Two charts of one person were joined while this page was open: what is being saved goes to the one that stayed, instead of being lost, and what the page reads after that
     // comes from there too (else a payment that was saved looks lost, and is taken twice). Not the changed name or details of a chart (/correct, PATCH): they are looked at
     // beside the other chart's first; not the join itself; and not the chart as a whole, whose page moves to the one that stayed.
-    const how = opts.method ?? (opts.body ? "POST" : "GET");
+    const how = methodOf(opts);
     if (d?.code === "joined" && !opts.raw && !/\/(join|apart|correct)\b/.test(path) && (how === "POST" || how === "GET" && path.startsWith(`/patients/${d.was}/`))) {
       const there = (x: string) => x.replaceAll(d.was, d.joined_into), again = opts.body ? there(JSON.stringify(opts.body)) : undefined;
-      if (there(path) !== path || again !== JSON.stringify(opts.body)) return api<T>(there(path), { ...opts, body: again ? JSON.parse(again) : undefined });
+      if (there(path) !== path || again !== JSON.stringify(opts.body)) return ask<T>(there(path), { ...opts, body: again ? JSON.parse(again) : undefined }, number);
     }
-    throw Object.assign(new Error(detailText(d ?? res.statusText)),
+    const said = detailText(d ?? res.statusText);
+    throw Object.assign(new Error(number && res.status >= 500 && /^(internal server error|bad gateway|service unavailable|gateway time-?out)?$/i.test(said) ? FAULT : said),
       { status: res.status, detail: d });
   }
   return data as T;

@@ -8,6 +8,7 @@ import { askBeforeLeaving } from "@/lib/keys";
 import { clock, dateWords, minsSince, span } from "@/lib/time";
 import { whenFree } from "@/lib/urgent";
 import { LanguageChip } from "./Language";
+import { TryAgain } from "@/components/TryAgain";
 
 type Med = { med_id: string; line: string; alerts: { severity: string; message: string }[] };
 type Call = { given?: string[]; call_id: string; patient_id: string; first_name: string; last_name: string; said: string; words: string[]; urgent: boolean; first: boolean; state: string; taken_at: string; taken_by_name: string; call_back: string | null; whose: string | null; mine: boolean;
@@ -91,7 +92,7 @@ export function TakeCall({ pid, phone, calls, onSaved }: { pid: string; phone: s
             <button className="primary" disabled={off}>{busy ? "Sending…" : why.length ? "Send to the doctor" : "Eye problem: put it first"}</button></>}</span></div>
       </form>
       {msg && <p className={"msg " + msg.cls} role="status">{msg.text}</p>}
-      {err && <p className="bad" role="alert">Could not check what became of the calls below: {err}</p>}
+      <TryAgain what="Could not check what became of the calls below." err={err} again={() => load()} />
       {waits.map((c) => <Waiting key={c.call_id} c={c} say={(text) => setMsg({ cls: "bad", text })} hold={(on) => { if (on) held.current.add(c.call_id); else held.current.delete(c.call_id); }} done={() => load(false, c.call_id)} />)}
       {told.map((c) => <div key={c.call_id} className="waitcall" data-testid="told-call"><div>“{c.said}”</div><div className="m"><b>{c.doctor} has answered: {[c.answer !== "line" && ANSWER[c.answer], c.answer_words && `“${c.answer_words}”`].filter(Boolean).join(", ")}</b> ({age(c.answered_at)})</div></div>)}
     </section>);
@@ -147,7 +148,7 @@ export function WaitingCalls({ hold }: { hold: boolean }) {   // hold: a form is
   const own = useRef(new Set<string>()), { rows, err, load } = useCalls("/calls?brief=true", () => hold || own.current.size > 0);
   useEffect(() => { if (!hold && rows) void load(true); }, [hold]);
   const [said, say] = useState("");
-  const bad = <>{err && <p className="bad" role="alert">Could not check for calls that wait for a doctor: {err}</p>}{said && <p className="bad" role="alert">{said}</p>}</>;
+  const bad = <><TryAgain what="Could not check for calls that wait for a doctor." err={err} again={() => load()} />{said && <p className="bad" role="alert">{said}</p>}</>;
   if (!rows?.length) return bad;
   return <section aria-label="Calls that wait for a doctor" className="calls" style={{ marginBottom: 26 }}><h2>Calls that wait for a doctor</h2>{bad}
     {rows.map((c) => <Waiting key={c.call_id} c={c} say={say} hold={(on) => { if (on) own.current.add(c.call_id); else own.current.delete(c.call_id); }} done={() => load(false, c.call_id)} name={<><a className="nmlink" href={link(`/patient?id=${c.patient_id}`)}>{c.last_name}, {c.first_name}</a> <LanguageChip p={c as any} /></>} />)}</section>;
@@ -203,7 +204,7 @@ export function DoctorCalls({ patient, answered, hold, again }: { patient?: stri
     } catch { /* the next look tries again */ }
   };
   useEffect(() => { const t = setInterval(() => Object.keys(lostIds.current).forEach((id) => void settle(id)), 8000); return () => clearInterval(t); }, []);
-  if (err && !rows) return <p className="bad" role="alert">Could not check for patients&apos; calls: {err}</p>;
+  if (err && !rows) return <TryAgain what="Could not check for patients' calls." err={err} again={() => load()} />;
   const open = rows ?? [], gone = Object.values(mine).filter((x) => !open.some((c) => c.call_id === x.c.call_id));
   const lost = note && !open.some((c) => c.call_id === note.id) ? note.text : "";
   const news = (fresh ?? []).filter((c) => !open.some((o) => o.call_id === c.call_id)), hot = news.find((c) => c.first);

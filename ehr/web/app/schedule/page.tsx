@@ -12,6 +12,7 @@ import { ToMove } from "@/components/ToMove";
 import { clinicClosed, closedDay, doctorAway, type Hours } from "@/lib/hours";
 import { LanguageChip } from "@/components/Language";
 import { PatientPicker, type Patient } from "@/components/PatientPicker";
+import { TryAgain } from "@/components/TryAgain";
 
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString();
 
@@ -29,19 +30,21 @@ export default function Schedule() {
   const begun = useRef(false); begun.current = adding;   // a form is open: a call that loads slowly does not take its place
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [lost, setLost] = useState(""), [noDoctors, setNoDoctors] = useState("");   // why the day, or the list of doctors, could not be loaded
   const [seen, setSeen] = useState<{ a: any; by: string } | null>(null);   // the doctor signed a visit today before this check-in: which visit is it?
   const asked = useRef(0);   // the newest request wins: a late answer never shows one day's rows under another date
   const shownDay = useRef(date); shownDay.current = date;   // the day on screen now, not the one when a button was pressed
   const [hours, setHours] = useState<Hours | null>(null);
-  const load = (n = ++asked.current, day = shownDay.current, background = false) => api(`/appointments?day=${day}`, { background }).then((r) => { if (n === asked.current) setGot({ day, rows: r }); })
-    .catch((x) => { if (n === asked.current && !background) setMsg({ text: errText(x), cls: "bad" }); });
+  const load = (n = ++asked.current, day = shownDay.current, background = false) => api(`/appointments?day=${day}`, { background }).then((r) => { if (n === asked.current) { setGot({ day, rows: r }); setLost(""); } })
+    .catch((x) => { if (n === asked.current && !background) setLost(errText(x)); });
   useEffect(() => {
     void load();
     const t = setInterval(() => void load(asked.current, shownDay.current, true), 20000);   // shows who the doctor is finished with
     return () => clearInterval(t);
   }, [date]);
   useEffect(() => void api<Hours>("/clinic/hours", { background: true }).then(setHours).catch(() => {}), [got]);   // only for the words "closed" and "away" under the date
-  useEffect(() => void api("/providers").then(setProviders).catch((x) => setMsg({ text: `The list of doctors did not load: ${errText(x)}`, cls: "bad" })), []);
+  const loadDoctors = () => api("/providers").then((x) => { setProviders(x); setNoDoctors(""); }).catch((x) => setNoDoctors(errText(x)));
+  useEffect(() => void loadDoctors(), []);
   useEffect(() => setBooking((b) => (b && !b.provider ? { ...b, provider: own(b.p, !!b.move) } : b)), [providers, booking?.call?.task]);   // the list came after the patient was chosen, or a call opened the form
 
   useEffect(() => {   // "Book" on a doctor's "come today": patient, doctor, today and their words are filled in
@@ -54,7 +57,7 @@ export default function Schedule() {
       const said = c.said.slice(0, 200).trim();
       setAdding(true);
       start({ ...c, provider_id: c.doctor_id ?? c.answered_by }, { reason: said, call: { task, said, today: c.answer === "today" } });
-    }).catch((x) => setMsg({ text: `Could not open the call: ${errText(x)}`, cls: "bad" }));
+    }).catch((x) => setMsg({ text: `Could not open the call. ${errText(x)} Press Book on the task again.`, cls: "bad" }));
   }, []);
   const reason = booking?.reason.trim() ?? "", of = `${booking?.p.patient_id}|${reason}`, plain = !booking || !!booking.move || DEMO || role() === "provider" || reason.length < 2 || reason === booking.call?.said;   // nothing to ask about
   const check = () => api<{ ask: boolean }>(`/patients/${booking!.p.patient_id}/calls/check`, { body: { said: reason, booked: true }, background: true })
@@ -122,6 +125,8 @@ export default function Schedule() {
           {doctors.map((d) => <option key={d.user_id} value={d.user_id}>{d.full_name}</option>)}{doctor && !doctors.some((d) => d.user_id === doctor) && <option value={doctor}>Nobody that day</option>}</select>}
           <button className="primary" disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book appointment"}</button></div></div>
       <Msg m={msg} />
+      <TryAgain what="The appointments of this day could not be loaded." err={lost} again={() => load()} />
+      <TryAgain what="The list of doctors did not load." err={noDoctors} again={loadDoctors} />
       <ToMove again={got} busy={busy || adding} onMove={(a) => move(a, true)} />
       {seen && <div className="callout" role="alert" style={{ marginBottom: 14 }}><b>{seen.by} has already seen {seen.a.first_name} {seen.a.last_name} today and signed the visit.</b>
         <div>Was that this appointment ({clock(seen.a.starts_at)}{seen.a.reason ? `, ${seen.a.reason}` : ""})?</div>
