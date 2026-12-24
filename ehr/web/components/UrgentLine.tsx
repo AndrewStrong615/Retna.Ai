@@ -1,11 +1,17 @@
 "use client";
-// On an open visit: a measurement that must not wait (the server decides, app/urgent.py). "Noted" puts the patient back in the usual order for these values
+// On an open visit: a measurement or words that must not wait (the server decides, app/urgent.py). "Noted" puts the patient back in the usual order for these values
 // or better ones; the reason stays. Only the visit's own doctor can note it. The sidebar reads today's list every 20 s; when that list says something else
 // about this patient than this page does, the page reads its chart again (one more look at the chart only when there is news).
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { clock } from "@/lib/time";
 import { say, VISITS } from "@/lib/urgent";
+
+// The visit's reason on a list. Worrying words that move nobody (`worry`) stand out: the reason itself, or before it what was said on the phone.
+export function Reason({ e, none }: { e: any; none: string }) {
+  const worry: string[] = e.worry ?? [], own = e.chief_complaint;
+  return <>{worry.filter((w) => w !== own).map((w) => <span key={w} className="warn" data-testid="worry">{w} · </span>)}{worry.includes(own) ? <span className="warn" data-testid="worry">{own}</span> : own || none}</>;
+}
 
 const state = (u: any) => `${say(u)}|${u?.first ?? ""}`;
 export function UrgentLine({ enc, provider, refresh }: { enc: any; provider: boolean; refresh: (background?: boolean) => unknown }) {

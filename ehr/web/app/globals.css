@@ -413,12 +413,12 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 @media (max-width: 700px) { .dchart .known3 .lists { grid-template-columns: 1fr; gap: 12px; } .dchart .visit { grid-template-columns: 70px minmax(0, 1fr); } }
 @media (pointer: coarse) { .ws .dchart .editable > button { min-width: 44px; } .dchart details summary { min-height: 44px; } .dchart .visit > a { min-height: 44px; margin: -9px 0; padding: 9px 0; } }
 
-/* urgent measurements (lib/urgent.ts): the only red on the lists */
+/* who must not wait (lib/urgent.ts): the only red on the lists */
 .urgt { color: var(--bad); font-weight: 600; } .sdot.urg { background: var(--bad); }
 .qlist .grp.urg { background: #fdf3f1; color: var(--bad); }
 .nextcard.urg { background: #fdf3f1; border-color: #f3d2ca; } .nextcard small .urgt { color: var(--bad); } .nc-urg { margin: 0; color: var(--bad); font-size: 15px; font-weight: 600; }
 .side em.urg { background: var(--bad); color: #fff; min-width: 20px; padding: 0 7px; } .side a.upnext.urg { background: #fdf3f1; border-color: #f3d2ca; } .side a.upnext.urg small, .side a.upnext.urg span { color: var(--bad); }
-.side .slot small.urgt { color: var(--bad); } .side .slot.cur small.urgt { color: #ffb4a8; }
+.side .slot small.urgt { color: var(--bad); } .side .slot.cur small.urgt { color: #ffb4a8; } .side .slot small.warn { color: var(--warn); } .side .slot.cur small.warn { color: #f0c96a; }
 .urgbar { display: none; }
 @media (max-width: 900px) { .urgbar { display: block; padding: 10px 16px; background: #fdf3f1; color: var(--bad); border-bottom: 1px solid #f3d2ca; text-decoration: none; font-size: 14px; } }
 .urgline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 16px 0 0; padding: 8px 14px; border-radius: 10px; background: #fdeceb; color: #9d1c12; font-size: 15px; }

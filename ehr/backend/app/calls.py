@@ -20,12 +20,11 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, db, drug_check, med_list, said_risks, scribe_review, treatments
-from .call_words import ordinary, worrying
+from .call_words import AFTER_TREATMENT, ordinary, worrying
 from .main import FRONT, _patient_exists, _send_rx, _task, app, chart_lists, conn_for
 from .textcheck import required_text, trim
 
 DESK = tuple(r for r in FRONT if r != "provider")      # who writes a call down; a doctor on the phone needs nobody's answer
-AFTER_TREATMENT = 30      # days in which an injection, a laser or an operation is named beside a call. Ours: an eye doctor must confirm it, like the words
 AGAIN_AFTER = dt.timedelta(minutes=60)      # "I will call" was pressed, or "come today", and an hour later it has not happened
 WEEK = 7
 OPEN = (None, "callback", "again")      # the newest answer: a doctor still has to answer

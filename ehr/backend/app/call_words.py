@@ -14,6 +14,8 @@ A reason without a known word is asked about ("Eye problem" or "Can wait"), unle
 """
 import re
 
+AFTER_TREATMENT = 30      # days in which an injection, a laser or an operation is named beside a call. Ours: an eye doctor must confirm it, like the words
+
 # What is shown as the reason -> the words. `quiet`: common in the reason of an ordinary booking ("blurry near vision, new glasses"), where the patient is
 # coming anyway: there it counts only beside a word of haste (_HASTE). In a call it always counts.
 _W = [
@@ -153,3 +155,46 @@ def _found(text: str) -> dict[str, bool]:
                 if w != right and _near(w, right):      # the word itself was read above, with what stands around it
                     found.setdefault(name, name == "vision")
     return found
+
+
+# ---------- once they are here ----------
+
+# Which words put a checked-in patient before everybody else (urgent.py), for the technician and the doctor. Far fewer than the words that put a call first: every patient on the list is here today.
+# They are those where the guideline above says "at once": vision that went suddenly, a curtain, sudden flashes or double vision, severe pain, pain or lost vision soon after an operation or injection,
+# chemicals, a blow or something sharp in the eye, and a few diseases by name. Other worrying words only colour the reason ("red eye", "corneal ulcer"). THE SAME EYE DOCTOR MUST CONFIRM THIS LIST.
+_SUDDEN = re.compile(r"\b(?:sudden\w*|all at once|acute(?:ly)?|now|today|yest(?:erday)?|tonight|over ?night|(?:last|this) (?:night|nite|evening|morning|mornin|afternoon|am|pm)|just (?:happened|started|lost|went)|woke|wakes?|waking|"
+                     r"(?:an?|one|two|three|few|couple(?: of)?|several|\d+(?: ?- ?\d+)?) ?(?:min(?:ute)?s?|hours?|hrs?|h)|(?:an?|one|two|three|couple(?: of)?|few|[1-3]) ?(?:days?|d)|"
+                     r"since (?:last |this )?(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?|since (?:breakfast|lunch|dinner|noon|midnight|\d{1,2} ?(?:am|pm|:\d\d))|ayer|hoy|de repente)\b", re.I)
+_SEVERE = re.compile(r"\b(?:sever\w+|excruciating|agony|unbearable|worst|terrible|horrible|awful|(?:very|really|so|extreme\w*|intense\w*|super) (?:bad |much )?(?:pain\w*|sore|hurt\w*)|hurt\w* (?:so|really|very) (?:bad\w*|much)|(?:8|9|10) ?(?:/|out of) ?10|screaming|killing (?:me|him|her)|"
+                     r"(?:can ?no|can|could ?n)['\u2019 ]?t (?:sleep|stand|bear|take|open)|cannot (?:sleep|stand|bear|take|open))\b", re.I)
+_VOMITS = re.compile(r"\b(?:vomit\w*|throwing up|threw up|puking|nause\w*)\b", re.I)
+_NAMED = re.compile(r"(?-i:\bRD\b)|\b(?:rd o[dsu]|(?:retina\w*|rhegmatogenous) (?:rd|tears?|detach\w*)|(?:torn|detached) retina|tears? in (?:\w+ )?retina|detachments?|[cb]rao|artery occlusion|gca|giant cell|arteritis|acute (?:angle|glaucoma|attack)\w*|angle closure attack|"
+                    r"endophthalmitis|hypopyon|hyphema|(?:open|ruptured) globe|globe rupture|orbital cellulitis|corneal perforation|perforated)\b", re.I)
+_CHEMICAL = re.compile(r"\b(?:chemicals?|alkali|acid|ammonia|lye|bleach|clorox|(?:drain|oven) cleaner|cleaner|cement|concrete|lime|super ?glue|nail glue|(?:pepper|bear) spray|gasoline|solvent|sanitizer|detergent)\b", re.I)
+_SHARP = re.compile(r"\b(?:hit|punch\w*|struck|kicked|elbowed|(?:base|soft|basket|foot|racquet|paint ?|tennis |soccer )balls?|airbag|stab(?:bed)?|pierced|penetrat\w*|explo(?:ded|sion)|fireworks?|firecracker|bungee|bb gun|pellet|nail gun|(?:nail|metal|something|piece|glass|wood|rock|stone) flew|hammering|knife|scissors|pencil|stick|dog bite)\b", re.I)
+_BLOW = re.compile(r"\b(?:cut|lacerat\w*|trauma\w*|injur\w*|accident|crash|fell(?! (?:off|out|down))|glass(?! eye)|metal|poked|branch|thorn|finger ?nail|scratched)\b", re.I)
+_THE_EYE = re.compile(r"\b(?:eyes?|eye ?balls?|eye ?lids?|lids?|face|brow|cornea|orbit\w*|o[dsu])\b", re.I)
+_CURTAIN = re.compile(r"\b(?:curtains?|shade|veil|drapes?|shutters?)\b", re.I)
+# what was, or is only thought of: "history of retinal detachment", "RD repair 2019", "mother had a detachment"
+_WAS = re.compile(r"\b(?:h/?o|hx|histor\w+|s/p|status post|prior|previous\w*|old|past|repair\w*|fixed|resolved|healed|years?|yrs?|months?|mos?|20[0-2]\d|19\d\d|annual\w*|yearly|routine|family|fhx?|mother|father|mom|dad|sister|brother|parents?|grand(?:mother|father|ma|pa)|chronic\w*|long ?standing|stable|not new|worried about|risk|precautions?)\b", re.I)
+_ERRAND_TODAY = re.compile(r"\b(?:seen|appt|appointment|come in|came in|here|visit|exam|check\w*|glasses|refill|work(?:ed)?[ -]in|post ?-?op) (?:for |on )?(?:today|now|this (?:morning|afternoon|am|pm))\b|\b(?:\d+|one|two|three)[ -]?(?:d|days?|wks?|weeks?)[ -](?:po|post ?-?op\w*)\b|\bpod ?\d\b|\bpost ?-?op day ?\d\b", re.I)
+
+
+def strongest(text: str | None, treated: bool = False) -> list[str]:
+    """The reasons for which this patient, who is here, goes before everybody else; [] = they keep their place. text: the reason of the visit, or what was said on the phone; treated: an injection or operation lately."""
+    text = _ERRAND_TODAY.sub(" ", _PLAIN.sub(" ", _ABSENT.sub(" ", " ".join((text or "").split()))))
+    text = _ROUTINE.sub(" ", _AGAIN.sub(lambda m: m[0] if _SUDDEN.search(m[0]) or _SEVERE.search(m[0]) else " ", text))
+    text = " , ".join(p for p in re.split(r"[,.;:]\s+|\s+(?=(?:but|now)\s)", text) if not _WAS.search(p) or _SUDDEN.search(p))
+    found, sudden, severe = set(_found(text)), bool(_SUDDEN.search(text)), bool(_SEVERE.search(text))
+    lost, after = "loss of vision" in found, treated or _AFTER in found
+    worse = sudden or bool(re.search(r"\bwors\w*\b", text, re.I))
+    out = [n for n, yes in (("loss of vision", sudden or "pain" in found or after and worse), ("a curtain or shadow", sudden or _CURTAIN.search(text)), ("flashes", sudden), ("double vision", sudden)) if yes and n in found]
+    if "pain" in found and (severe or lost or after and worse):
+        out.append("pain")
+    if _VOMITS.search(text) and found & {"pain", "red or bleeding", "halos", "loss of vision", "vision"}:
+        out.append("feels ill")
+    if "an injury or something in the eye" in found and _CHEMICAL.search(text) or _THE_EYE.search(text) and (_SHARP.search(text) or sudden and _BLOW.search(text)):
+        out.append("an injury or something in the eye")
+    if _NAMED.search(text):
+        out.append("an eye emergency by name")
+    return out

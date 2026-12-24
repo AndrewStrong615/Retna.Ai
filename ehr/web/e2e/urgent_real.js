@@ -6,6 +6,8 @@
 //  U5  the visit marks the number; "Noted" puts the patient back in line, the reason stays; another urgent value is news again
 //  U6  another doctor's urgent patient stands on top with that doctor's name but is not this doctor's "next"
 //  U8  a visit that is already open hears of it by itself, and never keeps an old number
+//  U9  the words the patient came with (audit C16.2): booked and checked in by the desk, "sudden loss of vision" and a doctor's "come today" stand first for the technician and the doctor until the
+//      doctor has begun; "red eye" keeps its place, in colour
 //  U7  before dilating drops: narrow angles and an allergy to the drops are said, the button still works
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -211,6 +213,46 @@ const login = async (email) => {
   await t.locator('[data-testid=before-drops]').scrollIntoViewIfNeeded(); await shot(t, '6_drops');
   await t.click('button:has-text("Dilating drops given now")');
   check(/Drops were given. Tell the doctor/.test(await t.locator('[data-testid=before-drops]').innerText()), 'U7: it does not refuse, and says whom to tell');
+
+  // U9: two routine patients were checked in before them
+  const uid = (await api('/auth/me', { token: T.doc })).user_id;
+  const checkIn = async (last, reason, phone) => {
+    const p = await api('/patients?confirm_new=true', { token: T.desk, body: { first_name: 'Test', last_name: last + tag, dob: '1961-06-06', phone: '555-0142' } });
+    if (phone) await api(`/calls/${(await api(`/patients/${p.patient_id}/calls`, { token: T.desk, body: { call_id: crypto.randomUUID(), said: phone } })).call_id}/answer`, { token: T.doc, body: { answer: 'today' } });
+    const now = new Date(), end = new Date(now); end.setUTCHours(23, 59, 0, 0);
+    const a = await api('/appointments?confirm_second=true', { token: T.desk, body: { patient_id: p.patient_id, provider_id: uid, starts_at: new Date(Math.min(+now + 6e5, +end)).toISOString(), reason } });
+    return (await api(`/appointments/${a.appointment_id}/check-in`, { method: 'POST', token: T.desk })).encounter.encounter_id;
+  };
+  await checkIn('Routine', 'Glaucoma follow-up'); await checkIn('Redeye', 'red eye since yesterday');
+  const curtain = await checkIn('Curtain', 'sudden loss of vision left eye an hour ago, like a curtain'), called = await checkIn('Called', 'eye feels odd', 'eye feels odd since the weekend');
+  const names = async (page) => (await page.locator('[data-testid=wl-row] .who b').allInnerTexts()).map((x) => x.split(',')[0].replace(tag, ''));
+  await t.goto(WEB + '/worklist'); await t.waitForSelector('[data-testid=nc-urgent]');
+  check((await names(t)).slice(0, 2).join() === 'Curtain,Called' && /Urgent/i.test(await t.locator('.grp').first().innerText()), 'U9: both stand on top of the technician\'s list ' + JSON.stringify((await names(t)).slice(0, 8)));
+  check(/loss of vision, a curtain or shadow/.test(await t.locator('[data-testid=next-card]').innerText()), 'U9: with the reason, and as the next one for intake');
+  const red9 = t.locator(`[data-testid=wl-row]:has-text("Redeye${tag}")`);
+  check(await red9.locator('[data-testid=worry]').innerText() === 'red eye since yesterday' && await red9.locator('[data-testid=urgent-why]').count() === 0, 'U9: "red eye" keeps its place and stands in colour');
+  check(await t.locator(`[data-testid=wl-row]:has-text("Routine${tag}") [data-testid=worry]`).count() === 0, 'U9: a routine reason has no colour');
+  await shot(t, '7_technician_words');
+  await t.goto(WEB + '/intake?id=' + drops.e); await t.waitForSelector('[data-testid=side-next].urg');
+  check((await t.locator('[data-testid=side-next]').innerText()).includes('Curtain' + tag), 'U9: the technician sees it beside another intake too');
+  await t.keyboard.press('Escape'); await t.goto(WEB + '/worklist'); await t.waitForSelector('[data-testid=nc-urgent]'); await t.keyboard.press('n');
+  await t.waitForURL((u) => u.href.includes('/intake?id=' + curtain)); await t.waitForSelector('[data-testid=urgent-words]');
+  check(/Urgent: loss of vision/.test(await t.locator('[data-testid=urgent-words]').innerText()) && await t.locator('[data-testid=urgent]').count() === 0, 'U9: N opens the intake, which says it; nothing about a measurement');
+  await shot(t, '8_intake_words');
+  await d.goto(WEB + '/worklist'); await d.waitForSelector('[data-testid=nc-urgent]');
+  const mine = (await names(d)).filter((x) => x !== 'Other');
+  check(mine.slice(0, 2).join() === 'Curtain,Called', 'U9: and on top of the doctor\'s list ' + JSON.stringify(mine.slice(0, 8)));
+  check(/Dr\. Lena Hart said "come today"/.test(await d.locator(`[data-testid=wl-row]:has-text("Called${tag}")`).innerText()), 'U9: "come today" says who said it');
+  await shot(d, '9_doctor_words');
+  if (screen === 'workspace') {
+    await d.goto(WEB + '/visit?id=' + called); await d.click('[data-testid=urgent] button:has-text("Noted")'); await d.waitForSelector('[data-testid=urgent].noted:has-text("noted by Dr. Lena Hart")');
+    check(true, 'U9: "Noted" works before anything was measured');
+    await t.goto(WEB + '/worklist'); await t.waitForSelector('[data-testid=nc-urgent]');
+    check((await names(t)).slice(0, 2).join() === 'Curtain,Called', 'U9: and does not send the patient back in the technician\'s queue');
+  }
+  await api(`/encounters/${curtain}/process`, { token: T.doc, body: { transcript: 'Retinal detachment left eye. Assessment: retinal detachment left eye.' } });
+  await d.goto(WEB + '/worklist'); await d.waitForSelector('[data-testid=wl-row]');
+  check(await d.locator(`[data-testid=wl-row]:has-text("Curtain${tag}") [data-testid=urgent-why]`).count() === 0, 'U9: once the doctor has a note, the words stand in it');
   check(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
   await browser.close();
   console.log(`urgent measurements real-stack e2e: all ${count} checks passed`);
