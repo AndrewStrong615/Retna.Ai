@@ -49,7 +49,7 @@ export default function SummaryPage() {
         <h1>Take-home page for {c.patient}</h1>
         <Msg m={msg} />
         {s.printed?.out_of_date && <p className="warn" data-testid="out-of-date"><b>The page printed on {s.printed.on} is out of date.</b> Tell the patient what is different and give them this one.</p>}
-        {s.tell.length > 0 && <div className="callout" data-testid="tell"><b>Before the patient leaves</b><ul>{s.tell.map((t: string) => <li key={t}>{t}</li>)}</ul>{c.glasses?.state === "newer" && <a href={link(`/summary?id=${c.glasses.visit}`)} data-testid="newer-glasses">Open the page with the newer glasses prescription</a>}</div>}
+        {s.tell.length > 0 && <div className="callout" data-testid="tell"><b>Before the patient leaves</b><ul>{s.tell.map((t: string) => <li key={t}>{t}</li>)}</ul>{c.glasses?.state === "newer" && <a href={link(`/summary?id=${c.glasses.visit}`)} className="btn" data-testid="newer-glasses">Open the page with the newer glasses prescription</a>}</div>}
         <div className="row summaryacts"><button className="primary" disabled={busy} onClick={() => void print()}>Print</button>
           <span className="muted" data-testid="printed">{s.printed ? `Last printed on ${s.printed.on} by ${s.printed.by}.` : "Written from the signed note. Not printed yet."}</span></div>
       </div>
