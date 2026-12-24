@@ -40,7 +40,7 @@ export const saidAll = (t: string): boolean => [...t.matchAll(/(?:^|[.;,:\n]|\be
   !/\b(last|previous|prior|earlier|old|per|yesterday|ago|er|emergency|urgent|hospital|outside|mother|father|brother|sister|notes?|visit)\b/i.test(t.slice(0, m.index + 1).split(/[.;\n](?=\s|$)/).pop()!)
   && /\b(plan|return|follow[- ]?up|come back|back in|recheck|see (?:her|him|them|you)|start|stop|continue)\b/i.test(t.slice(m.index + m[0].length)));
 /** One finding the server understood in dictated words (backend/app/said_findings.lines), word for word as it would be filed. eye null: the physician picks one of `eyes` (said: its sentence, when that names an eye). */
-export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string; said?: string };
+export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string; said?: string; instead?: string | null };
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;
 export type Note = {
@@ -100,7 +100,15 @@ export function intoPlan(n: Note, i: Item): Note | null {
   return !said || plan.includes(said) ? null : { ...n, findings: { ...n.findings, plan_text: plan ? plan.replace(/[.;]$/, "") + ". " + said : said } };
 }
 
+/** The note with these dictated words at the end of the plan, or null when there is nothing to add. */
+export function planAdds(n: Note, said: string[]): Note | null {
+  const plan = n.findings.plan_text?.trim() ?? "", more = said.filter((x) => !plan.includes(x));
+  return more.length ? { ...n, findings: { ...n.findings, plan_text: [plan && !/[.;!?]$/.test(plan) ? plan + "." : plan, ...more].filter(Boolean).join(" ") } } : null;
+}
+
+export const GLASSES = "refraction";      // glasses measurements, one written line per eye (backend/app/refraction.py)
 export const EXAM: [string, string, string][] = [
+  [GLASSES, "Glasses", "Refraction"],
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],
   ["anterior_chamber", "Anterior chamber", "Anterior"], ["iris", "Iris", "Anterior"], ["lens", "Lens", "Anterior"],
   ["vitreous", "Vitreous", "Posterior"], ["macula", "Macula", "Posterior"], ["optic_nerve", "Optic nerve", "Posterior"],
@@ -117,14 +125,15 @@ export const BLOCKING = ["uncertain", "contradiction", "unsupported", "lateralit
 export const NOT_IN_DRAFT = "not_in_draft";
 /** The eyes that can be picked for a line now. */
 export const canPick = (l: ExamLine) => l.structure === "eom" ? [] : l.eyes?.length === 2 ? ["OD", "OS", "OU"] : l.eyes ?? [];
-/** One press on that question files the lines it shows, each into its own EMPTY field. eyes[i] = the eye picked for a line that came without one; no eye, not filed. */
+/** One press on that question files the lines it shows, each into its own EMPTY field (glasses numbers also in the place of what the line names). eyes[i] = the eye picked for a line that came without one; no eye, not filed. */
 export function fileLines(n: Note, lines: ExamLine[], eyes: (string | undefined)[]): Note {
   const put: Findings = {};
   lines.forEach((l, i) => {
     const eye = l.eye ?? eyes[i];
     for (const e of eye === "OU" ? ["od", "os"] : eye ? [eye.toLowerCase()] : []) {
       const k = l.structure === "eom" ? "eom" : `${l.structure}_${e}`;
-      if (isEmpty(n.findings[k]) && !put[k]?.split("; ").includes(l.words)) put[k] = put[k] ? `${put[k]}; ${l.words}` : l.words;
+      if (l.structure === GLASSES) put[k] = l.words;      // the line shows what it stands instead of
+      else if (isEmpty(n.findings[k]) && !put[k]?.split("; ").includes(l.words)) put[k] = put[k] ? `${put[k]}; ${l.words}` : l.words;
     }
   });
   return { ...n, findings: { ...n.findings, ...put } };

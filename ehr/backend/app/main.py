@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, logsafe, med_list, pressure, problem_list, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, logsafe, med_list, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -737,8 +737,9 @@ def _va(v: str) -> str:
 
 
 VA = Annotated[str, AfterValidator(_va)]
+GLASSES = Annotated[str, AfterValidator(refraction.tidy)]
 VITALS = {"va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time",
-          "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}
+          "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os", "refraction_od", "refraction_os"}
 
 
 class FindingsIn(BaseModel):
@@ -753,6 +754,8 @@ class FindingsIn(BaseModel):
     eom: str | None = None
     visual_fields_od: str | None = None
     visual_fields_os: str | None = None
+    refraction_od: GLASSES | None = None
+    refraction_os: GLASSES | None = None
     iris_od: str | None = None
     iris_os: str | None = None
     vitreous_od: str | None = None
@@ -938,7 +941,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
+    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "last_refraction": refraction.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 

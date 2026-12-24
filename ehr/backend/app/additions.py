@@ -20,7 +20,7 @@ from fastapi import Depends
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, returns, scribe, scribe_review as sr, signing, treatments
+from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, refraction, returns, scribe, scribe_review as sr, signing, treatments
 from .ambient import lexicon as L
 from .main import _not_closed, _own_open_encounter, all_written, app, conn_for, draft_out, run_scribe, scribe_input
 
@@ -47,7 +47,7 @@ SMALL = set("""both a an the and of in on at to for with is are was were has hav
     want need needs right left od os ou eye eyes bilateral as well my me us our just forgot mention mentioned okay ok um uh so patient's today's return follow back come recheck visit appointment day days week weeks month months year years""".split())
 LABELS = {"lids": "lid lids eyelid eyelids lash lashes", "conjunctiva": "conjunctiva conj conjunctival", "cornea": "cornea corneal", "anterior_chamber": "anterior chamber ac", "iris": "iris", "lens": "lens lenses",
           "vitreous": "vitreous vitreal", "macula": "macula macular maculae", "optic_nerve": "optic nerve nerves disc discs cup ratio", "vessels": "vessel vessels vascular", "periphery": "periphery peripheral retina",
-          "pupils": "pupil pupils", "visual_fields": "visual field fields confrontation", "eom": "motility extraocular muscles movements eom"}
+          "pupils": "pupil pupils", "visual_fields": "visual field fields confrontation", "eom": "motility extraocular muscles movements eom", "refraction": "refraction mrx manifest glasses prescription rx sphere cylinder axis add"}
 # A structure named by its own name. (Not "retina": the macula and the periphery are both called that.)
 PLACES = {k: re.compile(x, I) for k, x in {"lids": r"\b(?:lids?|eyelids?|lash\w*)\b", "conjunctiva": r"\bconjunctiva\b", "cornea": r"\bcornea\b", "anterior_chamber": r"\banterior chamber\b", "iris": r"\biris\b|\brubeosis\b",
           "lens": r"\blens\b|\bcataract\w*", "vitreous": r"\bvitreous\b(?! (?:detach|hem|haem|cell))", "macula": r"\bmacular?\b", "optic_nerve": r"\boptic (?:nerves?|discs?)\b", "vessels": r"\bvessels?\b", "periphery": r"\bperiphery\b"}.items()}
@@ -280,7 +280,7 @@ def _tokens(text: str) -> set[str]:
     return {w.rstrip("+")[:5] for w in sr.words(_spaced(text)) if len(w) > 1 or w.isdigit()}
 
 
-def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str) -> list[tuple[str, bool]]:
+def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str, on_file: dict | None = None) -> list[tuple[str, bool]]:
     """The sentences of the new words that need the physician's eye: every one that is not wholly accounted for by what was filed (or is shown in a question).
     True: it may change what stands in the note; False: it only has no place there."""
     out = []
@@ -316,8 +316,8 @@ def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str)
     dx = " ; ".join([mine.findings.assessment_text or "", *(d.description for d in mine.billing.icd10_codes)])
     for a, z in sr.sentences(added):
         s = added[a:z].strip()
-        if not s or FILLER.fullmatch(s) or any(_holds(getattr(mine.findings, k), re.sub(r"^\W*(?:assessment|plan|impression)\W+", "", s, flags=I)) for k in TEXTS):
-            continue                                                     # small talk, or it stands there word for word
+        if not s or FILLER.fullmatch(s) or any(_holds(getattr(mine.findings, k), re.sub(r"^\W*(?:assessment|plan|impression)\W+", "", s, flags=I)) for k in TEXTS) or refraction.is_shown(s, mine.findings, on_file):
+            continue                                                     # small talk, it stands there word for word, or the question about the glasses numbers shows it
         rest = OPENS.sub("", s) if any(_heavy(c["say"]) & _heavy(s) for c in shown) else s      # "Actually, lens OS 3+": the question about the lens shows it already
         points = BOTH.sub(" ", rest)
         if scribe._norm(s).strip(" .;") in whole_exam and not (REFERS.search(points) or CHANGE.search(points) or _things(points)):
@@ -508,7 +508,7 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     state = {(i["kind"], i["field"]): i for i in signing.review_submission(new_ai, new_mine.findings, whole, on_file or {}, [], medications=new_mine.medications, orders=new_mine.orders,
                                                                            billing=new_mine.billing, follow_up=new_mine.follow_up)["items"]}
     seen = {(i.kind, i.field, i.message) for i in ai.review}
-    picks = question(st, doubts(added, more, mine, st, earlier), review, lambda k, f: next((i for i in review if (i.kind, i.field) == (k, f)), None) if (k, f) in state else None,
+    picks = question(st, doubts(added, more, mine, st, earlier, on_file), review, lambda k, f: next((i for i in review if (i.kind, i.field) == (k, f)), None) if (k, f) in state else None,
                      asked, ai, taken, new_mine.findings.plan_text or "", answered)
     # An open question of an earlier addition that hung on another check's item: when that check now says something else, it is asked in its own name.
     def over(p: dict) -> bool:

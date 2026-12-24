@@ -1131,6 +1131,7 @@ def check_truncated(result, transcript: str) -> list[Item]:
 
 def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
     """All checks on a provider's draft (a scribe.ScribeResult). Used by scribe.review()."""
+    from . import refraction      # it imports this module
     f = result.findings.model_dump()
     quotes: dict[str, list[str]] = {}
     for e in result.evidence:
@@ -1139,7 +1140,7 @@ def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
     ev = [(e.field, e.quote) for e in result.evidence]
     for field, value in f.items():
         qs = [q for q in quotes.get(field, []) if locate(transcript, q)]
-        if value is None or field in ("assessment_text", "plan_text") or not qs:
+        if value is None or field in ("assessment_text", "plan_text", *refraction.FIELDS.values()) or not qs:
             continue
         items += check_finding(field, value, qs, transcript)
         items += check_superseded(field, value, qs, transcript)
@@ -1147,7 +1148,8 @@ def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
         m = hedged_all(transcript, qs, eye_of(field))
         if m:
             items.append(("uncertain", field, f"{field}: dictation is hedged (\"{m}\"); confirm the finding"))
-    items += check_iop(transcript, baseline) + check_va(transcript, baseline) + check_chief_complaint(transcript, baseline)
+    measured = refraction.without(transcript)      # "add 2.50, 20/20" is neither a pressure nor the vision the technician measured
+    items += check_iop(measured, baseline) + check_va(measured, baseline) + check_chief_complaint(transcript, baseline)
     items += check_medications(result.medications, transcript)
     items += check_orders(result.orders, transcript)
     items += check_billed_today(result.billing, transcript)
@@ -1170,10 +1172,11 @@ def final_note_checks(ai_findings: dict, final: dict, transcript: str, on_file: 
     """What the PHYSICIAN's own edits introduced. An edit is allowed to differ from the dictation: these fire only when
     the edit looks like a slip (finding moved to the other eye, a number nobody said, assessment and plan about different
     eyes), never for new wording."""
+    from . import refraction      # it imports this module
     out: list[Item] = []
     known = numbers(transcript) | {float(v) for v in on_file.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     for field, fv in final.items():
-        if fv in (None, "") or field in ("assessment_text", "plan_text") or fv == ai_findings.get(field):
+        if fv in (None, "") or field in ("assessment_text", "plan_text", *refraction.FIELDS.values()) or fv == ai_findings.get(field):
             continue
         eye, av = eye_of(field), ai_findings.get(field)
         if eye:
