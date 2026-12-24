@@ -9,8 +9,8 @@ export function Authenticator({ secret, uri }: { secret: string; uri: string }) 
       <svg viewBox={`-4 -4 ${n + 8} ${n + 8}`} role="img" aria-label="QR code for your authenticator app" shapeRendering="crispEdges" data-testid="qr"
         style={{ display: "block", width: 190, margin: "0 auto 10px", background: "#fff" }}>
         <path d={at.flatMap((y) => at.filter((x) => q.isDark(y, x)).map((x) => `M${x} ${y}h1v1h-1z`)).join("")} fill="#000" /></svg>
-      <details><summary className="sm" style={{ color: "var(--link)", textDecoration: "underline" }}>Cannot scan? Type this key instead</summary><pre>{secret}</pre></details>
-      <p className="sm"><a href={uri}>On this phone already? Open the authenticator app</a></p>
+      <details><summary className="sm">Cannot scan? Type this key instead</summary><pre>{secret}</pre></details>
+      <p className="sm"><a className="btn" href={uri}>On this phone already? Open the authenticator app</a></p>
     </>);
 }
 

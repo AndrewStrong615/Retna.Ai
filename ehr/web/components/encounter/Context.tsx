@@ -52,7 +52,7 @@ export function Context({ enc, wide, recalls }: { enc: any; wide?: boolean; reca
         {ctx.previous.length > 1 && <details><summary>Earlier visits</summary>
           {ctx.previous.slice(1).map((p: any) => <div key={p.encounter_id} className="item"><b>{dateWords(p.date_of_service)}</b> {p.assessment_text} <span className="src">{p.provider}</span>
             {p.plan_text && <div><b>Plan</b> {p.plan_text}</div>}</div>)}</details>}
-        <a href={link(`/patient?id=${enc.patient_id}`)}>Open full chart</a></div>
+        <a className="btn" href={link(`/patient?id=${enc.patient_id}`)}>Open full chart</a></div>
     </section>
   );
 }

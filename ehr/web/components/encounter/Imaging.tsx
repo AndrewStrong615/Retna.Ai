@@ -81,7 +81,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
     <section className="imaging" id="scans" aria-label="Imaging" data-testid="imaging">
       <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}
         {/* taking pictures is the technician's page; the physician who has no technician opens the same one, in a tab of its own, so nothing here is lost */}
-        {open && role() === "provider" && <> · <a href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
+        {open && role() === "provider" && <> <a className="btn" href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
       {err && <p className="bad" role="alert">{err}</p>}
       {werr && <p className="bad" role="alert">Your dictated words could not be loaded for the scans: {werr} <button onClick={() => void loadWords()}>Try again</button></p>}
       {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload}
@@ -118,7 +118,7 @@ function Study({ s, here, small, open, toggle, imgs, urls, get, action }: { s: a
           : s.read_status === "outdated" ? "Its images were taken away after it was read. The visit cannot be signed until the physician closes this study in the viewer." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)."
           : s.status === "no_images" ? "No picture has arrived yet." : "No stored images."}</span>}
         {action}
-        <a href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">Open viewer</a>
+        <a className="btn" href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">Open viewer</a>
       </div>
       {open && imgs.length > 0 && <div className="tiles2">{imgs.map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} />)}</div>}
     </div>);

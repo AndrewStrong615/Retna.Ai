@@ -47,7 +47,7 @@ export function DoneToday({ note, upd, editable, past }: { note: Note; upd: (fn:
           {needs && <><input list={list} value={r.drug ?? ""} placeholder="Which drug was it?" className={r.drug ? "" : "hot"} aria-label={`Drug, ${r.name} ${r.eye}`} disabled={!editable} maxLength={120}
               onChange={(e) => set(i, { drug: e.target.value || null })} style={{ flex: 2, minWidth: 190 }} data-testid={`drug-${r.eye}`} />
             <input value={r.lot ?? ""} placeholder="Lot no. (optional)" aria-label={`Lot number, ${r.name} ${r.eye}`} disabled={!editable} maxLength={60} onChange={(e) => set(i, { lot: e.target.value || null })} style={{ flex: 1, minWidth: 110 }} />
-            {!r.drug && editable && <span className="small">{offers.some((o) => !o.last) && <span className="muted">Named in the dictation: </span>}
+            {!r.drug && editable && <span className="row small" style={{ gap: "6px 8px" }}>{offers.some((o) => !o.last) && <span className="muted">Named in the dictation:</span>}
               {offers.map((o) => <button key={o.drug} className="link" onClick={() => set(i, { drug: o.drug })}>{o.last ? `Same as ${day(o.last)}: ` : ""}{o.drug}</button>)}</span>}</>}
         </div>; })}
       <p className="muted small">Goes on the treatment history when you sign.{rows.some((r) => NEEDS_DRUG.includes(r.code) && !r.drug) ? " Without the drug, a technician is asked to add it." : ""} To change the procedure or the eye, use the codes below.</p>

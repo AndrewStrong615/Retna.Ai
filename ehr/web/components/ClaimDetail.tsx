@@ -143,7 +143,7 @@ function BillPatient({ c, onDone }: { c: any; onDone: (text: string) => void }) 
   return (
     <form onSubmit={save} data-testid="self-pay-form" style={{ display: "grid", gap: 8, marginTop: 20 }}>
       <h2 style={{ margin: 0 }}>Or bill the patient: no insurance covers this visit</h2>
-      {s.no_fee.length > 0 ? <p className="warn" style={{ margin: 0 }}>The price list has no price for {s.no_fee.join(", ")}. <a href={link(`/claims/prices?code=${s.no_fee[0]}`)}>Prices</a></p> : s.open ? <p className="warn" style={{ margin: 0 }}>First say above how the injected drug is billed.</p> : !Number(s.amount) ? <p style={{ margin: 0 }}>There is nothing to charge for this visit. Close the claim instead.</p> : <>
+      {s.no_fee.length > 0 ? <p className="warn" style={{ margin: 0 }}>The price list has no price for {s.no_fee.join(", ")}. <a className="btn" href={link(`/claims/prices?code=${s.no_fee[0]}`)}>Prices</a></p> : s.open ? <p className="warn" style={{ margin: 0 }}>First say above how the injected drug is billed.</p> : !Number(s.amount) ? <p style={{ margin: 0 }}>There is nothing to charge for this visit. Close the claim instead.</p> : <>
         <p style={{ margin: 0 }}>The patient will owe <b>{usd(s.amount)}</b>{s.discount > 0 && ` (${usd(s.charges)} less the clinic's ${s.discount}% self-pay discount)`}. Nothing is sent to an insurer. If insurance turns up later, correct the claim: the patient&apos;s charge then ends.</p>
         {s.insurer && <label className="row"><input type="checkbox" required checked={sure} onChange={(e) => setSure(e.target.checked)} /> The chart names an insurer ({s.insurer}). It does not cover this visit, or the patient asked not to use it.</label>}
         {s.unsure && <label className="row"><input type="checkbox" required checked={asked} onChange={(e) => setAsked(e.target.checked)} /> A claim for this visit may have been received. I asked: neither the clearinghouse nor an insurer has it.</label>}
@@ -198,7 +198,7 @@ function Answer({ c, onDone }: { c: any; onDone: (text: string) => void }) {
       <div>This claim bills <span className="mono">{c.claim_codes.join(" · ")}</span></div>
       <div>You signed or confirmed <span className="mono">{c.confirmed_codes.join(" · ")}</span></div>
       <div className="warn">Not confirmed yet: {codes}</div>
-      <p className="muted" style={{ margin: 0 }}>Yes means every code above was done, that many times. Your words are added to the note as an amendment, and it replaces what you confirmed before for billing. <a href={link(`/visit?id=${c.encounter_id}`)}>Open the note</a></p>
+      <p className="muted" style={{ margin: 0 }}>Yes means every code above was done, that many times. Your words are added to the note as an amendment, and it replaces what you confirmed before for billing. <a className="btn" href={link(`/visit?id=${c.encounter_id}`)}>Open the note</a></p>
       <label>What was done, or why not<textarea autoFocus maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} /></label>
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row"><button className="primary" disabled={busy || text.trim().length < 3} onClick={() => say(true)}>Yes: amend the note and confirm</button>

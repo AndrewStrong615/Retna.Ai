@@ -85,7 +85,7 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
                   <button onClick={() => { setForm(null); setDups([]); pick(d); }}>Use this chart</button>
                 </div>
               ))}
-              <button className="link" onClick={() => register(true)}>None of these: register a new patient</button>
+              <button className="link" style={{ marginTop: 8 }} onClick={() => register(true)}>None of these: register a new patient</button>
             </div>
           )}
           <p />
