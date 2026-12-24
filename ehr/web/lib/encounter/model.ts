@@ -100,7 +100,15 @@ export function intoPlan(n: Note, i: Item): Note | null {
   return !said || plan.includes(said) ? null : { ...n, findings: { ...n.findings, plan_text: plan ? plan.replace(/[.;]$/, "") + ". " + said : said } };
 }
 
+/** The note with these dictated words at the end of the plan, or null when there is nothing to add. */
+export function planAdds(n: Note, said: string[]): Note | null {
+  const plan = n.findings.plan_text?.trim() ?? "", more = said.filter((x) => !plan.includes(x));
+  return more.length ? { ...n, findings: { ...n.findings, plan_text: [plan && !/[.;!?]$/.test(plan) ? plan + "." : plan, ...more].filter(Boolean).join(" ") } } : null;
+}
+
+export const GLASSES = "refraction";      // glasses measurements, one written line per eye (backend/app/refraction.py)
 export const EXAM: [string, string, string][] = [
+  [GLASSES, "Glasses", "Refraction"],
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],
   ["anterior_chamber", "Anterior chamber", "Anterior"], ["iris", "Iris", "Anterior"], ["lens", "Lens", "Anterior"],
   ["vitreous", "Vitreous", "Posterior"], ["macula", "Macula", "Posterior"], ["optic_nerve", "Optic nerve", "Posterior"],

@@ -198,4 +198,8 @@ for (const [t, want] of [['Lid scrubs twice daily, earthermice and ointment at b
 { const t = 'Lens clear, earthermice and'; eq(unknown(t, list), [{ word: 'earthermice', start: 12 }], 'and where the word stands'); }
 for (const f of ['whole_visits', 'scan_sentences', 'diagnosis_sentences']) { const walk = (x) => { if (typeof x === 'string') eq(odd(x), [], 'nothing is named in correct text: ' + x); else if (x && typeof x === 'object') Object.values(x).forEach(walk); }; walk(JSON.parse(readFileSync(new URL(`../../backend/tests/${f}.json`, import.meta.url)))); }
 check(!/^import .*an-array-of-english-words/m.test(readFileSync(new URL('../lib/speech/unknown.ts', import.meta.url), 'utf8')), 'the 3 MB list never comes with a page');
+// ---- glasses measurements: their words are no misheard drugs, and nothing in them is rewritten
+for (const t of ['MRx OD -2.25 -0.50 x 090 20/20, OS plano sphere 20/20, add +2.50 OU.', 'Manifest refraction, right eye minus 2.25 minus 0.50 axis 90, left eye minus 1.75 sphere, add plus 2.50.', 'Wet refraction OD plus 3.50 spherical, balance lens OS, vertex 12, bifocals, new axis 90, myopic.', 'Final Rx OD -2.25 DS, OS -1.75 -0.50 x 85 20/20 J1+, prism 2 base out.']) {
+  eq([tidy(t), findNames(t), eyeWords(t), unknown(t, list)], [t, [], [], []], 'glasses: ' + t); }
+check(findNames('Injected sphere right eye.')[0]?.options.includes('Syfovre'), 'after "injected" a sphere may still be Syfovre');
 console.log(`ok  ${n} checks of dictated speech`);

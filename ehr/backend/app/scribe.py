@@ -10,13 +10,13 @@ model's billing output is a suggestion until the provider signs it.
 import datetime as dt
 import os
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, said_findings, scribe_review, spoken_headings, treatments
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, refraction, said_findings, scribe_review, spoken_headings, treatments
 
-PROMPT_VERSION = "scribe-prompt 2026-12-22.1"   # stored with every draft; bump when PROMPT changes
+PROMPT_VERSION = "scribe-prompt 2026-12-24.1"   # stored with every draft; bump when PROMPT changes
 
 PROMPT = """You are an expert Ophthalmic Scribe and Certified Medical Coder (COA/CPC). 
 Your task is to convert raw, unstructured physician dictation into a strictly validated JSON object containing the clinical findings and billing codes.
@@ -31,6 +31,7 @@ RULES:
 6. Evidence: for every finding you fill in, add an evidence item with the field name and the EXACT words from the dictation that support it. No quote, no finding.
 7. Review: list anything unclear (mumbled, hedged like "possibly"/"I think"/"rule out", or ambiguous eye) as kind "uncertain", anything contradicting the technician baseline as "contradiction", and anything a routine eye exam note normally needs but the dictation lacks (e.g. assessment, plan) as "missing". Never resolve these yourself.
 8. Orders: future tests, procedures and referrals the physician asks for (not ones done today). Medications: drugs the physician starts or continues, with eye and directions as dictated. Follow-up: the return interval as dictated.
+9. Glasses measurements (refraction): always leave refraction_od and refraction_os null and never put lens powers into another field. The software reads those numbers itself.
 
 Return ONLY the JSON matching the Pydantic schema provided."""
 
@@ -68,6 +69,8 @@ class Exam(BaseModel):
     eom: str | None = None
     visual_fields_od: str | None = None
     visual_fields_os: str | None = None
+    refraction_od: Annotated[str | None, AfterValidator(refraction.as_written)] = None      # glasses measurements: read by refraction.py, never by the model
+    refraction_os: Annotated[str | None, AfterValidator(refraction.as_written)] = None
     assessment_text: str | None = None
     plan_text: str | None = None
 
@@ -205,7 +208,7 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     for e in result.evidence:
         quotes.setdefault(e.field, []).append(e.quote)
     for field, value in result.findings.model_dump().items():
-        if value is None or field in ("assessment_text", "plan_text"):
+        if value is None or field in ("assessment_text", "plan_text", *refraction.FIELDS.values()):      # those two are read out of the words themselves
             continue
         qs = [q for q in quotes.get(field, []) if _norm(q) and _norm(q) in text]
         if not qs:
@@ -232,6 +235,8 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     lost = [ReviewItem(kind=k, field=fld, message=m, code=coverage.CODE)
             for k, fld, m in coverage.unfiled(result, transcript if spoken is None else spoken, flagged=asked)]
     items += lost
+    # Glasses measurements that no box holds (refraction.py).
+    items += [ReviewItem(kind=k, field=fld, message=m, code=refraction.CODE) for k, fld, m in refraction.questions(transcript if spoken is None else spoken, result.findings)]
     # A finding against the words it cites: what it lost or swapped (exam_details.py).
     add_joined(items, exam_details.differences(result.findings.model_dump(), result.evidence, transcript), exam_details.CODE)
     # The note against itself: a normal finding beside an assessment that names a disease there (agreement.py).
@@ -372,6 +377,7 @@ def structure(text: str, baseline: dict) -> ScribeResult:
     result = _claude(text, baseline) if provider() == "anthropic" else _mock(text)
     said_findings.fill(result, text, Evidence)    # "cornea clear both eyes" that the provider left out
     normal_exam.fill(result, text, Evidence)      # "exam normal except ...": the same for every provider
+    refraction.fill(result, text, Evidence)       # glasses measurements: only this software reads them
     spoken_headings.fill(result, text)            # "..., assessment, dry eye": an empty assessment or plan, from behind its own heading
     return result
 

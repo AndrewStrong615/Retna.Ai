@@ -22,7 +22,7 @@ lists come from signing.py, alerts from cds.alerts. This file only identifies, b
 import hashlib
 import json
 
-from . import coverage, own_words, said_findings, scribe, signing
+from . import coverage, own_words, refraction, said_findings, scribe, signing
 
 EXAM_FIELDS = set(scribe.Exam.model_fields)
 
@@ -103,9 +103,11 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         items[-1].update(more)        # the item's own words and the line one press may prescribe: no part of the fingerprint (they follow from the message)
         if field == said_findings.FIELD:      # what one press may put into the exam; no part of the fingerprint (it follows from the message)
             items[-1]["lines"], items[-1]["rest"] = said_findings.lines(said, findings, said_findings.quoted(message))
-    if r0["required"]:
-        items.append({"item_id": "required:assessment_text", "kind": "required", "field": "assessment_text",
-                      "message": r0["required"][0], "blocking": True, "fingerprint": _h("required", str(encounter_id)),
+        if field == refraction.FIELD and category != "ambient":
+            items[-1]["lines"], items[-1]["rest"] = refraction.lines(said, findings)
+    for field, message in r0["required"].items():
+        items.append({"item_id": f"required:{field}", "kind": "required", "field": field,
+                      "message": message, "blocking": True, "fingerprint": _h("required", str(encounter_id)),
                       "source_draft_version": source_version, "working_revision": working_revision, "category": "finding",
                       "actions": ["correct"]})
     by_id = {i["item_id"]: i for i in items}

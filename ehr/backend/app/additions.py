@@ -20,7 +20,7 @@ from fastapi import Depends
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, returns, scribe, scribe_review as sr, signing, treatments
+from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, refraction, returns, scribe, scribe_review as sr, signing, treatments
 from .ambient import lexicon as L
 from .main import _not_closed, _own_open_encounter, all_written, app, conn_for, draft_out, run_scribe, scribe_input
 
@@ -47,7 +47,7 @@ SMALL = set("""both a an the and of in on at to for with is are was were has hav
     want need needs right left od os ou eye eyes bilateral as well my me us our just forgot mention mentioned okay ok um uh so patient's today's return follow back come recheck visit appointment day days week weeks month months year years""".split())
 LABELS = {"lids": "lid lids eyelid eyelids lash lashes", "conjunctiva": "conjunctiva conj conjunctival", "cornea": "cornea corneal", "anterior_chamber": "anterior chamber ac", "iris": "iris", "lens": "lens lenses",
           "vitreous": "vitreous vitreal", "macula": "macula macular maculae", "optic_nerve": "optic nerve nerves disc discs cup ratio", "vessels": "vessel vessels vascular", "periphery": "periphery peripheral retina",
-          "pupils": "pupil pupils", "visual_fields": "visual field fields confrontation", "eom": "motility extraocular muscles movements eom"}
+          "pupils": "pupil pupils", "visual_fields": "visual field fields confrontation", "eom": "motility extraocular muscles movements eom", "refraction": "refraction mrx manifest glasses prescription rx sphere cylinder axis add"}
 # A structure named by its own name. (Not "retina": the macula and the periphery are both called that.)
 PLACES = {k: re.compile(x, I) for k, x in {"lids": r"\b(?:lids?|eyelids?|lash\w*)\b", "conjunctiva": r"\bconjunctiva\b", "cornea": r"\bcornea\b", "anterior_chamber": r"\banterior chamber\b", "iris": r"\biris\b|\brubeosis\b",
           "lens": r"\blens\b|\bcataract\w*", "vitreous": r"\bvitreous\b(?! (?:detach|hem|haem|cell))", "macula": r"\bmacular?\b", "optic_nerve": r"\boptic (?:nerves?|discs?)\b", "vessels": r"\bvessels?\b", "periphery": r"\bperiphery\b"}.items()}
@@ -177,6 +177,10 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
             kept = [t for a, z in sr.sentences(new) if (t := new[a:z].strip()) and _stems(t) and len(_stems(t) & stems) * 2 >= len(_stems(t)) and not _holds(old, t)]
             if kept:
                 st.texts[k] = " ".join(kept)
+            continue
+        if k in refraction.FIELDS.values():                              # number by number: "+2.25" is not "-2.25"
+            if new != old:
+                st.findings.update({k: new}) if not old else st.conflicts.append({"field": k, "old": old, "new": new, "was": old, "say": new})
             continue
         if not qs and _same(first, new) and not _label(k) & set(sr.words(added)):
             continue

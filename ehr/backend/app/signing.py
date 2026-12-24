@@ -12,11 +12,11 @@ Rules (each one is tested in tests/test_signing.py):
 - Changing a flagged field does NOT clear its items: the physician must acknowledge each one. Items of other fields
   are untouched by the edit.
 - A final value that differs from a technician measurement is a contradiction to acknowledge.
-- An assessment is required; it cannot be acknowledged away.
+- An assessment is required, and glasses measurements must be possible ones; neither can be acknowledged away.
 """
-from . import agreement, coverage, exam_details, said_findings, scribe, scribe_final, scribe_review
+from . import agreement, coverage, exam_details, refraction, said_findings, scribe, scribe_final, scribe_review
 
-TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}   # Exam fields a tech can enter
+TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os", *refraction.FIELDS.values()}   # Exam fields a tech can enter
 
 
 def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_file: dict,
@@ -64,11 +64,15 @@ def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_fi
     items = [i for i in items if not (i.field in removed and i.kind in ("unsupported", "laterality", "uncertain"))]
     # Exam findings the draft had lost are asked about until the note holds every one the question quotes.
     items = [i for i in items if not (i.field == said_findings.FIELD and said_findings.answered(i.message, coverage.physician_words(masked), final))]
+    # So are glasses measurements.
+    items = [i for i in items if i.code != refraction.CODE] + [scribe.ReviewItem(kind=k, field=fld, message=m, code=refraction.CODE)
+                                                               for k, fld, m in refraction.questions(masked, final)]
     blocking = [i for i in items if i.kind in scribe.BLOCKING]
     valid = {scribe.item_id(i): i.message for i in blocking}
     acked = {k: valid[k] for k in acknowledged if k in valid}
     open_ = [i.message for i in blocking if scribe.item_id(i) not in acked]
-    required = [] if (final.assessment_text or "").strip() else ["an assessment is required before signing"]
+    required = {} if (final.assessment_text or "").strip() else {"assessment_text": "an assessment is required before signing"}
+    required |= refraction.problems(final)
     return {"open": open_, "required": required, "acknowledged": acked, "provenance": provenance,
             "corrections": corrections, "items": [i.model_dump() for i in items]}
 
