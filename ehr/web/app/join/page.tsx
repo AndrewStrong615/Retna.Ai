@@ -5,7 +5,7 @@ import { api, errText, go, link, qs } from "@/lib/api";
 import { askBeforeLeaving } from "@/lib/keys";
 import { born } from "@/lib/people";
 import { dateWords } from "@/lib/time";
-import { mayJoin, SEX } from "@/components/JoinCharts";
+import { mayJoin, SEX, speaks } from "@/components/JoinCharts";
 import { CONTACT } from "@/components/PatientDetails";
 import { PatientPicker } from "@/components/PatientPicker";
 import { EYE, Msg, Shell } from "@/components/Shell";
@@ -29,10 +29,13 @@ export default function JoinPage() {
     try {
       const r = await api<any>(`/patients/${kept}/join/${other}`);
       // proposed: the one with more on it stays, else the older one; a chart that took in another one can only stay
-      const [k, o] = [r.kept, r.other], more = (c: any) => c.visits.length * 100 + c.allergies.length + c.medications.length;
+      const [k, o] = [r.kept, r.other], more = (c: any) => c.visits.length * 100 + c.allergies.length + c.medications.length + c.problems.length;
       if (!chosen.current && (o.joined > 0 || (k.joined === 0 && (more(o) - more(k) || (o.created_at < k.created_at ? 1 : -1)) > 0))) { chosen.current = true; return load(other, kept); }
       chosen.current = true; setX(r); setYes([]); setInsurer("");
-    } catch (e: any) { setMsg({ text: errText(e), cls: "bad" }); if (e.detail?.code === "joined") setX(null); }
+    } catch (e: any) {      // joined already (Back, a reload, a colleague): the chart to use
+      if (e.detail?.code === "joined") { setReason(""); setX(null); setTimeout(() => location.replace(link(`/patient?id=${e.detail.joined_into}`))); return; }
+      setMsg({ text: errText(e), cls: "bad" });
+    }
     setBusy(false);
   }
   async function join() {
@@ -62,12 +65,14 @@ export default function JoinPage() {
   if (!x) return <Shell crumb={crumb}>{msg ? <Msg m={msg} /> : <p className="muted">Loading...</p>}</Shell>;
 
   const sides = [x.kept, x.other], differ = (a: any, b: any) => String(a ?? "").trim().toLowerCase() !== String(b ?? "").trim().toLowerCase();
-  const list = (rows: any[], one: (r: any) => React.ReactNode) => rows.length ? <ul>{rows.map((r, i) => <li key={i}>{one(r)}</li>)}</ul> : <span className="muted">none</span>;
+  const list = (rows: any[], one: (r: any) => React.ReactNode) => rows.length ? <ul>{rows.map((r, i) => <li key={i}>{one(r)}</li>)}</ul> : <span className="muted">none recorded</span>;
   const row = (label: string, cell: (c: any) => React.ReactNode, values?: (c: any) => unknown) => {
     const [a, b] = sides.map(values ?? (() => null));
     return <tr key={label} className={values && a && b && differ(a, b) ? "differs" : undefined}><th scope="row">{label}</th>{sides.map((c, i) => <td key={i}>{cell(c)}</td>)}</tr>; };
   // what will stand on the kept chart: its own word, or, where it says nothing, the other one's
-  const contact = (k: string) => (c: any) => c === x.kept && k in x.filled ? <><span className="muted">{c[k] ? `${c[k]}, then ` : ""}will be </span>{String(x.filled[k])}</> : c[k] ?? <span className="muted">none</span>;
+  const filled = { ...x.filled, ...(insurer === "other" && Object.fromEntries(INSURER.filter((k) => differ(x.kept[k], x.other[k])).map((k) => [k, x.other[k]]))) };
+  const contact = (k: string) => (c: any) => c === x.kept && k in filled ? <><span className="muted">{c[k] ? `${c[k]}, then ` : ""}will be </span>{filled[k] ?? "empty"}</> : c[k] ?? <span className="muted">none</span>;
+  const later = "language" in filled || "needs_interpreter" in filled ? { ...x.kept, ...filled } : null;
   const ready = reason.trim().length >= 3 && x.questions.every((q: any) => yes.includes(q.code)) && (!x.two_insurers || insurer);
   return (
     <Shell wide crumb={crumb}>
@@ -83,11 +88,12 @@ export default function JoinPage() {
             {row("Sex", (c) => c === x.kept && x.filled.sex ? <><span className="muted">will be </span>{SEX[x.filled.sex]}</> : SEX[c.sex ?? "U"], (c) => ((c.sex ?? "U") === "U" ? null : c.sex))}
             {row("Allergies", (c) => list(c.allergies, (a) => <><b>{a.substance}</b>{a.reaction ? ` (${a.reaction})` : ""}</>))}
             {row("Medicines", (c) => list(c.medications, (m) => <>{m.name} {EYE(m.eye)} {m.sig}</>))}
+            {row("Problems", (c) => list(c.problems, (p) => <>{p.description} {p.eye !== "NA" && EYE(p.eye)}</>))}
             {row("Visits", (c) => list(c.visits.slice(0, 6), (v) => <>{dateWords(v.date_of_service)} · {v.provider} <span className="pill">{v.status}</span></>))}
             {sides.some((c) => c.visits.length > 6) && row("", (c) => c.visits.length > 6 ? <span className="muted">and {c.visits.length - 6} more</span> : null)}
             {sides.some((c) => c.appointments.length) && row("Booked", (c) => list(c.appointments, (a) => when(a.starts_at)))}
             {CONTACT.filter(([k]) => sides.some((c) => c[k])).map(([k, l]) => row(l, contact(k), (c) => c[k]))}
-            {sides.some((c) => c.language) && row("Language", contact("language"), (c) => c.language)}
+            {sides.some(speaks) && row("Language", (c) => c === x.kept && later ? <><span className="muted">{speaks(c) && `${speaks(c)}, then `}will be </span>{speaks(later)}</> : speaks(c) || <span className="muted">not asked</span>, speaks)}
             {row("Chart since", (c) => dateWords(c.created_at))}
           </tbody></table>
         {x.two_insurers && <div className="callout" data-testid="which-insurer"><b>Which insurance is right now?</b>

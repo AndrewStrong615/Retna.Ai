@@ -215,7 +215,7 @@ export default function Intake() {
       )}
       <div className="box" style={{ marginTop: 16 }}>
         <h3>Reconcile with the patient <span className="r">allergies, medications, problems</span></h3>
-        <OtherChart pid={enc.patient_id} rows={enc.context.other_charts} />
+        <OtherChart pid={enc.patient_id} rows={enc.context.other_charts} mixed={enc.context.mixed_up} />
         <ChartLists pid={enc.patient_id} lists={enc.context} onChange={() => load()} onTyping={setAdding} />
       </div>
       </fieldset>

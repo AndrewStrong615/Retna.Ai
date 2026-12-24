@@ -37,6 +37,8 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await api(`/patients/${B}/allergies`, { token: tech, body: { substance: 'Keflex', reaction: 'hives' } });
   await api(`/patients/${B}/medications`, { token: tech, body: { name: 'latanoprost 0.005%', eye: 'OU', sig: 'at bedtime' } });
   const visit = (await api('/encounters', { token: doctor, body: { patient_id: A } })).encounter_id;
+  for (const description of ['Dry eye', 'Myopia', 'Floaters']) await api(`/patients/${A}/problems`, { token: tech, body: { description, eye: 'OU' } });      // more on it than on the other one: proposed to stay
+  const visitB = (await api('/encounters', { token: doctor, body: { patient_id: B } })).encounter_id;
 
   const browser = await chromium.launch();
   const as = async (email, home) => {
@@ -46,7 +48,7 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
     await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD);
     await page.click('button:has-text("Continue")'); await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
     await page.click('button:has-text("Sign in")'); await page.waitForURL(home); return page; };
-  const [front, eye] = await Promise.all([as(mail.desk, /schedule/), as(mail.doctor, /worklist/)]);
+  const [front, eye, techPage] = await Promise.all([as(mail.desk, /schedule/), as(mail.doctor, /worklist/), as(mail.tech, /worklist/)]);
 
   // ---------- until somebody joins them ----------
   await eye.goto(`${WEB}/visit?id=${visit}`);
@@ -71,8 +73,11 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await table.locator('text=Keep this one instead').click();
   await front.waitForFunction((a) => document.querySelector('[data-testid=side-by-side] tbody td a').href.includes(a), A);
   await front.fill('input[list=why-joined]', 'registered twice, asked the patient');
+  await front.locator('[data-testid=ask-open_visits]').click();
   check(await joinB.isDisabled(), 'nothing can be joined before somebody says which insurance is right');
   await front.locator('[data-testid=which-insurer] label', { hasText: 'AETNA' }).click(); await shot(front, 'side-by-side');
+  check(/DEMO1, then will be AETNA/.test(await table.innerText()) && /M1, then will be W77/.test(await table.innerText()), 'the table says which insurance will stand there');
+  await techPage.goto(`${WEB}/intake?id=${visitB}`); await techPage.locator('[data-testid=other-chart]').waitFor();      // open at the technician's when the charts are joined
   await joinB.click(); await front.waitForURL((u) => u.pathname === '/patient' && u.search.includes(A));
 
   // ---------- one chart ----------
@@ -86,12 +91,23 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   check(stop.some((a) => a.severity === 'stop'), 'cephalexin is stopped now');
   await front.goto(`${WEB}/patient?id=${B}`); await front.waitForURL((u) => u.search.includes(A)); await joined.waitFor();
   check(true, 'the old number opens the chart that stayed');
+  await front.goto(`${WEB}/join?a=${A}&b=${B}`); await front.waitForURL((u) => u.pathname === '/patient' && u.search.includes(A)); await joined.waitFor();
+  check(true, 'the side by side page of two joined charts (Back, a reload) opens it too');
+  const allergies = techPage.locator('.lists section').first(), press = () => allergies.locator('text=Save').click();
+  await allergies.locator('text=Add').click(); await allergies.locator('input').first().fill('iodine');
+  await press(); await techPage.locator('text=Not saved yet: this chart was joined').waitFor();
+  await techPage.waitForFunction(() => !document.querySelector('[data-testid=other-chart]'));
+  await press(); await allergies.locator('.item', { hasText: 'iodine' }).waitFor();
+  check((await api(`/patients/${A}`, { token: doctor })).allergies.length === 2, 'an allergy typed on a page from before is kept and saved on the chart that stayed');
 
   // ---------- and back ----------
   front.once('dialog', (d) => d.accept('two cousins with one name'));
   await joined.locator('text=Separate again').click(); await joined.locator('text=Separated.').waitFor();
   check(await front.locator('.tags .chip.bad', { hasText: 'Keflex' }).count() === 0, 'separated again, the allergy is back on its own chart');
-  check((await api(`/patients/${B}`, { token: doctor })).allergies.length === 1 && await front.locator('[data-testid=other-chart]').count() === 0, 'and two people are not called one again');
+  check(/Allergy iodine, written down on .*: now on both charts/.test(await joined.innerText()), 'what was written meanwhile is named');
+  await eye.goto(`${WEB}/visit?id=${visitB}`); await eye.locator('[data-testid=mixed-up]').waitFor(); await shot(eye, 'mixed-up');
+  check(/iodine/.test(await eye.locator('[data-testid=mixed-up]').innerText()) && await eye.locator('[data-testid=allergies]', { hasText: 'iodine' }).count() > 0, 'also to the doctor, on the visit of the other one, until a technician has asked');
+  check((await api(`/patients/${B}`, { token: doctor })).allergies.length === 2 && await front.locator('[data-testid=other-chart]').count() === 0, 'and two people are not called one again');
   // from the chart, by searching for the other one; the server's question about "two people" needs its own yes
   await front.locator('text=Join with another chart').click(); await front.fill('[aria-label="Search patients"]', 'Rosa ' + last);
   check(await front.locator('text=New patient').count() === 0, 'only charts that exist can be picked');
@@ -99,8 +115,8 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await front.waitForURL(/a=.*&b=/); await table.waitFor();
   await front.fill('input[list=why-joined]', 'one person after all'); await front.locator('[data-testid=which-insurer] label', { hasText: 'DEMO1' }).click();
   check(await joinB.isDisabled() && /two people/.test(await front.locator('[data-testid=ask-apart]').innerText()), 'what speaks against it is asked');
-  await front.locator('[data-testid=ask-apart]').click(); await joinB.click(); await joined.waitFor();
-  check((await api(`/patients/${A}`, { token: doctor })).allergies[0].substance === 'Keflex', 'joined again');
+  await front.locator('[data-testid=ask-open_visits]').click(); await front.locator('[data-testid=ask-apart]').click(); await joinB.click(); await joined.waitFor();
+  check((await api(`/patients/${A}`, { token: doctor })).allergies.some((a) => a.substance === 'Keflex'), 'joined again');
   await browser.close();
   console.log(`join_charts_real: ${count} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });

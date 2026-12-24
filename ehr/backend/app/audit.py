@@ -1,5 +1,6 @@
 """Read auditing. Writes are logged by database triggers (001_init.sql); reads cannot
 fire triggers, so every query that returns PHI goes through read() below."""
+import contextlib
 import threading
 import time
 
@@ -25,6 +26,7 @@ class Request:
     def __init__(self, session, route, background):
         self.session, self.route, self.background = session, route, background
         self.logged = {}
+        self.a_line = False
         self.reads = []   # outside the transaction, so failed() can log them again after a rollback
 
     def new(self, pairs, rows, key):
@@ -55,11 +57,22 @@ class Request:
             _shown.update(self.logged)
 
     def detail(self):
-        return Jsonb({"route": self.route, **({"background": True} if self.background else {})})
+        return Jsonb({"route": self.route, **({"background": True} if self.background else {}), **({"line": True} if self.a_line else {})})
 
 
 def track(conn, request: Request | None):
     conn._audit_request = request
+
+
+@contextlib.contextmanager
+def a_line(conn):
+    """What is read in here stands as one line on another patient's page: that is like a list, nobody opened this chart."""
+    request = getattr(conn, "_audit_request", None) or Request(None, "part of a change", False)
+    request.a_line = True
+    try:
+        yield
+    finally:
+        request.a_line = False
 
 
 def read(conn, table, rows, key):
@@ -141,7 +154,7 @@ def chart_access(conn, patient_id, days):
         f" UNION ALL SELECT 'patients', other::text FROM ({_JOINED}) j"      # hidden from every query on patients
     return conn.execute(
         f"""WITH mine AS (SELECT DISTINCT * FROM ({records}) r),
-        rows AS (SELECT a.*, CASE WHEN action <> 'READ' THEN 'changed' WHEN detail->>'route' = ANY(%(lists)s) THEN 'listed'
+        rows AS (SELECT a.*, CASE WHEN action <> 'READ' THEN 'changed' WHEN detail->>'route' = ANY(%(lists)s) OR detail->>'line' = 'true' THEN 'listed'
                                   WHEN detail->>'background' = 'true' THEN 'shown'
                                   WHEN detail ?| ARRAY['route', 'via'] THEN 'opened' ELSE 'unknown' END AS how
                  FROM audit_logs a JOIN mine USING (table_name, record_id)

@@ -61,7 +61,8 @@ def names_then(conn, patient_id, at, encounter_id=None) -> tuple:
     during = lambda j: j["joined_at"] <= at and (j["undone_at"] is None or at < j["undone_at"])      # noqa: E731
     mine = [j for j in joins if j["visit"]]
     chart = next((j["kept"] for j in mine if during(j)), next((j["other"] for j in mine if j["joined_at"] > at), patient_id))
-    now = conn.execute("SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", (chart,)).fetchone() or next(j for j in joins if j["other"] == chart and j["undone_at"] is None)
+    now = conn.execute("SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", (chart,)).fetchone() \
+        or conn.execute("SELECT first_name, last_name, dob FROM chart_joins WHERE other = %s AND undone_at IS NULL", (chart,)).fetchone()      # joined into another one meanwhile
     rows = _corrected(conn, chart)
     then = next((r for r in rows if r["corrected_at"] > at), now)
     known = [then, *(r for r in rows if r["corrected_at"] <= at)]

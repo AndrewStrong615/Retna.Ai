@@ -2,6 +2,7 @@
 
 Two charts for one person are wrong care: the allergy stands on the one nobody opens. Two charts that already exist are joined in join_charts.py."""
 import datetime as dt
+import functools
 import re
 import unicodedata
 from typing import Literal
@@ -31,7 +32,7 @@ NICKNAMES = [set(g.split()) for g in """
 abigail abby|albert al bert|alexander alex sandy|alexandra alex sandra|andrew andy drew|anthony tony|barbara barb babs|benjamin ben benny|catherine katherine kathryn cathy kathy kate katie kay
 muhammad mohammad mohammed mohamed md|alejandro alex|charles charlie chuck|christina christine chris tina|christopher chris|cynthia cindy|daniel dan danny|david dave|deborah debra deb debbie|donald don donnie|dorothy dot dottie|edward ed eddie ted
 eleanor ellie nell|elizabeth liz beth betty betsy eliza lisa libby|eugene gene|frances fran|francis frank|francisco paco pancho fco|frederick fred|george geo|gerald jerry|gregory greg|guadalupe lupe lupita gpe
-guillermo memo|harold hal harry|henry hank harry|ignacio nacho|james jim jimmy jamie jas|janet jan|jeffrey jeff|jennifer jen jenny|jessica jess|jesus chuy|john jack johnny jon|jonathan jon|jose pepe
+guillermo memo|harold hal harry|henry hank harry|ignacio nacho|james jim jimmy jamie jas|janet jan|jeffrey jeff|jennifer jen jenny|jessica jess|jesus chuy|john jack johnny jon|jonathan jon|jose pepe|sean shawn shaun
 joseph joe joey|joshua josh|judith judy|kenneth ken kenny|lawrence larry|leonard leo len lenny|margaret maggie meg peggy marge|maria ma|mary molly polly|matthew matt|michael mike mick|nancy nan
 nicholas nick|pamela pam|patricia pat patty tricia trish|patrick pat|peter pete|philip phillip phil|raymond ray|rebecca becky|richard rich rick dick|robert bob rob bobby robbie bert|roberto beto
 ronald ron ronnie|saint st|samuel sam|sandra sandy|stephen steven steve|susan sue suzanne|theodore ted|theresa teresa terry terri|thomas tom tommy|timothy tim|victoria vicky|vincent vince|walter walt
@@ -173,6 +174,10 @@ def _search(conn, want, words, limit, wide=False):
     return conn.execute(f"SELECT {ROW} FROM patients p WHERE {' AND '.join(where)} ORDER BY {', '.join([*order, 'lower(p.last_name), lower(p.first_name), p.dob'])} LIMIT {limit}", args).fetchall()
 
 
+NONE: frozenset = frozenset()
+GROUPS_OF = {w: frozenset(i for i, g in enumerate(NICKNAMES) if w in g) for w in set().union(*NICKNAMES)}
+
+
 # ---------- the same person? ----------
 
 def typos(a: str, b: str, most: int) -> int:
@@ -216,13 +221,16 @@ def _name(a: str, b: str) -> int:
 def _slip(x: str, y: str) -> bool:
     short = min(len(x), len(y))
     most = 0 if short < 3 else 1 if short < 7 else 2
+    if len(set(x) ^ set(y)) > 2 * most:       # one slip changes at most two letters; most names end here, without the slow count
+        return False
     return typos(x, y, most) <= most
 
 
 def _word(x: str, y: str) -> bool:
-    return any(x in g and y in g for g in NICKNAMES) or _slip(x, y) or min(len(x), len(y)) > 1 and (x.startswith(y) or y.startswith(x))       # Jo = Josephine
+    return not GROUPS_OF.get(x, NONE).isdisjoint(GROUPS_OF.get(y, NONE)) or _slip(x, y) or min(len(x), len(y)) > 1 and (x.startswith(y) or y.startswith(x))       # Jo = Josephine
 
 
+@functools.lru_cache(100_000)
 def _words(name: str) -> tuple[list[str], set[str]]:
     """The words of a name, and its Jr. / Sr."""
     words = _split(name)
@@ -230,6 +238,7 @@ def _words(name: str) -> tuple[list[str], set[str]]:
     return keep, {w for w in words if w in SUFFIXES and w not in keep}
 
 
+@functools.lru_cache(10_000)
 def slips(day: dt.date) -> set[dt.date]:
     """The birthdays one typing slip away: one wrong digit, two swapped digits, day and month swapped, the day before or after."""
     s = f"{day:%m%d}{day.year:04d}"
@@ -266,10 +275,21 @@ def alike(a: dict, b: dict) -> tuple[int, str]:
     return first + last + day + 2 * phone, ", ".join(s for s in says if s)
 
 
+def _names(a: dict, b: dict) -> tuple[int, int]:
+    """First and last names compared (_name), also when they were typed the wrong way round."""
+    straight = _name(a["last_name"], b["last_name"]), _name(a["first_name"], b["first_name"])
+    return straight if min(straight) == 2 else max(straight, (_name(a["first_name"], b["last_name"]), _name(a["last_name"], b["first_name"])), key=min)
+
+
+def same_names(a: dict, b: dict) -> bool:
+    return _names(a, b) == (2, 2)
+
+
 def one_person(a: dict, b: dict) -> bool:
-    """Two charts that exist: do they look like one person's? Stricter than alike(): both names, and the birthday (one slip only if the names are the same)."""
-    first, last = max((_name(a["first_name"], b["first_name"]), _name(a["last_name"], b["last_name"])), (_name(a["first_name"], b["last_name"]), _name(a["last_name"], b["first_name"])), key=min)
-    return bool(a["dob"] == b["dob"] and first and last or first == last == 2 and b["dob"] in slips(a["dob"]))
+    """Two charts that exist: do they look like one person's? Stricter than alike(): both names, and the birthday (one slip only if the names are the same); or a married name: birthday, phone and first name."""
+    names = _names(a, b)
+    return bool(a["dob"] == b["dob"] and (min(names) or ten(a["phone"]) and ten(a["phone"]) == ten(b["phone"]) and _name(a["first_name"], b["first_name"]))
+                or names == (2, 2) and b["dob"] in slips(a["dob"]))
 
 
 def near(conn, who: dict, besides: dict | None = None) -> list[dict]:

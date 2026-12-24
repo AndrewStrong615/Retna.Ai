@@ -461,7 +461,7 @@ def get_patient(patient_id: UUID, user=Depends(auth.require_role(*FRONT, "biller
     patients_mod.shown(p)["corrections"] = patients_mod.corrections(conn, patient_id)
     p["joins"] = join_charts.joins(conn, patient_id)
     if user["role"] != "biller":
-        p["other_charts"] = join_charts.others(conn, p)
+        p |= {"other_charts": join_charts.others(conn, p), "mixed_up": join_charts.mixed_up(conn, patient_id)}
     p["today"] = db.today(conn)   # the clinic's day: what the chart counts "weeks ago" and "overdue" from
     if allowed is not None:   # non-clinical role: only its sections are queried (so only those reads are logged)
         full = _chart(conn, patient_id, user["role"])
@@ -612,6 +612,7 @@ class ProblemIn(BaseModel):
 
 
 def _patient_exists(conn, patient_id):
+    join_charts.leads_on(conn, patient_id)      # a number in the body, from a page that was open while the chart was joined
     if not conn.execute("SELECT 1 FROM patients WHERE patient_id = %s", (patient_id,)).fetchone():
         raise HTTPException(404, "patient not found")
 
@@ -818,8 +819,7 @@ def create_encounter(body: EncounterIn, user=Depends(auth.require_role(*CLINICAL
                                    "AND disabled_at IS NULL", (provider,)).fetchone()
     if not ok:
         raise HTTPException(422, "provider_id must be a provider of this clinic")
-    if not conn.execute("SELECT 1 FROM patients WHERE patient_id = %s", (body.patient_id,)).fetchone():
-        raise HTTPException(404, "patient not found")
+    _patient_exists(conn, body.patient_id)
     return conn.execute(
         "INSERT INTO encounters (clinic_id, patient_id, provider_id, date_of_service, chief_complaint) "
         "VALUES (current_clinic(), %s, %s, coalesce(%s, current_date), %s) RETURNING *",
@@ -963,7 +963,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
+    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}), "mixed_up": join_charts.mixed_up(conn, pid), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 

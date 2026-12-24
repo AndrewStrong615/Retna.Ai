@@ -65,7 +65,7 @@ export default function Chart() {
   // the physician sees what is open and due with the medical story (DoctorChart); the biller's items and what is over stay in the boxes
   const doctor = role() === "provider", recalls = (p.recalls ?? []).filter((r: any) => !doctor || !["due", "scheduled"].includes(r.status));
   const form = edit && <PatientDetails p={p} reload={load} close={() => setEdit(false)} done={(said) => { setEdit(false); setMsg(said); load(); }} />;
-  const both = <><OtherChart pid={id} rows={p.other_charts} /><Before p={p} /><Joined p={p} reload={load} /></>;
+  const both = <><OtherChart pid={id} rows={p.other_charts} mixed={p.mixed_up} /><Before p={p} /><Joined p={p} reload={load} /></>;
   const contact = <p className="muted" style={{ margin: "0 0 16px" }}>{[...CONTACT, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>;
   const timeline = <div className="qlist">
           {ev.length === 0 && <p className="empty">Nothing yet.</p>}

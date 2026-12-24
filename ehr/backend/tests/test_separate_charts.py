@@ -1,0 +1,322 @@
+"""Two charts that were joined by mistake come apart again (app/join_charts.py, migration 048): each person gets back what is theirs, also when it was changed meanwhile, the drug checks of both
+lose nothing, and what nobody can decide is named. Then: whose second chart is mentioned at all. Every case here was found by a reviewer. Synthetic patients, real PostgreSQL."""
+import datetime as dt
+import uuid
+
+import psycopg
+import pytest
+
+from app import join_charts
+from tests.test_join_charts import add, chart, h, joined, look, press, register, separate, two, visit  # noqa: F401
+from tests.test_imaging import store  # noqa: F401
+from tests.test_integrity import new_visit, owner_rows
+from tests.test_outside_reports import send as send_report
+from tests.test_task_outcomes import PLAN
+from tests.test_phase1 import env, pytestmark  # noqa: F401
+from tests.review_util import sign_confirming
+
+CATARACT = "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year."
+
+
+def rows(env, table, pid):
+    return owner_rows(env, f"SELECT * FROM {table} WHERE patient_id = %s", pid)
+
+
+def signed(env, h, pid, text=CATARACT, **more):
+    eid, _, _, body = new_visit(env["client"], h, text, pid=pid)
+    r = sign_confirming(env["client"], h["provider"], eid, body | more)
+    assert r.status_code == 200, r.text
+    return eid
+
+
+def pay(env, h, pid, amount, kind="payment", **k):
+    return env["client"].post(f"/patients/{pid}/payments", headers=h["frontdesk"], json={"payment_id": str(uuid.uuid4()), "kind": kind, "amount": amount, "method": "cash", **k})
+
+
+def book(env, h, recall, at="2031-01-05T15:00:00Z", **k):
+    r = env["client"].post(f"/recalls/{recall['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": at, **k})
+    assert r.status_code == 201, r.text
+    return r.json()["appointment_id"]
+
+
+def doctor(env):
+    return str(owner_rows(env, "SELECT user_id FROM users WHERE email = 'provider@demo.example'")[0]["user_id"])
+
+
+def alerts(env, h, eid, *drugs):
+    r = env["client"].post(f"/encounters/{eid}/check-meds", headers=h["provider"], json={"medications": [{"name": d, "eye": "OU", "sig": "twice a day"} for d in drugs]})
+    return [(a["severity"], a["message"]) for a in r.json()]
+
+
+def names(env, h, pid, what, key):
+    return [x[key] for x in chart(env, h, pid)[what]]
+
+
+# ---------- each gets back what is theirs ----------
+
+def test_a_follow_up_goes_back_with_its_booking(env, h):
+    a, b = two(env, h)
+    signed(env, h, b)
+    j = joined(env, h, a, b)
+    book(env, h, rows(env, "recalls", a)[0])
+    assert separate(env, h, j).status_code == 200
+    assert not rows(env, "appointments", a) and not rows(env, "recalls", a)
+    [r], [x] = rows(env, "recalls", b), rows(env, "appointments", b)
+    assert r["status"] == "scheduled" and x["recall_id"] == r["recall_id"]
+
+
+def test_a_follow_up_done_at_the_other_persons_visit_is_due_again(env, h):
+    a, b = two(env, h)
+    signed(env, h, b)
+    j = joined(env, h, a, b)
+    [r] = rows(env, "recalls", a)
+    signed(env, h, a, "Lens OD 2+ NS. Assessment: cataract OD. Plan: observe.", fulfilled_recalls=[str(r["recall_id"])])
+    assert separate(env, h, j).status_code == 200
+    assert [x["due_on"] for x in rows(env, "recalls", b) if x["status"] == "due"] == [r["due_on"]]
+    assert b in [x["patient_id"] for x in env["client"].get("/recalls", headers=h["frontdesk"]).json()]
+
+
+def test_a_booking_checked_in_to_the_other_persons_visit_is_open_again(env, h):
+    a, b = two(env, h)
+    signed(env, h, a)
+    x = book(env, h, rows(env, "recalls", a)[0], (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=1)).isoformat(), provider_id=doctor(env))
+    theirs = visit(env, h, b)
+    j = joined(env, h, a, b)
+    r = env["client"].post(f"/appointments/{x}/check-in?confirm_second=true", headers=h["frontdesk"])
+    assert r.status_code in (200, 201), r.text
+    assert separate(env, h, j).status_code == 200
+    [mine] = rows(env, "appointments", a)
+    assert str(r.json()["encounter"]["encounter_id"]) == theirs
+    assert (mine["status"], mine["encounter_id"]) == ("scheduled", None) and [z["status"] for z in rows(env, "recalls", a)] == ["scheduled"]
+    assert not rows(env, "appointments", b) and [str(e["encounter_id"]) for e in rows(env, "encounters", b)] == [theirs]
+
+
+def test_money_goes_back_and_the_next_payment_is_taken(env, h):
+    """The refund of the other person's money left the kept chart below zero, and every later payment there was refused."""
+    a, b = two(env, h)
+    assert pay(env, h, b, 40).status_code == 201
+    j = joined(env, h, a, b)
+    assert pay(env, h, a, 40, "refund", note="paid too much").status_code == 201
+    r = separate(env, h, j)
+    assert any(t.startswith("Refund of $40") for t in r.json()["stayed"]), r.text
+    assert pay(env, h, a, 20).status_code == 201
+
+
+def test_the_report_of_a_referral_goes_back_with_it(env, h):
+    a, b = two(env, h)
+    signed(env, h, b, PLAN)
+    j = joined(env, h, a, b)
+    [ref] = [t for t in rows(env, "tasks", a) if t["kind"] == "referral"]
+    assert send_report(env, h, ref).status_code == 201
+    assert separate(env, h, j).status_code == 200
+    assert [s["kind"] for s in rows(env, "imaging_studies", b)] == ["outside_report"] and not rows(env, "imaging_studies", a)
+    assert [str(t["report_study_id"]) for t in rows(env, "tasks", b) if t["kind"] == "referral"] == [str(rows(env, "imaging_studies", b)[0]["study_id"])]
+
+
+def test_an_address_or_insurance_that_came_over_goes_back_whole(env, h):
+    """Corrected meanwhile, half of it stayed: the street of one person with the town of the other."""
+    a, b = two(env, h, None, {"insurance_payer_id": "DEMO1", "insurance_member_id": "M77", "address_line": "1 Elm St", "city": "Austin", "state": "TX", "zip": "73301"})
+    j = joined(env, h, a, b)
+    assert env["client"].patch(f"/patients/{a}", headers=h["frontdesk"], json={"insurance_member_id": "M78", "address_line": "1 Elm Street, Apt 4"}).status_code == 200
+    r, x = separate(env, h, j), chart(env, h, a)
+    assert not any(x[k] for k in ("insurance_payer_id", "insurance_member_id", "address_line", "city", "state", "zip"))
+    assert any("M77" in t and "M78" in t for t in r.json()["stayed"]) and chart(env, h, b)["city"] == "Austin"
+    assert [t for t in rows(env, "tasks", a) if t["role"] == "frontdesk" and "Apt 4" in t["detail"]]
+
+
+def test_a_birthday_corrected_meanwhile_is_named(env, h):
+    a, b = two(env, h, None, {"dob": "1948-03-06"})
+    j = joined(env, h, a, b)
+    x = chart(env, h, a)
+    was = {k: x[k] for k in ("first_name", "last_name", "dob", "sex")}
+    r = env["client"].post(f"/patients/{a}/correct", headers=h["frontdesk"], json={**was, "dob": "1948-03-06", "reason": "the card says 6", "confirm": True, "was": was})
+    assert r.status_code == 200, r.text
+    assert any("Birthday" in t and "1948-03-05" in t for t in separate(env, h, j).json()["stayed"])
+
+
+# ---------- the drug checks lose nothing ----------
+
+def test_an_allergy_written_down_meanwhile_stands_on_both(env, h):
+    a, b = two(env, h)
+    eid = visit(env, h, b)
+    j = joined(env, h, a, b)
+    add(env, h, a, "allergies", substance="Keflex", reaction="anaphylaxis")
+    add(env, h, a, "problems", description="Asthma", code="J45.909", eye="NA")
+    separate(env, h, j)
+    for pid, e in ((b, eid), (a, visit(env, h, a))):
+        assert names(env, h, pid, "allergies", "substance") == ["Keflex"]
+        got = alerts(env, h, e, "cephalexin 500 mg", "timolol 0.5%")
+        assert len([m for s, m in got if s == "stop"]) >= 2, got
+        assert "Keflex" in env["client"].get(f"/encounters/{e}", headers=h["provider"]).json()["context"]["mixed_up"]
+
+
+def test_what_was_taken_off_meanwhile_is_back(env, h):
+    a, b = two(env, h)
+    s, p = add(env, h, b, "allergies", substance="sulfa", reaction="anaphylaxis"), add(env, h, b, "problems", description="Asthma", code="J45.909", eye="NA")
+    j, c = joined(env, h, a, b), env["client"]
+    assert c.post(f"/allergies/{s['allergy_id']}/remove", headers=h["technician"], json={"reason": "says never had it"}).status_code == 200
+    assert c.post(f"/problems/{p['problem_id']}/end", headers=h["technician"], json={"outcome": "mistake", "reason": "no asthma"}).status_code == 200
+    r = separate(env, h, j).json()["stayed"]
+    assert names(env, h, b, "allergies", "substance") == ["sulfa"] and "Asthma" in [x["description"] for x in chart(env, h, b)["problems"] if x["status"] == "active"]
+    assert not chart(env, h, a)["allergies"] and any("sulfa" in t and "again" in t for t in r) and any("Asthma" in t for t in r)
+
+
+def test_a_medicine_stopped_for_the_other_person_is_back_and_one_stopped_by_hand_is_asked_about(env, h):
+    a, b = two(env, h)
+    for pid in (a, b):
+        add(env, h, pid, "medications", name="timolol 0.5%", eye="OU", sig="twice a day")
+    m = add(env, h, a, "medications", name="latanoprost 0.005%", eye="OU", sig="at bedtime")
+    eid = new_visit(env["client"], h, "Assessment: dry eye OU. Plan: stop timolol both eyes. Return 1 year.", pid=b)
+    j = joined(env, h, a, b)
+    [t] = [x for x in rows(env, "medications", a) if x["name"].startswith("timolol")]                       # exactly the same on both: one line
+    assert sign_confirming(env["client"], h["provider"], eid[0], eid[3]).status_code == 200
+    with psycopg.connect(env["owner"]) as o:
+        o.execute("UPDATE medications SET status = 'stopped', stopped_at = now(), stopped_by = %s, stopped_reason = 'plan', stopped_encounter = %s WHERE med_id = %s", (doctor(env), eid[0], t["med_id"]))
+    assert env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["provider"], json={"reason": "never took it"}).status_code == 200
+    r = separate(env, h, j).json()["stayed"]
+    assert [x["name"] for x in rows(env, "medications", a) if x["status"] == "active"] == ["timolol 0.5%"]
+    assert any("timolol" in x and "again" in x for x in r) and any("latanoprost" in x and "ask both" in x for x in r)
+
+
+def test_a_disease_signed_at_the_other_persons_visit_stays_on_both(env, h):
+    """The kept chart had it before; the other person's visit confirmed it, and separating took it away: timolol was then prescribed to an asthmatic."""
+    a, b = two(env, h)
+    for d, code, eye in (("Asthma", "J45.909", "NA"), ("Age-related nuclear cataract, left eye", "H25.12", "OS")):
+        add(env, h, a, "problems", description=d, code=code, eye=eye)
+    eid, _, _, body = new_visit(env["client"], h, CATARACT, pid=b)
+    j = joined(env, h, a, b)
+    body["billing"]["icd10_codes"].append({"code": "J45.909", "description": "Asthma", "eye": "NA"})
+    assert sign_confirming(env["client"], h["provider"], eid, body).status_code == 200
+    separate(env, h, j)
+    for pid in (a, b):
+        assert {"J45.909", "H25.12"} <= {p["code"] for p in rows(env, "problems", pid) if p["status"] == "active"}, pid
+    assert [s for s, _ in alerts(env, h, visit(env, h, a), "timolol 0.5%")] == ["stop"]
+
+
+def test_an_ended_stage_never_gives_back_nothing(env, h):
+    """The stage that replaced another one is not left behind as "the same", or taking it off as a mistake would leave the patient without either."""
+    a, b = two(env, h)
+    add(env, h, a, "problems", code="H40.1132", description="POAG moderate", eye="OS")
+    add(env, h, b, "problems", code="H40.1121", description="mild", eye="OS")
+    with psycopg.connect(env["owner"]) as o:
+        o.execute("""WITH n AS (INSERT INTO problems (clinic_id, patient_id, code, description, eye, source) SELECT clinic_id, patient_id, 'H40.1132', 'POAG moderate', 'OS', 'technician' FROM patients WHERE patient_id = %s
+                     RETURNING problem_id) UPDATE problems SET status = 'replaced', ended_at = now(), ended_by = %s, ended_reason = 'a new stage', replaced_by = (SELECT problem_id FROM n)
+                     WHERE patient_id = %s AND description = 'mild'""", (b, doctor(env), b))
+    joined(env, h, a, b)
+    [old] = [p for p in rows(env, "problems", a) if p["status"] == "replaced"]
+    assert [p for p in rows(env, "problems", a) if p["problem_id"] == old["replaced_by"]]
+
+
+def test_a_drug_or_allergy_off_one_list_and_on_the_other_is_asked_about(env, h):
+    a, b = two(env, h)
+    m, s = add(env, h, a, "medications", name="timolol 0.5%", eye="OU", sig="twice a day"), add(env, h, a, "allergies", substance="penicillin")
+    assert env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["technician"], json={"reason": "short of breath on it"}).status_code == 200
+    assert env["client"].post(f"/allergies/{s['allergy_id']}/remove", headers=h["technician"], json={"reason": "tested, not allergic"}).status_code == 200
+    add(env, h, b, "medications", name="timolol 0.5%", eye="OU", sig="twice a day")
+    add(env, h, b, "allergies", substance="penicillin")
+    joined(env, h, a, b)
+    [t] = [t for t in chart(env, h, a)["tasks"] if t["title"].startswith("Two charts were joined")]
+    assert "timolol" in t["detail"] and "short of breath" in t["detail"] and "penicillin" in t["detail"]
+
+
+def test_a_target_taken_away_on_one_chart_is_a_question(env, h):
+    a, b = two(env, h)
+    for pid, targets, was in ((a, {"OD": 15}, {}), (b, {"OD": 22}, {}), (b, {"OD": None}, {"OD": 22})):
+        assert env["client"].post(f"/patients/{pid}/iop-target", headers=h["provider"], json={"targets": targets, "was": was}).status_code == 201
+    joined(env, h, a, b)
+    [t] = [t for t in rows(env, "tasks", a) if t["role"] == "provider"]
+    assert "15" in t["detail"] and "taken away" in t["detail"]
+
+
+def test_a_note_can_be_signed_after_its_chart_was_joined_and_the_other_one_too(env, h):
+    """Made while K held B's visit, signed after K itself was joined into M: the name of a chart that is hidden now was not found (500)."""
+    c = env["client"]
+    k, b = two(env, h)
+    m = register(env, h)["patient_id"]
+    eid = visit(env, h, b)
+    j = joined(env, h, k, b)
+    n = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": CATARACT})
+    assert n.status_code == 200 and separate(env, h, j).status_code == 200
+    joined(env, h, m, k)
+    r = sign_confirming(c, h["provider"], eid, {x: n.json()[x] for x in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")})
+    assert r.status_code == 200, r.text
+
+
+# ---------- until a person has sorted it out, both say so ----------
+
+def test_both_charts_say_that_two_people_were_mixed_up_until_somebody_has_asked(env, h):
+    a, b = two(env, h)
+    separate(env, h, joined(env, h, a, b))
+    for pid in (a, b):
+        assert "by mistake" in chart(env, h, pid)["mixed_up"]
+        [t] = [t for t in chart(env, h, pid)["tasks"] if t["title"] == join_charts.MIXED]
+        assert env["client"].post(f"/tasks/{t['task_id']}/done", headers=h["technician"], json={"outcome": "done", "resolution": "asked about everything"}).status_code == 200
+        assert not chart(env, h, pid)["mixed_up"]
+
+
+# ---------- whose chart is mentioned, and what is asked ----------
+
+def test_the_line_names_diseases_and_is_no_opening_of_the_chart(env, h):
+    a, b = two(env, h)
+    add(env, h, b, "problems", description="Asthma", code="J45.909", eye="NA")
+    x = env["client"].get(f"/encounters/{visit(env, h, a)}", headers=h["provider"]).json()["context"]["other_charts"]
+    assert [p["description"] for p in x[0]["problems"]] == ["Asthma"]
+    who = [d for d in env["client"].get(f"/patients/{b}/access?days=30", headers=h["admin"]).json() if "Demo Provider" in d.values()]
+    assert who and all(d["listed"] and not d["opened"] for d in who), who
+
+
+def test_who_is_recognized(env, h):
+    """The same person under a married name (birthday, first name and phone agree), a name corrected since, and a third chart of a chart that was joined already."""
+    others = lambda pid: [o["patient_id"] for o in chart(env, h, pid)["other_charts"]]      # noqa: E731
+    a, b = two(env, h, {"phone": "555-010-3131"}, {"last_name": "Vanderwerfgh", "phone": "555-010-3131"})
+    assert others(a) == [b] and others(b) == [a]
+    a, b = two(env, h)
+    x = chart(env, h, b)
+    was = {k: x[k] for k in ("first_name", "last_name", "dob", "sex")}
+    assert env["client"].post(f"/patients/{b}/correct", headers=h["frontdesk"], json={**was, "last_name": "Vandersloot", "reason": "married", "confirm": True, "was": was}).status_code == 200
+    assert others(a) == [b] and others(b) == [a]
+    maiden = "Oldmaiden" + uuid.uuid4().hex[:5].translate(str.maketrans("0123456789", "ghijklmnop"))
+    a, b = two(env, h, None, {"last_name": maiden})
+    joined(env, h, a, b)
+    third = register(env, h, last_name=maiden)["patient_id"]
+    assert others(a) == [third] and others(third) == [a]
+    assert [p for p in env["client"].get("/chart-doubles", headers=h["frontdesk"]).json() if {a, third} == {q["patient_id"] for q in p}]
+
+
+def test_twins_are_asked_about(env, h):
+    for x, y in (("Jayden", "Hayden"), ("Daniel", "Danielle")):
+        a, b = two(env, h, {"first_name": x}, {"first_name": y})
+        assert "name" in [q["code"] for q in look(env, h, a, b).json()["questions"]], (x, y)
+        assert press(env, h, a, b, yes=False).status_code == 409
+
+
+def test_two_people_stay_two_when_one_of_them_is_joined_with_a_third(env, h):
+    a, b = two(env, h)
+    d = register(env, h, last_name=chart(env, h, a)["last_name"])["patient_id"]
+    assert env["client"].post(f"/patients/{b}/apart", headers=h["frontdesk"], json={"other": d}).status_code == 200
+    joined(env, h, a, b)
+    assert not chart(env, h, a)["other_charts"] and "apart" in [q["code"] for q in look(env, h, a, d).json()["questions"]]
+
+
+def test_an_interpreter_that_is_needed_wins(env, h):
+    for a, b in ((("English", False), ("Vietnamese", True)), (("Vietnamese", True), ("English", False))):
+        a, b = two(env, h, *({"language": lang, "needs_interpreter": need} for lang, need in (a, b)))
+        joined(env, h, a, b)
+        assert (chart(env, h, a)["language"], chart(env, h, a)["needs_interpreter"]) == ("Vietnamese", True)
+
+
+def test_two_charts_that_both_took_in_another_say_what_to_do(env, h):
+    a, b = two(env, h)
+    x, y = (register(env, h, last_name=chart(env, h, a)["last_name"])["patient_id"] for _ in range(2))
+    joined(env, h, a, b), joined(env, h, x, y)
+    r = press(env, h, a, x)
+    assert r.status_code == 409 and "separate one of those first" in r.text
+
+
+def test_an_old_number_in_a_form_leads_to_the_kept_chart(env, h):
+    a, b = two(env, h)
+    joined(env, h, a, b)
+    c = env["client"]
+    for r in (c.post("/appointments", headers=h["frontdesk"], json={"patient_id": b, "starts_at": "2031-01-05T15:00:00Z", "reason": "x", "provider_id": doctor(env)}),
+              c.post("/encounters", headers=h["provider"], json={"patient_id": b}), pay(env, h, b, 10)):
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "joined" and r.json()["detail"]["joined_into"] == a, r.text

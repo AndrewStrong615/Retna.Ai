@@ -17,7 +17,11 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
   useEffect(() => onTyping?.(typing), [typing]);
   async function send(path: string, body: object, then?: () => void) {
     setErr(""); setBusy(true);
-    try { await api(path, { body }); then?.(); onChange(); } catch (x) { setErr(errText(x)); }
+    try { await api(path, { body }); then?.(); onChange(); }
+    catch (x: any) {
+      if (x.detail?.code === "joined") { setErr("Not saved yet: this chart was joined with another chart of this patient. That one is shown now; press again."); onChange(); }
+      else setErr(errText(x));
+    }
     setBusy(false);
   }
   function save() {
