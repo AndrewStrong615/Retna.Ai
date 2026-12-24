@@ -56,3 +56,4 @@
 .ws table.signedexam thead th:first-child { width: 30%; }
 .ws table.signedexam tbody th { font-size: inherit; font-weight: 400; color: var(--muted); text-transform: none; letter-spacing: 0; }
 @supports (field-sizing: content) { .ws .paper table.exam textarea.line.hot { width: auto; max-width: 100%; } }
+.ws .scanask .what > .link, .ws .scanask > p .link { margin-top: 6px; }

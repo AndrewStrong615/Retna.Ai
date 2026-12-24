@@ -205,7 +205,7 @@ button.link, a.btn { display: inline-flex; align-items: center; justify-content:
 a.btn { transition: background-color .14s, border-color .14s; } :is(button.link, a.btn):hover:not(:disabled) { background: #f5f6f8; border-color: #b9bfca; } a.btn.sm { white-space: nowrap; }
 a { text-decoration-color: rgba(61, 90, 156, .4); text-underline-offset: 3px; } a:hover { text-decoration-color: currentColor; }
 /* everything that folds open says so with a small triangle in front (the ones left out here draw their own) */
-details:not(.fold, .extras, .earlier) > summary::before { content: "▸"; flex: none; width: 15px; color: var(--muted); } details[open]:not(.fold, .extras, .earlier) > summary::before { content: "▾"; }
+details:not(.fold, .extras, .earlier) > summary::before { content: "▸"; content: "▸" / ""; flex: none; width: 15px; color: var(--muted); } details[open]:not(.fold, .extras, .earlier) > summary::before { content: "▾"; content: "▾" / ""; }   /* / "": not read aloud */
 a.pill { text-decoration: none; border: 1px solid #d5d9e1; background: #fff; color: var(--ink); } a.pill.warn { border-color: #ecd08a; background: var(--warn-bg); color: var(--warn); } a > .chip { border: 1px solid #d5d9e1; background: #fff; }
 /* tabs, tiles, lists, tables, status pills, boxes and callouts */
 .tabs { margin-bottom: 16px; } .tabs button { min-height: 0; padding: 5px 11px; border-radius: 8px; font-size: 13px; } .tabs b { margin-left: 4px; }
@@ -233,7 +233,9 @@ h3 { font-size: 11px; letter-spacing: .05em; }
 .qlist .empty { padding: 16px; color: var(--muted); }
 /* room around the small buttons where they stand in a line of text */
 .lists .item .src { margin-right: 8px; } .lists .item button.link { margin: 2px 6px 2px 0; } .lists section > .row { margin: 4px 0; } a:has(> .chip) { margin-left: 6px; }
-.claimacts { justify-content: flex-end; gap: 6px; min-width: 262px; } .claimacts > * { white-space: nowrap; } @media (max-width: 900px) { table:has(.claimacts) :is(th, td) { padding-left: 5px; padding-right: 5px; } }   /* two and two, never a word per line */
+.claimacts { justify-content: flex-end; gap: 6px; min-width: 262px; } .claimacts > * { white-space: nowrap; } td.day { white-space: nowrap; }
+/* a small laptop beside the menu: everything a little narrower, so that the buttons stay in sight */
+@media (max-width: 1100px) and (min-width: 901px) { .claimacts { min-width: 0; justify-content: flex-start; } td.day { white-space: normal; } table:has(.claimacts) th { letter-spacing: 0; font-size: 10px; } .app .pane > main:has(.claimacts) { margin: 0 10px 24px; padding-left: 16px; padding-right: 16px; } } @media (max-width: 1100px) { table:has(.claimacts) :is(th, td) { padding-left: 5px; padding-right: 5px; } }   /* two and two, never a word per line */
 .mini { min-height: 0 !important; padding: 4px 10px !important; font-size: 12px !important; } @media (pointer: coarse) { .mini { min-height: 40px !important; } button.link, a.btn { min-height: 40px; } }
 .box { border: 1px solid #eceef1; border-radius: 12px; padding: 16px; }
 .box h3, .box > h2 { font: 700 15px var(--serif); margin: 0 0 10px; display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; color: var(--ink); }

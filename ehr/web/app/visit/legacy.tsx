@@ -28,6 +28,7 @@ import * as keys from "@/lib/keys";
 import { WORKSPACE_ENABLED } from "@/lib/encounter/flag";
 
 const EXAM: [string, string, string][] = [
+  ["refraction", "Glasses", "Refraction"],
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],
   ["anterior_chamber", "Anterior chamber", "Anterior"], ["iris", "Iris", "Anterior"], ["lens", "Lens", "Anterior"],
   ["vitreous", "Vitreous", "Posterior"], ["macula", "Macula", "Posterior"], ["optic_nerve", "Optic nerve", "Posterior"],

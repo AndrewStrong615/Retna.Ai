@@ -15,6 +15,7 @@ const FIELDS: [string, string, string][] = [
   ["va_sc", "VA uncorrected", "20/25-2, CF 3 ft, HM, LP"], ["va_cc", "VA corrected", "20/20-1 ..."],
   ["iop", "IOP (mmHg)", "e.g. 16"], ["pupils", "Pupils", "e.g. PERRL, no APD"],
   ["visual_fields", "Fields (confrontation)", "e.g. full"],
+  ["refraction", "Glasses (refraction)", "-2.25 -0.50 x 090 add +2.00 20/20"],
 ];
 const KEYS = FIELDS.flatMap(([k]) => [`${k}_od`, `${k}_os`]);
 const MEASURED = KEYS.filter((k) => k.startsWith("va_") || k.startsWith("iop"));
@@ -127,7 +128,8 @@ export default function Intake() {
   if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
   const locked = CLOSED.includes(enc.status);
   const orders = (enc.context.open_tasks ?? []).filter((t: any) => t.kind === "order");
-  const filled = KEYS.filter((k) => (v[k] ?? "").trim()).length;
+  const counted = KEYS.filter((k) => !k.startsWith("refraction"));   // not every visit needs glasses measured
+  const filled = counted.filter((k) => (v[k] ?? "").trim()).length;
   const ini = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
   const age = enc.dob ? Math.floor((Date.now() - new Date(enc.dob).getTime()) / 3.15576e10) : null;
   const lock = async (f: () => Promise<unknown>) => { setBusy(true); try { await f(); } finally { setBusy(false); } };   // nothing can be typed while saving
@@ -156,9 +158,10 @@ export default function Intake() {
     <div className="box"><h3><span className={e}>{e.toUpperCase()}</span> {e === "od" ? "Right eye" : "Left eye"}</h3>
       <div className="grid2s">
         {FIELDS.map(([k, label, ph]) => (
-          <label key={k} className="fld">{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}
+          <label key={k} className="fld" style={k === "refraction" ? { gridColumn: "1 / -1" } : undefined}>{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}
             <span className="inw"><input value={v[`${k}_${e}`] ?? ""} placeholder={ph} disabled={locked} aria-label={`${label} ${e.toUpperCase()}`}
-              inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => type(`${k}_${e}`, ev.target.value)} onBlur={MEASURED.includes(`${k}_${e}`) ? ask : undefined} />{k === "iop" && <span className="u">mmHg</span>}</span></label>))}
+              inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => type(`${k}_${e}`, ev.target.value)} onBlur={MEASURED.includes(`${k}_${e}`) ? ask : undefined} />{k === "iop" && <span className="u">mmHg</span>}</span>
+            {k === "refraction" && enc.context.last_refraction?.[e] && <span className="src">Last time: {enc.context.last_refraction[e]} · {day(enc.context.last_refraction.on)}</span>}</label>))}
       </div></div>);
   const onFileNow = filed === say(hot);
   // said before the drops, never refused; after them the pressure can no longer be taken first
@@ -172,7 +175,7 @@ export default function Intake() {
           <div className="meta">{age != null && `${age} y · `}DOB {enc.dob} <a href={link(`/patient?id=${enc.patient_id}`)}><LanguageChip p={enc} ask /></a></div></div></div>
         <div className="r"><button onClick={() => lock(() => save())} disabled={locked || busy}>Save</button>
           <button className="primary" onClick={() => lock(send)} disabled={locked || busy}>Save and send to doctor</button></div></div>
-      <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={KEYS.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / KEYS.length}%` }} /></div>
+      <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={counted.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / counted.length}%` }} /></div>
       {enc.status === "cancelled" && <CancelledView enc={enc} />}
       <Msg m={msg} />
       {orders.length > 0 && (

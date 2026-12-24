@@ -56,7 +56,7 @@ export default function Claims() {
         <tbody>
           {shown.map((r) => (<Fragment key={r.claim_id}>
             <tr className={r.clearinghouse_status === "review" && r === review[0] ? "sel" : ""}>
-              <td className="muted" style={{ whiteSpace: "nowrap" }}>{r.date_of_service}</td><td><b>{r.last_name}, {r.first_name}</b></td><td className="mono sm">{codeText(r)}</td><td className="mono" style={{ whiteSpace: "nowrap" }}>{usd(r.total_charges)}{r.to_do?.some((x: any) => x.kind === "price") && <span className="warn"> + ?</span>}</td>
+              <td className="muted day">{r.date_of_service}</td><td><b>{r.last_name}, {r.first_name}</b></td><td className="mono sm">{codeText(r)}</td><td className="mono" style={{ whiteSpace: "nowrap" }}>{usd(r.total_charges)}{r.to_do?.some((x: any) => x.kind === "price") && <span className="warn"> + ?</span>}</td>
               <td>{r.closed_at && r.clearinghouse_status !== "paid" ? <span className="pill">{r.self_pay_amount != null ? "patient billed" : `closed, was ${r.clearinghouse_status}`}</span> : <span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{takenBack(r) ? "taken back" : r.clearinghouse_status}</span>}
                 {r.environment !== "production" && <div className="muted sm" title={r.coding_version ?? ""}>TEST claim: not sent to a payer</div>}</td>
               <td className="sm">{r.closed_at && <div><b>{r.self_pay_amount != null ? `Billed to the patient, ${usd(r.self_pay_amount)}:` : "Closed:"}</b> {r.closed_reason}</div>}{r.correction_reason && <div><b>{r.frequency_code === "8" ? "Take back:" : "Corrected:"}</b> {r.correction_reason}</div>}
