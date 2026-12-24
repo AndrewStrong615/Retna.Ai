@@ -119,7 +119,8 @@ async function apiLogin(email) {
     await account.scrollIntoViewIfNeeded(); await shot(page, '4_account');
     await page.goto(WEB + '/schedule');
     await page.locator('tr', { hasText: last }).waitFor();
-    check(await page.locator('tr', { hasText: last }).locator('text=owes').count() === 0, 'the schedule does not ask for money either');
+    const today = page.locator('tr', { hasText: last });
+    check(await today.locator('text=owes').count() === 0 && await today.locator('text=copay').count() === 0 && await today.locator('text=then DEMO2').count() === 1, 'the schedule does not ask for money either: it names who is asked next');
 
     // ---- the second one denies: asked before it is sent again; then the patient owes the rest
     await api(`/patients/${pid}`, { method: 'PATCH', token: desk, body: { second_member_id: 'X9' } });
@@ -133,9 +134,10 @@ async function apiLogin(email) {
     await line.locator('button:has-text("Post 835")').click();
     await line.locator('text=denied CO-27').waitFor();
     await line.locator('button:has-text("Bill the patient")').click();
-    await line.getByLabel('Why does nothing come from DEMO2?').fill('plan ended before the visit');
+    check(await line.getByLabel('The patient owes ($)').inputValue() === '40.00', 'what the first insurer left is filled in');
+    await line.getByLabel('Why?').fill('plan ended before the visit');
     await shot(b, '5_denied');
-    await line.locator('button:has-text("The patient owes $40.00")').click();
+    await line.locator('button:has-text("Save")').click();
     await line.waitFor({ state: 'detached' });
     await page.goto(WEB + '/balances');
     await page.locator('tr', { hasText: last }).locator('text=owes $40.00').waitFor();
@@ -145,17 +147,26 @@ async function apiLogin(email) {
     await api(`/patients/${pid}`, { method: 'PATCH', token: desk, body: { second_member_id: 'B1' } });
     const settled = sql(`SELECT * FROM second_claims WHERE encounter_id = '${e}'`);
     check(settled.length === 1 && settled[0].status === 'closed', 'one second claim, closed');
-    await api(`/second-claims/${settled[0].second_id}/send`, { method: 'POST', token: bill, body: {} });
+    const settledToo = () => b.locator('button:has-text("Show settled")').click();
+    await b.reload(); await settledToo();
+    await line.locator('button:has-text("Send after all")').click();
+    await line.locator('text=got a claim for this visit and denied it').first().waitFor();
+    check(await line.getByLabel("The insurer's claim number").inputValue() !== '', 'the number of the claim it denied is filled in');
+    await shot(b, '6_on_file');
+    await line.getByLabel('Nothing for this visit: I asked').check();
+    await line.locator('button:has-text("Send it")').click();
+    await line.locator('text=goes out by itself').waitFor();
+    check(sql(`SELECT * FROM second_claims WHERE encounter_id = '${e}' AND superseded_at IS NOT NULL AND denial_code = 'CO-27'`).length === 1, 'the denied claim stays on file beside the new one');
     work();
     await b.reload();
     await line.locator('button:has-text("Post 835")').click();
     await line.waitFor({ state: 'detached' });
-    await b.locator('button:has-text("Show settled")').click();
+    await settledToo();
     await line.locator('text=paid $32.00, patient owes $8.00').waitFor();
     await page.goto(WEB + `/patient?id=${pid}`);
     await account.locator('text=DEMO2 paid $32.00').waitFor();
     check(await page.getByTestId('balance').innerText() === 'owes $8.00', 'the second insurer paid $32, the patient owes $8');
-    await account.scrollIntoViewIfNeeded(); await shot(page, '6_paid');
+    await account.scrollIntoViewIfNeeded(); await shot(page, '7_paid');
 
     // ---- the first claim is corrected afterwards: the second insurer's payment is asked about, never lost
     const full = await api(`/claims/${claim.claim_id}`, { token: bill });
@@ -164,16 +175,16 @@ async function apiLogin(email) {
     work();
     await api(`/claims/${fixed.claim_id}/remit`, { method: 'POST', token: bill });
     await b.reload();
-    await line.locator('text=already paid 32.00').waitFor();
+    await line.locator('text=paid 32.00 and left 8.00').waitFor();
     await line.locator('button:has-text("Bill the patient")').click();
-    await line.getByLabel('Why does nothing come from DEMO2?').fill('they will not pay it again');
-    await line.locator('button:has-text("The patient owes $40.00")').click();
-    await line.getByLabel('It stands: the patient owes only the rest').check();
-    await shot(b, '7_stands');
-    await line.locator('button:has-text("Count the earlier payment")').click();
+    check(await line.getByLabel('The patient owes ($)').inputValue() === '' && await line.locator('text=has paid for this visit before').count() === 1, 'nothing is filled in when that insurer has paid before');
+    await line.getByLabel('The patient owes ($)').fill('8');
+    await line.getByLabel('Why?').fill('their payment stands');
+    await shot(b, '8_stands');
+    await line.locator('button:has-text("Save")').click();
     await line.waitFor({ state: 'detached' });
     await page.reload();
-    await account.locator('text=DEMO2 paid $32.00').waitFor();
+    await account.getByTestId('balance').waitFor();
     check(await page.getByTestId('balance').innerText() === 'owes $8.00', 'the payment made before the correction still counts');
 
     // ---- two people at the desk: what was typed over the old plans is not put on the new ones
@@ -183,6 +194,12 @@ async function apiLogin(email) {
     await details.locator('button:has-text("Save")').click();
     await page.locator('text=has changed this patient\'s insurance meanwhile').first().waitFor();
     check(chart().insurance_member_id === 'B1' && await details.getByLabel('Member ID', { exact: true }).inputValue() === 'B1', 'the form shows what is on file now');
+    // the second plan is typed while somebody corrects the first one's member number: what was typed stays
+    await api(`/patients/${pid}`, { method: 'PATCH', token: desk, body: { insurance_member_id: 'B7' } });
+    await box2().getByLabel('Member ID (second)').fill('A7');
+    await details.locator('button:has-text("Save")').click();
+    await page.locator('text=has changed this patient\'s insurance meanwhile').first().waitFor();
+    check(await box2().getByLabel('Member ID (second)').inputValue() === 'A7', 'what was typed about the other plan is kept');
     await box2().getByLabel('Payer ID (second)').fill('');
     check(await box2().isVisible(), 'emptying a box does not take it away');
     check(errs.length === 0, 'no page errors: ' + errs.join(' | '));

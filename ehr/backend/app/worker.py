@@ -157,7 +157,8 @@ def process(clinic_id, claim_id, house=None):
         try:   # a claim that cannot be built (no coding set for its date, bad data) can never succeed: no retry
             c["fees"] = coding.resource(c["date_of_service"])["fees"]   # only for lines from before migration 041, which carry no charge
             # the insurer that comes after this one is named on the claim, so that this one can pass it on (Medicare does)
-            c["second"] = insured.other(insured.chart(conn, c["patient_id"]), c["insurance_payer_id"], c["insurance_member_id"])[0] if c["frequency_code"] != "8" else None
+            plan, sure = insured.other(insured.chart(conn, c["patient_id"]), c["insurance_payer_id"], c["insurance_member_id"])
+            c["second"] = plan if sure and c["frequency_code"] != "8" else None      # not sure: next year's plan is nobody's business here
             edi = x12.build_837p(c, control)
         except Exception as exc:
             _fail(conn, c, attempt, f"Claim could not be built: {str(exc)[:400]}", "build")
@@ -225,7 +226,11 @@ def process_second(clinic_id, second_id, house=None):
         s = conn.execute("SELECT claim_id FROM second_claims WHERE second_id = %s", (second_id,)).fetchone()
         c = s and conn.execute(CLAIM_SQL, (s["claim_id"],)).fetchone()      # the first insurer's claim is locked first, as everywhere
         s = c and conn.execute(f"SELECT s.*, s.next_attempt_at <= now() AS due, s.lease_until < now() AS lease_over, {insured.CORRECTING} AS correcting, "
-                               "claim_stands(s.encounter_id, s.claim_id) AS stands FROM second_claims s JOIN billing_claims b USING (claim_id) "
+                               "claim_stands(s.encounter_id, s.claim_id) AS stands, "
+                               # since it was let go this insurer has got, or answered, another claim of the visit
+                               "EXISTS (SELECT 1 FROM second_claims o WHERE o.encounter_id = s.encounter_id AND o.payer_id = s.payer_id AND o.second_id <> s.second_id AND greatest(o.sent_at, o.posted_at) > s.approved_at) OR "
+                               "EXISTS (SELECT 1 FROM billing_claims o WHERE o.encounter_id = s.encounter_id AND o.payer_id = s.payer_id AND o.claim_id <> s.claim_id AND o.frequency_code <> '8' "
+                               "AND greatest(o.last_attempt_at, o.posted_at) > s.approved_at) AS news FROM second_claims s JOIN billing_claims b USING (claim_id) "
                                "WHERE second_id = %s FOR UPDATE OF s", (second_id,)).fetchone()
         if not s or s["status"] not in ("pending", "submitting") or not (s["due"] if s["status"] == "pending" else s["lease_over"]):
             return None
@@ -236,6 +241,8 @@ def process_second(clinic_id, second_id, house=None):
             return None
         if not s["stands"]:
             return put(conn, "review", "Not sent: the first insurer's claim was replaced or taken back.", s["attempts"], "pending", failure="outdated")
+        if s["news"]:
+            return put(conn, "review", f"Not sent: {s['payer_id']} has meanwhile got or answered another claim for this visit.", s["attempts"], "pending", failure="outdated")
         plan = insured.other(insured.chart(conn, c["patient_id"]), c["payer_id"], c["member_id"])[0]
         if not plan or (plan["payer"], insured.key(plan["member"]), plan["holder"]) != (s["payer_id"], insured.key(s["member_id"]), s["plan_holder"]):
             return put(conn, "review", "Not sent: the insurance on the patient's chart has changed. Send it again to use what the chart says now.", s["attempts"], "pending", failure="insurer changed")

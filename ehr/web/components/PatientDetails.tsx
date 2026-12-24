@@ -59,7 +59,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
           if (Object.keys(mine).every((k) => mine[k].trim() === now[k].trim())) return done(said ?? { text: "Saved.", cls: "ok" });
           const other = words(now) !== words(was) && words(now) !== words(mine);
           // the plans on file are others now, or in another order: what was typed over the old ones may belong to neither
-          if (INSURANCE.some((k) => now[k].trim() !== was[k].trim())) for (const k of INSURANCE) mine[k] = now[k];
+          if (["insurance_payer_id", "second_payer_id"].some((k) => now[k].trim().toUpperCase() !== was[k].trim().toUpperCase())) for (const k of INSURANCE) mine[k] = now[k];
           setWas(now); setV(mine); setAsk(null); reload();
           setErr((said ? `${said.text} The other details were not saved: ` : "") + errText(x) + (other ? ` On file now: ${words(now)}.` : ""));
         } else setErr((said ? `${said.text} The other details were not saved: ` : "") + errText(x));

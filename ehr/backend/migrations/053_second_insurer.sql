@@ -11,11 +11,12 @@ GRANT UPDATE (plan_holder) ON billing_claims TO ehr_worker;
 CREATE TRIGGER claim_plan_holder_fixed BEFORE UPDATE ON billing_claims FOR EACH ROW WHEN (NEW.plan_holder IS DISTINCT FROM OLD.plan_holder) EXECUTE FUNCTION claim_payer_fixed();
 
 -- The second insurer's part of a visit, hanging on the claim the first one paid. A table of its own: every row of billing_claims of a visit is a version of ONE claim.
+-- One row = one claim that one insurer gets: after it was sent, another try is a row of its own, and the old one stays as it was (superseded_at).
 CREATE TABLE second_claims (
   second_id    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   clinic_id    uuid NOT NULL DEFAULT current_clinic(),
   encounter_id uuid NOT NULL,
-  claim_id     uuid NOT NULL UNIQUE REFERENCES billing_claims,
+  claim_id     uuid NOT NULL REFERENCES billing_claims,
   payer_id     text NOT NULL,
   member_id    text,
   plan_holder  jsonb,
@@ -23,7 +24,9 @@ CREATE TABLE second_claims (
   status       text NOT NULL CHECK (status IN ('review', 'pending', 'submitting', 'submitted', 'accepted', 'forwarded', 'rejected', 'error', 'paid', 'denied', 'closed')),
   status_detail text,
   original_ref text,                                 -- this insurer's number of the claim that this one replaces
-  sent_at      timestamptz,                          -- when the insurer last got it, or may have got it; undecided while posted_at is not later. Never erased while the insurer is the same
+  approved_at  timestamptz NOT NULL DEFAULT clock_timestamp(),      -- what the insurer gets or answers for this visit after this is not known to whoever let it go
+  sent_at      timestamptz,                          -- the insurer has it, or may have it; undecided while posted_at is NULL
+  superseded_at timestamptz,
   paid_amount numeric(10, 2), patient_responsibility numeric(10, 2), adjustment numeric(10, 2), denial_code text, payer_claim_number text,
   posted_at    timestamptz,
   closed_at    timestamptz,
@@ -31,15 +34,16 @@ CREATE TABLE second_claims (
   created_at   timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (encounter_id, clinic_id) REFERENCES encounters (encounter_id, clinic_id),
   CHECK ((status = 'submitting') = (lease_until IS NOT NULL)),
-  CHECK (status <> 'paid' OR (patient_responsibility IS NOT NULL AND posted_at IS NOT NULL)),
+  CHECK (status <> 'paid' OR posted_at IS NOT NULL), CHECK (status NOT IN ('paid', 'closed') OR patient_responsibility IS NOT NULL),
   CHECK (status NOT IN ('submitted', 'accepted', 'forwarded') OR sent_at IS NOT NULL)
 );
+CREATE UNIQUE INDEX second_claims_one ON second_claims (claim_id) WHERE superseded_at IS NULL;
 CREATE INDEX second_claims_visit ON second_claims (encounter_id);
 CREATE INDEX second_claims_open ON second_claims (next_attempt_at) WHERE status IN ('pending', 'submitting');
 
 CREATE FUNCTION second_claim_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF OLD.status = 'paid' OR (NEW.claim_id, NEW.encounter_id, NEW.clinic_id) IS DISTINCT FROM (OLD.claim_id, OLD.encounter_id, OLD.clinic_id) THEN
+  IF OLD.superseded_at IS NOT NULL AND NEW.superseded_at IS DISTINCT FROM OLD.superseded_at OR OLD.status = 'paid' AND to_jsonb(NEW) - 'superseded_at' <> to_jsonb(OLD) - 'superseded_at' OR (NEW.claim_id, NEW.encounter_id, NEW.clinic_id) IS DISTINCT FROM (OLD.claim_id, OLD.encounter_id, OLD.clinic_id) THEN
     RAISE EXCEPTION 'what the second insurer paid is final' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -67,13 +71,13 @@ CREATE OR REPLACE VIEW visit_shares WITH (security_invoker = true) AS
   SELECT v.encounter_id, v.claim_id, v.patient_id, v.date_of_service, v.share, v.posted_at, v.self_pay, least(v.written_off, v.share) AS written_off, v.waiting, v.second_payer, v.second_status, v.second_paid
   FROM (
   SELECT DISTINCT ON (e.patient_id, b.encounter_id) b.encounter_id, b.claim_id, e.patient_id, e.date_of_service,
-         CASE WHEN b.clearinghouse_status <> 'paid' THEN b.self_pay_amount WHEN s.status = 'paid' THEN s.patient_responsibility
-              WHEN coalesce(s.status, 'closed') = 'closed' THEN b.patient_responsibility ELSE 0 END::numeric(10, 2) AS share,
+         CASE WHEN b.clearinghouse_status <> 'paid' THEN b.self_pay_amount WHEN s.status IN ('paid', 'closed') THEN s.patient_responsibility
+              WHEN s.status IS NULL THEN b.patient_responsibility ELSE 0 END::numeric(10, 2) AS share,
          coalesce(CASE s.status WHEN 'paid' THEN s.posted_at WHEN 'closed' THEN s.closed_at END, b.posted_at, b.closed_at) AS posted_at,
          b.clearinghouse_status <> 'paid' AS self_pay,
          (SELECT coalesce(sum(w.amount), 0) FROM patient_payments w WHERE w.for_claim = b.claim_id AND writeoff_counts(w, b)) AS written_off,
          CASE WHEN s.status NOT IN ('paid', 'closed') THEN b.patient_responsibility ELSE 0 END::numeric(10, 2) AS waiting, s.payer_id AS second_payer, s.status AS second_status, s.paid_amount AS second_paid
-  FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) LEFT JOIN second_claims s ON s.claim_id = b.claim_id
+  FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) LEFT JOIN second_claims s ON s.claim_id = b.claim_id AND s.superseded_at IS NULL
   WHERE (b.self_pay_amount IS NOT NULL AND self_pay_stands(b))
      OR (b.clearinghouse_status = 'paid' AND b.patient_responsibility IS NOT NULL AND b.frequency_code <> '8'
     AND CASE WHEN EXISTS (SELECT 1 FROM billing_claims v WHERE v.encounter_id = b.encounter_id AND v.frequency_code = '8')
@@ -95,6 +99,14 @@ CREATE FUNCTION claim_stands(p_encounter uuid, p_claim uuid) RETURNS boolean LAN
 $$;
 REVOKE ALL ON FUNCTION claim_stands(uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION claim_stands(uuid, uuid) TO ehr_worker;
+
+-- as in 028, and what the insurer answered as the SECOND one since this claim was made (the clinic has changed the order)
+CREATE OR REPLACE FUNCTION claim_outdated(c billing_claims) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM billing_claims o WHERE o.encounter_id = c.encounter_id AND o.claim_id <> c.claim_id
+                 AND NOT (o.clearinghouse_status = 'denied' AND coalesce(o.payer_id <> c.payer_id, false))
+                 AND o.posted_at > c.created_at AND (o.payer_claim_number IS NULL OR o.payer_claim_number IS DISTINCT FROM c.original_ref))
+      OR EXISTS (SELECT 1 FROM second_claims s WHERE s.encounter_id = c.encounter_id AND s.payer_id = c.payer_id AND c.frequency_code = '1' AND s.posted_at > c.created_at)
+$$;
 
 -- as in 048, with the new columns
 CREATE OR REPLACE FUNCTION chart_fill(p_patient uuid, p_values jsonb) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$

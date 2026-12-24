@@ -29,7 +29,7 @@ from .order_details import order_due
 from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, scan_orders, scribe, scribe_review, signing, storage, test_results, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
-from .textcheck import required_text
+from .textcheck import required_text, trim
 
 
 @asynccontextmanager
@@ -377,6 +377,9 @@ def providers(conn=conn_for):
 
 # ---------- patients ----------
 
+Trimmed = Annotated[str, AfterValidator(trim)]
+
+
 class Demographics(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sex: Literal["M", "F", "U"] | None = None
@@ -389,11 +392,11 @@ class Demographics(BaseModel):
     emergency_contact: str | None = Field(None, max_length=200)
     language: required_text(1, 60) | None = None   # preferred language; None = not asked
     needs_interpreter: bool | None = None
-    insurance_payer_id: str | None = None
-    insurance_member_id: str | None = None
+    insurance_payer_id: Trimmed | None = None
+    insurance_member_id: Trimmed | None = None
     insurance_holder: insured.Holder | None = None              # None: the plan is the patient's own
-    second_payer_id: str | None = Field(None, max_length=80)
-    second_member_id: str | None = Field(None, max_length=80)
+    second_payer_id: Trimmed | None = Field(None, max_length=80)
+    second_member_id: Trimmed | None = Field(None, max_length=80)
     second_holder: insured.Holder | None = None
     primary_care_name: required_text(2, 200) | None = None       # who letters go to (letters.py); contact = a mailing address or fax number
     primary_care_contact: required_text(2, 300) | None = None
@@ -444,12 +447,15 @@ def update_patient(patient_id: UUID, body: DetailsIn, conn=conn_for):
     chart = conn.execute("SELECT * FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,)).fetchone()
     if not chart:
         raise HTTPException(404, "patient not found")
-    if body.insurance_was is not None and any((body.insurance_was.get(k) or None) != (chart[k] or None) for k in insured.FIELDS):
+    same = lambda a, b: (trim(a) if isinstance(a, str) else a or "") == (trim(b) if isinstance(b, str) else b or "")      # noqa: E731   (old charts have spaces at the end of a number)
+    if body.insurance_was is not None and any(not same(body.insurance_was.get(k), chart[k]) for k in insured.FIELDS):
         raise HTTPException(409, "somebody has changed this patient's insurance meanwhile: look at what is on file now, then enter your change again")
     data = _insurance({**data, **body.model_dump(mode="json", exclude_unset=True, include={"insurance_holder", "second_holder"})}, chart, db.today(conn))
     p = conn.execute(sql.SQL("UPDATE patients SET {s} WHERE patient_id = %(pid)s RETURNING *").format(
         s=sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in data)),
         {**data, "pid": patient_id}).fetchone()
+    if insured.key(p["second_payer_id"]) != insured.key(chart["second_payer_id"]):
+        second.entered(conn, patient_id)
     return patients_mod.shown(p)
 
 
@@ -1980,7 +1986,7 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, b.to_do, b.drugs_unbilled, "
-                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, (SELECT s.status FROM second_claims s WHERE s.claim_id = b.claim_id) AS second_status, CASE WHEN b.self_pay_amount IS NOT NULL AND self_pay_stands(b) THEN b.self_pay_amount END AS self_pay_amount, "
+                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, (SELECT s.status FROM second_claims s WHERE s.claim_id = b.claim_id AND s.superseded_at IS NULL) AS second_status, CASE WHEN b.self_pay_amount IS NOT NULL AND self_pay_stands(b) THEN b.self_pay_amount END AS self_pay_amount, "
                         f"claim_overdue(b) AND b.closed_at IS NULL AS overdue, claim_late(b) AS late, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
                         "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
                         "p.first_name, p.last_name, payer_key(p.insurance_payer_id) IS NULL AS no_insurer FROM billing_claims b "
@@ -2108,7 +2114,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
     rows = conn.execute(
         f"SELECT a.*, {RETURN_OF}, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
         "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, (SELECT full_name FROM users u WHERE u.user_id = a.provider_id) AS provider, "
-        "el.active AS insurance_active, el.copay, "
+        "el.active AS insurance_active, el.copay, payer_key(p.second_payer_id) AS second_payer, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
@@ -2473,8 +2479,9 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
     copay = conn.execute("SELECT copay FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 1",
                          (c["patient_id"],)).fetchone()
     try:
+        next_ = insured.other(insured.chart(conn, c["patient_id"]), c["payer_id"], c["member_id"])
         r = clearinghouse.get().remit({**c, "authorized_cpts": {a["cpt_code"] for a in auths},
-                                       "copay": copay and copay["copay"], "second": insured.other(insured.chart(conn, c["patient_id"]), c["payer_id"], c["member_id"])[0]})
+                                       "copay": copay and copay["copay"], "second": next_[0] if next_[1] else None})
     except NotImplementedError as exc:
         raise HTTPException(501, str(exc))
     out = conn.execute(

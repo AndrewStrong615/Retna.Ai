@@ -226,8 +226,9 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   // The server asks for this too: the failed claim itself may be on file, or a payer number is being taken back.
   const failed = c.clearinghouse_status === "error", unsure = failed || c.late;
   const asked = !!c.payer_id && c.insurers.length > 1;
-  const mustCheck = moved ? unsure || !!target.open_elsewhere : unsure ? ["", c.original_ref, ...c.versions.map((v: any) => v.payer_claim_number)].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim() && !c.cancelled;
-  const askNumber = moved ? target.billed || target.processed : processed || unsure || !!c.replaces_claim_id;
+  const second = target?.as_second;      // this insurer got the visit as the second one: replaced by its number, or not on file there
+  const mustCheck = second && !payer.trim() ? true : moved ? unsure || !!target.open_elsewhere : unsure ? ["", c.original_ref, ...c.versions.map((v: any) => v.payer_claim_number)].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim() && !c.cancelled;
+  const askNumber = second ? true : moved ? target.billed || target.processed : processed || unsure || !!c.replaces_claim_id;
   const put = (set: any, k: number, patch: any) => set((xs: any[]) => xs.map((x, i) => (i === k ? { ...x, ...patch } : x)));
   const drop = (set: any, k: number) => set((xs: any[]) => xs.filter((_, i) => i !== k));
   const save = async (e: React.FormEvent) => {
@@ -277,7 +278,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
           <label>Payer&apos;s claim number (on the remittance)<input value={payer} maxLength={50} required={processed} onChange={(e) => setPayer(e.target.value)} /></label>}
       </div>
       {mustCheck &&
-        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: {moved ? `${target.open_elsewhere ?? c.payer_id} does not have a claim for this visit` : failed ? "the clearinghouse does not have the failed claim" : c.late ? "the payer does not have this claim" : "the payer has no claim with that number"}</label>}
+        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: {second && !payer.trim() ? `${sendTo} has no claim for this visit, not as the second insurer either` : moved ? `${target.open_elsewhere ?? c.payer_id} does not have a claim for this visit` : failed ? "the clearinghouse does not have the failed claim" : c.late ? "the payer does not have this claim" : "the payer has no claim with that number"}</label>}
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row"><button className="primary" disabled={busy || !lines.length || !dx.length}>Save corrected claim</button>
         <span className="muted">The signed note and this version stay as they are. Nothing is sent until the new claim is approved.</span></div>

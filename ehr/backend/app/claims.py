@@ -156,6 +156,10 @@ def _open_elsewhere(versions, payer) -> str | None:
                  and (v["last_attempt_at"] or v["submitted_at"]) and v["clearinghouse_status"] in ("submitted", "accepted", "error"))) or None
 
 
+def _as_second(conn, encounter_id, versions, payer) -> dict | None:
+    return insured.got_as_second(conn, encounter_id, payer, max((v["created_at"] for v in versions if v["payer_id"] == payer and _went_out(v)), default=None))
+
+
 def _unknown_insurer(claims, insurers) -> list[str]:
     """Warning for a claim that names a number from before migration 028, which nobody recorded an insurer for."""
     return [f"sent before insurers were recorded: check that {' or '.join(insurers) or 'the insurer on the chart'} is the one that has it"] \
@@ -207,7 +211,7 @@ def get_claim(claim_id: UUID, conn=conn_for):
     return {**c, "state": charges.state(c), "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, c["payer_id"])),
             "insurer_changed": bool(insurer_changed(c, insurers := _insurers(conn, versions, c["patient_id"]))),
             "insurers": [{"payer_id": p, **x, "number": _payer_number(conn, {**c, "payer_id": p}),
-                          "billed": any(v["payer_id"] == p for v in _standing(versions)), "open_elsewhere": _open_elsewhere(versions, p),
+                          "billed": any(v["payer_id"] == p for v in _standing(versions)), "open_elsewhere": _open_elsewhere(versions, p), "as_second": _as_second(conn, c["encounter_id"], _standing(versions), p),
                           "processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, p))} for p, x in insurers.items()],
             "voidable": [{"payer_id": v["payer_id"], "payer_number": v["payer_claim_number"], "paid_amount": v["paid_amount"]} for v in _voidable(versions)],
             "self_pay": _self_pay(conn, c, versions), "drugs": charges.drug_box(conn, c),
@@ -304,7 +308,8 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(409, f"{paid_by} paid this visit: take that claim back before billing {payer}")
     # another insurer's number means nothing to this one
     of = lambda same: {n for v in versions if _same_insurer(v, payer) == same for n in (v["payer_claim_number"], v["original_ref"]) if n}
-    if body.payer_claim_number and (body.payer_claim_number in of(False) - of(True) or (moved and body.payer_claim_number not in of(True) and not any(v["payer_id"] == payer for v in versions))):
+    as_second = payer and _as_second(conn, old["encounter_id"], versions, payer)
+    if body.payer_claim_number and not as_second and (body.payer_claim_number in of(False) - of(True) or (moved and body.payer_claim_number not in of(True) and not any(v["payer_id"] == payer for v in versions))):
         raise HTTPException(422, f"claim number {body.payer_claim_number} is not from {payer}: leave it out")
     elsewhere = moved and _open_elsewhere(versions, payer)
     if elsewhere and not body.not_on_file:
@@ -323,13 +328,11 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     # A replacement that was rejected on the way still replaces the claim the payer processed before it.
     # So does one that never arrived: "not on file" is about the claim that failed or was not answered, not about the one before.
     ref = body.payer_claim_number or (_payer_number(conn, {**old, "payer_id": payer}) if processed or (unsure and not moved) else None)
-    # This insurer got the visit as the SECOND one before (the clinic has changed the order since): what it decided is replaced by its number, never billed beside it
-    as_second = conn.execute("SELECT status, payer_claim_number AS n, sent_at IS NOT NULL AND (posted_at IS NULL OR posted_at < sent_at) OR status = 'submitting' AS undecided FROM second_claims WHERE encounter_id = %s "
-                             "AND payer_id = %s AND (sent_at IS NOT NULL OR status = 'submitting') ORDER BY posted_at DESC NULLS LAST", (old["encounter_id"], payer)).fetchall()
-    if any(s["undecided"] for s in as_second) and not body.not_on_file:
-        raise HTTPException(422, f"{payer} got a claim for this visit as the second insurer and has not decided it: ask them first, then confirm it is not on file there")
-    number_as_second = next((s["n"] for s in as_second if s["n"]), None)
-    ref = ref or number_as_second
+    # This insurer got the visit as the SECOND one since (the clinic has changed the order): a person says what it has on file, or it is billed twice
+    if as_second and not body.not_on_file and not body.payer_claim_number:
+        raise HTTPException(422, f"{payer} got a claim for this visit as the second insurer ({'number ' + as_second['number'] if as_second['number'] else 'not decided yet'}): ask them what they have, then give its number or "
+                                 "confirm that it is not on file there")
+    ref = None if as_second and not body.payer_claim_number else ref
     if processed and not ref:
         raise HTTPException(422, "the payer's claim number (on the remittance) is needed to replace a claim it has processed")
     if old["original_ref"] and not ref and not body.not_on_file and not cancelled and not moved:
@@ -365,7 +368,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         reasons.append(NO_INSURER)
     if moved:
         reasons.append(f"goes to {payer}; the claim before it went to {old['payer_id']}")
-    if ref and ref == number_as_second:
+    if ref and as_second:
         reasons.append(f"replaces claim {ref}, which {payer} got as the second insurer")
     reasons += _unknown_insurer([old, *versions] if ref else [], insurers)
     if len(insurers) > 1 and body.prior_auth_number:

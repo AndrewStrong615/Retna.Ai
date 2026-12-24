@@ -120,7 +120,7 @@ export default function Chart() {
         {timeline}
       </div>
       <aside className="chartside">
-        {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box"><Account pid={id} copay={ins?.active && day(ins.checked_at) === day(new Date().toISOString()) ? ins.copay : null} /></div>}
+        {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box"><Account pid={id} copay={ins?.active && !p.second_payer_id && day(ins.checked_at) === day(new Date().toISOString()) ? ins.copay : null} /></div>}
         {p.calls?.some((c: any) => c.answers.length || c.state === "answered") && <div className="box"><CallHistory calls={p.calls} /></div>}
         {boxes}
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}

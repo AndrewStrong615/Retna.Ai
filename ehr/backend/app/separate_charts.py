@@ -88,6 +88,13 @@ def _claims(conn, j: dict, doubtful: list[dict]):
         if waits:
             conn.execute("UPDATE billing_claims SET clearinghouse_status = CASE WHEN clearinghouse_status = 'review' OR last_attempt_at IS NULL THEN 'review' ELSE 'error' END, status_detail = concat_ws(' ', status_detail, %s::text) WHERE claim_id = %s", (text, c["claim_id"]))
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", title, None, "biller", detail=text)
+    for s in conn.execute("SELECT s.second_id, s.encounter_id, s.status, s.payer_id, e.patient_id FROM second_claims s JOIN encounters e USING (encounter_id, clinic_id) "
+                          "WHERE s.encounter_id = ANY(%s) AND s.superseded_at IS NULL AND s.status NOT IN ('closed') FOR UPDATE OF s", ([v["encounter_id"] for v in doubtful],)).fetchall():
+        if s["status"] == "submitting":
+            raise HTTPException(409, BUSY)
+        text = f"The visit was opened while two charts were joined by mistake. Ask the technician whose visit it was{' before the claim is sent' if s['status'] in ('review', 'pending') else ': the claim has gone out already'}."
+        conn.execute("UPDATE second_claims SET status = 'review', status_detail = concat_ws(' ', status_detail, %s::text) WHERE second_id = %s AND status IN ('review', 'pending')", (text, s["second_id"]))
+        _task(conn, s["patient_id"], s["encounter_id"], "claim-rejected", "Whose visit is the claim to the second insurer for?", None, "biller", detail=f"{s['payer_id']}: {text}")
 
 
 def _touched(conn, j: dict, named: list[str]) -> list[str]:
@@ -190,7 +197,7 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
     for k in ("first_name", "last_name", "dob", *(k for g in GROUPS for k in g)):
         if (was.get(k) or None) != (str(before[k]) if k == "dob" else before[k] or None):
             desk.append(f"{'Birthday' if k == 'dob' else k.replace('_', ' ').capitalize()} was changed from \u201c{words(was.get(k))}\u201d to \u201c{words(before[k])}\u201d: "
-                        + ("taken off {kept} again, because it had come from {other}." if k in j["filled"] else "it stands on {kept}."))
+                        + ("taken off {kept} again, with everything of its kind that had come from {other}. Ask whose it is." if k in j["filled"] else "it stands on {kept}."))
     return clinical, desk
 
 
@@ -296,15 +303,15 @@ def _sent_out(conn, j: dict) -> list[str]:
         if (c["payer"], c["member"], c["holder"]) == (c["own_payer"], c["own_member"], c["own_holder"]):       # the insurance this patient had when the charts were joined: it has only changed since
             continue
         line = f"The claim for the visit of {_day(c['date_of_service'])} went to {' '.join(v for v in (c['payer_id'], c['member_id']) if v)} while two charts were joined by mistake"
-        _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "This claim went to another person's insurance", None, "biller", detail=f"{line}. This patient's chart names another insurance. Correct the claim on the Claims page.")
+        _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "This claim went to another person's insurance", None, "biller", detail=f"{line}. This patient's chart does not name exactly this plan. Correct the claim on the Claims page.")
         out.append(f"{line}: the biller is asked to correct it.")
-    for c in conn.execute("SELECT s.encounter_id, s.payer_id, s.member_id, e.patient_id, e.date_of_service, to_jsonb(p) AS now FROM second_claims s JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id) "
+    for c in conn.execute("SELECT s.encounter_id, s.payer_id, s.member_id, s.plan_holder, e.patient_id, e.date_of_service, to_jsonb(p) AS now FROM second_claims s JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id) "
                           "WHERE e.patient_id IN (%s, %s) AND greatest(s.created_at, s.sent_at, s.posted_at) > %s AND (s.sent_at IS NOT NULL OR s.status = 'submitting') ORDER BY e.date_of_service", (*both, j["joined_at"])).fetchall():      # not sent yet: the worker looks at the chart
         then = {**dict.fromkeys(insured.FIELDS), **(j["kept_details"] if c["patient_id"] == j["kept"] else j["details"])}
-        if any((p["payer"], insured.key(p["member"])) == (c["payer_id"], insured.key(c["member_id"])) for p in insured.plans(c["now"]) + insured.plans(then)):
+        if any((p["payer"], insured.key(p["member"]), p["holder"]) == (c["payer_id"], insured.key(c["member_id"]), c["plan_holder"]) for p in insured.plans(c["now"]) + insured.plans(then)):
             continue
         line = f"The claim to the second insurer for the visit of {_day(c['date_of_service'])} went to {' '.join(v for v in (c['payer_id'], c['member_id']) if v)} while two charts were joined by mistake"
-        _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "This claim went to another person's insurance", None, "biller", detail=f"{line}. This patient's chart does not name that insurance. Ask {c['payer_id']} to take it back.")
+        _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "This claim went to another person's insurance", None, "biller", detail=f"{line}. This patient's chart does not name exactly this plan. Ask {c['payer_id']} to take it back.")
         out.append(f"{line}: the biller is asked to have it taken back.")
     for g in conn.execute("SELECT l.*, e.date_of_service, t.status AS task_status, p.primary_care_name, p.referring_name FROM letters l JOIN tasks t USING (task_id) JOIN encounters e ON e.encounter_id = l.encounter_id "
                           "JOIN patients p ON p.patient_id = l.patient_id WHERE l.patient_id IN (%s, %s) AND l.recipient IN ('primary care', 'referring') AND l.named IS NULL AND greatest(l.created_at, l.sent_at) > %s", (*both, j["joined_at"])).fetchall():

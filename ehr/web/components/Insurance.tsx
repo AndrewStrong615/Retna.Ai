@@ -30,14 +30,15 @@ export function MoreInsurance({ v, set }: { v: V; set: (x: V) => void }) {
   const through = (h: string, whose: string) => <><label>{whose}<select value={v[`${h}.relation`]} onChange={(e) => set(e.target.value ? { [`${h}.relation`]: e.target.value } : Object.fromEntries(HOLDER.map((k) => [`${h}.${k}`, ""])))}>
       <option value="">The patient</option>{Object.entries(RELATION).map(([k, w]) => <option key={k} value={k}>Their {w === "somebody else" ? "guardian, or somebody else" : w}</option>)}</select></label>
     {v[`${h}.relation`] && <>{box(`${h}.first_name`, "Holder's first name")}{box(`${h}.last_name`, "Holder's last name")}{box(`${h}.dob`, "Holder's date of birth", "date")}</>}</>;
+  const second = INSURED.some((k) => k.startsWith("second_") && v[k]), none = !v.insurance_payer_id && !v.insurance_member_id;      // the first plan has ended: who held it goes with it
   const two = ["payer_id", "member_id", ...HOLDER.map((k) => `holder.${k}`)];
   return <div className="box" style={{ marginTop: 12 }} data-testid="more-insurance">
     <h3>First insurer{v.insurance_payer_id && `: ${v.insurance_payer_id}`}</h3>
     <div className="grid">{through("insurance_holder", "Who holds this plan?")}</div>
     <h3 style={{ marginTop: 14 }}>Second insurer</h3>
     <div className="grid">{box("second_payer_id", "Payer ID (second)")}{box("second_member_id", "Member ID (second)")}{through("second_holder", "Who holds the second plan?")}</div>
-    <p className="muted sm" style={{ margin: "8px 0" }}>The first insurer gets the claim. What it leaves goes to the second one, and the patient owes nothing until that one has answered. Not sure which comes first? Ask the patient or the insurers.</p>
-    {v.second_payer_id && <div className="row"><button type="button" className="mini" onClick={() => set(Object.fromEntries(two.flatMap((k) => [[`insurance_${k}`, v[`second_${k}`]], [`second_${k}`, v[`insurance_${k}`]]])))}>Make {v.second_payer_id} the first insurer</button>
+    <p className="muted sm" style={{ margin: "8px 0" }}>The first insurer gets the claim. What it leaves goes to the second one, and the patient owes nothing until that one has answered. For visits the first one has paid already, the biller is asked. Not sure which comes first? Ask the patient or the insurers.</p>
+    {second && <div className="row">{v.second_payer_id && <button type="button" className="mini" onClick={() => set(Object.fromEntries(two.flatMap((k) => [[`insurance_${k}`, v[`second_${k}`]], [`second_${k}`, none ? "" : v[`insurance_${k}`]]])))}>Make {v.second_payer_id} the first insurer</button>}
       <button type="button" className="mini" onClick={() => set(Object.fromEntries(two.map((k) => [`second_${k}`, ""])))}>Remove the second insurer</button></div>}
   </div>;
 }

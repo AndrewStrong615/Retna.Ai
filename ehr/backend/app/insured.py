@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from .textcheck import required_text
+from .textcheck import required_text, trim
 
 FIELDS = ("insurance_payer_id", "insurance_member_id", "insurance_holder", "second_payer_id", "second_member_id", "second_holder")
 
@@ -24,7 +24,7 @@ class Holder(BaseModel):
 
 def key(v) -> str | None:
     """As payer_key() in SQL."""
-    return (v or "").strip().upper() or None
+    return trim(v or "").upper() or None
 
 
 def plans(chart) -> list[dict]:
@@ -50,6 +50,15 @@ def problem(chart, today: dt.date) -> str | None:
     if any(chart[f"{k}_holder"] and not "1900-01-01" <= chart[f"{k}_holder"]["dob"] <= today.isoformat() for k in ("insurance", "second")):
         return "the birthday of the person who holds the plan cannot be right"
     return None
+
+
+def got_as_second(conn, encounter_id, payer, since) -> dict | None:
+    """What an insurer got for this visit as the SECOND one, as far as its latest claim as the first one (made at `since`) cannot know of it: {number, open}. The clinic has changed the order.
+    Not with both plans at one insurer: there each plan has claims of its own, until the first one's is taken back."""
+    rows = conn.execute("SELECT payer_claim_number AS n, posted_at IS NULL AS open FROM second_claims s WHERE encounter_id = %s AND payer_id = %s AND (sent_at IS NOT NULL OR status = 'submitting') "
+                        "AND coalesce(greatest(sent_at, posted_at), now()) > coalesce(%s, '-infinity'::timestamptz) AND NOT EXISTS (SELECT 1 FROM billing_claims b WHERE b.claim_id = s.claim_id "
+                        "AND b.payer_id = s.payer_id AND NOT claim_cancelled(b)) ORDER BY posted_at DESC NULLS LAST", (encounter_id, payer, since)).fetchall()
+    return {"number": next((r["n"] for r in rows if r["n"]), None), "open": any(r["open"] for r in rows)} if rows else None
 
 
 def is_second(chart, payer, member) -> bool:

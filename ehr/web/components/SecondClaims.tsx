@@ -5,20 +5,19 @@ import { api, errText, link } from "@/lib/api";
 import { usd } from "@/components/Account";
 
 const SAID: Record<string, string> = { review: "needs review", pending: "goes out by itself", submitting: "being sent", forwarded: "passed on by the first insurer" };
-/** Also one whose first insurer's claim was corrected or taken back since: nothing hangs on it any more. */
+/** Also one whose first insurer's claim was corrected or taken back since, or that was sent again: nothing hangs on it any more. */
 export const settled = (s: any) => ["paid", "closed"].includes(s.status) || !s.stands;
 
 export function SecondClaims({ rows, done }: { rows: any[]; done: (m: { text: string; cls: string }) => unknown }) {
   const [all, setAll] = useState(false), [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState<{ id: string; what: "send" | "close"; text: string; sure: boolean; paid?: string; earlier?: string } | null>(null);
+  const [ask, setAsk] = useState<{ id: string; what: "send" | "close"; text: string; number: string; none: boolean; owes: string } | null>(null);
   const shown = rows.filter((s) => all || !settled(s)), over = rows.filter(settled).length;
   if (!rows.length) return null;
   const act = async (s: any, what: string, said: string, body: any = {}) => {
     setBusy(true);
     try { await api(`/second-claims/${s.second_id}/${what}`, { body }); setAsk(null); await done({ text: `${s.last_name}, ${s.first_name}: ${said}`, cls: "ok" }); }
     catch (x: any) {
-      if (what === "send" && x.status === 422) setAsk({ id: s.second_id, what: "send", text: errText(x), sure: false });
-      else if (what === "close" && x.status === 422 && !body.earlier_payment) setAsk({ id: s.second_id, what: "close", text: body.reason, sure: false, paid: errText(x) });      // a second insurer has paid before
+      if (what === "send" && x.detail?.message) setAsk({ id: s.second_id, what: "send", text: errText(x), number: x.detail.number ?? "", none: false, owes: "" });      // it had a claim for this visit before
       else await done({ text: errText(x), cls: "bad" });
     }
     setBusy(false);
@@ -31,17 +30,20 @@ export function SecondClaims({ rows, done }: { rows: any[]; done: (m: { text: st
         return <tr key={s.second_id}><td className="muted day">{s.date_of_service}</td><td><a className="nmlink" href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a></td>
           <td>{s.payer_id}<div className="muted sm">after {s.first_payer ?? "the first insurer"}</div></td><td className="mono">{usd(s.first_left)}</td>
           <td className="sm"><span className={"pill " + (s.attention ? "warn" : s.status === "paid" ? "ok" : "")}>{SAID[s.status] ?? s.status}</span>
-            {s.status === "paid" && <div>paid {usd(s.paid_amount)}, patient owes {usd(s.patient_responsibility)}</div>}{s.denial_code && <div className="bad">denied {s.denial_code}</div>}
-            {!s.stands && <div className="muted">Outdated: the first insurer&apos;s claim was corrected or taken back since.</div>}{s.stands && s.late && <div className="warn">No answer for more than 30 days: ask them</div>}{s.stands && s.stuck && <div className="warn">Not sent for more than a day: ask your administrator whether the billing worker is running</div>}
+            {["paid", "closed"].includes(s.status) && <div>{s.status === "paid" && `paid ${usd(s.paid_amount)}, `}patient owes {usd(s.patient_responsibility)}</div>}{s.denial_code && <div className="bad">denied {s.denial_code}</div>}
+            {!s.stands && <div className="muted">{s.superseded_at ? "Sent again, or changed by hand, since." : "Outdated: the first insurer's claim was corrected or taken back since."}</div>}{s.stands && s.late && <div className="warn">No answer for more than 30 days: ask them</div>}{s.stands && s.stuck && <div className="warn">Not sent for more than a day: ask your administrator whether the billing worker is running</div>}
             {s.status_detail && <div className="muted" style={{ whiteSpace: "pre-line" }}>{s.status_detail}</div>}</td>
-          <td style={{ textAlign: "right" }}>{form ? <form style={{ display: "grid", gap: 8, textAlign: "left" }} onSubmit={(e) => { e.preventDefault(); void (form.what === "send" ? act(s, "send", "goes to the second insurer", { not_on_file: true }) : act(s, "close", form.earlier === "stands" ? "the earlier payment counts" : "the patient owes what the first insurer left", { reason: form.text, ...(form.earlier && { earlier_payment: form.earlier }) })); }}>
-              {form.what === "send" ? <label className="row"><input type="checkbox" required checked={form.sure} onChange={(e) => setAsk({ ...form, sure: e.target.checked })} /><span>{form.text}. I asked: it is not on file.</span></label>
-                : <label>Why does nothing come from {s.payer_id}?<input autoFocus required minLength={3} maxLength={500} value={form.text} placeholder="e.g. plan ended before the visit" onChange={(e) => setAsk({ ...form, text: e.target.value })} /></label>}
-              {form.paid && <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend>{form.paid}.</legend>{[["stands", "It stands: the patient owes only the rest"], ["taken back", "They took it back"]].map(([k, w]) =>
-                <label key={k} className="row"><input type="radio" required name={`earlier-${s.second_id}`} checked={form.earlier === k} onChange={() => setAsk({ ...form, earlier: k })} /><span>{w}</span></label>)}</fieldset>}
-              <div className="row"><button className="primary mini" disabled={busy}>{form.what === "send" ? "Send it" : form.earlier === "stands" ? "Count the earlier payment" : `The patient owes ${usd(s.first_left)}`}</button><button type="button" className="mini" disabled={busy} onClick={() => setAsk(null)}>Cancel</button></div></form>
+          <td style={{ textAlign: "right" }}>{form ? <form style={{ display: "grid", gap: 8, textAlign: "left", maxWidth: 420 }} onSubmit={(e) => { e.preventDefault(); void (form.what === "send" ? act(s, "send", "goes to the second insurer", form.none ? { not_on_file: true } : { replaces: form.number.trim() }) : act(s, "close", `the patient owes ${usd(form.owes)}`, { reason: form.text, patient_owes: form.owes })); }}>
+              {form.what === "send" ? <><div>{form.text}</div>
+                <label className="row"><input type="radio" name={`has-${s.second_id}`} checked={!form.none} onChange={() => setAsk({ ...form, none: false })} /><span>A claim, and this one replaces it. Its number there:</span></label>
+                {!form.none && <input aria-label="The insurer's claim number" required maxLength={50} value={form.number} onChange={(e) => setAsk({ ...form, number: e.target.value })} />}
+                <label className="row"><input type="radio" name={`has-${s.second_id}`} checked={form.none} onChange={() => setAsk({ ...form, none: true })} /><span>Nothing for this visit: I asked</span></label></>
+                : <>{s.paid_before && <div className="warn">A second insurer has paid for this visit before (Show settled). If that payment still counts, enter what it left.</div>}
+                  <label>The patient owes ($)<input type="number" autoFocus required min={0} max={Number(s.first_left)} step="0.01" value={form.owes} onChange={(e) => setAsk({ ...form, owes: e.target.value })} /></label>
+                  <label>Why?<input required minLength={3} maxLength={500} value={form.text} placeholder="e.g. plan ended before the visit" onChange={(e) => setAsk({ ...form, text: e.target.value })} /></label></>}
+              <div className="row"><button className="primary mini" disabled={busy}>{form.what === "send" ? "Send it" : "Save"}</button><button type="button" className="mini" disabled={busy} onClick={() => setAsk(null)}>Cancel</button></div></form>
             : <span className="row claimacts">{stuck && <button className={(s.status === "review" ? "primary " : "") + "mini"} disabled={busy} onClick={() => act(s, "send", "goes to the second insurer")}>{s.status === "review" ? "Send" : "Send again"}</button>}
               {s.undecided && !["pending", "submitting"].includes(s.status) && <button className="mini" disabled={busy} onClick={() => act(s, "remit", "the answer is posted")}>Post 835</button>}
-              {stuck && <button className="mini" disabled={busy} onClick={() => setAsk({ id: s.second_id, what: "close", text: "", sure: false })}>Bill the patient…</button>}{s.stands && s.status === "closed" && <button className="mini" disabled={busy} onClick={() => act(s, "send", "goes to the second insurer")}>Send after all</button>}</span>}</td></tr>; })}</tbody></table></div>}
+              {(stuck || (s.stands && settled(s))) && <button className="mini" disabled={busy} onClick={() => setAsk({ id: s.second_id, what: "close", text: "", number: "", none: false, owes: stuck && !s.paid_before ? Number(s.first_left).toFixed(2) : "" })}>{stuck ? "Bill the patient…" : "Change what the patient owes…"}</button>}{s.stands && s.status === "closed" && <button className="mini" disabled={busy} onClick={() => act(s, "send", "goes to the second insurer")}>Send after all</button>}</span>}</td></tr>; })}</tbody></table></div>}
   </section>;
 }
