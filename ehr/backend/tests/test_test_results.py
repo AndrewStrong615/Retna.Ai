@@ -1,5 +1,6 @@
 """What tests measured (app/test_results.py, audit C13.2). 19 of 35 dictated results were neither in the note nor in a question: now each one is asked about, one press
 puts the exact words into the note, and nothing is written down without that press. A doubt about the disease does not reach back into the exam. First the reader alone, then the visit on a real PostgreSQL. Synthetic patients only."""
+import itertools
 import json
 import pathlib
 import re
@@ -380,6 +381,28 @@ def test_two_eyes_in_telegram_style_are_one_line(said):
     assert (x["eye"], x["words"]) == ("OU", said)
 
 
+def test_the_second_eye_is_never_lost_and_no_line_has_the_wrong_eye():
+    """2,376 dictations put together from parts whose truth is known: what was said first, how the sentences are cut, where the eye stands. (A past day in front of the test lost the second eye in 360 of them.)"""
+    first = ["LPI {} last month", "Cataract surgery {} last year", "Trauma {} yesterday", "Pain {} since yesterday", "Pain {} for 3 days", "Seen last month", "Last visit pressure 30", "Trabeculectomy {} in 2019", "Cornea clear {}", "Pressure 32 {}", "Here for follow up"]
+    values = [("gonioscopy", "open", "narrow"), ("gonioscopy", "closed 360", "open"), ("pachymetry", "510", "545"), ("Schirmer", "5", "12"), ("angles", "open", "narrow"), ("Hertel", "18", "21")]
+    big = lambda t: t[:1].upper() + t[1:]      # noqa: E731
+    for f, e, sep, (t, v, w), (a, b), order in itertools.product(first, ["right eye", "left eye"], [", ", ". "], values, [("right eye", "left eye"), ("left", "right"), ("OD", "OS")], range(3)):
+        said = [f"{t} {v} {a}. {big(w)} {b}.", f"{t} {a} {v}. {big(b)} {w}.", f"{t} {v} {a}, {w} {b}."][order]
+        text = f.format(e) + sep + (said if sep == ", " else big(said))
+        found, also = T.lines(text, scribe.structure(text, {}).findings)
+        second = T._flat(f"{b} {w}" if order == 1 else f"{w} {b}")
+        assert second in T._flat(" | ".join([*(x["words"] for x in found), *also])), text
+        for x in found:      # both values stand in the line, or it is not labelled with the eye of the value it lacks
+            assert second in T._flat(x["words"]) or x["eye"] in (None, "OU") or x["eye"] == ("OD" if a in ("right eye", "right", "OD") else "OS"), text
+
+
+@pytest.mark.parametrize("said, eye", [("LPI right eye last month, gonioscopy open.", None), ("Trauma left yesterday, pachymetry 498.", None), ("Gonioscopy open 360, glaucoma worse right eye.", None), ("Schirmer 5, dry eye worse left.", None), ("Trauma right yesterday, pachymetry 562, right eye 545.", None),
+                                       ("Seen last month, pachymetry 510 right. 545 left.", "OU"), ("Trabeculectomy left eye in 2019, axial length 23.5 OD. 24.1 OS.", "OU")])
+def test_the_eye_of_a_complaint_or_an_operation_is_not_the_eye_of_the_test(said, eye):
+    (x,), _ = T.lines(said, scribe.structure(said, {}).findings)
+    assert x["eye"] == eye
+
+
 @pytest.mark.parametrize("said, eom", [("Hertel 19 right, 24 left, motility full both eyes.", "full both eyes"), ("Cover test shows 20 esotropia, motility full both eyes.", "full both eyes"), ("Forced ductions free, motility limited upgaze left eye.", "limited upgaze left eye")])
 def test_a_test_is_not_written_into_the_eye_movements(said, eom):
     f = scribe.structure(said, {}).findings
@@ -389,7 +412,8 @@ def test_a_test_is_not_written_into_the_eye_movements(said, eom):
 @pytest.mark.parametrize("new, old", [("Pre-LASIK pachymetry 545 both eyes.", "Pachymetry 440 both eyes."), ("Original pachymetry 540 both eyes.", "Pachymetry 450 both eyes."), ("Pachymetry on file 540 both eyes.", "Pachymetry 450 both eyes."), ("Pachymetry 540 both eyes, doubtful.", "Pachymetry 450 both eyes."),
                                       ("Gonioscopy was open both eyes before the attack.", "Gonioscopy closed left eye."), ("Gonioscopy open both eyes on her first visit.", "Gonioscopy closed left eye."), ("Gonioscopy not done, was open both eyes.", "Gonioscopy closed left eye."),
                                       ("Gonioscopy probably open both eyes, poor view.", "Gonioscopy narrow both eyes."), ("Pachymetry 530, left eye clear.", "Pachymetry 480 left."), ("Pachymetry 545 right, 1 year ago 500 left.", "Pachymetry 505 left."),
-                                      ("Gonioscopy closed 360, right eye open 360.", "Gonioscopy open left eye.")])
+                                      ("Gonioscopy closed 360, right eye open 360.", "Gonioscopy open left eye."), ("Gonioscopy narrow right eye, LPI open left eye.", "Gonioscopy closed left eye."), ("Gonioscopy open right eye, plan LPI left eye for narrow angle.", "Gonioscopy closed left eye."),
+                                      ("Pachymetry 545 right eye, 550 left eye in 2019.", "Pachymetry 480 right eye."), ("Gonioscopy cannot tell if open right eye.", "Gonioscopy closed right eye.")])
 def test_an_old_or_doubtful_value_does_not_hide_the_current_one(new, old):
     assert _kept((new, 2), (old, 1)) == [(new, 2), (old, 1)]
 
