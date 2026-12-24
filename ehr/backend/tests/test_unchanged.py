@@ -453,3 +453,19 @@ def test_a_doubt_said_after_the_press_is_asked_about(env, h, later):  # noqa: F8
     assert r.status_code == 200, r.text
     items = [i["message"] for i in r.json()["review"]["items"] if i["blocking"]]
     assert any(later.rstrip(".") in m for m in items), items
+
+
+def test_the_38_patients_of_the_clinic_day_come_back_unchanged():
+    """Each invented patient of whole_visits.json returns months later. Every line is that eye's own old words, everything else says why not, and most of the exam is one press."""
+    held = offers = beside = 0
+    for v in json.loads((pathlib.Path(__file__).parent / "whole_visits.json").read_text(encoding="utf-8")):
+        old = {f: str(x[0] if isinstance(x, list) else x).removesuffix(", unchanged") for k, x in v["exam"].items() for f in ([k] if k.endswith(("_od", "_os")) else [f"{k}_od", f"{k}_os"]) if f in unchanged.FIELDS}
+        last = then(old, note={"findings": {"assessment_text": v["a"], "plan_text": ""}})
+        if not last:
+            continue
+        got, all_ = offered("Here for follow up, no complaints. Exam unchanged from last visit.", last, end=f" Assessment: {v['a']} Plan: {v['p']}")
+        assert got.items() <= old.items(), (v["name"], got)
+        why = {f"{x['structure']}_{e}" for x in all_["out"] for e in (("od", "os") if x["eye"] == "OU" else (x["eye"].lower(),))}
+        assert old.keys() == got.keys() | why, (v["name"], old.keys() - got.keys() - why)
+        held, offers, beside = held + len(old), offers + len(got), beside + bool(all_["rest"])
+    assert held > 200 and offers >= 185 and beside <= 7, (held, offers, beside)
