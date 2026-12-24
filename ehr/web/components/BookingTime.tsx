@@ -47,11 +47,12 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
     if (due && want) {      // a follow-up: its days are compared, each with who is booked on it
       const now = `${ymd(new Date())}T${new Date().toTimeString().slice(0, 5)}`, spots = (day: string, who: string) => places({ ...h, holidays: [], now }, day, who);   // on a holiday too: a person can choose it
       const free = (day: string, who: string) => spots(day, who).find((t) => !taken(h, others(day), t, who).length);
-      const search: Hours = { ...h, now, full: (day, who) => !!lists[day] && spots(day, who).length > 0 && !free(day, who) }, own = chosen ?? dayWith(search, due, first, slot.provider, limit, want);
+      const enough = Object.keys(lists).length >= 40;      // full for weeks: the day itself, and the hint says who has the time
+      const search: Hours = { ...h, now, full: (day, who) => !enough && !!lists[day] && spots(day, who).length > 0 && !free(day, who) }, own = chosen ?? dayWith(search, due, first, slot.provider, limit, want);
       if (!chosen && limit && !h.failed && (own.day > limit || own.full) && !providers.length) return;      // who else could see the patient is not known yet
       const found = chosen || h.failed ? [] : offers(search, due, first, slot.provider, providers.map((p) => p.user_id), limit, want);
       const unread = [own, ...found].map((x) => x.day).filter((day) => lists[day] === undefined);
-      if (unread.length && Object.keys(lists).length < 40) { let on = true; read([...new Set(unread)], () => on); return () => { on = false; }; }
+      if (unread.length && Object.keys(lists).length < 60) { let on = true; read([...new Set(unread)], () => on); return () => { on = false; }; }
       if (found.length) { setOffered(found); return set({ at: "", auto: "ours" }); }
       return set({ at: free(own.day, own.provider) ?? spots(own.day, own.provider)[0] ?? `${own.day}T${opening(h, own.day)}`, auto: lists[own.day] ? "ours" : undefined });
     }
@@ -69,7 +70,7 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
   const over = canBook({ ...slot, provider: "-", auto: undefined }) ? d.getTime() < Date.now() - 20 * 6e4 && "This time has passed." : !!slot.at && !/^[01]/.test(slot.at) && slot.at.slice(0, 10) < ymd(new Date()) && "This day is over: choose another.";
   const n = rows.filter((a) => a.provider_id === slot.provider && !GONE.includes(a.status)).length;
   const odd = h && slot.provider && !isNaN(d.getTime()) ? oddTime(h, slot.at, slot.provider) : "", start = !want ? from : want > first ? want : first;
-  const late = !!limit && !isNaN(d.getTime()) && date > limit && !(besides && date === from), who = (id: string) => providers.find((p) => p.user_id === id)?.full_name ?? "this doctor";
+  const late = !!limit && !isNaN(d.getTime()) && date > limit && !(besides && date === from && !slot.auto), who = (id: string) => providers.find((p) => p.user_id === id)?.full_name ?? "this doctor";
   return <>
     <label className="when">When<input type="datetime-local" autoFocus={autoFocus} required value={slot.at} min={`${ymd(new Date())}T00:00`} max="2099-12-31T23:59" onChange={(e) => set({ at: e.target.value, auto: undefined })} /></label>
     <label>Provider<select value={slot.provider} required onChange={(e) => { afresh(); setOffered([]); setChosen(null); set({ provider: e.target.value, ...(slot.auto && { at: `${from}T09:00`, auto: "looking" }) }); }}>
