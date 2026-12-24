@@ -115,7 +115,7 @@ _VISITS = "encounter_id IN (SELECT encounter_id FROM encounters WHERE patient_id
 _STUDIES = "study_id IN (SELECT study_id FROM imaging_studies WHERE patient_id = %(p)s)"
 _OWN = "patient_id = %(p)s"
 CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_id", _OWN), "encounters": ("encounter_id", _OWN), "clinical_findings": ("encounter_id", _VISITS),
-         "notes": ("note_id", _VISITS), "physician_drafts": ("draft_id", _OWN), "prescriptions": ("rx_id", _VISITS),
+         "notes": ("note_id", _VISITS), "spoken_words": ("encounter_id", _VISITS), "physician_drafts": ("draft_id", _OWN), "prescriptions": ("rx_id", _VISITS),
          "billing_claims": ("claim_id", _VISITS), "patient_payments": ("payment_id", _OWN), "allergies": ("allergy_id", _OWN),
          "medications": ("med_id", _OWN), "treatments": ("treatment_id", _OWN), "letters": ("letter_id", _OWN), "visit_summaries": ("summary_id", _OWN), "iop_targets": ("target_id", _OWN), "problems": ("problem_id", _OWN), "chart_reviews": ("review_id", _OWN),
          "eligibility_checks": ("check_id", _OWN), "prior_auths": ("auth_id", _OWN), "appointments": ("appointment_id", _OWN),

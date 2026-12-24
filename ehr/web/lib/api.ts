@@ -155,7 +155,7 @@ export function detailText(d: any): string {
 // background: a request the page makes on its own (a poll). The server does not count it as the person working, so a
 // screen left open does not keep the session alive past the idle timeout.
 // raw: a file sent as the request body as it is (imaging uploads), with its Content-Type `type`.
-export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: string; background?: boolean; raw?: Blob; type?: string; headers?: Record<string, string> } = {}, retried = false): Promise<T> {
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: string; background?: boolean; raw?: Blob; type?: string; headers?: Record<string, string>; signal?: AbortSignal } = {}, retried = false): Promise<T> {
   const bearer = opts.auth ?? token();
   if (DEMO) return demoApi(path, opts.method ?? (opts.body ? "POST" : "GET"), opts.body, bearer).catch((e) => {
     if (e.message === "not signed in" && location.pathname !== BASE + "/") go("/");
@@ -165,7 +165,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     method: opts.method ?? (opts.body || opts.raw ? "POST" : "GET"),
     headers: { "Content-Type": opts.raw ? opts.type ?? "application/octet-stream" : "application/json", "X-Requested-With": "aetheris",
       ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(opts.headers ?? {}) },
-    body: opts.raw ?? (opts.body ? JSON.stringify(opts.body) : undefined),
+    body: opts.raw ?? (opts.body ? JSON.stringify(opts.body) : undefined), signal: opts.signal,
   });
   if (res.status === 401 && opts.auth === undefined && typeof window !== "undefined" && !onLogin()) {
     // refused with an older token than the one this tab holds by now (this answer came after a refresh): just ask again

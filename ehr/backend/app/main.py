@@ -841,7 +841,8 @@ LEFT_UNSEEN = ("(EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.e
 PATIENT_LEFT = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SELECT 1 FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) "
         "AND NOT EXISTS (SELECT 1 FROM imaging_studies s WHERE s.encounter_id = e.encounter_id) "
         "AND NOT EXISTS (SELECT 1 FROM prescriptions r WHERE r.encounter_id = e.encounter_id) "
-        "AND NOT EXISTS (SELECT 1 FROM ambient_sessions m WHERE m.encounter_id = e.encounter_id)) ")
+        "AND NOT EXISTS (SELECT 1 FROM ambient_sessions m WHERE m.encounter_id = e.encounter_id) "
+        "AND NOT EXISTS (SELECT 1 FROM spoken_words w WHERE w.encounter_id = e.encounter_id AND w.words IS NOT NULL)) ")   # dictated already: the physician still needs it
 
 
 @app.get("/encounters", dependencies=[Depends(auth.require_role(*CLINICAL))])
@@ -1140,6 +1141,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
                  "VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s)",
                  (encounter_id, version, body.transcript, Jsonb(out), scribe.label(), user["sub"]))
+    spoken_words.in_a_note(conn, encounter_id, body.transcript)
     return {"sent_to_llm": masked, "baseline": baseline, "provisional": False, "draft_version": version, **out}
 
 
@@ -1326,6 +1328,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         raise HTTPException(409, {"code": "working_revision_stale", "message": "this visit has a saved working draft "
                                   "you did not review: reload it, then sign", "current_revision": wd["revision"],
                                   "your_revision": body.working_revision})
+    spoken_words.before_signing(conn, encounter_id, draft["transcript"])
     problems = scribe.check(body.billing, dos) + treatments_mod.billed_twice(body.billing.procedures)
     if problems:
         raise HTTPException(422, {"problems": problems})
@@ -1599,6 +1602,8 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
         "  WHERE encounter_id = %(e)s AND status IN ('uploading', 'stored')) "
         "UNION ALL SELECT 'a recorded conversation' WHERE EXISTS (SELECT 1 FROM ambient_sessions WHERE encounter_id = %(e)s "
         "  AND state = 'stopped')", {"e": encounter_id}).fetchall()]
+    if spoken_words.stored(conn, encounter_id)["words"]:
+        has.append("dictated words")
     if set(has) - set(body.seen):
         raise HTTPException(409, {"code": "has_content", "has": has, "message": f"This visit already has {', '.join(has)}."})
     conn.execute("UPDATE encounters SET status = 'cancelled', cancelled_at = now(), cancelled_by = %s, cancel_reason = %s "
@@ -2479,6 +2484,7 @@ from . import pressure_routes  # noqa: E402,F401   # The target pressure of an e
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
 from . import summary  # noqa: E402   # The page a patient takes home, the clinic's own address (migration 044): GET /encounters/{id}/summary, /clinic/details
+from . import spoken_words  # noqa: E402   # Dictated words that are in no note yet (migration 050): GET/PUT .../spoken-words
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct

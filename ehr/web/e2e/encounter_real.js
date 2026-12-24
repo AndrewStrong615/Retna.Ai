@@ -163,9 +163,11 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   check(await page.isDisabled('[data-testid=review-sign]') && /press “Make the note”/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
   await page.setViewportSize(size0); await page.waitForSelector('.margin #tx');
   if (!DRAFTS) check(await page.locator('[data-testid=save-exit]:not([disabled])').count() === 0, 'Save & exit is not offered (the server cannot keep a physician draft) rather than pretending to save');
+  await page.route('**/spoken-words', (r) => r.abort());   // no connection: these words cannot be kept (words_saved_real.js: when they can)
   await page.fill('#tx', HEDGED);
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'paused', 'dictation: text present, not recording = Paused');
   check(/Not saved on the server/.test(await page.innerText('[data-testid=unsaved]')), 'unsaved dictation is announced as not saved');
+  await page.unroute('**/spoken-words');
   let n = 0; await apiRoute(/\/api\/encounters\/[^/]+\/process$/, async (route) => { n++; if (n === 1) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: { scribe_error: 'overloaded', message: 'The structuring service is busy.', retryable: true } }) }); return route.continue(); });
   await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=gen-failed]');
   check((await page.inputValue('#tx')) === HEDGED && (await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'failed', 'structuring failed: dictation kept, state Failed, nothing signed');

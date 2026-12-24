@@ -141,6 +141,7 @@ class Db:
                 (r"SELECT 1 FROM patients .* FOR NO KEY UPDATE", lambda: [{}]),
                 (r"SELECT recall_id FROM recalls .* status = 'closed'", lambda: [r for r in v["recalls"] if r["status"] == "closed" and r["recall_id"] in args[-1]] if args else []),
                 (r"SELECT 1 FROM imaging_(instances|studies) ", list),       # no scans in the demo
+                (r"SELECT .* FROM spoken_words ", list),                     # words in no note yet: lib/demo.ts keeps them itself
                 (r"SELECT .* FROM clinic_prices ", list)):                   # nor prices of its own
             if m := re.match(pattern, q):
                 return _Rows(rows())

@@ -460,3 +460,20 @@ def test_prices_and_code_search(both):
     for q, assessment in (("", "Primary open angle glaucoma, mild, both eyes."), ("H40.11", ""), ("dry eye right", "")):
         same(both, q or assessment, lambda a: a("provider", "POST", "/diagnosis-codes", {"q": q, "assessment": assessment}))
     same(both, "billing codes", lambda a: a("provider", "GET", "/billing-codes"))
+
+
+def test_dictated_words_that_are_in_no_note_yet(both):
+    """Kept while they are spoken, never overwritten by an older window, gone with the note, never signed or cancelled over in silence (app/spoken_words.py)."""
+    def story(a):
+        first, more = "Cornea clear both eyes. Assessment: glaucoma suspect OU. Plan: return in 6 months.", " Start timolol 0.5% OU twice daily."
+        _, eid = new_visit(a)
+        put = lambda words, rev=0, version=0: a("provider", "PUT", f"/encounters/{eid}/spoken-words", {"words": words, "expected_revision": rev, "draft_version": version})  # noqa: E731
+        get = lambda: a("provider", "GET", f"/encounters/{eid}/spoken-words")  # noqa: E731
+        out = [get(), put("Cornea clear"), put(first, 1), put("Another window", 1), get()]
+        _, body = draft(a, eid, first, [MILD])
+        out += [get(), put(first, 2), put(first + more, 0, 1), sign(a, eid, body), a("provider", "POST", f"/encounters/{eid}/cancel", {"reason": "Duplicate visit"})]
+        assert out[8][-1][1]["detail"]["code"] == "words_elsewhere" and "dictated words" in out[9][1]["detail"]["has"], out[8:]
+        out += [put("", get()[1]["revision"], 1), get(), sign(a, eid, body)[-1], put("late", 9, 1), get()]
+        assert [x[0] for x in out[:8] + out[9:]] == [200, 200, 200, 409, 200, 200, 200, 200, 409, 200, 200, 200, 409, 409], out[9:]
+        return out
+    same(both, "spoken words", story)
