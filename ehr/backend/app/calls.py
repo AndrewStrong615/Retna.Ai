@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, db, drug_check, med_list, said_risks, scribe_review, treatments
-from .call_words import _BACK, ordinary, worrying
+from .call_words import ordinary, worrying
 from .main import FRONT, _patient_exists, _send_rx, _task, app, chart_lists, conn_for
 from .textcheck import required_text, trim
 
@@ -31,9 +31,10 @@ WEEK = 7
 OPEN = (None, "callback", "again")      # the newest answer: a doctor still has to answer
 
 
-# the patient has been here since the answer, or came between the call and the answer (or into a visit that was open before) and is still here; and did not leave unseen: a visit of an earlier day that nobody began with counts as that
+# the patient has been here since the answer, or came between the call and the answer (or into a visit that was open before) and is still here or was signed since; and did not leave unseen: a visit of an earlier day that nobody began with counts as that
 _CAME = ("EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = {p} AND e.status <> 'cancelled' AND NOT (e.status = 'queued' AND e.date_of_service < current_date) "
-         "AND (e.created_at > {answered} OR e.status IN ('queued', 'in-progress') AND e.date_of_service = current_date AND (e.created_at > {taken} OR e.encounter_id = (SELECT j.encounter_id FROM appointments j WHERE j.appointment_id = c.appointment_id))) "
+         "AND (e.created_at > {answered} OR (e.status IN ('queued', 'in-progress') AND e.date_of_service = current_date OR e.signed_at > {answered}) "
+         "AND (e.created_at > {taken} OR EXISTS (SELECT 1 FROM appointments j WHERE j.encounter_id = e.encounter_id AND (j.appointment_id = c.appointment_id OR j.created_at > c.taken_at)))) "
          "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id AND x.status = 'left'))")
 
 
@@ -90,8 +91,6 @@ def take_call(patient_id: UUID, body: CallIn, user=Depends(auth.require_role(*DE
 _NO_NEWS = {"after an operation or injection", "sudden or getting worse", "something is wrong"}      # beside a complaint that is on the doctors' lists at this moment
 # seen since the call: signed for good, whatever was booked for it
 _SEEN = "EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = c.patient_id AND e.created_at > c.taken_at AND e.status <> 'cancelled')"
-_HERE = ("EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = c.patient_id AND e.created_at > c.taken_at AND e.status = 'in-progress' AND e.date_of_service = current_date "
-         "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id AND x.status = 'left'))")
 
 
 def from_booking(conn, user, a: dict, eye: bool = False, task_id=None) -> bool:
@@ -105,13 +104,11 @@ def from_booking(conn, user, a: dict, eye: bool = False, task_id=None) -> bool:
         return False
     if task_id and conn.execute("SELECT 1 FROM tasks t JOIN patient_calls c USING (call_id, clinic_id) WHERE t.task_id = %s AND starts_with(c.said, %s)", (task_id, trim(a["reason"]))).fetchone():
         return False
-    for c in conn.execute(f"SELECT c.said, c.urgent, c.words, w.answer, {_WAITS} AS waits, {_SEEN} AS seen, {_HERE} AS here, %s::timestamptz::date = current_date AS soon FROM patient_calls c LEFT JOIN appointments a ON a.appointment_id = c.appointment_id {_NEWEST} WHERE c.patient_id = %s AND c.taken_at > now() - interval '7 days'", (a["starts_at"], a["patient_id"])).fetchall():
+    for c in conn.execute(f"SELECT c.said, c.urgent, c.words, w.answer, {_WAITS} AS waits, {_SEEN} AS seen, %s::timestamptz::date = current_date AS soon FROM patient_calls c LEFT JOIN appointments a ON a.appointment_id = c.appointment_id {_NEWEST} WHERE c.patient_id = %s AND c.taken_at > now() - interval '7 days'", (a["starts_at"], a["patient_id"])).fetchall():
         news, had = set(words) - _NO_NEWS, set(c["words"])
-        known = set(words) <= had if words else c["said"].lower() == trim(a["reason"]).lower()      # no word to compare: only the same sentence is no news
+        known = set(words) <= had if words else c["said"].strip('"').lower() == said.lower()      # no word to compare: only the same sentence is no news
         if not c["urgent"] or (theirs := scribe_review.sides(c["said"])) and eyes - theirs:      # the other eye is news
             continue
-        if c["here"] and known and not c["soon"] and _BACK.search(said):      # at the desk after the examination: "eye pain recheck" in a week
-            return False
         if c["waits"] and (news and news <= had or known) or not c["seen"] and (c["answer"] == "today" and c["soon"] and not eye and news <= had or c["answer"] in ("today", "week") and known):
             return False
     conn.execute("INSERT INTO patient_calls (call_id, patient_id, said, urgent, words, appointment_id, taken_by) VALUES (%s, %s, %s, true, %s, %s, %s)",
@@ -311,7 +308,7 @@ def joined(conn, user, appointment_id, signed: bool):
     """Checked in to a visit that was there before: the doctor may be in it without these words, or has signed without them. Being at that visit is no answer: the call is asked again, in so many words."""
     for c in conn.execute(f"SELECT c.call_id FROM patient_calls c {_NEWEST} WHERE c.appointment_id = %s AND (w.answer IS NULL OR w.answer IN ('callback', 'again'))", (appointment_id,)).fetchall():
         reopen(conn, user, c["call_id"], "Today's visit was signed before the desk checked them in with these words. Were they seen for this?" if signed else
-               "They are here, in a visit that was open before these words came. Look at them before you sign.")
+               "The desk checked them in to a visit that was open before these words came. Look at them before you sign it.")
 
 
 @app.post("/calls/{call_id}/answer", status_code=201)

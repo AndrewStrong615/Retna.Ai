@@ -1787,9 +1787,9 @@ def test_two_letters_are_enough(env, who, reason):
     assert _reason(c, desk, pid, reason).json()["called"] and reason in next(x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid)["said"]
 
 
-@pytest.mark.parametrize("reason,called", [("eye pain recheck", False), ("eye pain", True), ("eye pain recheck, worse", True), ("eye pain recheck, flashes", True)])
-def test_the_recheck_booked_at_the_desk(env, who, reason, called):
-    """Before the visit is signed: what the doctor is just looking at is no news when they come back for it."""
+@pytest.mark.parametrize("reason,called", [("eye pain recheck", True), ("eye pain again since this morning, wants recheck", True), ("10/10 pain, follow up", True), ("eye pain f/u, bleach in eye", True), ("follow up", False)])
+def test_booked_again_while_the_visit_is_not_signed(env, who, reason, called):
+    """They may have gone home and phone again: a rule that kept "recheck" quiet here swallowed new pain and bleach in the eye."""
     c, desk, tech = env["client"], who["frontdesk"], who["technician"]
     pid = new_patient(c, desk)
     a = _reason(c, desk, pid, "eye pain").json()
@@ -1815,3 +1815,19 @@ def test_checked_in_to_a_visit_that_is_signed(env, who):
     assert c.post(f"/appointments/{a['appointment_id']}/check-in?seen=true", headers=desk).status_code == 200
     row, = [x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid]
     assert row["state"] == "waiting" and "signed before the desk" in row["answer_words"]
+
+
+@pytest.mark.parametrize("phoned", [True, False])
+def test_come_today_for_somebody_who_is_here_can_be_closed(env, who, phoned):
+    """Answered while they are in a visit that was open before the words came, and signed before the desk gets to its task."""
+    c, desk, doc = env["client"], who["frontdesk"], who["provider"]
+    pid, me = new_patient(c, desk), c.get("/providers", headers=desk).json()[0]["user_id"]
+    eid = c.post("/encounters", headers=doc, json={"patient_id": pid, "provider_id": me, "chief_complaint": "glasses"}).json()["encounter_id"]
+    cid = phoned and call(c, desk, pid, "eye pain")["call_id"]
+    a = _reason(c, desk, pid, "eye pain").json()
+    c.post(f"/appointments/{a['appointment_id']}/check-in", headers=desk)
+    row = next(x for x in c.get("/calls", headers=doc).json() if x["patient_id"] == pid)
+    assert row["came"] and (not phoned or row["call_id"] == cid)
+    answer(c, doc, row["call_id"], "today", was=row["answer_id"])
+    owner_rows(env, "UPDATE encounters SET status = 'signed', signed_at = now(), signed_by = provider_id WHERE encounter_id = %s RETURNING 1 AS x", eid)
+    assert _close(c, desk, desk_tasks(c, desk, pid)[0]) == 200
