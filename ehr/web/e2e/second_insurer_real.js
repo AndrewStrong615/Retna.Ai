@@ -65,6 +65,7 @@ async function apiLogin(email) {
     check(await box.count() === 0 && await page.locator('select').count() === 2, 'nobody with one insurer sees more boxes');
     for (const [l, v] of [['First name', 'Tess'], ['Last name', last], ['Date of birth', '2012-01-02'], ['Payer ID', 'DEMO1'], ['Member ID', 'A1']]) await page.getByLabel(l, { exact: true }).fill(v);
     await page.click('button:has-text("Second insurer, or a plan held by someone else")');
+    check(await box.getByLabel('Who holds this plan?').evaluate((x) => x === document.activeElement), 'the keyboard goes on in the first new box');
     await box.getByLabel('Who holds this plan?').selectOption('child');
     await box.getByLabel('Payer ID (second)').fill('DEMO2');
     await box.getByLabel('Member ID (second)').fill('B1');
@@ -194,6 +195,14 @@ async function apiLogin(email) {
     await details.locator('button:has-text("Save")').click();
     await page.locator('text=has changed this patient\'s insurance meanwhile').first().waitFor();
     check(chart().insurance_member_id === 'B1' && await details.getByLabel('Member ID', { exact: true }).inputValue() === 'B1', 'the form shows what is on file now');
+    // DEMO2 is the first insurer now: a correction has to say that it has a claim already, as the second one
+    await b.reload();
+    await b.getByRole('tab', { name: /^All/ }).click();
+    await row.first().locator('button', { hasText: /Correct|take back/ }).click();
+    const correct = b.getByTestId('correct-form'), had = sql(`SELECT payer_claim_number AS n FROM second_claims WHERE encounter_id = '${e}' AND paid_amount IS NOT NULL ORDER BY posted_at DESC`)[0].n;
+    await correct.locator('label', { hasText: `got this visit as the second insurer, number ${had}` }).click();
+    check(await correct.getByLabel(/Payer.s claim number/).inputValue() === had, 'and its number is filled in');
+    await correct.scrollIntoViewIfNeeded(); await shot(b, '9_correct');
     // the second plan is typed while somebody corrects the first one's member number: what was typed stays
     await api(`/patients/${pid}`, { method: 'PATCH', token: desk, body: { insurance_member_id: 'B7' } });
     await box2().getByLabel('Member ID (second)').fill('A7');
