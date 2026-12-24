@@ -565,7 +565,7 @@ def test_an_insurer_that_was_second_is_not_billed_beside_it_as_first(env, h, tmp
     r = correct(env, h, v["claim_id"], **body_of(claim), send_to="PLAN-B")
     assert r.status_code == 422 and "as the second insurer" in r.text
     said = next(i["as_second"] for i in env["client"].get(f"/claims/{v['claim_id']}", headers=h["biller"]).json()["insurers"] if i["payer_id"] == "PLAN-B")
-    assert said == ({"number": None, "open": True} if b == "accepted" else {"number": n, "open": False})
+    assert said == ({"number": None, "member": "B1", "open": True} if b == "accepted" else {"number": n, "member": "B1", "open": False})
     new = fixed(env, h, {**claim, "claim_id": v["claim_id"]}, tmp_path, send_to="PLAN-B", **({"not_on_file": True} if b == "accepted" else {"payer_claim_number": n}))
     assert names(tmp_path, new["claim_id"])[:2] == (("1", None) if b == "accepted" else ("7", n))
     s = part_of(env, h, eid, new["claim_id"])                                                            # A got the visit as the first insurer before
