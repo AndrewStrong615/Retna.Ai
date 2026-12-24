@@ -65,6 +65,8 @@ MORE = [("lubricating ointment", r"lacri[- ]?lube|puralube|refresh p\.?m\.?|(?:r
 # "Systane Ultra", "Retaine MGD": the rest of a product's name, no drug of its own
 _VARIANT = frozenset("ultra relieva mgd iodide comod complete balance hydration nighttime digital plus advanced optive mega repair fortified forte xp gfs xe hd pf max".split())
 MORE_RE = [(n, re.compile(rf"\b(?:{p})\b", I)) for n, p in MORE]
+# the same names without \b and in small letters: three times as fast over a whole dictation, so directions.py asks these first whether a name can be there at all
+MAYBE = {rx.pattern: re.compile(p) for (_, rx), (_, p) in zip([*L.MED_RE, *MORE_RE], [*L.MEDS, *MORE])}
 _ALL = [(n, re.compile(rf"\b(?:{p})\b", I)) for n, p in COMBINED] + list(L.MED_RE) + MORE_RE
 _ANY = re.compile("|".join(rx.pattern for _, rx in _ALL), I)
 _ORAL = re.compile(r"\b(?:(?:mg|milligrams?)(?!\s?(?:/|per\b))|grams?|tablets?|capsules?|pills?|oral(?:ly)?|by mouth|po|vitamins?|areds|preservision|ocuvite|doxycycline|prednisone|metformin|insulin|tamsulosin|flomax|hydroxychloroquine|"
