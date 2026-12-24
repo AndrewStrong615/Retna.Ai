@@ -110,7 +110,7 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
     resolved = {d["item_id"] for d in out if d["status"] == "resolved"}
     return {"decisions": out, "items": rv["items"],
             "open_items": [i for i in rv["open"] if i["item_id"] not in resolved],
-            "assessment_missing": any(i["kind"] == "required" for i in rv["items"])}
+            "assessment_missing": any(i["item_id"] == "required:assessment_text" for i in rv["items"])}
 
 
 def _body(conn, e, ai_row, row) -> dict:
