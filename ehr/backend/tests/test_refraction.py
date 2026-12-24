@@ -361,10 +361,17 @@ def test_an_eye_that_was_named_is_not_lost_behind_the_other(said):
     assert not R.questions(text, note.model_copy(update={"refraction_os": "-1.75 sphere"}))
 
 
-@pytest.mark.parametrize("said", ["Motility minus 1 abduction right eye, minus 2 left eye.", "Lesion in the visual axis, 2 mm.", "Esotropia 10 prism diopters base out with glasses.", "MRx OD -2.25 OS -1.75. She should be seen in 1 year.", "MRx OD -2.25 20/20, OS prosthesis.", "MRx OD -2.25 20/20. Left eye NLP."])
+@pytest.mark.parametrize("said", ["Motility minus 1 abduction right eye, minus 2 left eye.", "Lesion in the visual axis, 2 mm.", "Esotropia 10 prism diopters base out with glasses.", "MRx OD -2.25 20/20, OS prosthesis."])
 def test_no_reason_to_doubt(said):
     ask, offered = read(said + REST)[2:]
     assert offered and "(" not in str(ask).split("not in the note")[-1] if "MRx" in said else not ask
+
+
+@pytest.mark.parametrize("said, behind", [("MRx OD -2.25 OS -1.75. She should be seen in 1 year.", "She should be seen in 1 year."), ("MRx OD -2.25 20/20. Left eye NLP.", "Left eye NLP.")])
+def test_the_sentence_right_behind_is_shown_and_the_line_still_offered(said, behind):
+    """Whatever it says: a list of harmless ones was tried, and remarks with a number in them went missing."""
+    ask, offered = read(said + REST)[2:]
+    assert offered["OD"].startswith("-2.25 sphere") and f'(also said: "{behind}")' in str(ask)
 
 
 @pytest.mark.parametrize("later", ["Refraction right eye minus 2.75 minus 0.50.", "Right eye 2.75 minus 0.75 axis 80.", "MRx OD 2.75 OS 2.00.", "Refraction minus 2.75.", "Autorefraction OD -2.75 OS -2.25.", "MRx OD -2.75.", "Add plus 2.50."])
