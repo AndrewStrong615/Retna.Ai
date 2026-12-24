@@ -1,6 +1,6 @@
 // The public demo must do what the server does. The 38 whole visits of backend/tests/whole_visits.json go through the demo in the browser: every note, question,
 // drug warning and code it stores must equal what backend/app itself answers here (python3 with pydantic; test_demo_engine.py holds that against the real API).
-// Then the three ready dictations, and a browser in which the note maker cannot start. Run: node e2e/demo_visits.js (built demo served at E2E_BASE)
+// Then the three ready dictations, the price list, a browser that keeps nothing and one in which the note maker cannot start. Run: node e2e/demo_visits.js (built demo served at E2E_BASE)
 const { chromium } = require('playwright');
 const { spawnSync } = require('child_process');
 const fs = require('fs'), path = require('path');
@@ -24,10 +24,10 @@ const py = spawnSync('python3', ['-c', 'import json, sys\nimport bridge\nprint(j
 if (py.status) { console.error(py.stderr); process.exit(1); }
 const want = JSON.parse(py.stdout).map((a) => a.rows[0][1].content);
 
-const signIn = async (p) => {
+const signIn = async (p, who = 'provider') => {
   p.setDefaultTimeout(30000); p.on('dialog', (d) => d.accept());
-  await p.goto(B + '/'); await p.fill('input[autocomplete=username]', 'provider@demo.example'); await p.fill('input[type=password]', 'x'); await p.click('text=Continue');
-  await p.fill('input[autocomplete=one-time-code]', '123456'); await p.click('button:has-text("Sign in")'); await p.waitForSelector('.qlist');
+  await p.goto(B + '/'); await p.fill('input[autocomplete=username]', who + '@demo.example'); await p.fill('input[type=password]', 'x'); await p.click('text=Continue');
+  await p.fill('input[autocomplete=one-time-code]', '123456'); await p.click('button:has-text("Sign in")'); await p.waitForSelector('nav');
 };
 const add = (p, v, i) => p.evaluate(([v, i, who, rows, day]) => {
   const K = 'aetheris-demo-v3', d = JSON.parse(localStorage.getItem(K)), now = new Date().toISOString();
@@ -69,11 +69,24 @@ const draft = (p, id) => p.evaluate((id) => JSON.parse(localStorage.getItem('aet
     ok(trap.review.some((r) => r.kind === 'contradiction' && r.field === 'cornea_os') && trap.alerts.some((a) => a.severity === 'stop' && /dorzolamide/.test(a.message)), 'ready dictation 3: both mistakes are found');
     ok(!await p.locator('[data-testid=ready]').count(), 'and the note cannot be signed yet'); await p.screenshot({ path: `${SHOTS}/demo_trap.png` });
 
+    // the price list: asks the server's code without a visit
+    const desk = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(); desk.on('pageerror', (e) => errs.push(e.message));
+    await signIn(desk, 'admin'); await desk.goto(B + '/claims/prices/'); await desk.waitForSelector('tr:has-text("92014"):has-text("sample price")'); ok(await desk.locator('tbody tr').count() > 15, 'the price list opens (it needs the note maker, but no visit)');
+
+    // a browser that keeps nothing: said so, and the page neither reloads itself nor reads for ever
+    const full = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(); full.on('pageerror', (e) => errs.push(e.message));
+    await signIn(full); await add(full, { name: 'full', base: {}, chart: { allergies: ['sulfa'] } }, 200);
+    await full.addInitScript(() => { window.tries = 0; const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k.startsWith('aetheris-demo-')) { window.tries++; throw new DOMException('full', 'QuotaExceededError'); } set.call(this, k, v); }; });
+    await full.goto(`${B}/visit/?id=e200`); await full.fill('#tx', V[0].say); await full.click('[data-testid=structure]'); await full.waitForSelector('[data-testid=review-title]');
+    const tries = await full.evaluate(() => window.tries); await full.waitForTimeout(1500);
+    ok((await full.innerText('body')).includes("this browser cannot keep the demo's data") && await full.evaluate(() => window.tries) - tries <= 2, 'storage that is full: said so, the note is made all the same, nothing runs in a circle');
+
     // a browser in which the note maker does not start: said so, nothing made up, the words stay
     await p.addInitScript(() => { const W = window.Worker; window.Worker = function (u, o) { if (!String(u).includes('/engine/')) return new W(u, o); const w = { postMessage() {}, terminate() {} }; setTimeout(() => w.onerror({ message: 'blocked by the test' }), 300); return w; }; });
     await add(p, { name: 'no engine', base: {}, chart: {} }, 103); await p.goto(`${B}/visit/?id=e103`);
     await p.fill('#tx', V[0].say); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=gen-failed]');
     ok((await p.innerText('[data-testid=gen-failed]')).includes('could not be started in this browser') && !await draft(p, 'e103') && await p.inputValue('#tx') === V[0].say, 'without the note maker: the demo says so, makes no note and keeps the words');
+    await p.waitForSelector('text=This chart was not checked'); ok(!(await p.innerText('body')).includes('is loading the checks'), 'and the chart line says that nothing was checked');
   };
   await Promise.all([lane(0, 3), lane(1, 3), lane(2, 3), extras()]);
   let same = 0;

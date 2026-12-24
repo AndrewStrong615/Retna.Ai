@@ -2,6 +2,9 @@
 // behind it: where it cannot run, the demo says so.
 type Answer = { answer?: any; rows?: [string, any][]; status?: number; detail?: any };
 export type EngineState = "off" | "loading" | "ready" | "broken";
+export const NOT_KEPT = "DEMO: this browser cannot keep the demo's data (its storage is full or switched off). Whatever you do is gone when you leave this page.";
+export let kept = true;
+export const notKept = (no: boolean) => { if (kept === no) { kept = !no; dispatchEvent(new Event("demo-engine")); } };
 export const NOT_HERE = "The demo's note maker and checks could not be started in this browser. Reload the page; if that does not help, use a current Chrome, Edge, Firefox or Safari.";
 
 let worker: Worker | null = null, n = 0;

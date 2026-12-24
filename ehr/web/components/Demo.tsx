@@ -1,16 +1,16 @@
 "use client";
 // What only the public demo shows (NEXT_PUBLIC_DEMO=1).
 import { useEffect, useState } from "react";
-import { engineState, NOT_HERE } from "@/lib/demo_engine";
+import { engineState, kept, NOT_HERE, NOT_KEPT } from "@/lib/demo_engine";
 
 // Everything a visitor could look for and not find. A part that is added to the demo leaves this sentence.
 export const LEFT_OUT = "The note, its questions, the drug checks and the codes come from the real system's own code, running in your browser (its simple note maker, not the AI one). Not in this demo: scans and photos, letters to other doctors, " +
-  "the patient's take-home page, target pressures, moving urgent patients to the top, billing of the injected drug itself, staff accounts and the record of who opened a chart. Schedule, tasks, claims and payments are simplified.";
+  "filing another doctor's report, the patient's take-home page, target pressures, the warning before dilating drops, moving urgent patients to the top, billing of the injected drug itself, staff accounts and the record of who opened a chart. Schedule, tasks, claims and payments are simplified.";
 
 export function DemoBanner() {
-  const [s, set] = useState(engineState);
-  useEffect(() => { const f = () => set(engineState); f(); addEventListener("demo-engine", f); return () => removeEventListener("demo-engine", f); }, []);
-  return <span role="status">{s === "loading" ? "DEMO: loading the note maker and its checks (about 10 MB, once)…" : s === "broken" ? NOT_HERE
+  const [s, set] = useState<string>(engineState);
+  useEffect(() => { const f = () => set(kept ? engineState : "full"); f(); addEventListener("demo-engine", f); return () => removeEventListener("demo-engine", f); }, []);
+  return <span role="status">{s === "full" ? NOT_KEPT : s === "loading" ? "DEMO: loading the note maker and its checks (about 10 MB, once)…" : s === "broken" ? NOT_HERE
     : "DEMO: runs only in your browser with made-up patients. No server, nothing is sent or billed."}</span>;
 }
 

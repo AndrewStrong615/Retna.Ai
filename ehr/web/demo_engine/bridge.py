@@ -45,11 +45,14 @@ class _Missing(types.ModuleType):
         return value
 
 
+PACKED = {"app", "pydantic", "pydantic_core", "annotated_types", "typing_inspection", "typing_extensions", *(n.partition(".")[0] for n in sys.modules)}   # and what Pyodide itself has loaded
+
+
 class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
-    """The last one asked: whatever is no part of Python and is not packed with the demo becomes a stand-in."""
+    """Asked first: whatever is no part of Python and is not packed with the demo becomes a stand-in, also where the real package is installed (tests)."""
     def find_spec(self, name, path, target=None):
         top = name.partition(".")[0]
-        if top != "app" and top not in sys.stdlib_module_names and not top.startswith("_"):
+        if top not in PACKED and top not in sys.stdlib_module_names and not top.startswith("_"):
             return importlib.machinery.ModuleSpec(name, self, is_package=True)
 
     def create_module(self, spec):
@@ -81,7 +84,7 @@ def _plain(x):
 
 
 def _stand_ins():
-    sys.meta_path.append(_Finder())
+    sys.meta_path.insert(0, _Finder())
     fastapi, encoders, jsonb = _Missing("fastapi"), types.ModuleType("fastapi.encoders"), types.ModuleType("psycopg.types.json")
     fastapi.HTTPException, fastapi.FastAPI, fastapi.APIRouter, fastapi.Depends = HTTPException, _Routes, _Routes, lambda *a, **k: None
     encoders.jsonable_encoder, jsonb.Jsonb = _plain, lambda x: x
@@ -92,7 +95,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, cds, charges, coding, db, diagnosis_search, imaging, letters, main, med_list, physician_drafts, said_risks, scribe, signing  # noqa: E402
+from app import additions, audit, cds, charges, coding, db, diagnosis_search, imaging, letters, main, med_list, physician_drafts, problem_list, said_risks, scribe, signing  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -120,37 +123,59 @@ class Db:
             raise Signable
         if q.startswith("INSERT INTO "):
             return _Rows([self._insert(q, args)])
-        for pattern, rows in (
-                (r"SELECT e\.\*, .* FROM encounters e JOIN patients p", [v["encounter"]]),
-                (r"SELECT status FROM encounters", [v["encounter"]]),
-                (r"SELECT \* FROM clinical_findings ", [v["findings"]] if v.get("findings") else []),
-                (r"SELECT (va_sc_od, [\w, ]*) FROM clinical_findings ", [{k: v["findings"].get(k) for k in q[7:].partition(" FROM")[0].split(", ")}] if v.get("findings") else []),
-                (r"SELECT \* FROM (allergies|medications|problems) ", None),
-                (r"SELECT version, transcript, content, created_at FROM notes .* kind = 'ai_draft'", [ai] if ai else []),
-                (r"SELECT transcript, content, created_at FROM notes .* kind = 'ai_draft'", [ai] if ai else []),
-                (r"SELECT coalesce\(max\(version\), 0\) \+ 1 AS v FROM notes", [{"v": v["last_version"] + 1}]),
-                (r"SELECT \* FROM physician_drafts .* request_id = ", [wd] if wd and str(wd["request_id"]) == str(args[-1]) else []),
-                (r"SELECT .* FROM physician_drafts .* ORDER BY revision DESC LIMIT 1", [wd] if wd else []),
-                (r"SELECT first_name, last_name, dob, corrected_at FROM patient_corrections", v["corrections"]),
-                (r"SELECT first_name, last_name, dob FROM patients", [v["patient"]]),
-                (r"SELECT 1 FROM patients .* FOR NO KEY UPDATE", [{}]),
-                (r"SELECT recall_id FROM recalls .* status = 'closed'", [r for r in v["recalls"] if r["status"] == "closed" and r["recall_id"] in args[-1]] if args else []),
-                (r"SELECT 1 FROM imaging_(instances|studies) ", []),       # no scans in the demo
-                (r"SELECT .* FROM clinic_prices ", [])):                   # nor prices of its own
+        if q.startswith("UPDATE "):
+            return _Rows(self._update(q, args))
+        for pattern, rows in (                     # rows as functions: a call without a visit (prices) asks only for what it has
+                (r"SELECT e\.\*, .* FROM encounters e JOIN patients p", lambda: [v["encounter"]]),
+                (r"SELECT status FROM encounters", lambda: [v["encounter"]]),
+                (r"SELECT \* FROM clinical_findings ", lambda: [v["findings"]] if v.get("findings") else []),
+                (r"SELECT (va_sc_od, [\w, ]*) FROM clinical_findings ", lambda: [{k: v["findings"].get(k) for k in q[7:].partition(" FROM")[0].split(", ")}] if v.get("findings") else []),
+                (r"SELECT \* FROM (allergies|medications|problems) ", lambda: v[m[1]]),
+                (r"SELECT version, transcript, content, created_at FROM notes .* kind = 'ai_draft'", lambda: [ai] if ai else []),
+                (r"SELECT transcript, content, created_at FROM notes .* kind = 'ai_draft'", lambda: [ai] if ai else []),
+                (r"SELECT coalesce\(max\(version\), 0\) \+ 1 AS v FROM notes", lambda: [{"v": v["last_version"] + 1}]),
+                (r"SELECT \* FROM physician_drafts .* request_id = ", lambda: [wd] if wd and str(wd["request_id"]) == str(args[-1]) else []),
+                (r"SELECT .* FROM physician_drafts .* ORDER BY revision DESC LIMIT 1", lambda: [wd] if wd else []),
+                (r"SELECT first_name, last_name, dob, corrected_at FROM patient_corrections", lambda: v["corrections"]),
+                (r"SELECT first_name, last_name, dob FROM patients", lambda: [v["patient"]]),
+                (r"SELECT 1 FROM patients .* FOR NO KEY UPDATE", lambda: [{}]),
+                (r"SELECT recall_id FROM recalls .* status = 'closed'", lambda: [r for r in v["recalls"] if r["status"] == "closed" and r["recall_id"] in args[-1]] if args else []),
+                (r"SELECT 1 FROM imaging_(instances|studies) ", list),       # no scans in the demo
+                (r"SELECT .* FROM clinic_prices ", list)):                   # nor prices of its own
             if m := re.match(pattern, q):
-                return _Rows(v[m[1]] if rows is None else rows)
+                return _Rows(rows())
         raise LookupError(f"the demo's database does not know: {q[:160]}")
 
     def _insert(self, q, args):
         table, cols, values = re.match(r"INSERT INTO (\w+) \((.*?)\) VALUES \((.*)\)(?: RETURNING .*)?$", q).groups()
-        if table not in ("notes", "physician_drafts"):
+        ids = {"notes": "note_id", "physician_drafts": "draft_id", "medications": "med_id"}
+        if table not in ids:
             raise LookupError(f"the demo's database does not store: {table}")
         left = iter(args)
         fixed = {"current_clinic()": None, "gen_random_uuid()": uuid.uuid4(), "'ai_draft'": "ai_draft"}
         row = {c: next(left) if x == "%s" else fixed[x] for c, x in zip(cols.split(", "), values.split(", "), strict=True)}
-        row |= {"created_at": dt.datetime.now(dt.timezone.utc), {"notes": "note_id", "physician_drafts": "draft_id"}[table]: uuid.uuid4()}
+        row |= {"created_at": dt.datetime.now(dt.timezone.utc), ids[table]: uuid.uuid4()} | ({"status": "active"} if table == "medications" else {})
         self.writes.append([table, row])
         return row
+
+    def _update(self, q, args):
+        """med_list.stop(): a line leaves the list; its prescription nobody has called in is not needed any more, one on hold says so."""
+        v = self.v
+        if q.startswith("UPDATE medications SET status = 'stopped'"):
+            by, why, visit, new, med = args
+            rows = [{"encounter_id": None, **m} for m in v["medications"] if m["med_id"] == med]
+            v["medications"] = [m for m in v["medications"] if m["med_id"] != med]
+            table, change = "medications", {"status": "stopped", "stopped_at": dt.datetime.now(dt.timezone.utc), "stopped_by": by, "stopped_reason": why, "stopped_encounter": visit, "replaced_by": new}
+        elif re.match(r"UPDATE tasks SET (status = 'cancelled'|detail = concat_ws).* WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND status = 'open' AND title = ANY", q):
+            *said, _, visit, titles = args
+            rows = [t for t in v["tasks"] if t["kind"] == "rx" and t["encounter_id"] == visit and t["title"] in titles and (len(said) == 1) == bool(t["due_on"])]
+            v["tasks"] = [t for t in v["tasks"] if t not in rows]
+            table, change = "tasks", None if len(said) == 1 else {"status": "cancelled", "done_at": dt.datetime.now(dt.timezone.utc), "done_by": said[0], "resolution": said[1]}
+        else:
+            raise LookupError(f"the demo's database does not change: {q[:160]}")
+        rows = [{**r, **(change or {"detail": f"{r['detail'] or ''}\n{v['today']} NO LONGER WANTED ({args[0]}): do not send it; if the pharmacy has it, cancel it there.".strip()})} for r in rows]
+        self.writes += [[table, r] for r in rows]
+        return rows
 
 
 def _typed(x, key=""):
@@ -195,18 +220,38 @@ def _sign(conn, visit, body, user):
     b, f, dos = body.billing, body.findings, x["dos"]
     label = med_list.label
     ai = x["ai"].billing
+    tasks, pid = [], x["pid"]
+    med_list.apply(conn, user, pid, visit, x["med_plan"], x["stopped"], lambda line: main._send_rx(user, line), lambda *t: tasks.append(t))
+    problems, on_list = [], x["lists"]["problems"]           # as main.sign does with each diagnosis
+    for d in b.icd10_codes:
+        add, old = problem_list.step(on_list, d.code, d.eye)
+        if add:
+            old = [p for p in old if p in x["lists"]["problems"]]
+            problems.append({"code": d.code, "description": d.description, "eye": d.eye, "replaces": [p["problem_id"] for p in old], "ended_reason": f"signed as {d.code} on {dos}"})
+            on_list = [p for p in on_list if p not in old] + [{**problems[-1], "status": "active", "problem_id": None}]
     changed = signing.list_diff([ai.visit_code, *ai.procedures, *ai.diagnostics], [b.visit_code, *b.procedures, *b.diagnostics], lambda c: c.code)
     return {"fulfilled": x["fulfilled"], "acknowledged": list(x["rv"]["accepted"]), "overridden": list(x["stop_acked"].values()), "corrections": x["r"]["corrections"],
-            "medications": [{"line": c["line"], "replaces": c["old"] and c["old"]["med_id"]} for c in x["med_plan"]],
-            "stopped": [{"med_id": m["med_id"], "eye": eye} for m, eye in x["stopped"]],
+            "tasks": tasks, "problems": problems, "met": _met(conn, {**x["lists"], "problems": on_list}),
             "unanswered": [{"label": label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]} for q in x["unanswered"]], "unclear": x["unclear"],
-            "reminders": said_risks.reminders(*said_risks.not_on_chart(x["lists"], x["masked"])),
+            "reminders": said_risks.reminders(*said_risks.not_on_chart({**x["lists"], "problems": on_list}, x["masked"])),
             "orders": [{**o.model_dump(), "due": main.order_due(o.title, f.plan_text, dos), "names_a_time": bool(main._NAMES_A_TIME.search(o.title))} for o in body.orders],
             "returns": [dos + dt.timedelta(days=n) for n in main.return_days(body.follow_up, f.plan_text)],
             "claim_reasons": [*b.ncci_flags, *scribe.claim_warnings(b, dos), *scribe.postop_warning(b, f.assessment_text),
                               *([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed {', '.join(changed['removed']) or 'none'}): ask the physician if they look wrong"]
                                 if any(changed.values()) else [])],
             "total_charges": scribe.total_charges(b, charges.prices(conn, dos)), "billing": b, "coding_version": coding.label(coding.resource(dos))}
+
+
+def _stop(conn, visit, body, user):
+    """A line of a signed visit, taken off on the chart: its prescription, and what the pharmacy must hear."""
+    tasks = []
+    med_list.tell_pharmacy(med_list.stop(conn, user, conn.v["medications"][0]["med_id"], body.get("reason")), lambda *t: tasks.append(t))
+    return tasks
+
+
+def _met(conn, lists):
+    """main._reminders_met: the open reminders to record something that is on the chart now."""
+    return [t["task_id"] for t in conn.v["tasks"] if t["role"] == "technician" and t["kind"] == "clinical" and said_risks.recorded(t["title"], lists)]
 
 
 def _codes(conn, visit, body, user):
@@ -237,6 +282,8 @@ CALLS = {
     "add-words": (additions.AddWords, lambda conn, e, b, u: additions.add_words(e, b, u, conn)),
     "sign": (main.SignIn, _sign),
     "alerts": (dict, _alerts),
+    "stop-med": (dict, _stop),
+    "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
     "codes": (dict, _codes),
     "diagnosis-codes": (diagnosis_search.Ask, lambda conn, e, b, u: diagnosis_search.diagnosis_codes(b)),
     "billing-codes": (dict, lambda conn, e, b, u: diagnosis_search.billing_codes()),
