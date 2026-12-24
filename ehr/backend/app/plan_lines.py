@@ -16,7 +16,7 @@ Rules:
 - A list keeps what governs it: "No MRI, CT or lumbar puncture", "Discussed risks including bleeding and more surgery", "Return in 6 months with OCT and visual field".
 - An order stands for a part only if it is the same thing: paperwork about an operation is not the operation (ADMIN).
 - "Send to the emergency room" is never only words, also outside the plan, unless it is a warning ("... for trouble breathing") or long over.
-- tests/plan_sentences.json holds two reviewers' sentences: run old against new after any change of a word list, and read each new one by eye.
+- tests/plan_sentences.json holds three reviewers' sentences: run old against new after any change of a word list, and read each new one by eye.
 """
 import re
 from functools import lru_cache
