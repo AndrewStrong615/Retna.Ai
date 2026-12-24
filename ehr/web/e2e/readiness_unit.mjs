@@ -6,7 +6,7 @@ import { dueWords } from '../lib/time.ts';
 import { readFileSync } from 'node:fs';
 import { askedSide, LATERAL, readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
 import { doneToday, drugsOpen, drugOffers, drugSaid } from '../lib/encounter/treatments.ts';
-import { carry, changedSince, claimCodes, madeUnder, reworded, saidSince } from '../lib/encounter/model.ts';
+import { carry, changedSince, claimCodes, madeUnder, reworded, saidSince, stands } from '../lib/encounter/model.ts';
 
 let n = 0;
 const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; console.log('ok  ' + msg); };
@@ -26,6 +26,9 @@ const NO_DX = 'at least one ICD-10 diagnosis is needed to bill (dictate an asses
 
 // The dictation box after the note was made (model.ts): what is in no note yet is never dropped, what was erased never comes back.
 { const A = 'Lens OU 1+ NS.', B = 'Cornea clear OU.', eq = (got, want, msg) => check(got === want, `${msg} ("${got.replace(/\n/g, '|')}")`);
+  for (const [note, kept] of [['Lens clear OU. No CME OD.', 'CME OD.'], ['Plan: stop timolol OS. Return 1 year.', 'timolol OS.'], ['No CME OD, watch', 'CME OD']])
+    { check(!stands(note, kept) && !stands(note, kept, true), `"${kept}" does not stand in "${note}"`); eq(carry(kept, '', note), note + '\n' + kept, 'so it is not dropped beside that note'); }
+  check(stands('Lens clear OU. CME OD. Return.', 'CME OD.') && !stands('Lens clear OU. CME OD. Return.', 'CME OD.', true) && stands('Lens clear OU. CME OD.', 'CME OD.', true) && stands('CME OD resolved.', 'CME OD'), 'whole sentences do stand there');
   eq(saidSince(A + ' Start timolol.', A), 'Start timolol.', 'words added after the note'); eq(saidSince(A + '\n ', A), '', 'spaces are not words');
   check(!changedSince(A + ' Start timolol.', A) && changedSince('Lens OD 1+ NS.', A) && !changedSince(A, A) && !changedSince(A, ''), 'added to, or itself changed');
   eq(reworded('Lens OU 2+ NS. Start prednisolone OD hourly.', A), '2+ NS. Start prednisolone OD hourly.', 'changed and added to: everything that is new is named');

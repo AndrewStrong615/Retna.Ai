@@ -7,9 +7,11 @@
 // and sent with the signature; no PHI in it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
+import { useSpokenWords } from "@/lib/encounter/useSpokenWords";
+import { WordsKept } from "@/components/encounter/WordsKept";
 import { afterLostAnswer, checkMeds, LOST, lostAnswer, signedText } from "@/lib/encounter/adapter";
 import * as dr from "@/lib/encounter/drafts";
-import { api, DEMO, errText, go, leaveTo, link, qs, role, type Role } from "@/lib/api";
+import { api, claim, DEMO, errText, go, leaveTo, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { Heard, SpeechLoading } from "@/components/Heard";
 import { chartOf } from "@/lib/speech/open";
@@ -217,9 +219,10 @@ export default function Visit() {
     setFulfil((cur) => cur ?? new Set((e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id)));
     // Reload: bring back the latest stored draft and its dictation, so nothing dictated is lost.
     const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
-    if (d && ["queued", "in-progress"].includes(e.status) && !noteRef.current) void restore(d, e);
+    if (d && ["queued", "in-progress"].includes(e.status) && !noteRef.current) return restore(d, e);
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
-  useEffect(() => void (id && load()), [id]);
+  const [shown, setShown] = useState(false);       // what the server had for this visit is on the screen
+  useEffect(() => void (id && load().then(() => setShown(true))), [id]);
   // the chart around the note can change while this page is open (an allergy added at the front desk): read again on coming back; the note is not touched
   const refreshChart = (background = false) => { const mine = ++chartSeq.current; return openNow.current ? api(`/encounters/${id}`, { background }).then((e) => { if (openNow.current && mine === chartSeq.current && e.encounter_id === idRef.current && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); }).catch(() => {}) : undefined; };
   useReturn(() => void refreshChart());
@@ -227,6 +230,7 @@ export default function Visit() {
   useEffect(() => { idRef.current = id; }, [id]);
   const open = enc && ["queued", "in-progress"].includes(enc.status);
   openNow.current = !!open && !busy;
+  const words = useSpokenWords({ id, on: shown && !!open && me === "provider" && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(note), notes: enc?.notes, setText: setTranscript });
 
   const onCommit = useCallback((t: string) => {
     const c = tm.current;
@@ -290,6 +294,7 @@ export default function Visit() {
     if (!transcript.trim() || recordingOf(note)) return;
     setBusy("Structuring the note...");
     const t0 = performance.now();
+    await words.flush(3000);   // kept as they stand now: should this page end before the answer comes, no older wording comes back beside the note
     try {
       // The final draft: checked again against the full dictation and stored; only this one can be signed.
       const n = await api<Note>(`/encounters/${id}/process`, { body: { transcript } });
@@ -317,6 +322,7 @@ export default function Visit() {
     // not exactly this when the request is about to go, nothing is sent (see below).
     const clickKey = JSON.stringify(dr.contentOf(note as any, [...(fulfil ?? [])]));
     try {
+      await words.flush(4000);   // words that were just left out must be gone there too
       const c = tm.current;
       // Server protocol (physician-draft routes present): the server reviews the exact note and gives each item an id and a fingerprint of the value
       // it reviewed. A confirmation is that fingerprint as the physician saw it. At sign time the note is saved again and the server's CURRENT review is
@@ -366,6 +372,7 @@ export default function Visit() {
       // Nothing is lost: the note, the edits and the ticks stay on screen. A structured refusal lists what the server still wants resolved.
       const e = dr.toError(x), lost = lostAnswer(x) ? await afterLostAnswer(id) : unsure.current && x?.status === 409 ? await afterLostAnswer(id, 1) : null;
       if (lost && (lostAnswer(x) || lost === "signed")) settle(lost);
+      else if (x?.detail?.code === "words_elsewhere") words.refusedSign(x.detail.message, (text) => setMsg({ text, cls: "bad" }));
       else if (e.code === "review_required") {
         const stale = new Set((x?.detail?.review?.rejected_acknowledgements ?? []).map((a: any) => a.item_id));
         if (mode !== "no" && e.review?.items) {   // the server's own current review replaces what the screen knew; confirmations that no longer match are dropped
@@ -448,10 +455,11 @@ export default function Visit() {
 
   // Words said or typed after the note was made are in no note yet: signing asks for a decision about them, and leaving the page asks first (like every
   // other unsaved word, an amendment still being typed, a running microphone and a signature on its way).
-  const more = open && note && me === "provider" ? saidSince(transcript, made) : "", since = [...(more ? [{ message: "words dictated after this note was made" }] : []), ...(dict.pending && note ? [{ message: "the dictation is still running" }] : [])];
+  const more = open && note && me === "provider" ? saidSince(transcript, made) : "", since = [...(more ? [{ message: "words dictated after this note was made" }] : []), ...(dict.pending && note ? [{ message: "the dictation is still running" }] : []),
+    ...(note && words.other ? [{ message: "words dictated in another window are in no note yet (see the dictation)" }] : [])];
   const lose = useRef("");
   lose.current = busy === "Signing..." ? "The note is being signed. Leave anyway?" : amend.trim() ? "Your amendment is not saved yet. Leave and lose it?" : !open || me !== "provider" ? ""
-    : dict.pending || more || (note ? mode === "yes" && !synced : transcript.trim()) ? "Your latest words or edits are not saved yet. Leave and lose them?"
+    : dict.pending || (!words.saved && (more || (!note && transcript.trim()))) || (note && mode === "yes" && !synced) ? "Your latest words or edits are not saved yet. Leave and lose them?"
     : note && mode !== "yes" ? "This draft is not kept on the server. Leave this visit and lose it?" : "";
   useEffect(() => keys.askBeforeLeaving(() => lose.current), []);
 
@@ -567,6 +575,7 @@ export default function Visit() {
               <textarea ref={tx} readOnly={!!recordingOf(note)} value={transcript} onChange={(e) => { if (!listening) tm.current.manual++; setTranscript(e.target.value); }} aria-label="Dictation"
                 placeholder="Speak naturally, e.g. Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
               {more && !busy && <div className="alert warn" role="status" data-testid="more">{changedSince(transcript, made) ? <><b>The dictation was changed after this note was made{reworded(transcript, made) ? ":" : "."}</b>{reworded(transcript, made) && ` “${reworded(transcript, made)}”`}</> : <><b>Not in this note yet:</b> “{more}”</>} {recordingOf(note) ? "This note was made from the recorded conversation: write into it what belongs there, then" : "Press Re-structure to make the note again, or"} <button className="link" onClick={() => setTranscript(made)} data-testid="more-out">{changedSince(transcript, made) ? "keep the note as it is" : "leave these words out"}</button></div>}
+              <WordsKept words={words} off={!!busy} />
               {!useBrowser && whisper.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
               {!useBrowser && whisper.silent && <p role="status" data-testid="speech-silent">Nothing heard yet. If you are speaking, check that the microphone is not muted and that the browser uses the right one.</p>}
               {dict.partial && <p className="partial">{dict.partial}</p>}

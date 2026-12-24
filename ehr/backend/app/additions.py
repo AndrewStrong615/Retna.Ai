@@ -20,7 +20,7 @@ from fastapi import Depends
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, refraction, returns, scribe, scribe_review as sr, signing, test_results, treatments
+from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, test_results, treatments
 from .ambient import lexicon as L
 from .main import _not_closed, _own_open_encounter, all_written, app, conn_for, draft_out, run_scribe, scribe_input
 
@@ -613,6 +613,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s", (encounter_id,)).fetchone()["v"]
     new_row = conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s) "
                            "RETURNING version, transcript, content, created_at", (encounter_id, version, whole, Jsonb(content), scribe.label(), user["sub"])).fetchone()
+    spoken_words.in_a_note(conn, encounter_id, whole)
     saved = mine.model_dump(mode="json")
     # Which earlier answers still stand: the new note judged as if it were the old draft, so only a changed value, chart value or message makes a difference.
     then = pd.review_state(conn, e, {**new_row, "version": ai_row["version"]}, saved, row["review_decisions"], row["revision"])
