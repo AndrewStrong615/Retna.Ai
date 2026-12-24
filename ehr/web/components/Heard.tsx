@@ -14,8 +14,8 @@ type Dict = ReturnType<typeof useDictation>;
 export function SpeechLoading({ dict }: { dict: Pick<Dict, "status" | "progress" | "fetching" | "pending"> }) {
   if (!dict.fetching) return null;
   const files = dict.progress > 0 && dict.progress < 99;   // kept on the device after the first time: then nothing is counted
-  return <p className="small" role="status" data-testid="speech-loading"><b>{files ? `Getting speech ready: ${dict.progress}%` : "Speech is starting…"}</b>{files && " of about 95 MB, only the first time on this device."}
-    {dict.status === "loading" ? " Keep talking: your words are kept and appear below as soon as it is ready." : dict.pending ? " What you said is kept and appears below as soon as it is ready. Stay on this page." : ""}</p>;
+  return <p className="small" role="status" data-testid="speech-loading"><b>{files ? `Getting speech ready: ${dict.progress}%.` : "Speech is starting…"}</b>{files && " About 95 MB, only the first time on this device."}
+    {dict.status === "loading" ? " Keep talking: your words are kept and appear below as soon as it is ready." : dict.pending ? " What you said is kept and appears below as soon as it is ready. Stay on this page." : " You can start speaking already."}</p>;
 }
 
 export function Heard({ dict, text, from = 0, note, setText, box, off }: { dict: Dict; text: string; from?: number; note?: Note | null; setText: (t: string) => void; box: () => HTMLTextAreaElement | null; off?: boolean }) {

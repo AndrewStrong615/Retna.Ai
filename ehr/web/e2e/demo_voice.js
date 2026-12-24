@@ -1,7 +1,7 @@
 // Speaking into the PUBLIC DEMO on an ordinary home line: a recorded, invented visit (e2e/speech/long.ogg) is the microphone, the speech files come in slowly, and no other website
 // can be reached. Reported 2026-12-24: "it kept giving me weird percentages and never inputting anything" (100, 0, 43, 100 ... for 43 seconds, no word about the wait, and after Stop
 // the box looked finished and empty). 1. one percentage that only rises, with words about the wait, also after Stop; 2. what was said meanwhile is written down; 3. every file is
-// fetched once, and never again on the next page; 4. a microphone that gives no sound is said too. Run: E2E_BASE=<the demo's address> node e2e/demo_voice.js
+// fetched once, and never again on the next page; 4. a microphone that gives no sound is said too; 5. an update of the demo keeps them. Run: E2E_BASE=<the demo's address> node e2e/demo_voice.js
 const { chromium } = require('playwright');
 const fs = require('fs'), http = require('http');
 const SITE = new URL(process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai'), RATE = 3e6;   // bytes a second for the speech files: about 30 seconds in all
@@ -12,9 +12,9 @@ const MIC = (b64) => { navigator.mediaDevices.getUserMedia = async () => {
   src.connect(out); src.start(); return out.stream; }; };
 
 (async () => {
-  const asked = []; let line = 0;   // the time at which the slow line is free again: all files share it
+  const asked = []; let update = ''; let line = 0;   // the time at which the slow line is free again: all files share it
   const slow = http.createServer(async (q, s) => {
-    const r = await fetch(SITE.origin + q.url, { redirect: 'manual' }), body = Buffer.from(await r.arrayBuffer()), speech = q.url.includes('/speech/');
+    const r = await fetch(SITE.origin + q.url, { redirect: 'manual' }), body = Buffer.concat([Buffer.from(await r.arrayBuffer()), Buffer.from(q.url.endsWith('/sw.js') ? update : '')]), speech = q.url.includes('/speech/');
     const head = Object.fromEntries([...r.headers].filter(([k]) => /content-type|location/.test(k)));
     if (head.location) head.location = head.location.replace(SITE.origin, '');
     s.writeHead(r.status, { ...head, 'content-length': body.length }); if (speech) asked.push(q.url);
@@ -52,7 +52,12 @@ const MIC = (b64) => { navigator.mediaDevices.getUserMedia = async () => {
     const before = asked.length; await page.evaluate(() => { sessionStorage.muted = '1'; }); await page.reload(); await mic.waitFor(); await mic.click(); await page.locator('.rec-state', { hasText: 'Recording' }).waitFor({ timeout: 60000 });
     check(!asked.slice(before).some((u) => /\.(onnx|wasm)$/.test(u)), 'the next page takes them from this device');
     await page.getByTestId('speech-silent').waitFor({ timeout: 25000 }); check(true, 'a microphone without any sound: the page says that it hears nothing');
+    // the next version of the demo: its service worker takes over when the last page is closed
+    update = '\n// next version'; await page.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); await r.update(); while (!r.waiting) await new Promise((ok) => setTimeout(ok, 100)); });
+    const next = await page.context().newPage(); await page.close(); await next.goto('about:blank'); await next.goto(B + '/');
+    await next.evaluate(async () => { let r; do { await new Promise((ok) => setTimeout(ok, 100)); r = await navigator.serviceWorker.getRegistration(); } while (r.waiting || r.active?.state !== 'activated'); });
+    check(await next.evaluate(async () => { const c = await caches.open('transformers-cache'); return (await c.keys()).filter((q) => /\.onnx$/.test(q.url)).length; }) === 2, 'an update of the demo keeps the speech files');
     check(!errs.length, 'no script errors ' + errs.join(' | '));
-  } catch (e) { const S = process.env.E2E_SHOTS || '/tmp/shots'; fs.mkdirSync(S, { recursive: true }); await page.screenshot({ path: S + '/demo_voice.png' }).catch(() => {}); console.log(await page.evaluate(() => window.__seen).catch(() => '')); throw e; }
+  } catch (e) { const S = process.env.E2E_SHOTS || '/tmp/shots'; fs.mkdirSync(S, { recursive: true }); await page.screenshot({ path: S + '/demo_voice.png' }).catch(() => {}); console.log((await page.evaluate(() => window.__seen).catch(() => null) || []).slice(-12)); throw e; }
   finally { await browser.close(); slow.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });

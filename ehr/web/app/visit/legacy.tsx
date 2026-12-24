@@ -562,6 +562,7 @@ export default function Visit() {
               <p className="muted">{useBrowser ? "Demo: your browser's speech recognition (Chrome sends audio to Google; demo patients only)." : "Speech is transcribed on this device; only de-identified text goes to the structuring service."}</p>
               {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Press the button to try again, or type below.</p>}
               <SpeechLoading dict={dict} />
+              {!dict.fetching && dict.pending && dict.status === "idle" && <p className="small" role="status">Writing down your last words…</p>}
               {recordingOf(note) && <p className="muted">This note was made from the recorded conversation. Correct it and add to it in the note itself.</p>}
               <textarea ref={tx} readOnly={!!recordingOf(note)} value={transcript} onChange={(e) => { if (!listening) tm.current.manual++; setTranscript(e.target.value); }} aria-label="Dictation"
                 placeholder="Speak naturally, e.g. Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
