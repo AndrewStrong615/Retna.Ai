@@ -8,7 +8,7 @@ import { PatientPicker, Who, type Patient } from "@/components/PatientPicker";
 
 export default function Patients() {
   const [doubles, setDoubles] = useState<[Patient, Patient][]>([]);      // a help for quiet minutes: without an answer it is simply not there
-  useEffect(() => { if (mayJoin()) api("/chart-doubles").then(setDoubles).catch(() => {}); }, []);
+  useEffect(() => { api("/auth/me").then(() => (mayJoin() ? api("/chart-doubles").then(setDoubles) : undefined)).catch(() => {}); }, []);   // a new tab knows the role only after an answer
   return (
     <Shell crumb={<b>Patients</b>}>
       <div className="ph"><div><h1>Patients</h1><div className="sub">Find a chart by any part of the name, the phone number or the birthday. Ctrl K finds patients from any page.</div></div></div>

@@ -216,7 +216,7 @@ export default function Visit() {
   }
   const load = () => api(`/encounters/${id}`).then((e) => {
     tm.current.contextMs ??= Math.round(performance.now() - tm.current.openedAt);
-    chartSeq.current++; setEnc(e);
+    chartSeq.current++; setEnc(e); setMe(role());   // again: a new browser tab knows its role only after the first answer
     setFulfil((cur) => cur ?? new Set((e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id)));
     // Reload: bring back the latest stored draft and its dictation, so nothing dictated is lost.
     const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
