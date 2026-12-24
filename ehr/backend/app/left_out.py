@@ -345,17 +345,35 @@ _TAKEN = re.compile(r"\b(?:was |were )?stopped (?:in|by|because|due|last|after|o
                     r"\b(?:she|he|they|patient) (?:has )?(?:declined|refused|will think|did not want|does not want|wants to wait|prefers not)\b(?=\W*(?:$|it\b|this\b|that\b|about it|for now|today|and will))", I)
 _LISTS = re.compile(r"^\W*(?:(?:current|home|ocular|eye|her|his|other) )*(?:medications?|meds|drops|medicines?|allergies)\b", I)
 _THEIRS = re.compile(r"\b(?:wrote|writes|written by|(?:note|letter|report|records?) (?:from|by|of)|(?:resident|referral|er|outside|urgent care)(?:'s)? (?:note|letter|report)|plan (?:from |at )?(?:the )?last (?:visit|time)|(?:assessment|impression|plan) (?:from|by|of) (?:the |her |his )?\w+)\b", I)
-_OFTEN = re.compile(sr.FREQ.pattern.replace("(?P<", "(?P<x").replace("(?P=", "(?P=x") + r"|\b(?:at|every|each|in the) (?:night|morning|evening)s?\b|\b(?:five|six|eight|5|6|8) times\b|\bon weekends\b|\bevery (?:\w+ )?minutes?\b|\bmax(?:imum)? once\b", I)
+_OFTEN = own_words.OFTEN
+_PUT_IN = re.compile(r"\W*(?:\w+ )?(?:(?:eye )?drops?|ointment|gel) (?:(?:in|into|to|for|on) )?(?:the )?(?:right|left|both|each|od|os|ou)\b", I)      # "Plan: Flubbox drops both eyes."
 _HOURLY = re.compile(r"\bevery (?:(?!eight|twelve|8|12)\w+ )?hours?\b|\bhourly\b|\bq[1-6]h\b|\bevery \w+ minutes\b", I)      # nobody takes a drop hourly for years: it is today's instruction, with or without a heading
 _SEEN_BY = re.compile(r"\b(?:er|ed|emergency|urgent care|hospital|outside|another|other (?:doctor|eye doctor|clinic)|optometrist|pediatrician|primary care)\b", I)
 _GOOD = re.compile(r"\b(?:pressures?|iops?) (?:is |are |looks? |remains? )?(?:very )?(?:good|great|fine|excellent|perfect)\b|\bgood (?:pressures?|control|response|adherence|compliance)\b|\badheren\w+", I)
 _HEAD = re.compile(r"(?<!care )(?<!insurance )(?<!health )(?<!drug )\b(?:assessment|impression|plan)\b", I)
 
 
+# "Antibiotic drops four times a day right eye": a drug nobody named. "Her drops", "the drops" and "continue" speak of one that is known.
+_NAMELESS = re.compile(r"(?:^|[,;:]\s)\W*(?:(?:and|then|also|we will|we'll|i will|i'll|will|please|plan)\W+)*(?:(?:start|begin|use|add|give|try|put|prescribe|rx|treat|instill)\W+)?(?:(?:her|him|them|the patient|patient)\W+(?=on|with|an?\b|some|new|\w+ic ))?(?:(?:on|with|an?|some|new)\W+)*"
+                       r"(?P<name>(?:(?:topical|oral|combination|combo|antibiotic|steroid|antiviral|antifungal|anti-?inflammatory|nsaid|allergy|antihistamine|pressure|glaucoma|cycloplegic)\s+)*(?:(?:eye )?drops?|ointment|gel|pills?|tablets?))\b(?P<rest>[^,;.]*(?:,[^;.]*)?)", I)
+
+
+def nameless(spans: list[str], meds: str, asked: str, items) -> list[tuple[str, str]]:
+    if meds.strip() or any(f.startswith("medications") for _, f, _ in items) or any(own_words.drugs_said(x) for x in spans):
+        return []                                              # a drug is named somewhere: these are surely its drops
+    judged = False
+    for i, sent in enumerate(spans):
+        head, m = _HEAD.search(sent), _NAMELESS.search(sent)
+        if m and (judged or head and head.end() <= m.start("name")) and _OFTEN.search(m["rest"]) and not re.search(r"\bas (?:before|usual|is|you|she|he)\b|\bunchanged\b", m["rest"], I) and not (cov.QUESTION.search(sent) or cov.LONG_AGO.search(sent) or cov._taken_back(sent, spans[i + 1] if i + 1 < len(spans) else "")) and m["name"].lower() not in asked.lower():
+            return [(" ".join(m["name"].lower().split()), sent)]
+        judged = judged or bool(head)
+    return []
+
+
 def drugs(text: str, meds: str, asked: str, items, plan: str = "") -> list[sr.Item]:
     """Every known drug with its own dosing that is neither on the medication list of the note nor in a question, when it is told as an instruction:
     behind the assessment or a spoken "plan", or under a verb that gives it."""
-    if not _OFTEN.search(text):
+    if not (_OFTEN.search(text) or _PUT_IN.search(text)):
         return []
     quoted = {f: _words(m) for _, f, m in items}
     judged, out = False, []
@@ -363,7 +381,7 @@ def drugs(text: str, meds: str, asked: str, items, plan: str = "") -> list[sr.It
     for i, sent in enumerate(spans):
         head = _HEAD.search(sent)
         after = spans[i + 1] if i + 1 < len(spans) else ""
-        named = own_words._drugs(sent) if _OFTEN.search(sent) else ()
+        named = own_words.drugs_said(sent) if _OFTEN.search(sent) or _PUT_IN.search(sent) else ()
         if not named or cov.QUESTION.search(sent) or cov.LONG_AGO.search(sent) or _LISTS.search(sent) or cov._taken_back(sent, after):
             judged = judged or bool(head)
             continue
@@ -372,11 +390,13 @@ def drugs(text: str, meds: str, asked: str, items, plan: str = "") -> list[sr.It
                 continue
             start = max(0, a - _FAR)                           # only the words around it are read, so that a dictation without a full stop stays quick
             own = sent[b:min(named[k + 1][0] if k + 1 < len(named) else len(sent), b + _FAR)]
-            dose = _OFTEN.search(own)
+            dose = _OFTEN.search(own) or _PUT_IN.match(own)
             if dose and re.search(r"[;:]|\b(?:start|stop|add|continue|but|return|follow)\b", own[:dose.start()], I) or not dose:
                 # "moxifloxacin and prednisolone four times a day": one schedule for both
                 if not (k + 1 < len(named) and re.fullmatch(r"\W*(?:(?:and|plus|eye|drops?|acetate|ointment|the|also)\W*)*", own, I) and _OFTEN.search(sent[named[k + 1][1]:named[k + 1][1] + _FAR])):
                     continue
+            if own_words.NO_BOTTLE.search(own) or re.search(r"\b(?:iv|intravenous)\W+$", sent[start:a], I):
+                continue
             turns = [start + t.end() for t in _TURN.finditer(sent[start:a])]
             whole = sent[turns[-1] if turns else start:a]
             if len(turns) > 1 and not re.search(r"\w{3}", whole):
@@ -385,7 +405,7 @@ def drugs(text: str, meds: str, asked: str, items, plan: str = "") -> list[sr.It
             *front, lead = whole.split(",")
             if front and not re.search(r"\w{2}", lead) and len(front[-1].split()) <= 4 and not re.match(r"\W*no\b", front[-1], I) and (_GIVE.search(front[-1]) or _HAS.search(front[-1])):
                 lead = front.pop() + "," + lead
-            carried = any(_OF_DRUGS.search(x) and (own_words._drugs(x) or re.search(r"\bdrops?\b|\bregimen\b|\bmed(?:ication)?s\b", x, I)) and not _GIVE.search(x) for x in front) or bool(front and _WHEN.search(front[-1]) and not re.match(r"\W*which\b", front[-1], I))
+            carried = any(_OF_DRUGS.search(x) and (own_words.drugs_said(x) or re.search(r"\bdrops?\b|\bregimen\b|\bmed(?:ication)?s\b", x, I)) and not _GIVE.search(x) for x in front) or bool(front and _WHEN.search(front[-1]) and not re.match(r"\W*which\b", front[-1], I))
             gives, lead = _GIVE.search(lead), _KEEP.sub(" ", lead)
             if (carried or _HAS.search(lead) and not (gives and not _HAS.search(_KEEP.sub(" ", lead[gives.end():])) and not _UNSURE.search(lead[:gives.start()]))
                     or not gives and re.search(r"\bwith\W*(?:fortified\W*)?$", lead, I) and not re.search(r"\b(?:alternat\w+|along|treat\w*|dilat\w*|together) with\W*(?:fortified\W*)?$", lead, I) or _FROM.search(lead) or _TAKEN.search(own) or cov.PAST.search(lead) or cov.NOT_MINE.search(lead)
@@ -408,6 +428,7 @@ def drugs(text: str, meds: str, asked: str, items, plan: str = "") -> list[sr.It
                 continue
             out.append((n, sent))
         judged = judged or bool(head)
+    out = out or nameless(spans, meds, asked, items)
     return [("uncertain", f"medications[{n}]", f'{n[0].upper() + n[1:]}: a medication was dictated ("{sent}") but is not in the draft') for n, sent in out]
 
 

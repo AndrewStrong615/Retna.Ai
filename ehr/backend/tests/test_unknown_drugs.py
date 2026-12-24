@@ -1,0 +1,91 @@
+"""A dictated drug whose name is on no list (a new brand, a misheard name, no name at all): it is asked about, with the form to write the prescription, and never filed or offered as a line one press files."""
+import pytest
+
+from app import cds, own_words, review_protocol, scribe
+
+NAMES = ["Flubbox", "Zerbitra", "Similasan", "Polly sporin", "Latin operas", "Earthermice", "Bausch Soothing"]
+WAYS = ["Start {} twice a day right eye", "{} twice a day right eye", "Switch to {} twice a day right eye", "Trial of {} twice a day right eye", "We will put her on {} twice a day right eye",
+        "I would like him to take {} in the right eye twice daily", "{} right eye BID for two weeks", "Change timolol to {} twice a day right eye", "{} samples given, one drop twice a day right eye",
+        "Warm compresses, {} twice a day right eye", "{} ointment at bedtime left eye", "Moxifloxacin every hour right eye, {} at bedtime right eye", "{} 0.5% q12h OD", "Continue {} once a day both eyes", "{} drops both eyes"]
+
+
+def judged(plan, before="Assessment: dry eye both eyes."):
+    text = f"{before} Plan: {plan}. Return in 6 weeks."
+    d = scribe.structure(text, {})
+    rv = review_protocol.evaluate(encounter_id="e", source_version=1, working_revision=None, ai=d, masked=text, on_file={}, findings=d.findings, billing=d.billing, orders=d.orders,
+                                  medications=d.medications, follow_up=d.follow_up, stops=[], acks=[])
+    return d, [i for i in rv["open"] if (i["field"] or "").startswith("medications")], own_words.not_prescribed(d.findings.plan_text or text, d.medications, [])
+
+
+@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize("name", NAMES)
+def test_a_name_on_no_list_is_asked_about_with_a_form(name, way):
+    plan = way.format(name)
+    d, asked, _ = judged(plan[0].upper() + plan[1:])
+    mine = [i for i in asked if any(name.lower() in x["name"].lower() for x in i.get("write") or [])]
+    assert not any(name.lower() in m.name.lower() for m in d.medications)
+    assert len(mine) == 1 and not any(name.split()[-1].lower() in str(i.get("rx")).lower() for i in asked), asked
+
+
+@pytest.mark.parametrize("plan", ["Try Flubbox right eye", "Restart Flubbox in the right eye", "Prescribed Flubbox for the right eye", "Get Flubbox over the counter, one drop daily right eye", "Flubbox one tablet by mouth daily",
+                                  "Flubbox and Zorbix four times a day both eyes", "Cycle penalty twice a day left eye", "Restart Alrex in the right eye", "Sample of Rocklatan at bedtime both eyes", "Lastacaft daily both eyes",
+                                  "Pred Mild four times a day right eye", "Ibuprofen 600 mg three times a day", "Omeprazole 20 mg daily"])
+def test_other_ways_to_say_it(plan):
+    assert judged(plan)[1], plan
+
+
+@pytest.mark.parametrize("plan, name, eye, sig", [
+    ("Antibiotic drops four times a day right eye", "antibiotic drops", "OD", "four times a day"), ("Drops twice a day right eye", "drops", "OD", "twice a day"),
+    ("Put her on a steroid ointment at bedtime left eye", "steroid ointment", "OS", "at bedtime")])
+def test_a_drug_nobody_named(plan, name, eye, sig):
+    [item] = judged(plan)[1]
+    [form] = item["write"]
+    assert (form["name"], form["eye"], form["sig"]) == (name, eye, sig) and not item.get("rx")
+
+
+@pytest.mark.parametrize("plan", ["Continue her drops twice a day", "Same drops twice a day", "Drops as before, twice a day", "Moxifloxacin every hour right eye. Use the drops every hour", "Wait five minutes between drops"])
+def test_drops_that_are_known_are_not_asked_about_again(plan):
+    assert not [i for i in judged(plan)[1] if "drops" in i["field"]]
+
+
+@pytest.mark.parametrize("other", ["Polysporin", "Flubbox"])
+def test_the_drug_beside_it_keeps_its_directions(other):
+    _, asked, lines = judged(f"Moxifloxacin every hour right eye. {other} ointment at bedtime right eye")
+    assert len(asked) == 2 and [(x["name"].lower(), x["eye"], x["sig"]) for x in lines] == [("moxifloxacin", "OD", "every hour"), (f"{other.lower()} ointment", "OD", "at bedtime")]
+
+
+@pytest.mark.parametrize("plan", [
+    "Warm compresses twice a day, lid scrubs at bedtime, shield at night right eye", "Lidscrubs twice daily", "Eyelid hygiene twice a day. Humidifier at night. Fish twice a week", "Amsler grid weekly each eye. Sunglasses outside every day",
+    "Eye patch two hours a day right eye", "Clean lids with baby shampoo twice a day both eyes", "Check blood sugar every morning. Blood pressure daily", "CPAP every night. Elevate head of bed at night", "Drink water. Blink more",
+    "Cold compress four times a day right eye. Ice pack every hour today", "Tea tree wipes at bedtime both eyes", "Moisture goggles at night both eyes", "Digital massage of the bleb twice a day left eye", "Face down positioning 50 minutes every hour",
+    "OcuSoft wipes twice a day both eyes. Bruder mask at bedtime both eyes", "Tape right eyelid shut at bedtime", "Home tonometry four times a day both eyes", "Neti pot daily. Walk every day", "Tylenol as needed for pain. Ibuprofen as needed",
+    "Hair dryer in the morning", "Use a pill box and phone reminders for the drops", "Trouble at night both eyes, early cataract"])
+def test_advice_and_talk_stay_silent(plan):
+    _, asked, lines = judged(plan)
+    assert not asked and not lines
+
+
+@pytest.mark.parametrize("before", ["Posterior capsule opacification right eye.", "Cornea OS infiltrate.", "Lids crusted shut in the morning both eyes.", "Haloes at night both eyes.", "Gas bubble 30 percent right eye.", "Drops hurt."])
+def test_findings_are_no_drugs(before):
+    assert own_words.drugs_said(before) == ()
+
+
+def test_it_is_one_line_in_the_signing_window_and_says_it_was_not_checked():
+    _, _, [line] = judged("Start Flubbox twice a day right eye")
+    assert (line["name"], line["eye"], line["sig"]) == ("flubbox", "OD", "twice a day")
+    assert any("Not checked" in a["message"] for a in cds.alerts([], [], [{"name": "flubbox", "eye": "OD", "sig": "twice a day"}]))
+
+
+def test_every_name_of_the_drug_check_is_known_when_it_is_dictated():
+    from app import drug_labels
+    rows = [[x.strip() for x in ",".join(row.split("|")[:2]).split(",")] for row in drug_labels.DRUGS.strip().splitlines()]
+    unknown = [x for names in rows if "implant" not in names[0] and not own_words._HERE & set(names[0].split()) for x in names if not own_words._drugs(x) and len(x) > 3 and not own_words._HERE & set(x.split())]
+    assert set(unknown) <= {"clear eyes", "gent", "mino"}, unknown      # ordinary words, and a sound that is too short
+
+
+def test_the_list_of_ordinary_words_holds_no_drug():
+    assert not [w for w in own_words._common() if own_words._drugs(w)]
+
+
+def test_iv_treatment_is_a_task_and_no_prescription():
+    assert not judged("IV methylprednisolone 1 gram daily for three days")[1]

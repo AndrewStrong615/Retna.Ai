@@ -54,6 +54,7 @@ DIRECTIVE = re.compile(r"\b(start|begin|prescribe|continue|resume|restart|add|in
 STOPS = re.compile(r"\b(stop|discontinue|hold|come off)\b", I)
 MED_CUE = re.compile(r"\b(put (?:you|her|him|them) on|give (?:you|her|him|them)|go with|hold|start|begin|prescrib\w*|continue|resume|restart|add|increase|decrease|taper|switch|change|stay on|keep|use|take|stop|discontinue|go (?:up |down |back )?to (?=once|twice|three|four|every))\b", I)
 
+GIVES_IT = re.compile(r"\b(?:(?:re)?start|begin|prescrib\w*|resume|add|switch|change|put (?:you|her|him|them) on|give (?:you|her|him|them)|go with|use|try(?! to\b)|trial of|samples? of)\b", I)      # without a schedule "Continue aspirin" is no news
 PLAN_HEAD = re.compile(r"^\s*(?:the )?plan\b\s*(?:is|:|,)", I)
 NO_DRUG = re.compile(r"(patch|warm|lid|wear|that|this|them|these|those|drops?$|using|taking|time$|amsler|care$|caution)", I)
 
@@ -391,6 +392,10 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             m = DIRECTIVE.search(main)
             if m and not names and sr.FREQ.search(main) and not NO_DRUG.match(m["what"]):
                 names = dict([_med_rx(m["what"])])
+        if GIVES_IT.search(main) or MED_CUE.search(main) and sr.FREQ.search(main):       # the drugs this module's list lacks, and those no list holds ("Restart Alrex in the right eye")
+            for a, b, n in own_words.drugs_said(main):
+                if not any(rx.search(main[a:b]) for rx in names.values()) and not own_words.NO_BOTTLE.search(main) and own_words.to_use(n, " ".join(main.split())):
+                    names[n] = own_words.by_name(n)
         for n, rx in names.items():
             # "your other doctor started timolol" is not an instruction; "start the timolol your other doctor stopped" is
             says = [(k, m) for k, c in enumerate(live) for m in rx.finditer(c)]
