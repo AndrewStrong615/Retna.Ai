@@ -459,7 +459,7 @@ def get_patient(patient_id: UUID, user=Depends(auth.require_role(*FRONT, "biller
         raise HTTPException(404, "patient not found")   # also what another clinic's id gives
     audit.read(conn, "patients", [p], "patient_id")
     patients_mod.shown(p)["corrections"] = patients_mod.corrections(conn, patient_id)
-    p["joins"] = join_charts.joins(conn, patient_id)
+    p |= {"joins": join_charts.joins(conn, patient_id), "said_apart": join_charts.said_apart(conn, patient_id)}
     if user["role"] != "biller":
         p |= {"other_charts": join_charts.others(conn, p, user["role"]), "mixed_up": join_charts.mixed_up(conn, patient_id, user["role"])}
     p["today"] = db.today(conn)   # the clinic's day: what the chart counts "weeks ago" and "overdue" from

@@ -178,6 +178,12 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const d = data?.detail;
+    // Two charts of one person were joined while this page was open: what is being saved goes to the one that stayed, instead of being lost. (Not the changed details of a
+    // chart, PATCH: they are looked at beside the other chart's first; and not the join itself.)
+    if (d?.code === "joined" && !opts.raw && (opts.method ?? (opts.body ? "POST" : "GET")) === "POST" && !/\/(join|apart)$/.test(path)) {
+      const there = (x: string) => x.replaceAll(d.was, d.joined_into), again = opts.body ? there(JSON.stringify(opts.body)) : undefined;
+      if (there(path) !== path || again !== JSON.stringify(opts.body)) return api<T>(there(path), { ...opts, body: again ? JSON.parse(again) : undefined });
+    }
     throw Object.assign(new Error(detailText(d ?? res.statusText)),
       { status: res.status, detail: d });
   }

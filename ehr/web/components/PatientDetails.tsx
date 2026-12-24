@@ -24,7 +24,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
   const [reason, setReason] = useState("");
   const [ask, setAsk] = useState<{ different_person: boolean; possible_duplicates: Patient[] } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(""), [joined, setJoined] = useState("");      // joined into another chart meanwhile
   const set = (x: V) => { setV({ ...v, ...x }); setAsk(null); setErr(""); };
   const changed = (keys: readonly string[]) => keys.filter((k) => v[k].trim() !== was[k].trim());
   const who = changed(WHO), first = who.length === 1 && who[0] === "sex" && was.sex === "U";   // nobody had asked for the sex: that is no correction
@@ -47,6 +47,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
       if (rest.length) await api(`/patients/${p.patient_id}`, { method: "PATCH", body: Object.fromEntries(rest.map((k) => [k, v[k].trim() || null])) });
       done(said); return;
     } catch (x: any) {
+      setJoined(x.detail?.joined_into ?? "");
       if (x.detail?.possible_duplicates) setAsk(x.detail);
       else {
         // What is on file now? Someone else can have changed it, or it was saved and only the answer was lost. What was typed here stays.
@@ -76,7 +77,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
         {ask.possible_duplicates.map((d) => <div key={d.patient_id} className="row" style={{ marginTop: 8 }}><span style={{ flex: 1 }}><Who p={d} />{d.why && <span className="m" style={{ display: "block" }}>{d.why}</span>}</span><a className="btn" href={link(`/patient?id=${d.patient_id}`)} target="_blank" rel="noreferrer">Look at it</a>{mayJoin() && <a className="btn" href={link(`/join?a=${p.patient_id}&b=${d.patient_id}`)}>Compare and join</a>}</div>)}
         <p className="sm" style={{ margin: "8px 0" }}>If both are the same person, {mayJoin() ? "join the two charts instead of correcting this one" : DEMO ? "use the chart with the history from now on" : "ask the front desk to join the two charts"}.</p></>}
       <button onClick={() => save(true)}>{ask.different_person ? `${p.first_name} ${p.last_name} and ${v.first_name.trim()} ${v.last_name.trim()} are one person: correct this chart` : "Correct it anyway"}</button></div>}
-    {err && <p className="bad" role="alert">{err}</p>}
+    {err && <p className="bad" role="alert">{err}{joined && <> <a className="btn mini" href={link(`/patient?id=${joined}`)} target="_blank" rel="noreferrer">Open that chart</a></>}</p>}
     <p /><div className="row">{!ask && <button className="primary" disabled={!v.first_name.trim() || !v.last_name.trim() || !v.dob || (correcting && reason.trim().length < 3)} onClick={() => save()}>Save</button>}
       <button onClick={close}>Cancel</button></div></fieldset></div>;
 }

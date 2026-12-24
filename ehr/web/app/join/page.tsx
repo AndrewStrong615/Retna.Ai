@@ -2,7 +2,7 @@
 // Two charts of one person become one: side by side, which one stays, why, one press (backend/app/join_charts.py). What speaks against one person needs its own yes.
 import { useEffect, useRef, useState } from "react";
 import { api, errText, go, link, qs } from "@/lib/api";
-import { askBeforeLeaving } from "@/lib/keys";
+import { askBeforeLeaving, leaveAnyway } from "@/lib/keys";
 import { born } from "@/lib/people";
 import { dateWords } from "@/lib/time";
 import { mayJoin, SEX, speaks } from "@/components/JoinCharts";
@@ -20,20 +20,28 @@ export default function JoinPage() {
   const [yes, setYes] = useState<string[]>([]), [insurer, setInsurer] = useState<"" | "kept" | "other">("");
   const [reason, setReason] = useState(""), [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
-  const chosen = useRef(false);                                            // the person has said which one to keep
-  useEffect(() => { const a = qs("a"), b = qs("b"); setIds([a, b]); if (a && b) void load(a, b); }, []);
+  const chosen = useRef(false);                                            // the person has said which one to keep (also in the address, for a reload)
+  useEffect(() => { const a = qs("a"), b = qs("b"); setIds([a, b]); chosen.current = !!qs("chosen"); if (a && b) void load(a, b); }, []);
   useEffect(() => askBeforeLeaving(() => (reason.trim() ? "The charts are not joined yet. Leave anyway?" : "")), [reason]);
 
+  const open = (id: string) => { leaveAnyway(); go(`/patient?id=${id}`); };
+  function keep(kept: string, other: string) { history.replaceState(null, "", link(`/join?a=${kept}&b=${other}&chosen=1`)); chosen.current = true; void load(kept, other); }
   async function load(kept: string, other: string): Promise<void> {
     setBusy(true);
     try {
       const r = await api<any>(`/patients/${kept}/join/${other}`);
       // proposed: the one with more on it stays, else the older one; a chart that took in another one can only stay
-      const [k, o] = [r.kept, r.other], more = (c: any) => c.visits.length * 100 + c.allergies.length + c.medications.length + c.problems.length;
+      const [k, o] = [r.kept, r.other], more = (c: any) => c.visits.length * 100 + c.allergies.length + c.medications.length + (c.problems?.length ?? 0);
       if (!chosen.current && (o.joined > 0 || (k.joined === 0 && (more(o) - more(k) || (o.created_at < k.created_at ? 1 : -1)) > 0))) { chosen.current = true; return load(other, kept); }
       chosen.current = true; setX(r); setYes([]); setInsurer("");
-    } catch (e: any) {      // joined already (Back, a reload, a colleague): the chart to use
-      if (e.detail?.code === "joined") { setReason(""); setX(null); setTimeout(() => location.replace(link(`/patient?id=${e.detail.joined_into}`))); return; }
+    } catch (e: any) {      // joined already (Back, a reload, a colleague): with each other = done, open it; with a third one = compare with that
+      if (e.detail?.code === "joined") {
+        const [a, b] = [kept, other].map((i) => (i === e.detail.was ? e.detail.joined_into : i));
+        if (a === b) { leaveAnyway(); location.replace(link(`/patient?id=${a}`)); return; }
+        setMsg({ text: "One of these two charts was joined with a third chart meanwhile. You now see the chart that stayed: look again.", cls: "warn" });
+        history.replaceState(null, "", link(`/join?a=${a}&b=${b}`)); chosen.current = false; setIds([a, b]);
+        return load(a, b);
+      }
       setMsg({ text: errText(e), cls: "bad" });
     }
     setBusy(false);
@@ -42,20 +50,21 @@ export default function JoinPage() {
     setBusy(true); setMsg(null);
     try {
       await api(`/patients/${x.kept.patient_id}/join`, { body: { other: x.other.patient_id, reason, shown: x.shown, confirmed: yes, ...(insurer && { insurer }) } });
-      setReason(""); setX(null); setTimeout(() => go(`/patient?id=${x.kept.patient_id}`));
+      open(x.kept.patient_id);
     } catch (e: any) {
       if (!e.status || e.status >= 500) {        // no answer: was it done?
-        const now = await api(`/patients/${x.kept.patient_id}/join/${x.other.patient_id}`).then(() => false, (z: any) => (z.detail?.code === "joined" ? true : null));
-        if (now) { setReason(""); setX(null); setTimeout(() => go(`/patient?id=${x.kept.patient_id}`)); return; }
+        const now = await api(`/patients/${x.kept.patient_id}/join/${x.other.patient_id}`).then(() => false, (z: any) => (z.detail?.joined_into === x.kept.patient_id ? true : null));
+        if (now) return open(x.kept.patient_id);
         setMsg({ text: now === false ? `${errText(e)} The charts are not joined: try again.` : "No answer from the server. It is not known whether the charts were joined: open the patient to see.", cls: "bad" });
       } else { setMsg({ text: errText(e), cls: "bad" }); if (e.detail?.code) { setBusy(false); return void load(x.kept.patient_id, x.other.patient_id); } }
       setBusy(false);
     }
   }
   async function apart() {
-    if (!confirm(`${x.kept.first_name} ${x.kept.last_name}, born ${born(x.kept.dob)}, and ${x.other.first_name} ${x.other.last_name}, born ${born(x.other.dob)}, are two different people? The hint about another chart is not shown any more.`)) return;
+    if (!confirm(`${x.kept.first_name} ${x.kept.last_name}, born ${born(x.kept.dob)}, and ${x.other.first_name} ${x.other.last_name}, born ${born(x.other.dob)}, are two different people? The physician and the technician are then not told about the other chart any more, nor about its allergies. Both charts will say that you decided this.`)) return;
     setBusy(true);
-    try { await api(`/patients/${x.kept.patient_id}/apart`, { body: { other: x.other.patient_id } }); setReason(""); setTimeout(() => go("/patients")); } catch (e) { setMsg({ text: errText(e), cls: "bad" }); setBusy(false); }
+    try { await api(`/patients/${x.kept.patient_id}/apart`, { body: { other: x.other.patient_id } }); leaveAnyway(); go("/patients"); }
+    catch (e: any) { if (e.detail?.code === "joined") return void load(x.kept.patient_id, x.other.patient_id); setMsg({ text: errText(e), cls: "bad" }); setBusy(false); }
   }
 
   const crumb = <><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>Join two charts</b></>;
@@ -81,14 +90,14 @@ export default function JoinPage() {
       <Msg m={msg} />
       <fieldset disabled={busy} aria-busy={busy} className="join">
         <table data-testid="side-by-side"><thead><tr><th aria-label="Detail" />{sides.map((c, i) => <th key={c.patient_id} scope="col" className={i ? "" : "stays"}>
-          {i ? c.joined ? <span className="muted">joined into the other one</span> : <button className="mini" disabled={x.kept.joined > 0} title={x.kept.joined > 0 ? "The other chart has taken in a chart before: that one stays" : undefined} onClick={() => load(c.patient_id, x.kept.patient_id)}>Keep this one instead</button> : <span className="pill ok">This one stays</span>}</th>)}</tr></thead>
+          {i ? c.joined ? <span className="muted">joined into the other one</span> : <button className="mini" disabled={x.kept.joined > 0} title={x.kept.joined > 0 ? "The other chart has taken in a chart before: that one stays" : undefined} onClick={() => keep(c.patient_id, x.kept.patient_id)}>Keep this one instead</button> : <span className="pill ok">This one stays</span>}</th>)}</tr></thead>
           <tbody>
             {row("Name", (c) => <a href={link(`/patient?id=${c.patient_id}`)} target="_blank" rel="noreferrer"><b>{c.last_name}, {c.first_name}</b></a>, (c) => `${c.last_name}, ${c.first_name}`)}
             {row("Born", (c) => born(c.dob), (c) => c.dob)}
             {row("Sex", (c) => c === x.kept && x.filled.sex ? <><span className="muted">will be </span>{SEX[x.filled.sex]}</> : SEX[c.sex ?? "U"], (c) => ((c.sex ?? "U") === "U" ? null : c.sex))}
             {row("Allergies", (c) => list(c.allergies, (a) => <><b>{a.substance}</b>{a.reaction ? ` (${a.reaction})` : ""}</>))}
             {row("Medicines", (c) => list(c.medications, (m) => <>{m.name} {EYE(m.eye)} {m.sig}</>))}
-            {row("Problems", (c) => list(c.problems, (p) => <>{p.description} {p.eye !== "NA" && EYE(p.eye)}</>))}
+            {x.kept.problems && row("Problems", (c) => list(c.problems, (p) => <>{p.description} {p.eye !== "NA" && EYE(p.eye)}</>))}
             {row("Visits", (c) => list(c.visits.slice(0, 6), (v) => <>{dateWords(v.date_of_service)} · {v.provider} <span className="pill">{v.status}</span></>))}
             {sides.some((c) => c.visits.length > 6) && row("", (c) => c.visits.length > 6 ? <span className="muted">and {c.visits.length - 6} more</span> : null)}
             {sides.some((c) => c.appointments.length) && row("Booked", (c) => list(c.appointments, (a) => when(a.starts_at)))}

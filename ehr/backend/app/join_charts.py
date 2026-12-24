@@ -40,7 +40,7 @@ def leads_on(conn, patient_id: str | None):
     j = conn.execute("SELECT j.kept, p.first_name, p.last_name FROM chart_joins j JOIN patients p ON p.patient_id = j.kept WHERE j.other = %s AND j.undone_at IS NULL", (pid,)).fetchone()
     if j:
         audit.read(conn, "patients", [j], "kept")
-        raise HTTPException(409, {"code": "joined", "joined_into": str(j["kept"]), "message": f"This chart was joined with another chart of {j['first_name']} {j['last_name']}: use that one. If you were saving something, it was not saved."})
+        raise HTTPException(409, {"code": "joined", "was": str(pid), "joined_into": str(j["kept"]), "message": f"This chart was joined with another chart of {j['first_name']} {j['last_name']}: use that one. If you were saving something, it was not saved."})
 
 
 def joins(conn, patient_id) -> list[dict]:
@@ -76,6 +76,16 @@ def others(conn, p: dict, role: str) -> list[dict]:
         rows = audit.read(conn, "patients", conn.execute("SELECT patient_id, first_name, last_name, dob FROM patients WHERE patient_id = ANY(%s) ORDER BY created_at", (found,)).fetchall(), "patient_id")
         return [{**r, "same": now(r) == now(p), **_checked_lists(conn, r["patient_id"], role),
                  "last_visit": conn.execute("SELECT max(date_of_service) AS d FROM encounters WHERE patient_id = %s AND status IN ('signed', 'billed')", (r["patient_id"],)).fetchone()["d"]} for r in rows]
+
+
+def said_apart(conn, pid) -> list[dict]:
+    """Charts that somebody has said are not this person's (twins, or separated again), and who said so: no line warns of them any more."""
+    rows = conn.execute("WITH side AS (SELECT %(p)s::uuid AS id UNION ALL SELECT other FROM chart_joins WHERE kept = %(p)s AND undone_at IS NULL) "
+                        "SELECT DISTINCT ON (p.patient_id) p.patient_id, p.first_name, p.last_name, p.dob, u.full_name AS by, n.said_at FROM charts_apart n JOIN users u ON u.user_id = n.said_by "
+                        "JOIN patients o ON o.patient_id IN (n.chart_a, n.chart_b) AND o.patient_id NOT IN (SELECT id FROM side) "
+                        "JOIN patients p ON p.patient_id = o.patient_id WHERE n.chart_a IN (SELECT id FROM side) OR n.chart_b IN (SELECT id FROM side) ORDER BY p.patient_id, n.said_at DESC", {"p": pid}).fetchall()
+    with audit.a_line(conn):
+        return audit.read(conn, "patients", rows, "patient_id")
 
 
 def _checked_lists(conn, pid, role) -> dict:

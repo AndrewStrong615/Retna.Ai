@@ -482,3 +482,14 @@ def test_who_opened_the_other_chart_stays_in_the_report(env, h):
     joined(env, h, a, b)
     got = {x["role"]: x for x in c.get(f"/patients/{a}/access?days=30", headers=h["admin"]).json()}
     assert got["biller"]["opened"] == 1 and "chart_joins" in got["frontdesk"]["changed"]
+
+
+def test_both_charts_say_that_they_are_two_people_and_who_said_so(env, h):
+    a, b = two(env, h)
+    assert chart(env, h, a)["other_charts"] and chart(env, h, a)["said_apart"] == []
+    assert env["client"].post(f"/patients/{a}/apart", headers=h["frontdesk"], json={"other": b}).status_code == 200
+    for x, y in ((a, b), (b, a)):
+        c = chart(env, h, x)
+        assert c["other_charts"] == [] and [(o["patient_id"], bool(o["by"])) for o in c["said_apart"]] == [(y, True)]
+    joined(env, h, a, b, yes=True)
+    assert chart(env, h, a)["said_apart"] == []

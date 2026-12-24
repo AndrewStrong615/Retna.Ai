@@ -26,6 +26,17 @@ async function api(p, { method, body, token } = {}) {
 }
 const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `${process.env.E2E_SHOTS}/join-${name}.png`, fullPage: true });
 
+async function confirmAll(p) {
+  for (let i = 0; i < 80; i++) {
+    const o = p.locator('[data-testid=review-item][data-open=true]');
+    if (!(await o.count())) return;
+    const b = o.first().locator('[data-testid=confirm-item]');
+    if (await b.count()) { if (await b.isEnabled({ timeout: 1000 }).catch(() => false)) await b.click({ timeout: 1000 }).catch(() => {}); } else await o.first().locator('input').check({ timeout: 1000 }).catch(() => {});      // the item may close between two looks
+    await p.waitForTimeout(150);
+  }
+  throw new Error('review items did not settle');
+}
+
 (async () => {
   const mail = { desk: own('frontdesk@demo.example'), tech: own('technician@demo.example'), doctor: own('provider@demo.example') };
   const signIn = async (email) => { const r = await api('/auth/login', { body: { email, password: PASSWORD } });
@@ -37,17 +48,20 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await api(`/patients/${B}/allergies`, { token: tech, body: { substance: 'Keflex', reaction: 'hives' } });
   await api(`/patients/${B}/medications`, { token: tech, body: { name: 'latanoprost 0.005%', eye: 'OU', sig: 'at bedtime' } });
   const visit = (await api('/encounters', { token: doctor, body: { patient_id: A } })).encounter_id;
-  for (const description of ['Dry eye', 'Myopia', 'Floaters']) await api(`/patients/${A}/problems`, { token: tech, body: { description, eye: 'OU' } });      // more on it than on the other one: proposed to stay
+  for (const name of ['artificial tears', 'aspirin 81 mg', 'vitamin D']) await api(`/patients/${A}/medications`, { token: tech, body: { name, eye: 'NA' } });      // more on it than on the other one: proposed to stay
   const visitB = (await api('/encounters', { token: doctor, body: { patient_id: B } })).encounter_id;
 
+  await api(`/encounters/${visit}/process`, { token: doctor, body: { transcript: 'IOP 14 OD, 15 OS. Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor, return in 1 year.' } });
   const browser = await chromium.launch();
   const as = async (email, home) => {
     const page = await (await browser.newContext({ viewport: { width: 1366, height: 900 }, timezoneId: 'UTC', deviceScaleFactor: process.env.E2E_SHOTS ? 2 : 1 })).newPage(); page.setDefaultTimeout(15000);
     page.on('pageerror', (e) => { throw e; });
+    page.on('dialog', (d) => { if (d.type() === 'beforeunload') { left.push(page.url()); void d.accept(); } });
     await page.goto(WEB + '/');
     await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD);
     await page.click('button:has-text("Continue")'); await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
     await page.click('button:has-text("Sign in")'); await page.waitForURL(home); return page; };
+  const left = [];      // the browser's own "Leave site?": never after something was done
   const [front, eye, techPage] = await Promise.all([as(mail.desk, /schedule/), as(mail.doctor, /worklist/), as(mail.tech, /worklist/)]);
 
   // ---------- until somebody joins them ----------
@@ -57,6 +71,11 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   check(/another chart with this name and birthday.*allergy to Keflex \(hives\).*takes latanoprost 0\.005%/s.test(await line.innerText()), 'the doctor reads on the visit what stands on the other chart');
   check(await line.locator('text=Compare and join').count() === 0 && await line.locator('text=Look at it').count() === 1, 'and can look at it; joining is the front desk\'s');
   await shot(eye, 'doctor');
+
+  await confirmAll(eye); await eye.locator('[data-testid=review-sign]:not([disabled])').click();
+  const inSign = eye.locator('[data-testid=sign-dialog] [data-testid=other-chart]'); await inSign.waitFor();
+  check(/allergy to Keflex/.test(await inSign.innerText()), 'and once more in the signing window'); await shot(eye, 'signing');
+  await eye.keyboard.press('Escape');
 
   // ---------- side by side ----------
   await front.goto(WEB + '/patients');
@@ -95,16 +114,19 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   check(true, 'the side by side page of two joined charts (Back, a reload) opens it too');
   const allergies = techPage.locator('.lists section').first(), press = () => allergies.locator('text=Save').click();
   await allergies.locator('text=Add').click(); await allergies.locator('input').first().fill('iodine');
-  await press(); await techPage.locator('text=Not saved yet: this chart was joined').waitFor();
-  await techPage.waitForFunction(() => !document.querySelector('[data-testid=other-chart]'));
   await press(); await allergies.locator('.item', { hasText: 'iodine' }).waitFor();
-  check((await api(`/patients/${A}`, { token: doctor })).allergies.length === 2, 'an allergy typed on a page from before is kept and saved on the chart that stayed');
+  check((await api(`/patients/${A}`, { token: doctor })).allergies.length === 2, 'an allergy typed on a page from before is saved on the chart that stayed');
+  check(await techPage.locator('[data-testid=other-chart]').count() === 0, 'and that chart is shown');
+  check(!left.length, 'nobody was asked whether to leave a page on which everything was done');
 
   // ---------- and back ----------
-  front.once('dialog', (d) => d.accept('two cousins with one name'));
+  const said = ['no', 'two cousins with one name'], asked = [];
+  front.on('dialog', (d) => { if (d.type() !== 'beforeunload') { asked.push(d.defaultValue()); void d.accept(said.shift()); } });
   await joined.locator('text=Separate again').click(); await joined.locator('text=Separated.').waitFor();
+  check(asked.join('|') === '|no', 'a reason that says nothing is asked again, with what was typed');
+  check(/Not the same person as Rosa .*said by /.test(await front.locator('[data-testid=said-apart]').innerText()), 'both charts say that they are two people, and who said so');
   check(await front.locator('.tags .chip.bad', { hasText: 'Keflex' }).count() === 0, 'separated again, the allergy is back on its own chart');
-  check(/Allergy iodine, written down on .*: now on both charts/.test(await joined.innerText()), 'what was written meanwhile is named');
+  check(!/iodine/.test(await joined.innerText()), 'the front desk is told what is theirs to sort out');
   await eye.goto(`${WEB}/visit?id=${visitB}`); await eye.locator('[data-testid=mixed-up]').waitFor(); await shot(eye, 'mixed-up');
   check(/iodine/.test(await eye.locator('[data-testid=mixed-up]').innerText()) && await eye.locator('[data-testid=allergies]', { hasText: 'iodine' }).count() > 0, 'also to the doctor, on the visit of the other one, until a technician has asked');
   check((await api(`/patients/${B}`, { token: doctor })).allergies.length === 2 && await front.locator('[data-testid=other-chart]').count() === 0, 'and two people are not called one again');
@@ -117,6 +139,14 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   check(await joinB.isDisabled() && /two people/.test(await front.locator('[data-testid=ask-apart]').innerText()), 'what speaks against it is asked');
   await front.locator('[data-testid=ask-open_visits]').click(); await front.locator('[data-testid=ask-apart]').click(); await joinB.click(); await joined.waitFor();
   check((await api(`/patients/${A}`, { token: doctor })).allergies.some((a) => a.substance === 'Keflex'), 'joined again');
+  // a third chart, and one of the pair joined into it meanwhile: the page compares with the chart that is there now, and never opens somebody else's as if it were done
+  const C = await chart({ sex: 'U' }), D = await chart({ sex: 'U' });
+  await front.goto(`${WEB}/join?a=${C}&b=${D}`); await table.waitFor(); await front.fill('input[list=why-joined]', 'registered three times');
+  const seen = await api(`/patients/${A}/join/${D}`, { token: desk });
+  await api(`/patients/${A}/join`, { token: desk, body: { other: D, reason: 'same person', shown: seen.shown, confirmed: seen.questions.map((q) => q.code) } });
+  await joinB.click(); await front.locator('text=was joined with a third chart meanwhile').waitFor();
+  await front.waitForFunction((a) => document.querySelector('[data-testid=side-by-side] tbody td a').href.includes(a), A);
+  check((await table.innerText()).includes('Keflex') && front.url().includes(C) && !front.url().includes(D), 'one of the two joined with a third chart meanwhile: the page says so and compares with that one');
   await browser.close();
   console.log(`join_charts_real: ${count} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });
