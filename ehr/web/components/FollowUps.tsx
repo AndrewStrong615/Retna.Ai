@@ -73,7 +73,7 @@ export function FollowUps() {
               ? act(`/recalls/${r.recall_id}/schedule`, { starts_at: new Date(open!.at).toISOString(), provider_id: open!.provider || undefined }, `Booked ${name(r)}, ${when(open!.at)}.`)
               : act(`/recalls/${r.recall_id}/close`, { reason: open!.reason }, `${name(r)}: follow-up closed.` + (r.encounter_id ? " The physicians were told." : "")); }}>
               {open!.how === "book" ? <>
-                <BookingTime autoFocus due={r.due_on} slot={open!} set={(x) => setOpen((o) => o && { ...o, ...x })} providers={providers} />
+                <BookingTime autoFocus due={r.due_on} limit={r.late_after} slot={open!} set={(x) => setOpen((o) => o && { ...o, ...x })} providers={providers} />
                 {late(r, open!.at) && <p className="sm warn" role="status" style={{ flexBasis: "100%", margin: 0 }}>The doctor wanted this visit by {r.due_on}. If no earlier day is possible, book it: the physicians will be told.</p>}
                 <button className="primary mini" disabled={busy || !canBook(open!)}>Book it</button></> : <>
                 <label style={{ flex: 1 }}>Why is no visit needed?<input autoFocus required minLength={3} maxLength={300} value={open!.reason} placeholder="e.g. moved away, declined" onChange={(e) => setOpen({ ...open!, reason: e.target.value })} /></label>

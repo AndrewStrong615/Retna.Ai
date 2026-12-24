@@ -22,9 +22,10 @@ export function ClinicHours() {
   const [m, setM] = useState<M>(null);         // about the hours
   const [mOff, setMOff] = useState<M>(null);   // about closed days
   const [busy, setBusy] = useState(false);
+  const chosen = (h?.holidays ?? []).filter((d) => ticked.includes(d.day));   // one that was entered meanwhile is no longer a holiday to tick
   const show = (x: Hours) => { setH(x); setF(x.hours ?? USUAL); };
   useEffect(() => void Promise.all([api<Hours>("/clinic/hours"), api<Doctor[]>("/providers")]).then(([x, d]) => { show(x); setDocs(d); }).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
-  const edited = !!h && JSON.stringify(f) !== JSON.stringify(h.hours ?? USUAL), half = !!(off.from || off.to || off.label || ticked.length);
+  const edited = !!h && JSON.stringify(f) !== JSON.stringify(h.hours ?? USUAL), half = !!(off.from || off.to || off.label || chosen.length);
   useEffect(() => askBeforeLeaving(() => edited ? "The opening hours are not saved yet. Leave without saving them?" : half ? "The closed days are not added yet. Leave without adding them?" : "") as () => void, [edited, half]);
   const day = (i: number, v: [string, string] | null) => { setM(null); setF({ ...f, days: f.days.map((d, k) => (k === i ? v : d)) }); };
   const lunch = (k: 0 | 1, v: string) => { setM(null); const l: [string, string] = [...(f.lunch ?? ["", ""])] as any; l[k] = v; setF({ ...f, lunch: l[0] || l[1] ? l : null }); };
@@ -46,26 +47,26 @@ export function ClinicHours() {
     e.preventDefault();
     if (await change("/clinic/closures", [{ from_day: off.from, to_day: off.to || off.from, provider_id: off.who || null, label: off.who ? null : off.label || null }], (x) => `Added.${booked(x.booked)}`)) setOff({ ...NONE, who: off.who });
   };
-  const close = async () => { if (await change("/clinic/closures", h!.holidays!.filter((d) => ticked.includes(d.day)).map((d) => ({ from_day: d.day, label: d.name })), (x) => `Closed on ${ticked.length} holiday${ticked.length === 1 ? "" : "s"}.${booked(x.booked)}`)) setTicked([]); };
+  const close = async () => { if (await change("/clinic/closures", chosen.map((d) => ({ from_day: d.day, label: d.name })), (x) => `Closed on ${chosen.length} holiday${chosen.length === 1 ? "" : "s"}.${booked(x.booked)}`)) setTicked([]); };
   const today = ymd(new Date());
   return (
     <section className="box" data-testid="clinic-hours" style={{ marginTop: 24, maxWidth: 560 }}>
       <h2>Opening hours</h2>
-      {h && <><form onSubmit={save} data-testid="hours-form" style={{ display: "grid", gap: 8 }}>
+      {h && <><form onSubmit={save} data-testid="hours-form"><fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "grid", gap: 8 }}>
         <p className="muted sm" style={{ margin: 0 }}>{h.hours ? "Booking fills in the first free time inside these hours. Another time can still be booked." : "Nothing is entered yet: booking assumes Monday to Friday, 9 to 5."}</p>
         {WEEK.map((i) => { const d = f.days[i]; return <div key={i} className="row" style={{ gap: 10, minHeight: 36 }}>
           <label className="row" style={{ width: 130, gap: 8 }}><input type="checkbox" checked={!!d} onChange={(e) => day(i, e.target.checked ? h.hours?.days[i] ?? ["09:00", "17:00"] : null)} />{DAYS[i]}</label>
-          {d ? <><input type="time" required aria-label={`${DAYS[i]} from`} value={d[0]} onChange={(e) => day(i, [e.target.value, d[1]])} style={{ width: 130 }} /> to <input type="time" required aria-label={`${DAYS[i]} to`} value={d[1]} onChange={(e) => day(i, [d[0], e.target.value])} style={{ width: 130 }} /></> : <span className="muted">closed</span>}</div>; })}
-        <div className="row" style={{ gap: 10 }}><span style={{ width: 130 }}>Lunch</span><input type="time" aria-label="Lunch from" required={!!f.lunch} value={f.lunch?.[0] ?? ""} onChange={(e) => lunch(0, e.target.value)} style={{ width: 130 }} /> to <input type="time" aria-label="Lunch to" required={!!f.lunch} value={f.lunch?.[1] ?? ""} onChange={(e) => lunch(1, e.target.value)} style={{ width: 130 }} />
+          {d ? <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><input type="time" required aria-label={`${DAYS[i]} from`} value={d[0]} onChange={(e) => day(i, [e.target.value, d[1]])} style={{ width: 130 }} /> to <input type="time" required aria-label={`${DAYS[i]} to`} value={d[1]} onChange={(e) => day(i, [d[0], e.target.value])} style={{ width: 130 }} /></span> : <span className="muted">closed</span>}</div>; })}
+        <div className="row" style={{ gap: 10 }}><span style={{ width: 130 }}>Lunch</span><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><input type="time" aria-label="Lunch from" required={!!f.lunch} value={f.lunch?.[0] ?? ""} onChange={(e) => lunch(0, e.target.value)} style={{ width: 130 }} /> to <input type="time" aria-label="Lunch to" required={!!f.lunch} value={f.lunch?.[1] ?? ""} onChange={(e) => lunch(1, e.target.value)} style={{ width: 130 }} /></span>
           {f.lunch ? <button type="button" className="mini" onClick={() => { setM(null); setF({ ...f, lunch: null }); }}>No lunch</button> : <span className="muted sm">empty: no break</span>}</div>
         {docs.map((d) => <div key={d.user_id} className="row" style={{ gap: 10 }}><span>A visit with {d.full_name} takes</span><input type="number" required min={5} max={120} step={5} aria-label={`Minutes with ${d.full_name}`} value={f.minutes?.[d.user_id] ?? 20} onChange={(e) => length(d.user_id, e.target.value)} style={{ width: 80 }} /> minutes</div>)}
         <div><button className="primary mini" disabled={busy || (!edited && !!h.hours)}>Save hours</button></div>
         <Msg m={m} />
-      </form>
+      </fieldset></form>
       <h3 style={{ marginTop: 22 }}>Closed days and days away</h3>
       {h.closures.length === 0 && <p className="muted sm">None entered.</p>}
       {h.closures.map((c) => <div key={c.closure_id} className="row" data-testid="closure" style={{ gap: 10, padding: "4px 0" }}><span style={{ flex: 1 }}>{dateWords(c.from_day)}{c.to_day !== c.from_day && ` to ${dateWords(c.to_day)}`} · <b>{c.provider_id ? `${c.provider} away` : c.label ?? "Clinic closed"}</b></span>
-        <button className="mini" disabled={busy} aria-label={`Remove ${c.provider ?? c.label ?? "closed"} ${c.from_day}`} onClick={() => change(`/clinic/closures/${c.closure_id}/remove`, {}, () => "Removed: these days can be booked again.")}>Remove</button></div>)}
+        <button className="mini" disabled={busy} aria-label={`Remove ${c.provider ?? c.label ?? "closed"} ${c.from_day}`} onClick={() => change(`/clinic/closures/${c.closure_id}/remove`, {}, () => "Removed.")}>Remove</button></div>)}
       <form onSubmit={add} data-testid="closure-form" className="grid" style={{ marginTop: 10, alignItems: "end" }}>
         <label>Who<select value={off.who} onChange={(e) => setOff({ ...off, who: e.target.value })}><option value="">The whole clinic</option>{docs.map((d) => <option key={d.user_id} value={d.user_id}>{d.full_name}</option>)}</select></label>
         <label>From<input type="date" required min={today} max="2099-12-31" value={off.from} onChange={(e) => setOff({ ...off, from: e.target.value })} /></label>
@@ -73,10 +74,10 @@ export function ClinicHours() {
         {!off.who && <label>Called (optional)<input maxLength={60} value={off.label} placeholder="e.g. Christmas Eve" onChange={(e) => setOff({ ...off, label: e.target.value })} /></label>}
         <div><button className="primary mini" disabled={busy}>Add</button></div>
       </form>
-      {!!h.holidays?.length && <details style={{ marginTop: 14 }}><summary>US holidays of the next twelve months</summary>
+      {!!h.holidays?.length && <details open={!h.closures.some((c) => !c.provider_id)} style={{ marginTop: 14 }}><summary>US holidays of the next twelve months</summary>
         <p className="muted sm">Tick the ones on which your clinic is closed.</p>
         <div style={{ display: "grid", gap: 6 }}>{h.holidays.map((d) => <label key={d.day} className="row" style={{ gap: 8 }}><input type="checkbox" checked={ticked.includes(d.day)} onChange={(e) => setTicked(e.target.checked ? [...ticked, d.day] : ticked.filter((x) => x !== d.day))} />{d.name}, {dateWords(d.day)}</label>)}</div>
-        <button type="button" className="primary mini" style={{ marginTop: 10 }} disabled={busy || !ticked.length} onClick={close}>Close on the ticked days</button></details>}
+        <button type="button" className="primary mini" style={{ marginTop: 10 }} disabled={busy || !chosen.length} onClick={close}>Close on the ticked days</button></details>}
       <Msg m={mOff} /></>}
       {!h && <Msg m={m} />}
     </section>

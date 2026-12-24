@@ -9,7 +9,7 @@ import { usd } from "@/components/Account";
 import { alsoThen, BookingTime, canBook, dayWords, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 import { TOLD } from "@/components/FollowUps";
 import { ToMove } from "@/components/ToMove";
-import { closedDay, type Hours } from "@/lib/hours";
+import { clinicClosed, closedDay, doctorAway, type Hours } from "@/lib/hours";
 import { LanguageChip } from "@/components/Language";
 import { PatientPicker, type Patient } from "@/components/PatientPicker";
 
@@ -81,12 +81,11 @@ export default function Schedule() {
   }
 
   const shift = (d: number) => { const x = new Date(date + "T12:00:00"); x.setDate(x.getDate() + d); setDate(local(x).slice(0, 10)); };
-  const dayName = new Date(date + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  const dayName = !date ? "No day chosen" : new Date(date + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
   // the clinic's doctors, and one who has left but still has patients that day
   const doctors = [...providers, ...rows.filter((a) => !providers.some((p) => p.user_id === a.provider_id)).map((a) => ({ user_id: a.provider_id, full_name: a.provider }))].filter((d, i, all) => all.findIndex((x) => x.user_id === d.user_id) === i);
   const shown = doctor ? rows.filter((a) => a.provider_id === doctor) : rows, several = doctors.length > 1;
-  const away = hours && providers.map((d) => ({ d, why: closedDay(hours, date, d.user_id) })).filter((x) => x.why && (hours.hours || !x.why.startsWith("This is outside")));   // weekends of a clinic that has not entered its hours: nothing to say
-  const closed = away && providers.length > 0 && away.length === providers.length && !away[0].why.includes(" is away") ? [away[0].why] : (away ?? []).filter((x) => !doctor || doctor === x.d.user_id).map((x) => x.why);
+  const shut = hours && date ? [clinicClosed(hours, date) || (hours.hours && closedDay(hours, date, "")), ...providers.filter((d) => !doctor || doctor === d.user_id).map((d) => doctorAway(hours, date, d.user_id))].filter(Boolean) : [];
   const notActive = rows.filter((a) => a.insurance_active === false);
   const seenBy = (a: any) => a.status === "checked-in" && ["signed", "billed"].includes(a.visit_status);
   const left = (a: any) => { if (confirm(`Did ${a.first_name} ${a.last_name} leave without being seen? They go to the follow-ups to book. If anything was measured, the doctor still has the visit to finish or cancel.`)) mark(a, "left"); };
@@ -95,7 +94,7 @@ export default function Schedule() {
     <Shell crumb={<b>Schedule</b>} right={<><button className="mini" onClick={() => shift(-1)} aria-label="Previous day">‹</button>
       <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="datechip" aria-label="Day" />
       <button className="mini" onClick={() => shift(1)} aria-label="Next day">›</button></>}>
-      <div className="ph"><div><h1>Schedule</h1><div className="sub">{dayName} · {shown.length} appointment{shown.length === 1 ? "" : "s"}{shown.length < rows.length && ` of ${rows.length}`} · {shown.filter((a) => a.status === "checked-in").length} arrived{closed.length > 0 && <b className="warn" data-testid="day-closed"> · {closed.join(" ")}</b>}</div></div>
+      <div className="ph"><div><h1>Schedule</h1><div className="sub">{dayName} · {shown.length} appointment{shown.length === 1 ? "" : "s"}{shown.length < rows.length && ` of ${rows.length}`} · {shown.filter((a) => a.status === "checked-in").length} arrived{shut.length > 0 && <b className="warn" data-testid="day-closed"> · {shut.join(" ")}</b>}</div></div>
         <div className="r row" style={{ flexWrap: "nowrap" }}>{(several || doctor) && <select aria-label="Doctor" value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>
           {doctors.map((d) => <option key={d.user_id} value={d.user_id}>{d.full_name}</option>)}{doctor && !doctors.some((d) => d.user_id === doctor) && <option value={doctor}>Nobody that day</option>}</select>}
           <button className="primary" disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book appointment"}</button></div></div>

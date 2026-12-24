@@ -25,6 +25,6 @@ ALTER TABLE closures ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant ON closures USING (clinic_id = current_clinic()) WITH CHECK (clinic_id = current_clinic());
 GRANT SELECT, INSERT, UPDATE (removed_by, removed_at) ON closures TO ehr_app;
 
--- What the person who booked (or kept) this time was told about it: 'weekday', 'hours', 'lunch' or the closure. Another reason than this one, such as a
--- day away entered later, puts the patient on the front desk's list of bookings to move.
-ALTER TABLE appointments ADD COLUMN closed_ok text;
+-- Every reason the person who booked (or kept) this time was told that nobody is there: the closures, 'weekday', or the opening hours as they were then.
+-- A reason that is not among them, such as a day away entered later, puts the patient on the front desk's list of bookings to move.
+ALTER TABLE appointments ADD COLUMN closed_ok text[] NOT NULL DEFAULT '{}';

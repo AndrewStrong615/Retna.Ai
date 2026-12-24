@@ -22,8 +22,8 @@ export const canBook = (s: Slot) => !!s.provider && s.auto !== "looking" && /^20
 export const dayWords = (at: string) => { const d = new Date(at); return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) }); };
 
 /** besides: the appointment that is being moved. roll: a full or closed day goes on to the next one; a follow-up (`due`) stays on the day it is due, or
- *  goes to the nearest open one before it. */
-export function BookingTime({ slot, set, providers, besides, roll, due, autoFocus }: { slot: Slot; set: (x: Partial<Slot>) => void; providers: Doctor[]; besides?: string; roll?: boolean; due?: string; autoFocus?: boolean }) {
+ *  goes to the nearest open one the doctor can accept (`limit`: the last day this visit can wait). */
+export function BookingTime({ slot, set, providers, besides, roll, due, limit, autoFocus }: { slot: Slot; set: (x: Partial<Slot>) => void; providers: Doctor[]; besides?: string; roll?: boolean; due?: string; limit?: string | null; autoFocus?: boolean }) {
   const [day, setDay] = useState<{ day: string; rows: any[]; failed?: boolean } | null>(null);
   const [h, setH] = useState<Hours & { failed?: boolean } | null>(null);
   const date = slot.at.slice(0, 10), rows = (day?.day === date ? day.rows : []).filter((a) => a.appointment_id !== besides);
@@ -40,12 +40,12 @@ export function BookingTime({ slot, set, providers, besides, roll, due, autoFocu
   useEffect(() => {
     if (slot.auto === "looking" && failed) return set({ auto: undefined });   // the form works without the list, and says so
     if (slot.auto !== "looking" || !h || !slot.provider) return;
-    const best = due ? returnDay(h, due, from, slot.provider) : date;
+    const best = due ? returnDay(h, due, from, slot.provider, limit) : date;
     if (best !== date) return set({ at: `${best}T${opening(h, best)}` });
     if (!known) return;
-    const others = !h.hours && rows.some((a) => a.provider_id === slot.provider), closed = !!closedDay(h, date, slot.provider);   // no hours entered: a weekend with bookings is a working day
-    const free = closed && roll && !others ? undefined : places(h, date, slot.provider, closed).find((t) => new Date(t).getTime() > Date.now() && !taken(h, rows, t, slot.provider).length);
-    if (!free && roll && asked < 21) { const to = nextOpen(h, date, slot.provider); setAsked(asked + 1); return set({ at: `${to}T${opening(h, to)}` }); }
+    const worked = !h.hours && rows.some((a) => a.provider_id === slot.provider), closed = !!closedDay(h, date, slot.provider, worked);
+    const free = closed && roll ? undefined : places(h, date, slot.provider, closed || worked).find((t) => new Date(t).getTime() > Date.now() && !taken(h, rows, t, slot.provider).length);
+    if (!free && roll && asked < 21) { const to = nextOpen(h, date, slot.provider, true); setAsked(asked + 1); return set({ at: `${to}T${opening(h, to)}` }); }
     set({ at: free ?? `${date}T${opening(h, date)}`, auto: "ours" });
   }, [slot.auto, slot.provider, slot.at, day, h]);
   const d = new Date(slot.at), same = known ? taken(h, rows, slot.at, slot.provider) : [];
@@ -59,7 +59,7 @@ export function BookingTime({ slot, set, providers, besides, roll, due, autoFocu
       {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}</select></label>
     {slot.provider && !isNaN(d.getTime()) && <p className={"sm booked-then " + (same.length || over || failed || odd || h?.failed ? "warn" : "muted")} role="status" data-testid="booked-then" style={{ flexBasis: "100%", margin: 0 }}>
       {slot.auto === "looking" ? "Looking for the first free time…" : <>
-        {slot.auto === "ours" && h && date !== start && (due ? `${dayWords(`${start}T12:00`)}: ${closedDay(h, start, slot.provider)} ` : `First free time after ${dayWords(`${from}T12:00`)}${closedDay(h, from, slot.provider) ? `. ${closedDay(h, from, slot.provider)}` : " (full)."} `)}
+        {slot.auto === "ours" && h && date !== start && (due ? `${dayWords(`${start}T12:00`)}: ${closedDay(h, start, slot.provider)} ` : `First free time after ${dayWords(`${from}T12:00`)}${closedDay(h, from, slot.provider) ? `. ${closedDay(h, from, slot.provider)}` : " (no free time)."} `)}
         {known && `${d.toLocaleDateString([], { weekday: "long" })}, ${n === 0 ? "nothing else booked" : `${n} already booked`} with this provider.`}
         {failed && "Could not check who already has this time."}
         {same.length > 0 && ` ${same.map((a) => `${a.first_name} ${a.last_name} has ${clock(a.starts_at)}`).join(", ")}.`}{over && ` ${over}`}{odd && <b> {odd}</b>}{h?.failed && " Could not check the opening hours."}</>}</p>}

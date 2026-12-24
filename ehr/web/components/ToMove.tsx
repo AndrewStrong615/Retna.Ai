@@ -13,13 +13,16 @@ export function ToMove({ again, busy, onMove }: { again: unknown; busy: boolean;
   const [all, setAll] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
-  const load = (background: boolean) => api<any[]>("/appointments/to-move", { background }).then(setRows);
-  useEffect(() => void load(true).catch(() => {}), [again]);   // with every refresh of the day; a failed one is tried again with the next
+  const [failed, setFailed] = useState(false);
+  const load = (background: boolean) => api<any[]>("/appointments/to-move", { background }).then((r) => { setRows(r); setFailed(false); }).catch(() => setFailed(true));   // tried again with the next refresh of the day
+  useEffect(() => void load(true), [again]);
   const keep = async (a: any) => {
+    if (!confirm(`Does ${a.first_name} ${a.last_name} come on ${dayWords(a.starts_at)} at ${clock(a.starts_at)} all the same? ${a.why} The appointment stays as it is and leaves this list.`)) return;
     setSaving(true); setMsg(null);
-    try { await api(`/appointments/${a.appointment_id}/keep`, { body: { key: a.why_key } }); await load(false); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    try { await api(`/appointments/${a.appointment_id}/keep`, { body: { keys: a.why_keys } }); await load(false); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     setSaving(false);
   };
+  if (failed && !rows.length) return <p className="sm warn" role="status">Could not check whether patients are booked on closed days.</p>;
   if (!rows.length && !msg) return null;
   const n = rows.length;
   return (
