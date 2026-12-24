@@ -47,6 +47,9 @@ POLICY = {
     ("POST", "/letters/{letter_id}/sent"): FRONT,
     ("GET", "/encounters/{encounter_id}/summary"): FRONT,         # the page the patient takes home: test_summary
     ("POST", "/encounters/{encounter_id}/summary/printed"): FRONT,
+    ("GET", "/patients/{patient_id}/record-copies"): FRONT,       # a copy of the record for the patient: test_record_copy
+    ("POST", "/patients/{patient_id}/record-copies"): FRONT,
+    ("POST", "/record-copies/{copy_id}/given"): FRONT,
     ("POST", "/encounters/{encounter_id}/glasses"): {"provider"},    # a correction, only by who signed: test_glasses
     ("GET", "/calls"): FRONT,                                        # a patient's phone call: test_calls
     ("POST", "/patients/{patient_id}/calls"): FRONT - {"provider"},
@@ -177,7 +180,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id")})
 
 
 @pytest.fixture(scope="module")
@@ -256,7 +259,8 @@ def other(env, heads):
             "session_id": jwt_claims(h["provider"])["sid"], "instance_id": img["instance_id"],
             "payment_id": payment["payment_id"], "closure_id": closure["closure_id"], "other": twice[0], "join_id": join["join_id"], "treatment_id": treatment["treatment_id"],
             "letter_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"][0]["letter_id"],
-            "call_id": c.post(f"/patients/{pid}/calls", headers=h["frontdesk"], json={"call_id": str(uuid.uuid4()), "said": "eye pain"}).json()["call_id"]}
+            "call_id": c.post(f"/patients/{pid}/calls", headers=h["frontdesk"], json={"call_id": str(uuid.uuid4()), "said": "eye pain"}).json()["call_id"],
+            "copy_id": c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"}).headers["X-Record-Copy"]}
 
 
 def jwt_claims(heads):
@@ -301,6 +305,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/calls/{call_id}/mistake"): {"reason": "wrong chart"},
         ("POST", "/letters/{letter_id}/sent"): {"how": "mailed", "to_name": "Dr. Lee", "to_contact": "1 Main St", "version": "x"},
         ("POST", "/encounters/{encounter_id}/summary/printed"): {"version": "x"},
+        ("POST", "/patients/{patient_id}/record-copies"): {"form": "paper"},
+        ("POST", "/record-copies/{copy_id}/given"): {"to": "Rosa Marchetti"},
         ("POST", "/encounters/{encounter_id}/glasses"): {"withdrawn": True, "reason": "x x x", "was": None, "note_version": 1},
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
         ("POST", "/encounters/{encounter_id}/urgent-check"): {"iop_od": 12},

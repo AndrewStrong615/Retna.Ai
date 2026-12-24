@@ -1,0 +1,11 @@
+/* The copy of the record: a short form on the screen; the copy itself goes to the printer only. */
+.record { max-width: 760px; } .record h1 { overflow-wrap: anywhere; } .record .box { margin-top: 16px; } .record .callout ul { margin: 6px 0 0; padding-left: 20px; }
+.record fieldset { border: 0; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; } .record legend { font-size: 13px; color: var(--muted); padding: 0 0 4px; }
+.record .pick { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 40px; margin: 0; font-size: inherit; color: var(--ink); } .record .pick input { width: 18px; height: 18px; margin: 0; } .record input[type="date"] { width: auto; }
+.record .who { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; } .record .who label { flex: 1 1 200px; margin: 0; }
+.record .acts { display: flex; gap: 12px; margin: 16px 0 10px; } .record .copy { padding: 10px 0; border-top: 1px solid var(--line); display: grid; gap: 8px; overflow-wrap: anywhere; } .record .copy:first-of-type { border-top: 0; }
+.recordpaper, .paperonly { display: none; }
+@media print {
+  .side, .topbar, .noprint { display: none !important; } .recordpaper.ready { display: block; } .paperonly:not(:has(+ .recordpaper.ready)) { display: block; }
+  html, body, .app, .pane, main { display: block !important; position: static !important; height: auto !important; min-height: 0 !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: #fff !important; box-shadow: none !important; }
+}

@@ -328,4 +328,8 @@ def _sent_out(conn, j: dict) -> list[str]:
             conn.execute("UPDATE letters SET to_name = %s, to_contact = NULL WHERE letter_id = %s", (own, g["letter_id"]))
             conn.execute("UPDATE tasks SET title = %s, detail = concat_ws(E'\\n', detail, %s::text) WHERE task_id = %s",
                          (f"Letter to {g['label']}" + (f": {own}" if own else ""), "It named another person's doctor while two charts were joined by mistake." + ("" if own else " No name on file: ask the patient or the physician."), g["task_id"]))
+    for c in conn.execute("SELECT patient_id, coalesce(given_to, asked_name, 'the patient') AS who, coalesce(given_at, made_at)::date AS on FROM record_copies WHERE patient_id IN (%s, %s) AND made_at > %s ORDER BY made_at", (*both, j["joined_at"])).fetchall():
+        line = f"A copy of the whole record, made for {c['who']} on {_day(c['on'])}, holds both persons' records"
+        _task(conn, c["patient_id"], None, "system", "A copy of the record holds another person's record too", None, "admin", detail=f"{line}: two charts were joined by mistake. Get it back if you can, and decide who has to be told.")
+        out.append(f"{line}: the administrator is told.")
     return out
