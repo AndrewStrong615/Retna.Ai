@@ -318,7 +318,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     """(kind, field, message) for every instruction or abnormal finding the physician spoke that the note does not hold.
     The keyword arguments replace the draft's own lists with the ones being signed. flagged: messages already asking the
     physician about something (a blocking item that names it is enough; it is not asked twice)."""
-    from . import coverage_more, left_out, normal_exam, said_findings           # here, not at the top: they read this module's word lists
+    from . import coverage_more, left_out, normal_exam, said_findings, test_results           # here, not at the top: they read this module's word lists
     findings = findings or result.findings
     medications = result.medications if medications is None else medications
     orders = result.orders if orders is None else orders
@@ -472,6 +472,8 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             to = main.find(clause, to)                     # where this clause stands in the sentence
             if PAST.search(clause) or REFUSED.search(clause) and not STILL_THERE.search(clause) \
                     or sr.PLANNED.search(clause) and not sr.NOW.search(clause):
+                continue
+            if test_results.covers(text, findings, clause):      # "B scan left eye shows no detachment" stands with the tests
                 continue
             for n, rx in _named(clause)[1]:
                 said = [m for m in rx.finditer(clause) if not (n in COMPLICATIONS and taught(live, k, m.start())) and not ABSENT_BEFORE.search(clause[:m.start()])

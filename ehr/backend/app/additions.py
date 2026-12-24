@@ -20,7 +20,7 @@ from fastapi import Depends
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, treatments
+from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, test_results, treatments
 from .ambient import lexicon as L
 from .main import _not_closed, _own_open_encounter, all_written, app, conn_for, draft_out, run_scribe, scribe_input
 
@@ -316,7 +316,8 @@ def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str,
     dx = " ; ".join([mine.findings.assessment_text or "", *(d.description for d in mine.billing.icd10_codes)])
     for a, z in sr.sentences(added):
         s = added[a:z].strip()
-        if not s or FILLER.fullmatch(s) or any(_holds(getattr(mine.findings, k), re.sub(r"^\W*(?:assessment|plan|impression)\W+", "", s, flags=I)) for k in TEXTS) or refraction.is_shown(s, mine.findings, on_file):
+        if not s or FILLER.fullmatch(s) or any(_holds(getattr(mine.findings, k), re.sub(r"^\W*(?:assessment|plan|impression)\W+", "", s, flags=I)) for k in TEXTS) or refraction.is_shown(s, mine.findings, on_file) \
+                or test_results.is_shown(s, earlier.rstrip() + "\n" + added, {**mine.findings.model_dump(), **st.findings}):
             continue                                                     # small talk, it stands there word for word, or the question about the glasses numbers shows it
         rest = OPENS.sub("", s) if any(_heavy(c["say"]) & _heavy(s) for c in shown) else s      # "Actually, lens OS 3+": the question about the lens shows it already
         points = BOTH.sub(" ", rest)

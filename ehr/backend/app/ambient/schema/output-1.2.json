@@ -481,6 +481,18 @@
           "default": null,
           "title": "Refraction Os"
         },
+        "test_results": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Test Results"
+        },
         "vessels_od": {
           "anyOf": [
             {

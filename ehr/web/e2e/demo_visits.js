@@ -78,8 +78,9 @@ const draft = (p, id) => p.evaluate((id) => JSON.parse(localStorage.getItem('aet
     await signIn(full); await add(full, { name: 'full', base: {}, chart: { allergies: ['sulfa'] } }, 200);
     await full.addInitScript(() => { window.tries = 0; const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k.startsWith('aetheris-demo-')) { window.tries++; throw new DOMException('full', 'QuotaExceededError'); } set.call(this, k, v); }; });
     await full.goto(`${B}/visit/?id=e200`); await full.fill('#tx', V[0].say); await full.click('[data-testid=structure]'); await full.waitForSelector('[data-testid=review-title]');
-    const tries = await full.evaluate(() => window.tries); await full.waitForTimeout(1500);
-    ok((await full.innerText('body')).includes("this browser cannot keep the demo's data") && await full.evaluate(() => window.tries) - tries <= 2, 'storage that is full: said so, the note is made all the same, nothing runs in a circle');
+    // the note's last writes come up to a second after its title: let them end, then not one more may follow
+    await full.waitForTimeout(1500); const tries = await full.evaluate(() => window.tries); await full.waitForTimeout(1500);
+    ok((await full.innerText('body')).includes("this browser cannot keep the demo's data") && tries < 20 && await full.evaluate(() => window.tries) === tries, 'storage that is full: said so, the note is made all the same, nothing runs in a circle ' + tries);
 
     // saved edits are there at once when the page is opened again, also in a browser in which the note maker does not start: said so, nothing made up, the words stay
     await add(p, { name: 'edited', base: { iop_od: 15, iop_os: 15 }, chart: {} }, 104); await p.goto(`${B}/visit/?id=e104`); await p.fill('#tx', V[0].say); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=review-title]');
