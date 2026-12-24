@@ -860,7 +860,7 @@ def as_said(n: str, own: str, said: str = "") -> dict:
     eye = _one_eye(f"{lead if eyes else ''} ; {behind}")
     if _one_eye(sent) == "NA" or any(sr.sides(x) and _one_eye(x) != eye and {n, *(d[2] for d in _drugs(x))} == {n} or _UNSAID.search(x) for x in later) or _UNSAID.search(own) or sr.CORRECTION.search(" ".join([sent, *later])):
         eye = "NA"                               # two eyes in the sentence, or another one named afterwards ("Oops, the left."): the physician says which
-    if ahead and more or sum(d[2] == drugs[k][2] and _used(i, own, drugs) for i, d in enumerate(drugs)) > 1 or not ahead and _schedule(re.sub(_STRENGTH, " ", lead, flags=I)) and not verb and not _schedule(behind):
+    if more and (ahead or not verb and re.search(r"\btaper", lead, I) and _schedule(lead)) or sum(d[2] == drugs[k][2] and _used(i, own, drugs) for i, d in enumerate(drugs)) > 1 or not ahead and _schedule(re.sub(_STRENGTH, " ", lead, flags=I)) and not verb and not _schedule(behind):
         behind = lead = ""                       # whose directions are these?
     elif ahead and not verb:
         behind = f"{lead} {behind}"              # "every hour moxifloxacin"
