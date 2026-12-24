@@ -130,6 +130,7 @@ def known(drug: str) -> bool:
 
 _TOLERATED = re.compile(r"\b(?:tolerates|tolerated|tolerating|ok(?:ay)? with|fine with|can take|(?:is |was )?not allergic to|(?:denies|no|no known) (?:known )?allerg(?:y|ies) to|denies|without (?:any )?(?:problems?|issues?|reactions?)|ruled out|was not confirmed)\b", re.I)
 _NONE_TO = re.compile(r"^\W*(?:no|denies) (?:known )?(?:(?!except|but|besides|other)[\w-]+(?: or | and |/| )){1,5}allerg(?:y|ies)\W*$", re.I)      # "no iodine or latex allergy"
+_REACTED = r"\b(?:rash\w*|hives|swell\w*|swollen|anaphyla\w*|blister\w*|reaction|itch\w*|burn\w*|redness|inflam\w*|allerg\w*)\b"
 _BADLY = re.compile(r"\b(?:not|never|cannot|can'?t|couldn'?t|didn'?t|doesn'?t|unable|poorly|badly|barely|hardly)\b(?! allergic)", re.I)
 
 
@@ -138,6 +139,14 @@ def _as_typed(substance: str) -> tuple[Read, Read]:
     bad, fine = [], []
     for part in re.split(r"[,;.()\n]|\bbut\b|\b(?=tolerates\b)(?<!not )", substance or "", flags=re.I):
         ok = None if _BADLY.search(part) else _TOLERATED.search(part) or _NONE_TO.search(part)
+        before, after = (part[:ok.start()], part[ok.end():]) if ok else ("", "")
+        if ok and (re.match(r"\s*(?:at first|once|before|until|initially|for a while)\b", after, re.I) or re.match("tolera", ok[0], re.I) and re.search(r"\bthen\b", after, re.I)
+                   or re.match("den|without", ok[0], re.I) and re.search("[a-z]", after, re.I) and re.search(_REACTED, before, re.I)):
+            ok = None                                                         # "Betadine rash denies anaphylaxis", "tolerated once, then blistered"
+        if ok and read(before).ingredients and re.search(r"(?:with|tolerates|take|to|denies)$", ok[0], re.I) and re.search(r"[a-z]", re.sub(r"\b(?:well|now|it|this|fine)\b", "", after, flags=re.I), re.I):
+            bad.append(before)                                                # "Betadine: can take oral iodine", "Dex - tolerates pred": only what is named behind it is fine
+            fine.append(after)
+            continue
         (fine if ok else bad).append(part)
     return read(" , ".join(bad)), read(" , ".join(fine))
 
@@ -157,6 +166,8 @@ def allergy_match(drug: str, substance: str, reaction: str | None = None, severi
     d, (s, fine) = read(drug or ""), _as_typed(substance)
     ours, theirs = _families(d), _families(s)
     same = d.ingredients & s.ingredients
+    if not same and any(x.startswith(f"{y} ") for x in d.ingredients for y in s.ingredients):
+        return "stop", ""                                                     # "dexamethasone (itching), tolerates prednisone" and a dexamethasone implant
     if not same and (_families(fine) & ours or fine.ingredients & d.ingredients):
         return "", ""
     if same:

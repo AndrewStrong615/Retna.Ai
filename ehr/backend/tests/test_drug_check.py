@@ -248,7 +248,7 @@ def _right(want, found):
 def test_the_reviewers_cases_stay_right():
     """Written by reviewers who tried to break it: allergies as people type them, consent talk, old and other eyes' infections, tapers. "gaps" are known and still wrong."""
     wrong = [[want, drug, k, [a["message"] for a in found]] for want, drug, k in CASES["cases"] for found in [_case(drug, **k)] if not _right(want, found) or len({a["id"] for a in found}) < len(found)]
-    assert wrong == [] and len(CASES["cases"]) > 550
+    assert wrong == [] and len(CASES["cases"]) > 1500
     assert [c for c in CASES["gaps"] if _right(c[0], _case(c[1], **c[2]))] == [], "a gap was closed: move it to the cases"
 
 
@@ -318,8 +318,8 @@ def test_a_pair_that_is_kept_still_tells_the_technician(env, h):
 def test_a_drug_the_technician_adds_later_is_checked_too(env, h):
     """The physician signed without naming the drug: nobody could compare it. When it is filled in, a clash with the chart becomes the physician's urgent task."""
     c = env["client"]
-    for allergy, tasks in (("Eylea", 1), ("latex", 0)):
-        eid, pid, _, body = new_visit(c, h, text="Macula OD subretinal fluid. Intravitreal injection OD today without complication. Assessment: wet AMD OD. Plan: return 6 weeks.")
+    for allergy, said, tasks in (("Eylea", "", 1), ("latex", "", 0), ("latex", "She is allergic to Eylea. ", 1)):
+        eid, pid, _, body = new_visit(c, h, text=said + "Macula OD subretinal fluid. Intravitreal injection OD today without complication. Assessment: wet AMD OD. Plan: return 6 weeks.")
         assert c.post(f"/patients/{pid}/allergies", headers=h["technician"], json={"substance": allergy, "reaction": "swelling"}).status_code == 201
         body["billing"]["procedures"] = [{"code": "67028", "description": "Intravitreal injection", "modifiers": ["RT"]}]
         refused = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)
@@ -329,4 +329,4 @@ def test_a_drug_the_technician_adds_later_is_checked_too(env, h):
         row, = owner_rows(env, "SELECT treatment_id FROM treatments WHERE encounter_id = %s", eid)
         assert c.post(f"/treatments/{row['treatment_id']}/fill", headers=h["technician"], json={"drug": EYLEA}).status_code == 200
         found = owner_rows(env, "SELECT role, urgent, detail FROM tasks WHERE patient_id = %s AND title LIKE 'Drug warning after the injection%%'", pid)
-        assert len(found) == tasks and all(t["role"] == "provider" and t["urgent"] and "documented allergy to Eylea (swelling)" in t["detail"] for t in found)
+        assert len(found) == tasks and all(t["role"] == "provider" and t["urgent"] and "allergy to eylea" in t["detail"].lower() for t in found)

@@ -20,7 +20,8 @@ ANTISEPTIC = {"name": "povidone-iodine", "eye": "NA", "sig": "", "given": True, 
 _DYE = re.compile(r"\b(?:contrast|dyes?|shell ?fish|seafood|shrimps?|crabs?|lobsters?|prawns?|amiodarone)\b", re.I)
 _ON_THE_SKIN = re.compile(r"betadine|povidone|\bpv[pi]\b|topical|skin|prep|scrub|swab|wash|solution|antiseptic|eye ?drops?", re.I)
 _ONLY_IODINE = re.compile(r"\W*(?:iodine|iodides?)\b[^,;&]*", re.I)
-_SAID_DYE = re.compile(r"\biodin\w*(?:[ -](?:based|containing|iv|ct))* (?:contrast|dye)|\b(?:contrast|dye|shellfish)\W+(?:\w+ ){0,2}iodine", re.I)
+_FINE = re.compile(r"(?<!not )(?<!never )(?<!cannot )(?<!can't )\b(?:tolerates|ok(?:ay)? with|fine with|no (?:reaction|allergy|problems?) (?:to|with)) (?:\w+ )?(?:betadine|povidone)|\b(?:betadine|povidone)\W+(?:has been |was )?used (?:before )?without|\bdenies (?:an )?iodine allergy\W*$|\b(?:betadine|povidone[ -]iodine|iodine)\W*(?:(?:is |was )?(?:ok(?:ay)?|fine|denie[sd]|used without (?:any )?problems?))\W*$|radio-?active iodine", re.I)
+_SAID_DYE = re.compile(r"\biodin\w*(?:[ -](?:based|containing|iv|ct))* (?:contrast|dye)|\b(?:contrast|dye)(?: dye)? (?:with|containing) iodine|\b(?:contrast|dye|shellfish) \(iodine", re.I)
 _TAPER = re.compile(r"\b(?:then|for (?:\d+|one|two|three|a|the)|x ?\d+|after|until|taper\w*|starting)\b", re.I)
 _ENDED = re.compile(r"\b(?:stop\w*|discontinu\w+|d/?c'?d?|on hold|held)\b", re.I)
 _INSTEAD = re.compile(r"\b(?:swap\w*|switch\w*|chang\w+|replac\w+|instead|in place of|rather than|fail\w*)\b", re.I)
@@ -42,6 +43,9 @@ def given(procedures, details) -> list[dict]:
     return out + [ANTISEPTIC] * bool(injected)
 
 
+_NOT_IODINE = "; an allergy to contrast dye or shellfish is not one to povidone-iodine"
+
+
 def _not_iodine(a: dict) -> bool:
     """Is this allergy one to contrast dye or shellfish ("IVP dye (iodine)", "shrimp"), and not also one to iodine itself ("iodine, shellfish")?"""
     words = a.get("said") or a.get("substance") or ""
@@ -49,21 +53,24 @@ def _not_iodine(a: dict) -> bool:
         return False
     if a.get("said"):
         return bool(_SAID_DYE.search(words))
-    return bool(_DYE.search(words)) and not any(_ONLY_IODINE.fullmatch(x) and not _DYE.search(x) for x in re.split(r"[,;&]|\band\b|\bor\b", words))
+    if re.match(r"\s*(?:iodine|iodides?)\s*[(.](?!\s*(?:(?:iv|ct|x-?ray|angio\w*|contrast) )?(?:contrast|dye))", words, re.I):              # "iodine (seafood too)"
+        return False
+    return bool(_DYE.search(words)) and not any(_ONLY_IODINE.fullmatch(x) and not _DYE.search(x) for x in re.split(r"[,;&.]|\band\b|\bor\b", words))
 
 
 def _antiseptic(allergies: list[dict]) -> list[dict]:
     """The allergies that count for povidone-iodine: without "tolerates Betadine" and without the dye of an angiogram (its caution runs the other way)."""
-    return [a for a in allergies if not re.search(r"(?<!not )(?<!never )(?<!cannot )(?<!can't )\b(?:tolerat\w+|ok(?:ay)? with|fine with) (?:\w+ )?(?:betadine|povidone)", a.get("substance") or "", re.I)
+    return [a for a in allergies if not _FINE.search(a.get("substance") or "") and not _FINE.search(a.get("said") or "")
             and not ("indocyanine" in (r := cds.read(a.get("substance") or "").ingredients) and "povidone iodine" not in r)]
 
 
-def filled_in(lists: dict, treatment: dict) -> list[str]:
-    """What a label rules out for a drug that was recorded after the signature (treatment_routes.fill_treatment)."""
-    if treatment["code"] not in NEEDS_DRUG:
+def filled_in(lists: dict, said: str, treatment: dict) -> list[str]:
+    """What a label rules out for a drug that was recorded after the signature (treatment_routes.fill_treatment). said: the dictation of its visit, masked."""
+    if treatment["code"] not in NEEDS_DRUG and not re.search("inject|implant", treatment["name"], re.I):
         return []
+    allergies, problems = said_risks.not_on_chart(lists, said or "")
     line = {"name": treatment["drug"], "eye": treatment["eye"], "sig": "", "given": True, "label": f"{treatment['drug']} given on {treatment['done_on']}"}
-    return [a["message"] for a in cds.alerts(lists["allergies"], lists["problems"], [line]) if a["severity"] == "stop"]
+    return [a["message"] for a in cds.alerts(lists["allergies"] + allergies, lists["problems"] + problems, [line]) if a["severity"] == "stop"]
 
 
 def _todays(diagnoses, chart: list[dict]) -> list[dict]:
@@ -87,15 +94,17 @@ def _kinds(name: str) -> dict[str, set]:
 
 def pairs(meds: list[dict], listed: list[dict], plan: str | None = None) -> list[dict]:
     """Prescriptions of this visit against each other and against the lines of the medication list that go on."""
-    instead = bool(_INSTEAD.search(plan or ""))                               # "Swap to Lumigan": the old line is not a second drug
+    swaps = [cds.read(x).ingredients for x in re.split(r"[.;\n]", plan or "") if _INSTEAD.search(re.sub(r"\bno changes?\b|\bfailure\b", "", x))]      # "Swap to Lumigan": the old line is not a second drug
     new = [{**m, "n": i} for i, m in enumerate(meds) if not cds.only_stops(m.get("sig")) and _kinds(m.get("name"))]
-    old = [{"name": r["name"], "eye": r.get("eye"), "med_id": str(r["med_id"]), "goes": r.get("goes") or instead or _ENDED.search(r.get("sig") or "")} for r in listed if _kinds(r["name"])]
+    old = [{"name": r["name"], "eye": r.get("eye"), "med_id": str(r["med_id"]), "goes": r.get("goes") or _ENDED.search(r.get("sig") or "")} for r in listed if _kinds(r["name"])]
     out = []
     for a, b in [*combinations(new, 2), *((m, r) for m in new for r in old)]:
         ka, kb, where = _kinds(a["name"]), _kinds(b["name"]), " (on the medication list)" if "med_id" in b else ""
         found = [(level, why) for x, y, level, why, _ in labels.PAIRS if x in ka and y in kb or y in ka and x in kb]
         both = _eyes(a) & _eyes(b)
         steps = "n" in b and cds.read(a["name"]).ingredients == cds.read(b["name"]).ingredients and _TAPER.search(f"{a.get('sig')} {b.get('sig')}") or "n" in b and _ENDED.search(f"{a.get('sig')} {b.get('sig')}")      # one drug, less and less of it; or one that ends
+        if "med_id" in b and any(x & (cds.read(a["name"]).ingredients | cds.read(b["name"]).ingredients) for x in swaps):
+            steps = True
         if not found and both and not b.get("goes") and not steps:
             found = [("info", why) for k, why, _ in labels.TWICE if k in ka and k in kb][:1]
             where += "" if len(both) == 2 else ", right eye" if "OD" in both else ", left eye"
@@ -137,7 +146,7 @@ def ages(meds: list[dict], born: dt.date | None, day: dt.date) -> list[dict]:
 def visit(lists: dict, said: str, medications, procedures, treatments, diagnoses, plan: str | None, born: dt.date | None, day: dt.date) -> list[dict]:
     """said: the dictation, masked. plan: the note's plan, to know which lines of the medication list end today."""
     meds = [m.model_dump() for m in medications]
-    allergies, problems = said_risks.not_on_chart(lists, said)
+    allergies, problems = said_risks.not_on_chart(lists, said or "")
     out = cds.alerts(lists["allergies"] + allergies, lists["problems"] + problems, meds)
     into = given(procedures, treatments)
     if into:
@@ -149,9 +158,15 @@ def visit(lists: dict, said: str, medications, procedures, treatments, diagnoses
         for a in _antiseptic(everything):
             for x in cds.alerts([a], [], [ANTISEPTIC]):
                 if x["severity"] == "stop" and _not_iodine(a):
-                    x.update(severity="info", message=x["message"].split("; ")[0] + "; an allergy to contrast dye or shellfish is not one to povidone-iodine")
+                    x.update(severity="info", message=x["message"].split("; ")[0] + _NOT_IODINE)
                 out.append(x)
-        out += cds.alerts([], chart, [ANTISEPTIC])                            # "Allergic to iodine" typed on the problem list
+        for p in chart:                                                       # "Allergic to iodine" typed on the problem list
+            for x in cds.alerts([], [p], [ANTISEPTIC]):
+                words = {"substance": p.get("description")}
+                if _antiseptic([words]):
+                    if _not_iodine(words):
+                        x.update(severity="info", message=x["message"].split("; ")[0] + _NOT_IODINE)
+                    out.append(x)
     # A line that this note replaces, continues or stops is not a second drug; one that shares its drug with a new line is asked about at signing (med_list.questions).
     active = lists["medications"]
     changed = med_list.changes(active, medications, plan)

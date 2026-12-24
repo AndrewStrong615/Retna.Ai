@@ -167,7 +167,7 @@ bupivacaine | marcaine | amide anesthetic | | | Marcaine
 mepivacaine | carbocaine | amide anesthetic | | | Carbocaine
 fluorescein | ak fluor, fluorescite | | | | AK-Fluor
 indocyanine, indocyanine green, icg | | iodide dye | | | indocyanine green
-povidone iodine, povidone, iodine, iodides, pvp i, pvp iodine, pvi | betadine, beta dine, betadyne, betadene, iodone | iodine | | | Betadine Ophthalmic
+povidone iodine, povidone, iodine, iodides, pvp i, pvp iodine, pvi | betadine, beta dine, betadyne, betadene, iodone, ioban | iodine | | | Betadine Ophthalmic
 aflibercept | eylea, eydenzelt, eyelea, elyea, eyela, eylia, eylya, eilea, pavblu, yesafili, opuviz, ahzantive, enzeevu | | into the eye, anti-vegf, not inflamed | | Eylea
 ranibizumab | lucentis, byooviz, cimerli, susvimo | | into the eye, anti-vegf, inflamed with care | | Lucentis
 bevacizumab | avastin, avistan, avastan, avasten, avastine, mvasi, zirabev, lytenava, bevacizumab vikg | | into the eye, anti-vegf, inflamed with care | | Avastin
@@ -291,7 +291,7 @@ FAMILIES = {
     "aminoglycoside": ("stop", r"aminoglycosides?|mycins"),                                                     # cross-sensitivity (Tobrex); ruled out for the injections
     "tetracycline": ("stop", r"tetracyclines?|[a-z]+cyclines"),                                           # "any of the tetracyclines" (doxycycline)
     "nsaid": ("stop", r"nsaids?|anti ?inflammator(?:y|ies)"),                                              # aspirin and other NSAIDs (Acular)
-    "corticosteroid": ("stop", r"(?:cortico)?steroids?|cortisones?"),                                      # "to other corticosteroids" (Pred Forte)
+    "corticosteroid": ("stop", r"(?:cortico)?ster(?:oi|io)ds?|cortisones?"),                                      # "to other corticosteroids" (Pred Forte)
     "beta blocker": ("info", r"beta ?(?:adrenergic )?blockers?|bbs?"),
     "acyclovir": ("stop", r"(?!x)x"),                                                                      # "valacyclovir or acyclovir" (Valtrex)
     "penciclovir": ("stop", r"(?!x)x"),                                                                    # "famciclovir or penciclovir" (Famvir)
@@ -353,6 +353,8 @@ RISKS = [
     ("into the eye", "infected cornea", "stop", _IN, _L + "eylea.html"),
     ("into the eye", "corneal ulcer", "stop", _IN, _L + "eylea.html"),
     ("into the eye", "infected eye, eased", "info", "the label rules it out if that infection is active now", _L + "eylea.html"),
+    ("into the eye", "corneal ulcer, eased", "info", "the label rules it out if that infection is active now", _L + "eylea.html"),
+    ("steroid drops", "corneal ulcer, eased", "info", "the label rules out steroid drops while a purulent infection is not treated yet", _L + "pred-forte.html"),
     ("not inflamed", "inflamed eye", "stop", "the label rules it out while the inside of the eye is inflamed", _L + "eylea.html"),
     ("not inflamed", "inflamed eye, eased", "info", "the label rules it out if that inflammation is active now", _L + "eylea.html"),
     ("inflamed with care", "inflamed eye", "info", "labels of the newer drugs of this kind rule it out while the inside of the eye is inflamed", _L + "vabysmo.html"),
@@ -361,6 +363,7 @@ RISKS = [
     ("injected steroid", "infected cornea", "stop", _IN, _L + "xipere.html"),
     ("injected steroid", "corneal ulcer", "stop", _IN, _L + "xipere.html"),
     ("implant", "glaucoma", "info", "the label rules it out once the cup-to-disc ratio is over 0.8", _L + "iluvien.html"),
+    ("ozurdex", "torn capsule, eased", "info", "the label rules it out if the posterior lens capsule is torn or missing: the implant can move to the front of the eye", _L + "ozurdex.html"),
     ("ozurdex", "torn capsule", "stop", "the label rules it out with a torn or missing posterior lens capsule: the implant can move to the front of the eye", _L + "ozurdex.html"),
     ("tetracycline", "pregnancy", "stop", "it can harm the baby's teeth and bones", _L + "doxycycline.html"),
     ("fetal harm", "pregnancy", "stop", "the label warns of severe harm to the unborn baby", _L + "methotrexate.html"),

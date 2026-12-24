@@ -36,25 +36,28 @@ DISEASES = {
                         rf"(?<!pseudo)(?<!pseudo-)dendrit(?:es?|ic (?:kerat\w+|ulcer\w*|lesions?|epithel\w+|staining|figure|pattern))|{_HERPES}{_GAP}{_CORNEA}|{_CORNEA}{_GAP}{_HERPES}|(?:ocular|eye|cornea\w*) {_HERPES}|"
                         rf"{_HERPES} (?:\w+ )?(?:eye|ocular|od|os|ou)(?! (?:iritis|uveitis))|keratomycosis|hsk|hsv k|{_HERPES} (?:simplex )?(?:infection )?(?:of|in) the (?:eye|cornea)|kerat\w+,? dendritic|{_GERM} (?:kerat\w+|(?:corneal )?ulcer\w*|corneal \w+|(?:infection )?(?:of|in) the cornea)|(?:cultures?|scrapings?) (?:(?!negative|no|not)\w+ ){{0,3}}{_GERM}", "", True),
     "infected cornea, eased": (("B00.50", "B00.51", "B00.59"), rf"{_HERPES} (?:\w+ ){{0,2}}(?:iritis|uveitis|iridocyclitis)", "", True),
-    "corneal ulcer": (("H16.00", "H16.01", "H16.02", "H16.03", "H16.07"), r"pseudomonas (?:corneal )?ulcer|\bk[- ]ulcer|(?<!marginal )(?<!sterile )(?<!catarrhal )(?<!fungal )(?<!mycotic )corneal ulcer\w*|(?:bacterial|infectious|microbial) keratitis", "", True),
+    "corneal ulcer": (("H16.00", "H16.01", "H16.02", "H16.03", "H16.07"), r"pseudomonas (?:corneal )?ulcer|\bk[- ]ulcer|(?<!marginal )(?<!sterile )(?<!catarrhal )(?<!fungal )(?<!mycotic )corneal ulcer\w*|(?:bacterial|infectious|microbial|pseudomonas) keratitis", "", True),
+    "corneal ulcer, eased": ((), "", "", True),
     "narrow angle": (("H40.03", "H40.06", "H40.2"), r"narrow[- ]angles?|narrow (?:\w+ )?angles?|angles?,? (?:(?!not|open|no|never)\w+ ){0,3}(?:narrow|closed|occludable)|gonio\w*\W+(?:\w+ )?narrow|angle[- ]closure|closed[- ]angle|"
                      r"(?<!non)(?<!non )(?<!non-)(?<!not )occludable", "NAG|ACG|AACG|CACG|PACG|PACS", True),
     "narrow angle, eased": ((), "", "", True),
     # in or around the eye, inside or out; lid margin disease (blepharitis), a chalazion and allergy are none
     "infected eye": (("H44.00", "H44.01", "H44.02", "H44.12", "H05.01", "L03.213", "H00.0", "H04.32", "H10.01", "H10.02", "H10.22", "H10.3", "B30", "A54.3", "A74.0", "H59.4"),
-                     rf"(?<!sterile )(?:pan|end)ophthalmitis|(?:pre-?septal|orbital|peri-?orbital|(?:eye)?lid) cellulitis|hordeol\w+|styes?|(?:lid|eyelid|lacrimal|corneal|orbital) abscess|(?<!chronic )dacryocystitis|canaliculitis|blebitis|infected bleb|"
-                     rf"(?:bacterial|viral|adenovir\w+|infectious|purulent|mucopurulent|gonococcal|chlamydial|herpetic|epidemic|acute|active) (?:kerato-?)?conjunctivitis|conjunctivitis,? (?:acute )?(?:bacterial|viral|infectious)|conjunctivitis (?:\w+ ){{0,3}}with (?:muco)?purulent|infected (?:\w+ )?(?:eye(?:lid)?|lid)s?\b|ekc|pink ?eye|(?:eye|ocular|intra-?ocular|eyelid|periocular) infection|infection (?:of|in) the (?:\w+ )?eye(?:lid)?|"
-                     rf"acute retinal necrosis|(?:cmv|cytomegalovirus|viral|toxoplasm\w+) (?:chorio)?retinitis", "ARN", True),
-    "infected eye, eased": ((), "", "", True),
+                     rf"(?<!sterile )(?:pan|end)op?h?thalmitis|(?<!sterile )endoph|(?:pre-?septal|orbital|peri-?orbital|(?:eye)?lid) cellulitis|hordeol\w+|st(?:y|ye|yes|ies)|infected chalazi\w+|(?:lid|eyelid|lacrimal|corneal|orbital) abscess|(?<!chronic )dacryocystitis|canaliculitis|blebitis|infected bleb|bleb infection|"
+                     rf"(?:bacterial|viral|adenovir\w+|infectious|purulent|mucopurulent|gonococcal|chlamydial|herpetic|epidemic|acute|active) (?:kerato-?)?conjunctivitis|conjunctivitis,? (?:acute )?(?:bacterial|viral|infectious)|conjunctivitis (?:\w+ ){{0,3}}with (?:muco)?purulent|infected (?:\w+ )?(?:eye(?:lid)?|lid)s?\b|eyes? (?:is|are) infected|ekc|pink[- ]?eye|(?:eye|ocular|intra-?ocular|eyelid|periocular) infection|infection (?:of|in) the (?:\w+ )?eye(?:lid)?|"
+                     rf"acute retinal necrosis|(?:cmv|cytomegalovir(?:us|al)|viral|hzv|vzv|hsv|toxo\w*) (?:chorio)?(?:retino)?(?:retinitis|choroiditis)|active (?:ocular )?toxo\w*|(?:ocular )?toxoplasmosis\W+(?:(?:od|os|ou|left eye|right eye)\W+)?active|(?:ocular|eye) syphilis|(?:infectious )scleritis|scleritis,? infectious", "ARN", True),
+    # plain "conjunctivitis" or "corneal infiltrate" does not say whether it is an infection: a quiet line
+    "infected eye, eased": (("H10.9", "B02.3"), r"zoster ophthalmicus|hzo|zoster (?:kerat\w+|conjunctivitis|iritis|uveitis)|(?<!allergic )(?<!vernal )(?<!atopic )(?<!papillary )(?<!seasonal )(?<!chronic )(?<!toxic )(?<!sicca )(?<!limbic )(?<!medicamentosa )conjunctivitis(?! sicca| medicamentosa|,? (?:allergic|vernal|atopic|seasonal|chronic|toxic))|corneal infiltrates?", "", True),
     "inflamed eye": (("H20.0", "H20.1", "H20.2", "H20.81", "H20.9", "H30", "H44.11", "H44.13"),
-                     r"(?:pan)?uveitis|iritis|iridocyclitis|vitritis|sterile endophthalmitis|(?:multifocal )?choroiditis|chorioretinitis|retinal vasculitis|(?:intra-?ocular|anterior chamber) inflammation|sympathetic ophthalmia|hypopyon|pus in the (?:anterior chamber|eye)", "IOI", True),
-    "inflamed eye, eased": ((), "", "", True),
-    "glaucoma": (("H40.1", "H40.2", "H40.3", "H40.4", "H40.5", "H40.6", "H40.8", "H40.9", "H42", "Q15.0"), r"(?<!pre)(?<!pre-)(?<!suspected )(?<!suspect for )(?<!possible )(?<!probable )glaucoma(?! suspect)", "POAG|PACG|NTG|NVG|PXG|PDG|COAG", True),
-    "torn capsule": (("H27.0",), r"(?:torn|ruptured|broken|absent) posterior (?:lens )?capsule|(?:torn|ruptured|broken) pc\b|\bpc (?:rupture|tear)\b|posterior (?:lens )?capsul(?:e|ar) (?:is |was )?(?:torn|ruptur\w+|tear|broken|absent)|(?<!pseudo)(?<!pseudo-)aphak\w+", "", True),
+                     r"(?:pan)?uveitis|iritis|iridocyclitis|vitritis|pars planitis|sterile endophthalmitis|(?:multifocal )?choroiditis|chorioretinitis|retinal vasculitis|(?:intra-?ocular|anterior chamber) inflammation|sympathetic ophthalmia|hypopyon|pus in the (?:anterior chamber|eye)", "IOI", True),
+    "inflamed eye, eased": ((), r"vogt\W+koyanagi\W+harada", "VKH", True),
+    "glaucoma": (("H40.1", "H40.2", "H40.3", "H40.4", "H40.5", "H40.6", "H40.8", "H40.9", "H42", "Q15.0"), r"(?<!pre)(?<!pre-)(?<!suspected )(?<!suspect for )(?<!possible )(?<!probable )glaucoma(?! suspect)", "POAG|LTG|PACG|NTG|NVG|PXG|PDG|COAG", True),
+    "torn capsule": (("H27.0",), r"(?:torn|ruptured|broken|absent) posterior (?:lens )?capsule|(?:torn|ruptured|broken) pc\b|\bpc (?:rupture|tear)\b|(?:lens )?capsule (?:rupture\w*|tore|absent)|(?:posterior )?capsul\w+ rupture|aciol\W+(?:\w+\W+){0,2}no capsule|posterior (?:lens )?capsul(?:e|ar) (?:is |was )?(?:torn|ruptur\w+|tear|broken|absent)|(?<!pseudo)(?<!pseudo-)aphak\w+", "", True),
+    "torn capsule, eased": ((), r"scleral[- ](?:fixated|sutured) (?:iol|lens)", "ACIOL|AC IOL|PCR", True),
     "iritis": (("H20.0", "H20.1", "H20.2", "H20.81", "H20.9", "H30.2", "H44.11"), r"iritis|uveitis|iridocyclitis", "", True),
 }
 LUNG = "lung"
-INTO_THE_EYE = frozenset({"infected eye", "infected eye, eased", "inflamed eye", "inflamed eye, eased", "glaucoma", "torn capsule"})      # these matter only for a drug put into the eye
+INTO_THE_EYE = frozenset({"infected eye", "infected eye, eased", "inflamed eye", "inflamed eye, eased", "corneal ulcer, eased", "glaucoma", "torn capsule", "torn capsule, eased"})      # these matter only for a drug put into the eye
 _FIND = {g: [re.compile(rf"(?<!\w)(?:{w})(?!\w)", flag) for w, flag in ((words, re.I), (short, 0)) if w] for g, (_, words, short, _) in DISEASES.items()}
 
 _FIRST_BEFORE = re.compile(r"(?:first|1st|1)[- ](?:degree|deg)\W+(?:\w+\W+)?$", re.I)
@@ -65,11 +68,46 @@ _STAGE_AFTER = re.compile(rf"\W{{0,3}}(?:with )?(?:stage|grade|g)?\W{{0,2}}{_N}"
 _STAGE_LATER = re.compile(rf"\bstage {_N}", re.I)
 _STAGE_BEFORE = re.compile(rf"(?:stage|grade)\W{{0,2}}{_N} (?:of )?(?:chronic )?$", re.I)
 _OLD = re.compile(r"(?<!not )(?<!never )\b(?:history|hx|h/o|s/p|status post|remote|(?<!year )(?<!year-)(?<!years )(?<!yr )(?<!y/)old|prior|previous|past|resolved|healed|inactive|quiescent|scar\w*|stromal|disciform|interstitial|endothel\w+|immune)\b(?!\W+(?:\w+\W+)?(?:zoster|shingles|trauma))", re.I)
-# An infection or inflammation of the past, besides the words of _OLD. "s/p" behind it says little ("Endophthalmitis, s/p tap and inject"), a year or "last month" says enough.
-_QUIET = re.compile(r"(?<!not )(?<!not well )(?<!poorly )(?<!never )\b(?:quiet|(?:well )?controlled|under (?:good )?control|burn(?:ed|t)[- ]out|in remission|settled|subsided|(?:has |have |is |all )(?:gone|cleared)|cleared up|gone (?:now|since)|now (?:gone|silent)|went away|got better|no longer active|(?:months?|years?) ago|last (?:month|year|spring|summer|fall|autumn|winter))\b", re.I)
-_YEAR = re.compile(r"(?<!since )(?<!from )\b(19\d\d|20\d\d)\b")
-_AFTER_IT = re.compile(r"\b(?:s/p|status post)\b", re.I)
-_JUST_AN_EYE = re.compile(r"\W*(?:(?:the|in|both|right|left|upper|lower|eyes?|lids?|eyelids?|od|os|ou|bilateral|r|l)\b\W*)+", re.I)
+# Is an infection or inflammation of the eye over? Only where the words stand right at the disease ("resolved iritis", "Uveitis OS, quiescent"), and never beside a word of _NOW:
+# "Uveitis OS, history of sarcoidosis", "Iritis OS unchanged from prior visit" and "not fully resolved" are not over.
+_EYE_WORDS = r"(?:(?:the|in|on|of|both|right|left|upper|lower|eyes?|lids?|eyelids?|od|os|ou|rul|rll|lul|lll|bilateral|r|l)\b\W*)"
+_OVER = r"(?:resolved|healed|inactive|quiet|quiescent|gone|cleared(?: up)?|settled|subsided|(?:well[- ])?controlled|under (?:good )?control|in remission|burn(?:ed|t)[- ]out|no longer (?:there|active|present)|better now|got better|went away|silent|remote|old scar\w*|scar\w*)"
+_OVER_BEFORE = re.compile(rf"(?:\b(?:(?:past |remote |prior |known )?(?:medical |ocular )?(?:history|hx) of|h/o|remote|(?<!week )(?<!weeks )(?<!wk )(?<!wks )(?<!mo )(?<!day )(?<!days )(?<!month )(?<!year )(?<!years )(?<!y/)(?<!yr )(?<!-)old|prior|previous|previously (?:had|treated for)|past|childhood|resolved|healed|inactive|quiet|quiescent|burn(?:ed|t)[- ]out|well[- ]controlled|(?<!who )gave (?:her|him|me|them))\s+(?!with\b)(?:[\w-]+\s+)?|\b(?:s/p|status post)\s+(?:(?:bacterial|viral|an?|acute|post-?op\w*)\s+)?)$", re.I)
+_OVER_AFTER = re.compile(rf"\W*{_EYE_WORDS}*(?:(?:now|is|are|was|has|have|been|all|it|long|since|completely|fully|currently|well)\s+)*(?:{_OVER}\b|(?:history of|by history|hx|h/o|old|past|childhood)\W*(?:$|[.;,)]))|[^.;]{{0,60}}?,\s*(?:(?:it|now|all|long|since|has|have|is|fully|completely)\s+)*(?:gone|resolved|healed|silent|quiet)(?: now| well| with (?:an? )?(?:small )?scar\w*)?\W*$", re.I)
+# "last flare 2015", "none since", "no recurrence", "no active inflammation": these words say that it is over, though they hold a word of _NOW
+_LAST_TIME = re.compile(r"\blast (?:flares?|episodes?|attacks?|bout)(?: (?:was|in|of))*\b(?=\W*(?:(?:19|20)\d\d|\d+ |\w+ (?:months?|years?|yrs?) ago))|\b(?:none|no (?:recurrences?|flares|episodes)) (?=since|x\b|for|in)|\b(?:no|without) (?:recurrences?|(?:signs? of )?active (?:inflammation|infection|disease))\b", re.I)
+_LONG_AGO = re.compile(r"(?<!since )(?<!since last )(?<!started )(?<!from )\b(?:(?:19|20)\d\d|(?:(?:\d+|a few|many|several|some|two|three|four|five|six|ten|a) )?(?:months?|years?|yrs?) ago|last (?:month|year|spring|summer|fall|autumn|winter)|in (?:her |his |the )?(?:childhood|past)|as a (?:child|kid))\b|(?<!\w)[\u2019'](?:[01]\d|2[0-6])\b", re.I)
+_NOW = re.compile(r"\b(?:active|recurr\w+|acute|new|still|flar\w+|worse\w*|persist\w*|ongoing|again|back|today|painful|onset|started|open|yet|partial\w*|partly|not|never quiet|\w+n't|unhealed|weeping|purulent|dx|diagnosed|surgery|phaco|ce/iol|injection|shot|trace cells?|hypopyon|unchanged|\d plus)\b|\b\d(?:\.\d)? ?\+", re.I)
+JUST_AN_EYE = re.compile(rf"\W*{_EYE_WORDS}+", re.I)
+_ELSEWHERE_EYE = re.compile(r"\b(?:fellow|other|opposite|contralateral) eye\b", re.I)
+
+
+@lru_cache(maxsize=4096)
+def _eased(before: str, disease: str, after: str) -> bool:
+    """Is this infection or inflammation surely over (or in "the other eye", which cannot be told here)? Then it is a quiet line, no stop."""
+    before, mine = re.split(r"[,;:.]", before)[-1], re.split(r"[;.]", after)[0]
+    if re.search("purulent", disease, re.I):
+        return False
+    own = before + disease + re.split(r"[,(]", mine)[0]
+    if _ELSEWHERE_EYE.search(own):
+        return True
+    over = _LAST_TIME.search(mine)
+    now = _LAST_TIME.sub(" ", f"{before} | {mine}")
+    if over or re.search(r"\bas a (?:child|kid)\b", mine, re.I):
+        now = re.sub(r"\b(?:recurrent|surgery|phaco|not|never|injection|shot)\b", " ", now, flags=re.I)      # "Hx of recurrent iritis OS, none since 2015"
+    if _NOW.search(now):
+        return False
+    m = _OVER_AFTER.match(mine)
+    there = sides(m[0]) if m else frozenset()
+    if m and (there and sides(own) and not there & sides(own) or sides(mine[m.end():m.end() + 15]) - (there or sides(own) or {"OD", "OS"})):
+        m = None                                                              # "Iritis OS, right eye quiet", "Bacterial conjunctivitis OS, resolved OD"
+    if m or over or _OVER_BEFORE.search(before) and not _KIN.search(before):
+        return True
+    first = re.match(rf"\W*{_EYE_WORDS}*", mine, re.I).end()                       # the date must stand at the disease: "Blebitis left eye, trabeculectomy years ago" is of today
+    ago = _LONG_AGO.search(before + " " + re.split(r"[,(]", mine)[0]) or _LONG_AGO.match(re.sub(r"^\W*(?:(?:s/p|status post|after|ppv|vitrectomy|tap|treated|treatment|drained|admitted|in)\b\W*)+", "", mine[first:], flags=re.I))
+    return bool(ago and (not re.fullmatch(r"20\d\d", ago[0]) or int(ago[0]) < dt.date.today().year))
+
+
 _LIVE = re.compile(r"(?<!no )(?<!in)\b(?:active|recurr\w+|acute|epithelial|new)\b(?! (?:years|months))", re.I)
 _SHINGLES = re.compile(r"\b(?:zoster|vzv|hzo|shingles)\b", re.I)
 _OPENED = re.compile(r"\b(?:iridotom\w+|iridectom\w+|lpis?|pi|pseudophak\w+|aphak\w+|[ap]?ciol|ceiol|ce/ ?(?:pc)?iol|lensectom\w+|phaco\w*|cataract (?:surgery|extraction))\b", re.I)
@@ -77,21 +115,7 @@ _PLANNED = re.compile(r"\b(?:need\w*|schedul\w+|declin\w+|plan\w*|refus\w+|recom
 _DONE = re.compile(r"\b(?:s/p|status post|done|patent|open|post|had|has had|underwent|after|following|performed|working|functional|previous|prior|old|with|in place|treated|since|ago|last (?:week|month|year)|(?:19|20)\d\d|pseudophak\w+|aphak\w+|[ap]?ciol|ceiol)\b", re.I)
 KIN = r"(?:grand)?(?:mother|father|mom|mum|dad|ma|pa|sister|brother|son|daughter|aunt|uncle|cousin|wife|husband|spouse|parents?|siblings?|twin|child(?:ren)?|kids?)(?:'s)?"
 _KIN = re.compile(rf"\b{KIN}\b", re.I)
-_RIGHT, _LEFT = re.compile(r"\b(?:od|ou|rul|rll|bilateral|both (?:eyes|angles|corneas|lids|eyelids)|right (?:(?:upper |lower )?(?:eye)?lids?|eyes?|cornea|angle|and left))\b", re.I), re.compile(r"\b(?:os|ou|lul|lll|bilateral|both (?:eyes|angles|corneas|lids|eyelids)|left (?:(?:upper |lower )?(?:eye)?lids?|eyes?|cornea|angle|and right)|right and left)\b", re.I)
-
-
-def _eased(before: str, disease: str, after: str) -> bool:
-    """Is this infection or inflammation over? Its own part of the sentence says so ("right eye quiet, left eye endophthalmitis": the left is not), or
-    the very next one ("Uveitis OU, quiescent", "Pink eye, last year")."""
-    before, (own, *more) = re.split(r"[,;:]", before[-400:])[-1], re.split(r"[,;]", after[:400])
-    while more and _JUST_AN_EYE.fullmatch(more[0]):                           # "Anterior uveitis, left eye, inactive"
-        own += more.pop(0)
-    if more and (not sides(more[0]) or sides(more[0]) <= sides(before + own) or not sides(before + own)) and re.match(rf"\s*(?:now |it |is |was |has been |currently |all |well )*(?:{_OLD.pattern}|{_QUIET.pattern})", more[0], re.I) or more and re.search(r"\b(?:19|20)\d\d\b", more[0]):
-        own += " " + more[0]
-    if re.search(r"\b(?:fellow|other|opposite|contralateral) eye\b", own, re.I):
-        return True                                                           # which eye that is cannot be told here: a quiet line
-    past = any(int(y) < dt.date.today().year for y in _YEAR.findall(before + own))
-    return (past or bool(_OLD.search(before) or _OLD.search(disease + _AFTER_IT.sub(" ", own)) or _QUIET.search(before + disease + own))) and not _LIVE.search(before + disease + own)
+_RIGHT, _LEFT = re.compile(r"\b(?:od|(?-i:RE|R eye)|ou|rul|rll|bilateral|both (?:eyes|angles|corneas|lids|eyelids)|right (?:(?:upper |lower )?(?:eye)?lids?|eyes?|cornea|angle|and left))\b", re.I), re.compile(r"\b(?:os|(?-i:L eye)|ou|lul|lll|bilateral|both (?:eyes|angles|corneas|lids|eyelids)|left (?:(?:upper |lower )?(?:eye)?lids?|eyes?|cornea|angle|and right)|right and left)\b", re.I)
 
 
 def sides(text: str) -> frozenset:
@@ -142,12 +166,12 @@ def named(words: str, told: bool = False) -> list[tuple[str, int, int]]:
             if g == "infected cornea" and old and re.search(r"herpe|hsv|hsk|dendr", m[0], re.I):
                 here = "infected cornea, eased"
             if g in ("infected eye", "inflamed eye", "corneal ulcer"):                         # its own part of the sentence: "right eye quiet, left eye endophthalmitis"
-                if _eased(words[:a], m[0], words[b:]):
-                    here = "inflamed eye, eased" if g == "inflamed eye" else "infected eye, eased"
+                if _eased(words[max(0, a - 160):a], m[0], words[b:b + 160]):
+                    here = g + ", eased"
             if g == "narrow angle" and lpi is not None and (not lpi or eyes_named <= lpi):
                 here = "narrow angle, eased"
             out.append((here, a, b))
-    return out
+    return [x for x in out if not (x[0].endswith(", eased") and any(y[0] == x[0].removesuffix(", eased") and y[1] < x[2] and x[1] < y[2] for y in out))]      # "viral conjunctivitis" is no plain "conjunctivitis"
 
 
 # Only a denial, or a relative, right in front of the disease (or a relative right behind it) says it is not the patient's; every other wording
@@ -156,7 +180,7 @@ _NO = r"(?:(?:pt|patient|she|he) )?(?:no|not|not (?:yet )?on|denies|negative for
 _NOT_THEIRS = re.compile(rf"(?:^|[,;.:(\n])\s*(?:{_NO}|(?:(?:his|her|maternal|paternal) )?{KIN}(?: has| had| with| on)?)\s*[:-]?\s+(?:any |active |known )?(?:\w+(?: \w+)? (?:or|nor) |\w+ ?/ ?)?$|\b(?:without|not|non)[ -]+$", re.I)
 _THEIRS_NOT = re.compile(rf"\W{{1,3}}(?:(?:in|on) )?(?:(?:his|her|the|maternal|paternal) )?(?:family(?: history| hx)?|fhx?|{KIN})\W*(?:$|[,;.])", re.I)
 _HAS_IT = re.compile(r"\W+(?:\w+\W+)?(?:attack|flare|exacerbation|symptom|med|inhaler|treatment|episode)", re.I)   # "no asthma attacks lately": the asthma is theirs
-_RULED_OUT = re.compile(r"\W{0,3}(?:was |were |is |has been |have been )?(?:ruled out|excluded(?! from))\b", re.I)
+_RULED_OUT = re.compile(r"\W{0,3}(?:was |were |is |has been |have been )?(?:ruled out|excluded(?! from))\b|, (?:work-?up|testing) (?:was )?negative\b", re.I)
 
 
 @lru_cache(maxsize=4096)
@@ -170,11 +194,13 @@ def _groups(code: str, words: str) -> frozenset:
                 continue
             exact.add(g)
     # the words may say it more exactly than the code: "Anatomical narrow angle, LPI done", "History of herpes keratitis"
-    for g in ("infected cornea", "narrow angle", "infected eye", "inflamed eye"):
+    for g in ("infected cornea", "narrow angle", "infected eye", "inflamed eye", "corneal ulcer"):
         if g in found and g + ", eased" in exact and g not in exact:
             found.discard(g)
-    if "infected eye, eased" in exact and "corneal ulcer" not in exact:
-        found.discard("corneal ulcer")                                        # "Corneal ulcer, healed 2015"
+    for g in ("infected eye", "inflamed eye", "corneal ulcer", "torn capsule"):
+        if g in found | exact:
+            found.discard(g + ", eased")
+            exact.discard(g + ", eased")
     if len(found | exact) > 1:
         kidney = {g for g in found | exact if g.startswith("kidney")}
         if len(kidney) > 1:
@@ -201,7 +227,9 @@ def _code_eye(code: str) -> frozenset:
     return {"1": frozenset(["OD"]), "2": frozenset(["OS"]), "3": frozenset(["OD", "OS"])}.get(at, frozenset()) if c.startswith("H") else frozenset()
 
 
-_WELL = re.compile(r"\b(?:clear|normal|quiet|healthy|unaffected|fine|ok|okay|without|no)\b", re.I)
+WELL = re.compile(r"\b(?:clear|normal|quiet|healthy|unaffected|fine|ok|okay|without|no|never)\b", re.I)
+# "Stye, right", "Conjunctivitis L", "right: conjunctivitis"; not "right shoulder pain", "Dr. R Smith", "right hand dominant"
+_BARE = {e: re.compile(rf"(?<!hand )(?<!arm )(?<!leg )\b(?:{w})\b(?=\s*(?:$|[)\]:;,.<>]|and\b|worse\b|more\b|side\b))", re.I) for e, w in (("OD", "right|r"), ("OS", "left|l"))}
 
 
 def eyes(p: dict) -> frozenset:
@@ -212,11 +240,15 @@ def eyes(p: dict) -> frozenset:
     if p.get("eye") == "OU":
         return both
     words = p.get("description") or ""
-    named_ = sides(words)
-    if len(named_) != 1:                                                      # "Stye, right", "Conjunctivitis L", "Right: conjunctivitis. Left: clear"
-        parts = [x for x in re.split(r"[.;,]", words) if not _WELL.search(x)]
-        bare = frozenset(e for x in parts for e, r in (("OD", r"\b(?:right|r)\b(?!/)"), ("OS", r"\b(?:left|l)\b")) if re.search(r, x, re.I))
-        named_ = bare if len(bare) == 1 and (not named_ or re.search(r":", words)) else named_ or bare
+    parts = " , ".join(x for x in re.split(r"[.;,(]", words) if not WELL.search(x))        # "Iritis OD, OS clear"
+    named_ = sides(parts) or sides(words)
+    if len(named_) != 1:
+        bare = frozenset(e for e, r in _BARE.items() if r.search(parts))
+        first = re.match(r"\W*(right|left|[RL])\b(?!-| (?:hand|arm|leg|shoulder|hip|knee|side of|foot|breast|kidney))", words, re.I if not re.match(r"\W*[rl]\b", words) else 0)
+        if not bare and first and not re.search("[<>]", words) and any(first.end() <= a < first.end() + 20 and g in INTO_THE_EYE | {"infected cornea", "corneal ulcer"} for g, a, _ in named(words)):
+            bare = frozenset(["OD" if first[1][0] in "rR" else "OS"])         # "Right iritis", "R corneal ulcer"
+        bare = both if re.search(r"\b(?:R ?[<>]=? ?L|L ?[<>]=? ?R)\b", words) else bare
+        named_ = bare if len(bare) == 1 and (not named_ or ":" in words) else named_ or bare
     return named_ or _code_eye(str(p.get("code") or "")) or both
 
 

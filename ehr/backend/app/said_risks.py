@@ -114,6 +114,8 @@ def _denied(before: str, after: str, cue: str = "") -> bool:
     before, after = before[-400:], after[:200]          # one endless sentence must not make this slow
     start = max((m.end() for m in ANEW.finditer(before)), default=0)
     own = "" if cue.lower() == "allergic" and re.match(r"\s*to\b", after) and re.search(r"[,;]\s*(?:also )?$", before) else before[start:]
+    if KIN.search(own) and not NOT.search(own) and re.search(r"\b(?:so am i|me,? too|and i am,? too|as am i)\b", after, I):
+        return False                                                          # "My daughter is allergic to sulfa and so am I"
     return bool(NOT.search(own) or KIN.search(own) or NONE_AFTER.match(after) or KIN_AFTER.match(after))
 
 
@@ -148,8 +150,8 @@ def _statements(text: str):
 
 _WHO = re.compile(r"\b(?:(he|his|him)|(she|her|hers)|(i|my|me|we|you|your|patient|pt))\b", I)
 _THEIR_KIN = re.compile(r"\b(?:my|your) (?:\w+ )?(?:(husband|father|dad|brother|son|uncle|grandfather|grandpa|grandson|boyfriend)|(wife|mother|mom|mum|sister|daughter|aunt|grandmother|grandma|granddaughter|girlfriend)|(partner|spouse|cousin|friend|child|twin|roommate|neighbou?r))\b", I)
-# "Here with his daughter. She reports a history of asthma.": she tells it, the patient has it
-_TELLS = re.compile(r",? (?:also |just |now |still |then |clearly )*(?:reports?|reported|says?|said|states?|stated|confirms?|confirmed|mentions?|mentioned|tells?|told|adds?|added|notes?|noted|explains?|explained|writes?|wrote|finds?|found|diagnosed|gives?|gave|describes?|described|translates?|thinks|believes)\b", I)
+# "She has asthma", "he's in hospital with his heart failure": only then can it be the relative's. "She reports", "she listed", "he found" tell of the patient.
+_HAS_IT_THEN = re.compile(r"(?:(?:'s|'d)\b|\s+(?:also |just |now |still |then |always |really |already )*(?:(?:is|was)(?! (?:here|concerned|worried|afraid|asking|telling|saying|reporting|sure|certain|aware|his|her|the one)\b)|has|had|have|got|gets|suffers?|takes?|uses?|does|died|passed|been|just|went)\b)", I)
 _HIS_WIFE = re.compile(r"\bhis (?:\w+ )?(?:wife|mother|mom|sister|daughter|aunt|grandmother|girlfriend)\b", I)
 _HER_HUSBAND = re.compile(r"\bher (?:\w+ )?(?:husband|father|dad|brother|son|uncle|grandfather|boyfriend)\b", I)
 
@@ -160,7 +162,10 @@ def _relative(sent: str, at: int, ctx: tuple[bool, str]) -> bool:
     it becomes a quiet line instead of a stop."""
     speaks, before = ctx
     who = [m for m in _WHO.finditer(sent[:at]) if not _HIS_WIFE.match(sent, m.start()) and not _HER_HUSBAND.match(sent, m.start())]
-    if not who or who[-1][3] or _TELLS.match(sent, who[-1].end()):
+    if not who or who[-1][3]:
+        return False
+    subject = [m for m in who if m[0].lower() in ("he", "she")]
+    if subject and not _HAS_IT_THEN.match(sent, subject[-1].end()):
         return False
     he, words = bool(who[-1][1]), f"{before} {sent[:who[-1].start()]}"
     if speaks:                                            # the patient says "I" of themselves
@@ -195,7 +200,7 @@ def allergies(text: str) -> list[dict]:
                 continue
             told = sent[max(0, m.start() - 60):]
             if not re.match(r"\s*(?:,|(?:and|or|for|(?:eye )?drops?|pills?)\b)", after):      # "itching from allergies, ketotifen twice a day" is the treatment
-                heard(_walk(after, skip=bool(re.match(r"\s*(?:to\b|:|includ)", after))), told)
+                heard(_walk(after, skip=bool(re.match(r"\s*(?:to\b|:|includ|are\b)", after))), told)
             if re.match(r"allerg(?:y|ies)|sensitivity|intolerance", m[0], I) or m[0].lower() == "allergic" and not re.match(r" (?:to|conjunctiv|react|rhin|bleph|derm|response|disease|shiner|eye|kerat|\w*itis)", after, I) and not re.match(r"\s*(?:eye )?(?:drops?|pills?)\b", after, I):         # "a sulfa allergy", "penicillin and sulfa allergies"
                 words = _TOKEN.findall(before[-120:])
                 names, i = [], len(words) - 1
@@ -213,9 +218,10 @@ def allergies(text: str) -> list[dict]:
             name = _names(words, len(words) - 1)[0]
             if name and not _denied(sent[max(0, m.start() - 400):m.start()], ""):
                 heard([name], sent[max(0, m.start() - 60):])
-        for m in re.finditer(r"\b(?:took|take|used?|after|on|with) ([a-z][a-z-]+)\b[^.;]{0,30}\b(?:face|throat|lips?|tongue)\b[^.;]{0,15}\b(?:swell\w*|swollen|clos\w+)", sent, I):
-            if _names([m[1]], 0)[0] and not _denied(sent[max(0, m.start() - 400):m.start()], "") and not KIN.search(m[0]):      # "I took Septra and my face swelled up"
-                heard([_names([m[1]], 0)[0]], sent[max(0, m.start() - 60):])
+        for m in re.finditer(r"\b(?:took|take|used?|after|on|with) ([a-z][a-z-]+)\b[^.;]{0,30}\b(?:face|throat|lips?|tongue)\b[^.;]{0,15}\b(?:swell\w*|swollen|clos\w+)|\b(?:gave (?:her|him|me)|after) ([a-z][a-z-]+) (?:once )?(?:and |then |,)?(?:she|he|i) (?:broke out|had (?:hives|a rash)|got (?:hives|a rash)|swelled)", sent, I):
+            word = m[1] or m[2]
+            if _names([word], 0)[0] and not (NOT.search(sent[max(0, m.start() - 400):m.start()]) if m[2] else _denied(sent[max(0, m.start() - 400):m.start()], "")) and not KIN.search(m[0]):      # "I took Septra and my face swelled up"
+                heard([_names([word], 0)[0]], sent[max(0, m.start() - 60):])
         # "penicillin gave her hives", "sulfa makes her break out"
         for m in re.finditer(r"\b(?:gave|gives|give|caused|causes|makes|made|makes?)\b", sent, I):
             near = _TOKEN.findall(sent[m.end():m.end() + 80])[:8]
@@ -240,26 +246,34 @@ SPOKEN = {
     "salts": ("low sodium or potassium", ""), "pregnancy": ("pregnancy", ""),
     "infected cornea": ("herpes, fungal or similar infection of the cornea", ""), "narrow angle": ("narrow angle", ""), "narrow angle, eased": ("narrow angle, opened", ""),
     "infected eye": ("an infection in or around the eye", ""), "inflamed eye": ("inflammation inside the eye", ""),
-    "infected eye, eased": ("an earlier infection in or around the eye", ""), "inflamed eye, eased": ("earlier or quiet inflammation inside the eye", ""),
-    "corneal ulcer": ("an infected corneal ulcer", ""), "torn capsule": ("no intact posterior lens capsule", ""),
+    "infected eye, eased": ("an infection in or around the eye, perhaps an earlier one", ""), "inflamed eye, eased": ("inflammation inside the eye, perhaps earlier or quiet", ""),
+    "corneal ulcer": ("an infected corneal ulcer", ""), "corneal ulcer, eased": ("an earlier corneal ulcer", ""), "torn capsule": ("no intact posterior lens capsule", ""), "torn capsule, eased": ("an anterior chamber or sutured lens, or a torn capsule", ""),
 }
 # Before every injection somebody talks about infection: "risk of endophthalmitis", "call for any sign of infection". These words, in front of the disease
 # or in its own part of the sentence, say that it is only talked about.
 _INJECTED = r"injection|shot|" + "|".join(n for n, x in sorted(cds.NAMES.items()) if any("into the eye" in cds.DRUGS[i].risks for i in x))
-_ADVICE = re.compile(r"\b(?:risks?|consent\w*|parq|precautions?|warn\w*|signs? of|signs? and|symptoms? of|prevent\w*|prophyla\w+|avoid\w*|complications?|such as|including|includ\w+|danger\w*|hand-?outs?|leaflets?|instructions?|reduc\w+|lower\w*|minimi[sz]\w+|against|"
-                     r"rare(?:ly)?|chances?|(?:in|out of) (?:\w+ ){0,2}(?:hundred|thousand)|\d in \d[\d,]*|fear\w*|until proven|gone over with|in case|unless|benefits?|alternatives?|counsel\w*|educat\w+|return (?:if|for|with|precautions?|immediately)|call (?:if|for|us|me|with|immediately)|watch(?:ing)? (?:out )?for|infections? like|understands?|aware)\b", I)
-# Weaker ones: "discussed iritis" is talk, "Iritis left eye, discussed with the patient" is a finding (its own part names the eye).
-_TALK = re.compile(r"\b(?:discuss\w*|explain\w*|review\w*|worr\w+|could|can|may|might|would|if|ask\w*|talked|went over|main concern|mentioned)\b", I)
-_FALSE_ALARM = re.compile(r"^\W*(?:was |is |has been )?(?:thought unlikely|less likely|felt to be unlikely)\b", I)
+_ADVICE = re.compile(r"\b(?:(?<!high )(?<!high-)risks?|read about|scared of|afraid of|per ?cent|in the stud(?:y|ies)(?! eye)|otherwise you|consent\w*|parq|precautions?|warning signs?|prophyla\w+|such as|hand-?outs?|leaflets?|sheet|instructions?|(?:in|out of) (?:\w+ ){0,2}(?:hundred|thousand)|\d in \d[\d,]*|chances?|in case|benefits?|alternatives?|counsel\w*|educat\w+|"
+                     r"return (?:if|for|with|precautions?|immediately|sooner)|come back|call (?:if|for|us|me|with|immediately)|watch(?:ing)? (?:out )?for|infections? like|red flags?|until proven|gone over with|"
+                     r"(?:may|might|could|can|would) (?:also |then |even )?(?:get|develop|cause|lead|happen|occur|have|mean|follow)|(?:reduc\w+|lower\w*|minimi[sz]\w+|prevent\w*|avoid\w*) (?:the |any |your |her |his |an? )*(?:risks?|chances?|infections?|endophthalmitis)|against|as (?:\w+ )?cover|cover\b|people|patients|cases)\b", I)
+# Weaker ones count only when no eye is named with the disease: "discussed infection" is talk, "We talked about her iritis in the left eye" is a finding.
+_TALK = re.compile(r"\b(?:discuss\w*|explain\w*|review\w*|worr\w+|fear\w*|concern\w*|could|can|may|might|would|if|unless|ask\w*|talk\w*|went over|mentioned|signs?|symptoms?|warn\w*|prevent\w*|avoid\w*|complications?|includ\w+|danger\w*|reduc\w+|lower the|lowers|minimi[sz]\w+|rare(?:ly)?|uncommon|"
+                   r"understands?|aware|told|big one|how)\b", I)
+_SEEN = re.compile(r"\b\d(?:\.\d)? ?\+|\b(?:\d|one|two|three|four) plus\b|\b(?:active|purulent|hypopyon|kps?|flare|vitreous tap|tap and inject|i (?:can )?see|there (?:is|are)|shows?|has|got)\b", I)      # an exam sign: it is there
 
 
-def _only_talk(sent: str, a: int, b: int) -> bool:
-    """Is an infection or inflammation of the eye at sent[a:b] only part of a consent talk or of advice?"""
-    before, after = sent[max(0, a - 400):a], sent[b:b + 300]
+def _only_talk(sent: str, a: int, b: int, eye: bool) -> str:
+    """Is an infection or inflammation of the eye at sent[a:b] part of a consent talk or of advice? "yes"; "maybe" when it also names the eye: then it
+    becomes a quiet line; "" for a finding. A word that is not in these lists never makes it silent."""
+    before, after = sent[max(0, a - 300):a], sent[b:b + 200]
     own = re.split(r"[,;:]", before)[-1] + sent[a:b] + re.split(r"[,;]", after)[0]
-    if _ADVICE.search(before) or _ADVICE.search(own) or _TALK.search(own) or _FALSE_ALARM.match(after):
-        return True
-    return not dx.sides(own) and bool(_TALK.search(before) or _ADVICE.search(after) or _TALK.search(after))
+    advice = _ADVICE.search(before) or _ADVICE.search(own) or not eye and _ADVICE.search(after)
+    if re.search("purulent", sent[a:b], I):
+        return ""
+    if _SEEN.search(own.replace(sent[a:b], " ")) and not _ADVICE.search(own) or _SEEN.search(re.split(r"[;:]", after)[0][:80]) and eye:
+        return ""
+    if advice:
+        return "maybe" if eye else "yes"
+    return "" if eye else "yes" if _TALK.search(before) or _TALK.search(after) else ""
 
 
 # Where a new statement begins inside a sentence: "not on timolol because of asthma", "no pain, history of COPD", "no known allergies past
@@ -268,7 +282,7 @@ _STARTS = re.compile(rf";|\b(?:due to|because|secondary to|but|except(?: for)?|o
                      r"(?<!if )(?<!when )(?<!unless )\b(?:she|he|i|they|patient|pt|you|the patient)(?:'s|'ve)? (?:also |now |already |then |still |both |himself |herself |myself )*(?:reports?|has|is|had|have|does have|do have|am|are|gets?|uses)\b(?! not?\b)", I)
 _DENIES = re.compile(r"\b(?:no|not(?! only)|never|den(?:y|ies|ied|ying)|without|isn'?t|aren'?t|doesn'?t|don'?t|didn'?t|hasn'?t|haven'?t|wasn'?t|cannot|can'?t|ruled out|excluded|neg(?:ative)? for|free of|nor|neither|absence of|rather than|instead of|misdiagnosed with|outgr[eo]w\w*)\b", I)
 # a "no" that is about something else: "no improvement of the ulcer", "not well controlled asthma", "no inhaler for COPD"
-_OTHER_NO = re.compile(r"\b(?:no|not|never|without|isn'?t|hasn'?t|doesn'?t|don'?t)\b (?:[\w-]+ ){0,2}?(?:improve\w*|change|better|well|controlled|heal\w*|resolv\w*|inhalers?|oxygen|o2|hospitali\w+|admi\w+|flares?|exacerbations?|increase\w*|worse\w*|compliant|takes?|taking|use|using|wearing|treatment|meds?|medications?)\b(?! or\b| nor\b|/)", I)
+_OTHER_NO = re.compile(r"\b(?:no|not|never|without|isn'?t|hasn'?t|doesn'?t|don'?t)\b (?:[\w-]+ ){0,2}?(?:understand|know|improve\w*|change|better|well|controlled|heal\w*|resolv\w*|inhalers?|oxygen|o2|hospitali\w+|admi\w+|flares?|exacerbations?|increase\w*|worse\w*|compliant|takes?|taking|use|using|wearing|treatment|meds?|medications?)\b(?! or\b| nor\b|/)", I)
 _ABOUT = re.compile(r"\b(?:if|unless|in case|risks?|watch(?:ing)? for|call(?: us| me)? (?:for|if)|contraindicat\w+|avoid\w*(?: \w+){0,2} (?:in|with|if)|(?:use|using|give|take|taking) (?:it|this|that|them) (?:with|in)|"
                     r"(?:can|could|may|might) (?:cause|lead|trigger|worsen|make|reactivate|develop|slow|lower|get|become|result)|should (?:he|she|they|you)|causes?|leads? to|(?:side|adverse) (?:effects?|reactions?|events?)|dangerous|(?:problems?|issues?|bad) (?:in|with|for)|off limits|worsens?|(?:signs?|symptoms?) of|precautions?|works? (?:in|at|for|with)|"
                     r"(?:screen\w*|test\w*|check\w*)(?: me| him| her| you)? for|(?:ask\w*|know|specifically|inquir\w+|worry) (?:about|if|whether)|counsel\w*|warn(?:ed|ing)?|(?:discussed|advised|explained|reviewed|went over|talked about)|(?:people|patients|persons|those|someone|anyone|anybody) with|(?:people|patients|persons|those) who|to (?:prevent|avoid|exclude|rule out)|"
@@ -285,6 +299,7 @@ _UNSURE = re.compile(r"\b(?:consider\w*|possib\w+|rule out|r/o|work-?up|suspect\
 _BARE_ITEM = re.compile(r"(?:[\w -]{0,40}\b(?:or|nor|and))?\s*(?:(?:or|nor|and|any|a|known|active|prior|chronic|severe) )*(?!on\b|has\b|had\b|with\b|positive\b|s/p\b|stable\b)(?:[\w-]+ )?$", I)
 
 
+_BARE_SIDE = re.compile(r"\bon the (?:right|left)\b|\b(?:right|left)\W+(?:\w+\W+)?$|^\W*(?:right|left)\b", I)
 _NO_HISTORY = re.compile(rf"(?:{_DENIES.pattern}|\b(?:family|fam|paternal|maternal)\b)(?: (?:any|a|an|known|past|prior|previous|personal|family|or|and|significant|relevant|have|has|having|give|report|definite|strong|such))*\W*$", I)
 
 
@@ -293,11 +308,12 @@ def _begins(before: str) -> int:
     return max((m.end() for m in _STARTS.finditer(before) if "history" not in m[0].lower() or not _NO_HISTORY.search(before[:m.start()])), default=0)
 
 
-def _not_theirs(sent: str, a: int, b: int) -> bool:
+def _not_theirs(sent: str, a: int, b: int, found: bool = False, in_eye: bool = False) -> bool:
     """Is the disease named at sent[a:b] denied, somebody else's, or only talked about? A "no" holds inside its own part between commas; across
-    commas only while a plain list goes on ("Denies asthma, COPD, or heart failure"). When unsure the answer is no: a warning too many is one press."""
+    commas only while a plain list goes on ("Denies asthma, COPD, or heart failure"). When unsure the answer is no: a warning too many is one press.
+    `found`: it stands beside an eye, so "discussed the iritis in her left eye" is a finding."""
     before, after = sent[max(0, a - 400):a], sent[b:b + 200]
-    if _AFTER.match(after) or _KIN_HAS_IT.match(after) or _ABOUT_AFTER.match(after):
+    if _AFTER.match(after) or _KIN_HAS_IT.match(after) or not found and _ABOUT_AFTER.match(after):
         return True
     rest = _LIST_AFTER.match(after)                                           # "Asthma, COPD, heart block: no"
     if rest and all(dx.body(x) or not x.strip() for x in re.split(r",|/|\band\b|\bor\b", rest[1])):
@@ -308,7 +324,9 @@ def _not_theirs(sent: str, a: int, b: int) -> bool:
         return True
     parts = [_OTHER_NO.sub(" ", x) for x in re.split("[,:]", before[start:])]
     own = parts[-1]
-    if _ABOUT.search(before[start:]) and not re.search(r"\b(?:his|her|my|your) (?:\w+ )?$", own, I) or _KIN.search(own):
+    if in_eye and (re.search(r"\b(?:gave|passed|infected) (?:me|her|him|it)\b[^,;]*$|\bhis (?:wife|mother|daughter|sister)\b.*\bhis (?:\w+ )?$|\bher (?:husband|father|son|brother)\b.*\bher (?:\w+ )?$", own, I)):
+        return False                                                          # "Her grandson gave her pink eye", "His wife puts the drops in for his iritis"
+    if not found and _ABOUT.search(before[start:]) and not re.search(r"\b(?:his|her|my|your) (?:\w+ )?$", own, I) or _KIN.search(own):
         return True
     if re.search(r"\b(?:his|her|my|your) (?:\w+ )?$", own, I):                # "no change in her COPD"
         return bool(re.search(r"\boutgr[eo]w", own, I))
@@ -343,14 +361,16 @@ def diseases(text: str, kin: dict | None = None) -> dict[str, tuple[str, str | N
     out: dict[str, tuple[str, str | None]] = {}
     last, missed = "", {}
     for sent, _, ctx in _statements(text):
-        everywhere = dx.sides(sent)
         if missed and re.match(r"\W*(?:me,? too|so do i|same (?:here|with me)|i (?:have|had|got) it,? (?:too|as well))\b", sent, I):       # "My father had heart failure. I got it as well."
             out.update({g: v for g, v in missed.items() if g not in out})
         missed = {}
         # "My mother has glaucoma. She also has asthma.", "My dad passed last month. He had heart failure."
-        hers = bool(re.match(r"(?:she|he) also\b", sent, I) and _KIN.search(last) or re.match(r"(?:she|he)\b", sent, I) and re.match(rf"(?:\w+, )?my (?:\w+ )?{dx.KIN}\b", last, I)) and not re.search(r"\bI(?:'ve)? (?:also )?(?:have|had|got)\b", sent)
+        hers = bool(re.match(r"(?:she|he) also\b", sent, I) and _KIN.search(last) or re.match(r"(?:she|he)\b", sent, I) and re.match(rf"(?:\w+, )?my (?:\w+ )?{dx.KIN}\b", last, I) and _HAS_IT_THEN.match(sent, re.match(r"\w+", sent).end())) and not re.search(r"\bI(?:'ve)? (?:also )?(?:have|had|got)\b", sent)
         last = sent
-        for group, a, b in dx.named(sent, told=True):
+        whole = sent
+        for group, a, b in dx.named(whole, told=True):
+            if len(whole) > 1500:                                             # one endless sentence must not make this slow
+                sent, a, b = whole[max(0, a - 600):b + 600], min(a, 600), min(a, 600) + b - a
             if group not in SPOKEN and not group.startswith("kidney") or out.get(group, ("", "OD"))[1] is None:      # said before, of either eye
                 continue
             before = sent[max(0, a - 40):a]
@@ -359,31 +379,41 @@ def diseases(text: str, kin: dict | None = None) -> dict[str, tuple[str, str | N
                 continue                                                      # "do not get pregnant on this", "been pregnant twice", "during her pregnancy"
             if group == "narrow angle" and re.match(r"\W+(?:risk|symptoms?|(?:warning )?signs?|precautions?)\b", sent[b:], I) or group == "kidney" and re.search(r"\boff\W+$", before, I):
                 continue
-            if hers or _not_theirs(sent, a, b) or group in dx.INTO_THE_EYE | {"corneal ulcer"} and _only_talk(sent, a, b):
+            in_eye = group in dx.INTO_THE_EYE or group == "corneal ulcer"
+            near = re.split("[,;]", sent[:a])[-1] + sent[a:b] + re.split("[,;]", sent[b:])[0]
+            at_eye = in_eye and bool(dx.sides(near) or dx.JUST_AN_EYE.match((re.split("[,;]", sent[b:]) + [""])[1]) or _BARE_SIDE.search(near))
+            talk = _only_talk(sent, a, b, at_eye) if in_eye else ""
+            mine = bool(re.search(r"\bmy $", sent[:a], I))                     # "My daughter is a nurse. She told me my asthma ..."
+            if hers and not mine or _not_theirs(sent, a, b, at_eye, in_eye) or talk == "yes":
                 if group in SPOKEN and _KIN.search(sent[:a]):
                     missed[group] = (_quote(f"{sent} (the patient has it too)"), None)
-                    if re.search(r"^[^.;]*\b(?:so do i|me,? too|(?:and|as) i do,? too|and i(?: do)? (?:too|as well)|i have it (?:too|as well))\b", sent[b:], I):       # "My husband has asthma and so do I."
+                    if re.search(r"^[^.;]*\b(?:so do i|me,? too|so am i|(?:and|as) i do,? too|and i(?: do)? (?:too|as well)|i have it (?:too|as well))\b", sent[b:], I):       # "My husband has asthma and so do I."
                         out.setdefault(group, missed[group])
                 continue
             if _relative(sent, a, ctx):
                 if kin is not None:
                     kin.setdefault(group, _quote(sent[max(0, a - 60):]))
                 continue
-            if group in ("infected eye", "inflamed eye") and re.search(r"\b(?:had|got) (?:\w+ ){0,3}$", sent[:a], I) and re.match(r"\s+(?:after|from|with|to) (?:the |her |his |an? |last )*(?:%s)\b" % _INJECTED, sent[b:], I) and not re.search(r"\b(?:still|now|persist\w*|ongoing|week|days?)\b", sent[b:], I):
+            if group in ("infected eye", "inflamed eye") and re.search(r"\b(?:had|got) (?:\w+ ){0,3}$", sent[:a], I) and re.match(r"\s+(?:after|from|with|to) (?:the |her |his |an? |last )*(?:%s)\b" % _INJECTED, sent[b:], I) and not re.search(r"\b(?:still|now|persist\w*|ongoing|week|days?|since|today|(?:mon|tues|wednes|thurs|fri|satur|sun)day|yesterday)\b", sent[b:], I):
                 group += ", eased"                                            # "She had uveitis after Eylea": the reaction to a drug of the past
+            if talk == "maybe" and group + ", eased" in dx.DISEASES:
+                group += ", eased"
             eye = None
             if dx.DISEASES[group][3]:
                 left, right = re.split(r"[,;]|\band\b", sent[:a])[-1], re.split(r"[,;]|\band\b", sent[b:])[0]
                 own = left + sent[a:b] + right
                 bare = {x.lower() for x in re.findall(r"(?<!that's )(?<!all )\b(right|left)\b(?! now\b| away\b| (?:eye|cornea|angle)s?\b)", own, I)}      # "the right shows a dendrite"
-                at_it = re.search(r"(?:^|[:;,]\s*|\b(?:an?|exam|shows|has) )(right|left)(?:\s*:)?\s+(?:\w+ )?$", sent[:a], I)      # "Right preseptal cellulitis", "right stye", "Right: conjunctivitis"
+                at_it = re.search(r"(?:^|[:;,]\s*|\b(?:an?|exam|shows|has|on the) )(right|left)(?:\s*[:,])?\s+(?:\w+ )?$", sent[:a], I)      # "Right preseptal cellulitis", "right stye", "Right: conjunctivitis"
                 bare |= {at_it[1].lower()} if at_it else set()
                 if at_it and not dx.sides(own):
                     own = f"the {at_it[1]} {own}"
                 earlier = re.split("[,;]", sent[:a])
-                if not dx.sides(own) and len(earlier) > 1 and dx.sides(earlier[-2]) and dx._JUST_AN_EYE.fullmatch(earlier[-2]) and not dx._JUST_AN_EYE.fullmatch((re.split("[,;]", sent[b:]) + [""])[1]):
+                if not dx.sides(own) and len(earlier) > 1 and dx.sides(earlier[-2]) and dx.JUST_AN_EYE.fullmatch(earlier[-2]) and not dx.JUST_AN_EYE.fullmatch((re.split("[,;]", sent[b:]) + [""])[1]):
                     own = earlier[-2] + own                                   # "Right eye, viral conjunctivitis, and left eye clean"
-                eye = "".join(dx.sides(own)) or ("" if len(bare) > 1 or bare and not re.search(r"\bthe (?:right|left)\b", own, I) else "OD" if "right" in bare else "OS" if bare else "".join(everywhere))
+                eye = "".join(dx.sides(own)) or ("" if len(bare) > 1 or bare and not re.search(r"\bthe (?:right|left)\b", own, I) else "OD" if "right" in bare else "OS" if bare else "".join(dx.sides(" , ".join(x for x in re.split("[,;]", sent) if not dx.WELL.search(x)))))
+            also = re.search(r"\b(?:and now|now|active|still|new)(?: also| one| on| in| the)* (left|right|os|od)\b", sent[b:], I) if in_eye else None
+            if also and eye and eye != {"r": "OD", "l": "OS"}.get(also[1][0].lower(), also[1].upper()):
+                eye = None                                                    # "Iritis resolved OD, active OS", "Stye right lid gone, now one on the left lid"
             eye = eye if eye in ("OD", "OS") else None
             if group in out:
                 out[group] = (out[group][0], eye if eye == out[group][1] else None)
@@ -406,7 +436,7 @@ def diseases(text: str, kin: dict | None = None) -> dict[str, tuple[str, str | N
     return {g: v for g, v in out.items() if g in SPOKEN}
 
 
-_ID = {"lung": "saidlungs", "infected eye": "saideyeinf", "infected eye, eased": "saideyeinfo", "inflamed eye": "saideyeflam", "inflamed eye, eased": "saideyeflamo", "corneal ulcer": "saidulcer", "torn capsule": "saidcapsule"}      # cds._rid keeps 12 letters
+_ID = {"lung": "saidlungs", "infected eye": "saideyeinf", "infected eye, eased": "saideyeinfo", "corneal ulcer, eased": "saidulcero", "inflamed eye": "saideyeflam", "inflamed eye, eased": "saideyeflamo", "corneal ulcer": "saidulcer", "torn capsule": "saidcapsule", "torn capsule, eased": "saidcapsulo"}      # cds._rid keeps 12 letters
 _LEVEL = {"": 0, "info": 1, "stop": 2}
 
 
@@ -427,7 +457,7 @@ def _holds(p: dict, group: str, eye: str | None, words: str = "") -> bool:
     here = dx.groups(p)
     if group == "kidney, unstaged":
         return any(g.startswith("kidney") for g in here)
-    return (group in here or group.endswith(" eye, eased") and group.removesuffix(", eased") in here or group == "narrow angle" and "narrow angle, eased" in here and not re.search(r"\b(?:again|recurr\w+|closed|occluded|acute)\b", words, I)) and (not dx.DISEASES[group][3] or eye is None or eye in dx.eyes(p))
+    return (group in here or group.endswith((" eye, eased", "ulcer, eased")) and group.removesuffix(", eased") in here or group == "narrow angle" and "narrow angle, eased" in here and not re.search(r"\b(?:again|recurr\w+|closed|occluded|acute)\b", words, I)) and (not dx.DISEASES[group][3] or eye is None or eye in dx.eyes(p))
 
 
 def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
@@ -436,7 +466,7 @@ def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
            for a in allergies(text) if not _covered(a["substance"], lists["allergies"], a["quote"])]
     found, kin = [], {}
     own = diseases(text, kin)
-    for group, (words, eye) in [*own.items(), *((g, (w, None)) for g, w in kin.items() if g in SPOKEN and g not in own and g not in dx.INTO_THE_EYE)]:
+    for group, (words, eye) in [*own.items(), *((g, (w, None)) for g, w in kin.items() if g in SPOKEN and g not in own)]:
         if not any(_holds(p, group, eye, words) for p in lists["problems"]):
             name, why = SPOKEN[group]
             found.append({"problem_id": _ID.get(group) or "said" + re.sub(r"\W", "", group), "code": None, "group": group, "description": name, "eye": eye,
