@@ -151,7 +151,8 @@ export default function Tasks() {
           <div key={t.task_id} className="li" style={{ flexWrap: "wrap" }}>
             <i className="sdot ready" style={{ margin: "5px 0 0" }} aria-hidden="true" />
             <div style={{ flex: "1 1 260px", minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye, t.title)}
-              <div className="m" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} <LanguageChip p={t} /> · {t.due_on ? `${t.due_on < today ? "overdue since" : "due"} ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div></div>
+              <div className="m" style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} <LanguageChip p={t} /> · {t.due_on ? `${t.due_on < today ? "overdue since" : "due"} ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div>
+              {t.wait && <p className="bad" role="alert" data-testid="wait" style={{ margin: "4px 0 0" }}><b>WAIT, ask the doctor before it is called in.</b> New on the chart since it was ordered: {t.wait}</p>}</div>
             <div className="r">
               {t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span>
               {(t.kind === "follow-up" || t.title.startsWith("Call the patient: come")) && <button className="mini" onClick={() => go("/schedule")}>Book</button>}

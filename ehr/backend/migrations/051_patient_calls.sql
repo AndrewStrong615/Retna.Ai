@@ -41,7 +41,8 @@ CREATE INDEX call_answers_call ON call_answers (call_id, answered_at DESC);
 -- what the staff do about an answer: tell the patient (kind 'call'), send the refill (kind 'rx', refill_of = the line; med_list.stop takes it back with the line)
 ALTER TABLE tasks ADD COLUMN call_id uuid REFERENCES patient_calls, ADD COLUMN refill_of uuid REFERENCES medications,
   ADD COLUMN refill_off text,      -- a refill that is not wanted any more (its status alone does not say it: it may have been called in): why, in words the front desk may read
-  ADD COLUMN news jsonb;           -- the front desk's task about refills: {task_id of the refill: true = it is ordered, false = it does not come}. Closed as done = the patient has heard it (med_list.refill_news)
+  ADD COLUMN cancel_at_pharmacy boolean NOT NULL DEFAULT false,      -- a refill that is, or may be, at the pharmacy and is not wanted: until the technician has told the pharmacy
+  ADD COLUMN news jsonb;           -- the front desk's task about refills: {task_id of the refill: true = it is ordered, else why it does not come}. Closed as done = the patient has heard it (med_list.refill_news)
 CREATE INDEX tasks_call ON tasks (call_id) WHERE call_id IS NOT NULL;
 CREATE INDEX tasks_news ON tasks USING gin (news) WHERE news IS NOT NULL;
 CREATE INDEX tasks_refill ON tasks (refill_of) WHERE refill_of IS NOT NULL;

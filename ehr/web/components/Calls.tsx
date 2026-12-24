@@ -167,7 +167,10 @@ export function DoctorCalls({ patient, answered, hold, again }: { patient?: stri
   const [mine, setMine] = useState<Record<string, { c: Call; now: Sent; change?: boolean }>>({});   // answered here: stays as one line with "Change", so that a slip of the finger can be put right
   const [note, setNote] = useState<{ id: string; text: string } | null>(null);   // why a press did nothing, when its card is gone (another doctor was faster)
   const [fold, setFold] = useState<boolean | null>(null);
-  useEffect(() => askBeforeLeaving(() => (Object.values(at.current).includes("sent") ? "It is not known yet whether your answer to a patient's call has arrived. Leave anyway?" : Object.values(text.current).some((t) => t.trim()) ? "Your answer to a patient's call is not sent yet. Leave anyway?" : "")), []);
+  const unsure = useRef(false);   // a refill was taken back and no reply came: until the list has been read again
+  const epochs = useRef<Record<string, number>>({});   // a card whose old message is over is drawn anew
+  useEffect(() => { unsure.current = false; }, [rows]);
+  useEffect(() => askBeforeLeaving(() => (Object.values(at.current).includes("sent") ? "It is not known yet whether your answer to a patient's call has arrived. Leave anyway?" : unsure.current ? "It is not known yet whether the refill was taken back. Leave anyway?" : Object.values(text.current).some((t) => t.trim()) ? "Your answer to a patient's call is not sent yet. Leave anyway?" : "")), []);
   const one = async (id: string) => (await api<Call[]>(`/calls?call_id=${id}`))[0];   // one call as it stands now, answered or not
   const [opening, setOpening] = useState("");
   /** An answered call becomes a card again, as it stands NOW: another doctor may have answered it since. */
@@ -179,9 +182,9 @@ export function DoctorCalls({ patient, answered, hold, again }: { patient?: stri
   /** With every new list the green lines are read again too: the call may have been asked again, or answered by somebody else, and a refill may have ended. */
   const lines = useRef(mine); lines.current = mine;
   useEffect(() => {
-    const ids = Object.values(lines.current).filter((x) => !x.change).map((x) => x.c.call_id).slice(0, 50);
+    const asked = Object.fromEntries(Object.values(lines.current).filter((x) => !x.change).slice(0, 50).map((x) => [x.c.call_id, x.now.answer_id])), ids = Object.keys(asked);
     if (rows && ids.length) void api<Call[]>(`/calls?${ids.map((id) => `call_id=${id}`).join("&")}`, { background: true }).then((got) => whenFree(() => setMine((m) => {
-      const over = ids.filter((id) => m[id] && !m[id].change && got.find((c) => c.call_id === id)?.answer_id !== m[id].now.answer_id);
+      const over = ids.filter((id) => m[id] && !m[id].change && m[id].now.answer_id === asked[id] && got.find((c) => c.call_id === id)?.answer_id !== m[id].now.answer_id);
       if (over.length && busy()) return m;      // nothing moves while something is typed
       if (over.length) moved();
       return Object.fromEntries(Object.entries(m).filter(([id]) => !over.includes(id)).map(([id, x]) => { const c = got.find((g) => g.call_id === id); return [id, c && !x.change && c.answer_id === x.now.answer_id ? { ...x, c } : x]; }));
@@ -194,7 +197,7 @@ export function DoctorCalls({ patient, answered, hold, again }: { patient?: stri
       if (!c || !ours || at.current[id] !== "sent" || c.answer_id === stood.current(id)) return;   // nothing has arrived yet: the card and its message stay
       const came = c.given?.some((g) => ours.includes(g));
       if (c.answer_id && ours.includes(c.answer_id)) { shut(id); setNote(null); if (c.state === "answered") { moved(); setMine((m) => ({ ...m, [id]: { c, now: c as any } })); } patch(id, c); }
-      else if (c.state === "answered" || came) { const t = text.current[id]?.trim(); shut(id); setNote({ id, text: `${c.first_name} ${c.last_name}: ${came ? "your answer did arrive, but" : "your answer did not arrive."} ${c.answer === "again" ? "the call was asked again since" : `${c.doctor} has answered this call meanwhile (${ANSWER[c.answer!] ?? ""})`}.${c.ordered?.length ? ` Refill ordered: ${c.ordered.map((o) => o.line).join("; ")}.` : ""}${t && !came ? ` You had written: “${t}”` : ""}` }); patch(id, c); }
+      else if (c.state === "answered" || came) { const t = text.current[id]?.trim(); shut(id); if (c.state !== "answered" && t) text.current[id] = t; epochs.current[id] = (epochs.current[id] ?? 0) + 1; setNote({ id, text: `${c.first_name} ${c.last_name}: ${came ? "your answer did arrive, but" : "your answer did not arrive."} ${c.answer === "again" ? "the call was asked again since" : `${c.doctor} has answered this call meanwhile (${ANSWER[c.answer!] ?? ""})`}.${c.ordered?.length ? ` Refill ordered: ${c.ordered.map((o) => o.line).join("; ")}.` : ""}${t && !came && c.state === "answered" ? ` You had written: “${t}”` : ""}` }); patch(id, c); }
       else return;
       void load(true);
     } catch { /* the next look tries again */ }
@@ -215,7 +218,7 @@ export function DoctorCalls({ patient, answered, hold, again }: { patient?: stri
     if (sure.length) setNote({ id: sure[0].call_id, text: sure.map((c) => `${name(c)}'s call is not open any more${t(c) ? `, so “${t(c)}” was not sent` : ": nothing was sent"}.`).join(" ") });
     sure.forEach((c) => shut(c.call_id)); if (sure.length === off.length) show(); setTimeout(() => focusOn(all.current));
   };
-  const card = (c: Call, was?: Sent) => <Card key={c.call_id} c={c} was={was} chart={!!patient} twin={open.some((x) => x !== c && x.patient_id === c.patient_id)} text={text.current} at={at.current} lostIds={lostIds.current}
+  const card = (c: Call, was?: Sent) => <Card key={`${c.call_id} ${epochs.current[c.call_id] ?? 0}`} unsure={() => { unsure.current = true; }} c={c} was={was} chart={!!patient} twin={open.some((x) => x !== c && x.patient_id === c.patient_id)} text={text.current} at={at.current} lostIds={lostIds.current}
     keep={was && (() => { shut(c.call_id); moved(); setMine((m) => ({ ...m, [c.call_id]: { ...m[c.call_id], change: false } })); })}
     done={async (now, what) => {
       const id = c.call_id;
@@ -226,7 +229,7 @@ export function DoctorCalls({ patient, answered, hold, again }: { patient?: stri
         patch(id, now);
       }
       callsChanged(); await load(false, id);
-      if (what?.failed && was) { try { const n = await one(id); if (n) setMine((m) => (m[id] ? { ...m, [id]: { ...m[id], c: n, now: n as any } } : m)); } catch { /* the message on the card stands */ } }   // the next press answers what stands there now
+      if ((what?.failed || what?.only && !now) && was) { try { const n = await one(id); if (n) setMine((m) => (m[id] ? { ...m, [id]: { ...m[id], c: n, now: n as any } } : m)); } catch { /* the message on the card stands */ } }   // the next press answers what stands there now
       else if (what?.failed && !shown.current?.some((x) => x.call_id === id)) shut(id);   // its card is gone, and what was typed stands in the note
       if (now) await answered?.();
     }} />;
@@ -256,7 +259,7 @@ function Answered({ c, now, change, busy }: { c: Call; now: Sent; change: () => 
 
 const first = (number: string) => (number.match(/\+?\d[\d\s().-]{5,}/)?.[0] ?? number).replace(/[^\d+]/g, "");   // "555-0142, after 5 555-0199": the first one is dialled
 type Done = (now?: any, what?: { failed?: string; only?: "refill" }) => Promise<void>;
-function Card({ c, was, keep, chart, twin, text, at: working, lostIds, done }: { lostIds: Record<string, string[]>; c: Call; was?: Sent; keep?: () => void; chart: boolean; twin: boolean; text: Record<string, string>; at: Record<string, "pick" | "sent" | undefined>; done: Done }) {
+function Card({ c, was, unsure, keep, chart, twin, text, at: working, lostIds, done }: { unsure: () => void; lostIds: Record<string, string[]>; c: Call; was?: Sent; keep?: () => void; chart: boolean; twin: boolean; text: Record<string, string>; at: Record<string, "pick" | "sent" | undefined>; done: Done }) {
   const [words, setWords] = useState(text[c.call_id] ?? ""), [pick, setPick] = useState<string[] | null>(null), [busy, setBusy] = useState(""), [err, setErr] = useState("");
   const last = useRef({ what: "", id: "" }), top = useRef<HTMLElement>(null), pressed = useRef(false);
   useEffect(() => { if (was) top.current?.focus(); }, []);
@@ -283,7 +286,7 @@ function Card({ c, was, keep, chart, twin, text, at: working, lostIds, done }: {
     if (busy) return;
     if (justMoved()) return setErr(MOVED);
     setBusy(med); setErr("");
-    try { const now = await surely<any>(`/calls/${c.call_id}/refills/${med}/take-back`, {}); working[c.call_id] = lostIds[c.call_id]?.length ? "sent" : pick ? "pick" : undefined; await done(now, { only: "refill" }); } catch (x) { if (unknown(x)) working[c.call_id] = "sent"; setErr(unknown(x) ? "No answer from the server: press it again to be sure." : errText(x)); }
+    try { const now = await surely<any>(`/calls/${c.call_id}/refills/${med}/take-back`, {}); working[c.call_id] = lostIds[c.call_id]?.length ? "sent" : pick ? "pick" : undefined; await done(now, { only: "refill" }); } catch (x) { setErr(unknown(x) ? "No answer from the server. If the refill still stands here, press it again." : errText(x)); if (unknown(x)) unsure(); await done(undefined, { only: "refill" }); }
     setBusy("");
   };
   const press = (answer: string, label: string, more: { off?: boolean; refill?: Med[] } = {}) => <button key={answer} disabled={!!busy || more.off} aria-label={`${label}: ${name}`} onClick={() => void send(answer, more.refill)}>{busy === answer ? "Sending…" : label}</button>;

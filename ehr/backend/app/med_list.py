@@ -343,27 +343,37 @@ def refilled(t: dict) -> str:
 
 
 AT_PHARMACY = "is at the pharmacy, but from now on it is only for: "      # called in for both eyes, and one eye was stopped since: the bottle comes
+CHANGED = "the medicine was changed. Instead comes: "
 
 
 def refill_news(conn, user, pid):
     """What the patient has to hear about refills by phone, as ONE task of the front desk. It is worked out anew from the refills themselves whenever one is ordered or ends, never written into an
-    older task: a refill that comes and that they were not told of; one that does not come and that they were told of, or were about to be. An outdated task is closed, so nobody can close its old
-    words as told. Two weeks: later than that the drops have been fetched."""
+    older task: a refill that comes and that they were not told of; one that does not come (or is different now) and that they were told of, or were about to be. An outdated task is closed, so nobody
+    can close its old words as told. Two weeks: later than that the drops have been fetched. What the pharmacy has to hear is worked out in the same way."""
+    _pharmacy(conn, user, pid)
     open_ = conn.execute("SELECT task_id, news, title, detail FROM tasks WHERE patient_id = %s AND news IS NOT NULL AND status = 'open' FOR UPDATE", (pid,)).fetchall()
     heard, about = {}, {k for t in open_ for k in t["news"]}
-    rx = conn.execute("SELECT task_id, call_id, title, status, refill_off, created_at FROM tasks WHERE patient_id = %s AND kind = 'rx' AND refill_of IS NOT NULL AND starts_with(title, 'Refill') "
+    rx = conn.execute("SELECT task_id, call_id, title, status, refill_off, created_at, to_char(created_at, 'FMMon FMDD') AS day FROM tasks WHERE patient_id = %s AND kind = 'rx' AND refill_of IS NOT NULL AND starts_with(title, 'Refill') "
                       "AND (created_at > now() - interval '14 days' OR task_id::text = ANY(%s)) ORDER BY created_at", (pid, list(about))).fetchall()      # what nobody has said yet never gets too old
     for t in conn.execute("SELECT news FROM tasks WHERE status = 'done' AND jsonb_exists_any(news, %s) ORDER BY done_at", ([str(t["task_id"]) for t in rx],)).fetchall():
         heard.update(t["news"])
-    here = lambda t: t["status"] != "cancelled" and t["refill_off"] is None      # noqa: E731
-    comes = [t for t in rx if here(t) and heard.get(str(t["task_id"])) is not True]
-    off = [t for t in rx if not here(t) and (heard.get(str(t["task_id"])) is True or str(t["task_id"]) in about and str(t["task_id"]) not in heard)
-           and not any(here(n) and refilled(n) == refilled(t) and n["created_at"] > t["created_at"] for n in rx)      # ordered again since: that is the news
-           and not (heard.get(str(t["task_id"])) is not True and any(refilled(n) == refilled(t) for n in comes))]      # the same line comes, and of this second bottle they never heard
-    news = {str(t["task_id"]): here(t) for t in [*comes, *off]}
-    title = "Tell the patient: " + ("the refill is ordered" if not off else "one refill does not come" if comes else "the prescription has changed" if all("Instead comes" in (t["refill_off"] or "") or AT_PHARMACY in (t["refill_off"] or "") for t in off) else "the refill does not come")
-    lines = [f"Refill ordered: {refilled(t)}" for t in comes] + [f"The refill of {refilled(t)} {t['refill_off']}." if AT_PHARMACY in (t["refill_off"] or "") else
-             f"The refill of {refilled(t)} does not come: {t['refill_off'] or 'it could not be ordered'}." + (" The patient was told that it is ordered." if heard.get(str(t["task_id"])) else "") for t in off]
+    for t in rx:
+        t["line"], t["now"], t["heard"] = refilled(t), True if t["status"] != "cancelled" and t["refill_off"] is None else t["refill_off"] or "it could not be ordered", heard.get(str(t["task_id"]))
+    here = [t for t in rx if t["now"] is True]
+    comes = [t for t in here if t["heard"] is not True]
+    off = [t for t in rx if t["now"] is not True and (t["heard"] is not None and t["heard"] != t["now"] or t["heard"] is None and str(t["task_id"]) in about)
+           and not any(n["line"] == t["line"] and n["created_at"] > t["created_at"] for n in here)      # ordered again since: that is the news
+           and not (t["heard"] is None and any(n["line"] == t["line"] for n in comes))]      # the same line comes, and of this second bottle they never heard
+    lines, no, changed, another = [f"Refill ordered: {t['line']}" for t in comes], False, False, bool(comes)
+    for t in off:
+        stands = next((n for n in here if n["line"] == t["line"]), None)      # an earlier bottle of the same line
+        other = t["now"].startswith((AT_PHARMACY, CHANGED))
+        no, changed, another = no or not other, changed or other, another or bool(stands)
+        lines.append(f"The refill of {t['line']} {t['now']}." if t["now"].startswith(AT_PHARMACY) else
+                     f"The refill of {t['line']}{f' ordered on {t['day']}' if stands else ''} does not come: {t['now']}." + (f" An earlier one, ordered on {stands['day']}, stands." if stands else "")
+                     + (" The patient was told that it is ordered." if t["heard"] is True else ""))
+    news = {str(t["task_id"]): t["now"] for t in [*comes, *off]}
+    title = "Tell the patient: " + ("one refill does not come" if no and (another or changed) else "the refill does not come" if no else "the prescription has changed" if changed else "the refill is ordered")
     detail = "\n".join(dict.fromkeys(lines))
     if len(open_) < 2 and (not news and not open_ or open_ and (open_[0]["news"], open_[0]["title"], (open_[0]["detail"] or "").split("\nNumber: ")[0]) == (news, title, detail)):
         return
@@ -376,45 +386,57 @@ def refill_news(conn, user, pid):
                  {"p": pid, "t": title, "u": bool(off), "d": detail, "c": call, "n": Jsonb(news)})
 
 
-ORDERED_AGAIN = "\nThe doctor has ordered this line AGAIN since: that refill IS wanted. Cancel only the earlier one."
+NOT_WANTED = "Tell the pharmacy it is not wanted: "
+_CLOSE = "\nClose with what the pharmacy said."
+_same = lambda t: refilled(t)[:250]      # noqa: E731 - the line of a task; titles are cut at 300
 
 
-def pharmacy_note(conn, t: dict, words: str) -> bool:
-    """Something new about a line that the technician is still to cancel at the pharmacy (t: patient_id, refill_of): it is said in that same task. False: there is none."""
-    return bool(conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, %s::text) WHERE patient_id = %s AND refill_of = %s AND kind = 'rx' AND status = 'open' AND starts_with(title, 'Tell the pharmacy') RETURNING 1",
-                             (words, t["patient_id"], t["refill_of"])).fetchone())
+def _pharmacy(conn, user, pid):
+    """The technician's task about refills by phone that are, or may be, at the pharmacy and are not wanted: ONE per line, worked out anew from the refills, so it always names every bottle to cancel
+    and every one that stands."""
+    rx = conn.execute("SELECT *, to_char(created_at, 'FMMon FMDD, FMHH12:MI AM') AS day FROM tasks WHERE patient_id = %s AND kind = 'rx' AND refill_of IS NOT NULL AND starts_with(title, 'Refill') "
+                      "AND (cancel_at_pharmacy OR status IN ('open', 'done') AND (refill_off IS NULL OR starts_with(refill_off, %s)) AND created_at > now() - interval '90 days') ORDER BY created_at", (pid, AT_PHARMACY)).fetchall()
+    open_ = conn.execute("SELECT * FROM tasks WHERE patient_id = %s AND kind = 'rx' AND status = 'open' AND starts_with(title, %s) ORDER BY created_at FOR UPDATE", (pid, NOT_WANTED)).fetchall()
+    bad = {}
+    for t in rx:
+        if t["cancel_at_pharmacy"]:
+            bad.setdefault(_same(t), []).append(t)
+    for line in dict.fromkeys([*map(_same, open_), *bad]):
+        had, text = [t for t in open_ if _same(t) == line], ""
+        if line in bad:
+            text = "\n".join(["Not wanted any more, cancel it at the pharmacy:", *(f"- ordered on {t['day']}, {f'closed as sent ({t['resolution']})' if t['status'] == 'done' else 'was on hold and may be there'}. Why: {t['refill_off']}." for t in bad[line]),
+                              *(f"Still WANTED, do not cancel it: ordered on {t['day']}" + (f", but now only for {t['refill_off'].removeprefix(AT_PHARMACY)}" if t["refill_off"] else "") + "." for t in rx if not t["cancel_at_pharmacy"] and _same(t) == line)]) + _CLOSE
+        if len(had) == 1 and text and had[0]["detail"].startswith(text):
+            continue
+        conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = %s, resolution = 'the refills have changed' WHERE task_id = ANY(%s)", (user["sub"], [t["task_id"] for t in had]))
+        if text:
+            last, notes = bad[line][-1], "".join(t["detail"].partition(_CLOSE)[2] for t in had)      # what the technician wrote when they put it off
+            conn.execute("INSERT INTO tasks (clinic_id, patient_id, kind, title, eye, role, detail, call_id, refill_of) VALUES (current_clinic(), %s, 'rx', %s, %s, 'technician', %s, %s, %s)",
+                         (pid, (NOT_WANTED + refilled(last))[:300], last["eye"], text + notes, last["call_id"], last["refill_of"]))
 
 
-def not_at_the_pharmacy(conn, t: dict, why: str):
-    """A refill that is, or may be, at the pharmacy is not wanted."""
-    how = f'has been closed as sent ({t["resolution"]})' if t["status"] == "done" else "was on hold and may be at the pharmacy"
-    if not pharmacy_note(conn, t, f"One more of this line is NOT wanted: it {how}. {why}. Cancel that one too."):
-        wanted = conn.execute("SELECT 1 FROM tasks WHERE patient_id = %s AND refill_of = %s AND kind = 'rx' AND status IN ('open', 'done') AND refill_off IS NULL AND starts_with(title, 'Refill') AND task_id <> %s AND created_at > %s",
-                              (t["patient_id"], t["refill_of"], t["task_id"], t["created_at"])).fetchone()
-        conn.execute("INSERT INTO tasks (clinic_id, patient_id, kind, title, eye, role, detail, call_id, refill_of) VALUES (current_clinic(), %s, 'rx', %s, %s, 'technician', %s, %s, %s)",
-                     (t["patient_id"], f"Tell the pharmacy it is not wanted: {refilled(t)}"[:300], t["eye"], f"A refill ordered on the phone {how}. "
-                      f"It is not wanted any more: {why}. Cancel it at the pharmacy and close with what they said." + (ORDERED_AGAIN if wanted else ""), t["call_id"], t["refill_of"]))
+def to_cancel(conn, pid, line: str) -> bool:
+    """An earlier refill of this line is still to be cancelled at the pharmacy."""
+    return any(_same(t) == line[:250] for t in conn.execute("SELECT title FROM tasks WHERE patient_id = %s AND cancel_at_pharmacy", (pid,)).fetchall())
+
+
+def pharmacy_heard(conn, t: dict):
+    """The technician closes that task (main.task_done): the pharmacy knows of every bottle it named."""
+    if t["refill_of"] and t["title"].startswith(NOT_WANTED):
+        ids = [x["task_id"] for x in conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND cancel_at_pharmacy", (t["patient_id"],)).fetchall() if _same(x) == _same(t)]
+        conn.execute("UPDATE tasks SET cancel_at_pharmacy = false WHERE task_id = ANY(%s)", (ids,))
 
 
 def refills_over(conn, user, tasks: list[dict], why: str, say: str):
     """Refills ordered on the phone (tasks of calls.py) that must not go out: off the technician's list, and the pharmacy hears of every one that may be there. say: why, for the front desk (no diseases)."""
     for t in tasks:
         if t["status"] == "open":
-            conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = %s, resolution = %s, refill_off = %s WHERE task_id = %s",
+            conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = %s, resolution = %s, refill_off = %s, cancel_at_pharmacy = due_on IS NOT NULL WHERE task_id = %s",
                          (user["sub"], f"not needed any more: {why}"[:400] + ". If it was already called in, cancel it at the pharmacy.", say, t["task_id"]))
         else:
-            conn.execute("UPDATE tasks SET refill_off = %s WHERE task_id = %s", (say, t["task_id"]))
-        if t["status"] == "done" or t["due_on"]:
-            not_at_the_pharmacy(conn, t, why)
-        else:
-            pharmacy_note(conn, t, f"The one that was ordered again is not wanted either ({why}) and was not called in: nothing of this line is wanted.")
+            conn.execute("UPDATE tasks SET refill_off = %s, cancel_at_pharmacy = true WHERE task_id = %s", (say, t["task_id"]))
     for pid in {t["patient_id"] for t in tasks}:
         refill_news(conn, user, pid)
-
-
-def ruled_out(m) -> str:
-    """The physicians' task about a drug that nobody has called in yet, when the chart now speaks against it (calls.risk_recorded)."""
-    return f"Not called in yet, and the chart now speaks against it: {label(m)}"[:300]
 
 
 def stop(conn, user, med_id, reason, encounter=None, replaced_by=None, instead=None, one_eye=False):
@@ -426,13 +448,11 @@ def stop(conn, user, med_id, reason, encounter=None, replaced_by=None, instead=N
     ours = conn.execute("SELECT * FROM tasks WHERE patient_id = %s AND kind = 'rx' AND call_id IS NOT NULL AND starts_with(title, 'Refill') AND (refill_of = %s OR title = %s) AND (status = 'open' OR status = 'done' AND refill_off IS NULL AND done_at > now() - interval '90 days') FOR UPDATE",
                         (m["patient_id"], med_id, refill_title(m))).fetchall() if m else []      # refills of this line ordered on the phone (calls.py); after a join the line may have stayed behind, so by its words too
     phone = {"refilled": any(t["status"] == "done" for t in ours), "refill": any(t["status"] == "open" for t in ours)}      # tell_pharmacy, apply
-    say = "the medicine was changed. Instead comes: " + instead if instead else "the medicine was stopped"
+    say = CHANGED + instead if instead else "the medicine was stopped"
     conn.execute("UPDATE tasks SET refill_off = %s WHERE task_id = ANY(%s)", (AT_PHARMACY + instead if one_eye and instead else say, [t["task_id"] for t in ours if t["status"] == "done"]))      # tell_pharmacy tells the pharmacy
     refills_over(conn, user, [t for t in ours if t["status"] == "open"], reason, say)
     came = conn.execute("UPDATE tasks SET refill_off = %s WHERE patient_id = %s AND refill_of IS NOT NULL AND refill_off = ANY(%s) RETURNING 1",
-                        (say, m["patient_id"], ["the medicine was changed. Instead comes: " + label(m), AT_PHARMACY + label(m)])).fetchall() if m else []      # this line was itself what comes instead
-    if m:
-        conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'the medicine was stopped' WHERE patient_id = %s AND status = 'open' AND role = 'provider' AND title = %s", (user["sub"], m["patient_id"], ruled_out(m)))
+                        (say, m["patient_id"], [CHANGED + label(m), AT_PHARMACY + label(m)])).fetchall() if m else []      # this line was itself what comes instead
     if ours or came:
         refill_news(conn, user, m["patient_id"])
     if not m or not m["encounter_id"]:

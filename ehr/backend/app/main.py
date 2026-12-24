@@ -625,7 +625,6 @@ def add_allergy(patient_id: UUID, body: AllergyIn, user=Depends(auth.current_use
                      "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
                      (patient_id, body.substance, body.reaction, body.severity, user["role"])).fetchone()
     _reminders_met(conn, user, patient_id)
-    calls.risk_recorded(conn, user, patient_id, {"allergies": [a], "problems": []})
     return a
 
 
@@ -705,7 +704,6 @@ def add_problem(patient_id: UUID, body: ProblemIn, user=Depends(auth.current_use
                      "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
                      (patient_id, body.code, body.description, body.eye, user["role"])).fetchone()
     _reminders_met(conn, user, patient_id)
-    calls.risk_recorded(conn, user, patient_id, {"allergies": [], "problems": [p]})
     return p
 
 
@@ -1666,6 +1664,7 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
                         "WHERE t.role = %s AND t.status = %s ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
+    calls.wait(conn, rows)
     return audit.read(conn, "tasks", rows, "task_id")
 
 
@@ -1791,6 +1790,8 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
         raise HTTPException(409, "open the letter, print it and say how it went: that closes this task")
     if body.outcome == "done":
         calls.told(conn, user, t)
+    if body.outcome != "waiting":
+        med_list.pharmacy_heard(conn, t)
     if body.outcome == "not-done":
         calls.not_reached(conn, user, t, said)      # the doctors see the call again
     if not body.result_to_read and t["kind"] != "order":
