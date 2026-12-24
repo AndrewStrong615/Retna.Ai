@@ -70,7 +70,7 @@ export function ImageTile({ i, urls, get, big, lean, onShown }: { i: any; urls: 
         {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
         {lean && i.preview_note && l?.view_url && <span className="chip warn">{i.preview_note}</span>}
         {!lean && <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>}
-        {i.format === "pdf" ? <button className="link" onClick={() => void openPdf(i.instance_id)}>Open the PDF</button> : !lean && l?.original_url && <a href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
+        {i.format === "pdf" ? <button className="link" onClick={() => void openPdf(i.instance_id)}>Open the PDF</button> : !lean && l?.original_url && <a className="btn" href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
       </figcaption>
     </figure>);
 }
@@ -117,7 +117,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
       </div>
       {!d.storage.production_ready && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
       <Msg m={msg} />
-      {unread > 0 && <p className="callout"><a href={link(`/imaging?visit=${encounterId}`)} target="_blank" rel="noreferrer">Read {unread === 1 ? "today's scan" : `today's ${unread} scans`} beside the last one</a></p>}
+      {unread > 0 && <p className="callout"><a className="btn" href={link(`/imaging?visit=${encounterId}`)} target="_blank" rel="noreferrer">Read {unread === 1 ? "today's scan" : `today's ${unread} scans`} beside the last one</a></p>}
       {form && <Upload pid={pid} encounterId={encounterId} visitDay={visitDay} studies={d.studies} form={form} setForm={setForm}
         done={(text) => { setForm(null); setMsg({ text, cls: "ok" }); load(); }} />}
       {studies.length === 0 && <p className="muted">No imaging studies for this patient.</p>}
@@ -140,9 +140,9 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
               </div>
             </div>
             {!compact && <div className="src">{[s.accession_number && `Accession ${s.accession_number}`, s.source_device, s.performing_organization, s.ordering_provider && `ordered by ${s.ordering_provider}`, s.description].filter(Boolean).join(" · ")}</div>}
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 6, marginTop: 6 }}>
               {s.instances.length > 0 && <button className="link" onClick={() => setOpen({ ...open, [s.study_id]: !open[s.study_id] })}>{open[s.study_id] ? "Hide" : "Show"} images ({live.length}{live.length < s.instances.length ? `, ${s.instances.length - live.length} removed or replaced` : ""})</button>}
-              <a href={link(`/imaging?id=${s.study_id}`)}>Open viewer</a>
+              <a className="btn" href={link(`/imaging?id=${s.study_id}`)}>Open viewer</a>
             </div>
             {open[s.study_id] && <div className="tiles">
               {s.instances.filter((i: any) => i.status !== "replaced" || !compact).map((i: any) => (

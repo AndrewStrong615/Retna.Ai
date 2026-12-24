@@ -42,7 +42,7 @@ export function SignScans(props: ReadsProps) {
     <div className="signscans" data-testid="sign-scans">
       {list.map((r) => {
         const before = r.prior?.all.filter((s: any) => s.read_status === "current" && s.interpretation).map((s: any) => s.interpretation).join(" ");
-        const head = <header><EyeTag eye={r.eye} /> <b>{KINDS[r.kind] ?? r.kind}</b> <a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" aria-label={`Open large: ${r.name}`}>Open large</a></header>;
+        const head = <header><EyeTag eye={r.eye} /> <b>{KINDS[r.kind] ?? r.kind}</b> <a className="btn" href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" aria-label={`Open large: ${r.name}`}>Open large</a></header>;
         const row = { "data-testid": "sign-scan", "data-study": r.key, "aria-label": r.name };
         if (r.none) return <article key={r.key} className="signscan none" {...row} data-need="words">{head}<p className="muted sm">{early ? "The words for this scan could not be used when this window opened: read it on the page." : r.eye === "OU" ? "This scan shows both eyes: open it, or read it on the page." : "Nothing was said about this scan."} It stays unread.</p></article>;
         return (

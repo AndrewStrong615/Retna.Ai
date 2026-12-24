@@ -72,7 +72,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
     {ask && <div className="alert warn" role="alert" data-testid="look-again">
       {ask.different_person && <p style={{ margin: "0 0 8px" }}><b>This would make {p.first_name} {p.last_name}, born {born(p.dob)}, into somebody else.</b> Everything on this chart, allergies and notes included, would then be under the new name. For another person, register a new patient.</p>}
       {ask.possible_duplicates.length > 0 && <><b>There is already a chart like this:</b>
-        {ask.possible_duplicates.map((d) => <div key={d.patient_id} className="row" style={{ marginTop: 8 }}><span style={{ flex: 1 }}><Who p={d} />{d.why && <span className="m" style={{ display: "block" }}>{d.why}</span>}</span><a className="mini" href={link(`/patient?id=${d.patient_id}`)} target="_blank" rel="noreferrer">Look at it</a></div>)}
+        {ask.possible_duplicates.map((d) => <div key={d.patient_id} className="row" style={{ marginTop: 8 }}><span style={{ flex: 1 }}><Who p={d} />{d.why && <span className="m" style={{ display: "block" }}>{d.why}</span>}</span><a className="btn" href={link(`/patient?id=${d.patient_id}`)} target="_blank" rel="noreferrer">Look at it</a></div>)}
         <p className="sm" style={{ margin: "8px 0" }}>If both are the same person, use the chart with the history from now on: two charts cannot be joined yet.</p></>}
       <button onClick={() => save(true)}>{ask.different_person ? `${p.first_name} ${p.last_name} and ${v.first_name.trim()} ${v.last_name.trim()} are one person: correct this chart` : "Correct it anyway"}</button></div>}
     {err && <p className="bad" role="alert">{err}</p>}

@@ -29,14 +29,14 @@
 .ws button.primary:disabled { background: #a9adb5; border-color: #a9adb5; color: #fff; opacity: 1; }
 .ws button:disabled { opacity: .55; cursor: not-allowed; }
 .ws button.rec { background: var(--red); border-color: var(--red); color: #fff; }
-.ws button.link { border: 0; background: none; min-height: 32px; padding: 0 4px; color: #3d5a9c; font-weight: 600; text-decoration: underline; text-decoration-color: rgba(61, 90, 156, .35); text-underline-offset: 3px; }
-.ws button.link:hover:not(:disabled) { background: none; text-decoration-color: currentColor; }
+/* the small side action: the look comes from globals.css (button.link, a.btn); only what .ws button would change is said again */
+.ws :is(button.link, a.btn) { min-height: 28px; padding: 3px 10px; border-color: #d5d9e1; color: var(--ink); font-size: 12.5px; font-weight: 500; }
 .ws input, .ws textarea, .ws select { min-height: 40px; border-radius: var(--r); border: 1px solid var(--line); padding: 7px 10px; }
 .ws input:hover:not(:disabled), .ws textarea:hover:not(:disabled) { border-color: #c9d2db; }
 .ws :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .ws input:focus, .ws textarea:focus, .ws select:focus { outline: 2px solid var(--focus); outline-offset: 0; border-color: var(--focus); }
 .ws a { color: #3d5a9c; }
-@media (pointer: coarse) { .ws button, .ws input, .ws select, .ws table.exam input { min-height: 44px; } .ws button.link { min-height: 40px; } }
+@media (pointer: coarse) { .ws button, .ws input, .ws select, .ws table.exam input { min-height: 44px; } .ws :is(button.link, a.btn) { min-height: 40px; } }
 .ws .chip { display: inline-flex; align-items: center; font-size: 13px; padding: 1px 8px; border-radius: 999px; background: var(--canvas); color: var(--ink2); border: 1px solid var(--line); }
 .ws .chip.bad { background: var(--red-bg); color: var(--red); border-color: var(--red-line); font-weight: 600; }
 .ws .chip.warn { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line); }
@@ -230,7 +230,6 @@
 .ws :is(.margin, .paper) .rv .small, .ws :is(.margin, .paper) .rv .muted { font-size: 12px; }
 .ws :is(.margin, .paper) .rv .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; justify-content: flex-start; max-width: none; }
 .ws :is(.margin, .paper) .rv .acts button { border-radius: 999px; min-height: 0; padding: 4px 10px; font-size: 12px; font-weight: 500; }
-.ws :is(.margin, .paper) .rv .acts button.link { padding: 4px 2px; }
 .ws .margin .lbl, .ws .margin h2.lbl, .ws .margin h2, .ws .margin h3 { font: 600 10.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin: 0 0 6px; }
 .ws .margin .imaging { border-top: 1px solid #e6e8ec; padding-top: 12px; margin-top: 4px; }
 
@@ -240,7 +239,8 @@
   bottom: 20px; background: #1d2025; color: #f5f6f8; border: 0; border-radius: 999px; padding: 7px 7px 7px 18px; gap: 14px; box-shadow: 0 14px 40px rgba(20, 25, 35, .25); backdrop-filter: none; font-size: 13px; }
 .ws .actions .why2 { flex: 0 1 auto; color: #f5f6f8; font-size: 13px; }
 .ws .actions .why2 .ok { color: #8fd4a4; } .ws .actions .why2 .warn { color: #f0c96a; } .ws .actions .why2 .muted { color: #9aa0ab; font-size: 13px; }
-.ws .actions .why2 button.link { color: #f5f6f8; text-decoration-color: rgba(255, 255, 255, .35); min-height: 0; font-size: 13px; }
+.ws .actions .why2 button.link { color: #f5f6f8; background: transparent; border-color: rgba(255, 255, 255, .3); border-radius: 999px; min-height: 26px; padding: 2px 10px; } .ws .actions .why2 button.link:hover:not(:disabled) { background: #2b2f36; }
+@media (pointer: coarse) { .ws .actions .why2 button.link { min-height: 40px; } }
 .ws .actions .sep { background: #3a3f47; height: 14px; }
 .ws .actions > button { border-radius: 999px; background: transparent; color: #f5f6f8; border-color: rgba(255, 255, 255, .18); min-height: 34px; font-size: 13px; padding: 0 14px; }
 .ws .actions > button:hover:not(:disabled) { background: #2b2f36; }
@@ -252,8 +252,6 @@
 .ws .paper table.exam th[scope=row] { text-transform: none; letter-spacing: 0; }
 .ws .paper table.exam thead .eyeb { background: none; padding: 0; min-width: 0; font-size: 11px; }
 .ws .paper table.exam input.hot { width: auto; max-width: 100%; field-sizing: content; }
-.ws .paper .sechead .tools button.link { font-size: 12px; color: var(--muted); text-decoration: none; min-height: 0; font-weight: 500; }
-.ws .paper .sechead .tools button.link:hover { color: var(--ink); }
 .ws .paper .ap { grid-template-columns: 1fr; gap: 2px; }
 .ws .paper .ap textarea { resize: none; }
 .ws .paper .ap .flabel { margin: 6px 0 0 4px; }
@@ -330,9 +328,9 @@
 .ws .amb-ctl { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ws .amb-ctl button.big { flex: 1 1 140px; }
 .ws .amb-progress { margin: 0; }
-.ws .amb-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
+.ws .amb-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ws .amb-foot:empty { display: none; }
-.ws button.link.danger { color: var(--red); text-decoration-color: rgba(180, 35, 24, .35); }
+.ws button.link.danger { color: var(--red); border-color: var(--red-line); }
 .ws button.danger-outline { border-color: var(--red-line); color: var(--red); }
 .ws .seg { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .ws .seg button[aria-checked="true"], .ws .seg button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
@@ -421,7 +419,7 @@
 .ws .paper .ctx p, .ws .ctx p { margin: 0 0 6px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; } .ws .ctx .as { font-weight: 550; }
 .ws .ctx .item { padding: 2px 0; font-size: 14px; line-height: 1.45; } .ws .paper .ctx .src { font-size: 12.5px; margin: 0; }
 .ws .ctx summary { color: #3d5a9c; font-weight: 500; font-size: 13.5px; min-height: 30px; display: flex; align-items: center; }
-.ws .ctx .rest { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 2px 20px; font-size: 13.5px; } .ws .ctx .rest > span { line-height: 30px; } .ws .ctx .rest a { line-height: 30px; margin-left: auto; } .ws .ctx .rest details { flex: 1; }
+.ws .ctx .rest { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 2px 20px; font-size: 13.5px; } .ws .ctx .rest > span { line-height: 30px; } .ws .ctx .rest a { margin-left: auto; } .ws .ctx .rest details { flex: 1; }
 .ws .ctx.wide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; align-items: start; }
 .ws .ctx.wide > section { background: #f6f7f9; border-radius: 12px; padding: 13px 16px; } .ws .ctx.wide > .rest { grid-column: 1 / -1; padding: 0 2px; }
 .ws .ctx.wide > section.last { height: 100%; } .ws .ctx.wide > section.last:not(:has(+ [data-testid=ctx-treatments])), .ws .ctx.wide > [data-testid=ctx-treatments]:first-child { grid-column: 1 / -1; }
@@ -432,7 +430,7 @@
 .ws .col-note > .banner2 { margin: 14px 0 0; }
 .ws .paper .making { margin: 20px 0 0; padding: 14px 16px; border-radius: 12px; background: #f6f7f9; font-weight: 550; }
 .ws .quiet { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 20px; margin-top: 34px; padding-top: 12px; border-top: 1px solid var(--line2); font-size: 12.5px; }
-.ws .quiet:has(.card) { display: block; } .ws .paper .quiet p { margin: 0; } .ws .quiet > a, .ws .quiet button.link { color: var(--muted); font-size: 12.5px; font-weight: 400; text-decoration: none; padding: 0; } .ws .quiet > a:hover, .ws .quiet button.link:hover { text-decoration: underline; }
+.ws .quiet:has(.card) { display: block; } .ws .paper .quiet p { margin: 0; } .ws .quiet > a, .ws .quiet button.link { color: var(--ink2); }
 
 /* dictation: the next step until there is a note, two quiet lines afterwards */
 .ws .dict { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: 0 10px 30px rgba(20, 30, 50, .06); }
@@ -455,14 +453,14 @@
 /* centred on the paper, never over the margin where the questions are answered */
 @media (min-width: 1100px) { .ws .actions { left: calc(var(--side, 240px) + 28px + (100vw - var(--side, 240px) - 50px - 342px) / 2); max-width: calc(100vw - var(--side, 240px) - 50px - 342px - 16px); } }
 /* the paper is narrow here: the bar gives up its decoration, so that it stays one row and "Go to first" is not cut off */
-@media (min-width: 1100px) and (max-width: 1279px) { .ws .actions { max-width: calc(100vw - var(--side, 240px) - 50px - 342px); gap: 8px; } .ws .actions .dots, .ws .actions .kbd { display: none; } .ws .actions > button { flex: none; } }
+@media (min-width: 1100px) and (max-width: 1279px) { .ws .actions { max-width: calc(100vw - var(--side, 240px) - 50px - 342px); gap: 8px; } .ws .actions .dots, .ws .actions .kbd { display: none; } .ws .actions > button { flex: none; padding: 0 10px; } .ws .actions .why2 { gap: 6px; } .ws .actions .why2 button.link { padding: 2px 8px; } }
 @media (max-width: 1099px) { .ws[data-stage=before] .actions > button.primary { display: none; } .ws[data-stage=before] .actions { padding-right: 18px; } }
 @media (max-width: 1279px) { .ws .paper { padding: 24px 24px 110px; } .ws .paperlay { grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; } }
 @media (max-width: 1599px) { .ws .actions .codes, .ws .actions .g { display: none; } }
 @media (max-width: 1099px) { .ws .dict:not(.compact) .tx { min-height: 74px; } }
 @media (max-width: 899px) { .ws .paper { padding: 18px 16px 150px; } .ws .actions { bottom: calc(var(--navh) + 10px + env(safe-area-inset-bottom, 0px)); } }
 @media (max-width: 620px) { .ws .ctx.wide { grid-template-columns: 1fr; } .ws .eyecard { padding: 10px; } .ws .eyes { gap: 8px; } }
-@media (pointer: coarse) { .ws .quiet button.link, .ws .ctx summary { min-height: 44px; } .ws .quiet > a, .ws .ctx .rest > :is(a, span) { line-height: 44px; } .ws .dict.compact .dctl button { min-height: 44px; } }
+@media (pointer: coarse) { .ws .ctx summary { min-height: 44px; } .ws .ctx .rest > span { line-height: 40px; } .ws .dict.compact .dctl button { min-height: 44px; } }
 
 /* Words said after the note was made and added to it: a quiet mark where each one landed. */
 .ws .newtag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--teal-tint); color: var(--teal); font: 600 10.5px/16px var(--sans); vertical-align: middle; }
@@ -497,6 +495,9 @@
 .ws .eyecard b.overv .v { color: #8a4b00; }
 .ws .eyecard .goal { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 8px 0 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; } .ws .eyecard .goal .over { color: #8a4b00; font-weight: 650; }
 .ws .eyecard .goal form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; } .ws .eyecard .goal input { width: 52px; }
-.ws .eyecard .goal button { font-size: 12.5px; padding: 4px 10px; min-height: 32px; } .ws .eyecard .goal button.link { padding: 0; min-height: 24px; }
+.ws .eyecard .goal button { font-size: 12.5px; padding: 4px 10px; min-height: 32px; } .ws .eyecard .goal button.link { padding: 2px 9px; min-height: 26px; font-size: 12px; }
 @media (pointer: coarse) { .ws .eyecard .goal button { min-height: 44px; } .ws .eyecard .goal button.link { min-height: 40px; } }
 .ws .goalwords p { margin: 8px 2px 0; font-size: 12.5px; color: var(--ink2); overflow-wrap: anywhere; } .ws .goal .err { color: #b3261a; }
+.ws .imaging .sechead a.btn { margin-left: 6px; } @media (pointer: coarse) { .ws .imaging .sechead { margin-bottom: 8px; } }
+.ws .paper .ctx .src + button.link { margin-left: 8px; } .ws [data-testid=history-open] { margin-top: 8px; }
+@media (pointer: coarse) { .ws :is(.margin, .paper) .rv .acts button { min-height: 40px; } }

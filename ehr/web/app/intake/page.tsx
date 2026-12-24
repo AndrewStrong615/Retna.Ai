@@ -181,7 +181,7 @@ export default function Intake() {
       {orders.length > 0 && (
         <div className="callout" style={{ marginBottom: 14 }}><b>Orders still open from earlier visits. Check them while the patient is here.</b>
           {orders.map((t: any) => <div key={t.task_id}>{t.title} {EYE(t.eye)} <span className="src">ordered {day(t.created_at)}{t.due_on ? ` · look again ${t.due_on}` : ""}{t.detail ? ` · ${t.detail}` : ""}</span></div>)}
-          <a href={link("/tasks")}>Mark it done on the Tasks page</a>
+          <a className="btn" style={{ marginTop: 8 }} href={link("/tasks")}>Mark it done on the Tasks page</a>
         </div>)}
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <label className="fld" style={{ marginBottom: 14 }}>Reason for visit

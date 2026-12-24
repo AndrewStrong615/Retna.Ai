@@ -49,7 +49,7 @@ export function SetUp({ email: typed, top, back }: { email: string; top: (step: 
           <label style={{ marginTop: 12 }}>One-time code<input required value={once} onChange={(e) => setOnce(e.target.value)} maxLength={40} placeholder="XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false} style={{ fontFamily: "var(--mono)", letterSpacing: ".06em" }} autoFocus /></label>
           {bad}
           <button className="primary big" style={{ width: "100%", marginTop: 16 }} disabled={busy}>Next <kbd>↵</kbd></button>
-          <p className="sm" style={{ marginTop: 14 }}><button type="button" className="link" style={{ padding: 0 }} onClick={back}>Back to sign-in</button></p>
+          <p className="sm" style={{ marginTop: 14 }}><button type="button" className="link" onClick={back}>Back to sign-in</button></p>
         </form>
       ) : (
         <form className="card" onSubmit={finish} data-testid="setup-finish">

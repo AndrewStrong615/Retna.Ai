@@ -471,7 +471,7 @@ export default function Visit() {
 
   return (
     <Shell wide crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}
-      right={WORKSPACE_ENABLED ? <a href={link(`/visit?id=${id}`)} data-testid="to-workspace">Use the new visit screen</a> : undefined}>
+      right={WORKSPACE_ENABLED ? <a className="btn" href={link(`/visit?id=${id}`)} data-testid="to-workspace">Use the new visit screen</a> : undefined}>
       {/* A. Patient header: identity, status, allergies, alerts, technician measurements */}
       <div className="card banner">
         <div className="row between">
@@ -543,7 +543,7 @@ export default function Visit() {
             canUpload={me === "provider" || me === "technician"} canRemove={me === "provider" || me === "admin"} /></div>
           <h3 style={{ marginTop: 12 }}>Insurance</h3>
           {ctx.eligibility ? <div className="item">{ctx.eligibility.active ? "Active" : "Not active"} · {ctx.eligibility.plan_name} <span className="src">checked {day(ctx.eligibility.checked_at)}</span></div> : <p className="muted">Not checked.</p>}
-          <p><a href={link(`/patient?id=${enc.patient_id}`)}>Full chart</a></p>
+          <p><a className="btn" href={link(`/patient?id=${enc.patient_id}`)}>Full chart</a></p>
         </aside>
 
         <div>
