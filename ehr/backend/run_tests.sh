@@ -11,7 +11,8 @@ LOGS=$(mktemp -d); export APP_MODE=test PYTHONPATH=. PYTHONUNBUFFERED=1
 # longest files first, dealt out like cards: the groups end up about equally long
 find tests -name 'test_*.py' -print0 | xargs -0 wc -l | awk '$2 != "total"' | sort -k1,1nr -k2 | awk '{print $2}' >"$LOGS/files"
 # the tests that time the code run alone, once the groups are done: beside them they would time how busy the machine is
-TIMED=(tests/test_scribe_review.py::test_review_is_fast_enough_to_be_invisible
+TIMED=(tests/test_unchanged.py::test_long_and_odd_input_is_quick
+  tests/test_scribe_review.py::test_review_is_fast_enough_to_be_invisible
   tests/test_agreement.py::test_a_very_long_assessment_is_judged_quickly
   tests/test_said_risks.py::test_a_long_dictation_is_read_quickly
   tests/test_directions.py::test_long_dictation_without_punctuation_stays_fast

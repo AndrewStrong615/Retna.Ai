@@ -1177,7 +1177,8 @@ OWN_WORDS = {"assessment_text", "plan_text", "refraction_od", "refraction_os", "
 
 def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
     """All checks on a provider's draft (a scribe.ScribeResult). Used by scribe.review()."""
-    from . import refraction, test_results      # they import this module
+    from . import refraction, test_results, unchanged      # they import this module
+    from .coverage import physician_words
     f = result.findings.model_dump()
     quotes: dict[str, list[str]] = {}
     for e in result.evidence:
@@ -1201,7 +1202,7 @@ def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
     items += check_billed_today(result.billing, transcript)
     items += check_follow_up(result.follow_up, transcript)
     items += check_text("assessment_text", f.get("assessment_text"), transcript, ev) + check_text("plan_text", f.get("plan_text"), transcript, ev)
-    items += [i for i in check_omissions(f, ev, transcript) if not test_results.covers(transcript, f, _quoted(i[2]))]      # "corneal thickness 510" is no finding of the cornea
+    items += [i for i in check_omissions(f, ev, transcript) if not (test_results.covers(transcript, f, _quoted(i[2])) or unchanged.is_claim(physician_words(transcript), _quoted(i[2])))]      # "corneal thickness 510" is no finding of the cornea
     items += check_truncated(result, transcript)
     return merge(items)
 

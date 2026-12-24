@@ -18,7 +18,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, deid, drug_check, review_protocol, scribe
+from . import audit, auth, deid, drug_check, review_protocol, scribe, unchanged
 from .main import app, conn_for
 from .treatments import Detail
 
@@ -101,14 +101,14 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
         masked=masked, on_file=on_file, findings=c.findings, billing=c.billing, orders=c.orders,
         medications=c.medications, follow_up=c.follow_up, stops=alerts,
         acks=[(d["item_id"], d["fingerprint"]) for d in decisions if d["decision"] in ("confirm", "correct")],
-        carried=review_protocol.carried(ai_row["content"]), on_list=lists["medications"])
+        carried=review_protocol.carried(ai_row["content"]), on_list=lists["medications"], last=unchanged.on_file(conn, e, masked))
     present = {i["item_id"] for i in rv["items"]}
     out = []
     for d in decisions:
         ok = d["item_id"] in rv["accepted"] if d["decision"] != "remove" else d["item_id"] not in present
         out.append({**d, "status": "resolved" if ok else "reopened"})
     resolved = {d["item_id"] for d in out if d["status"] == "resolved"}
-    return {"decisions": out, "items": rv["items"],
+    return {"decisions": out, "items": rv["items"], "unchanged": rv["unchanged"],
             "open_items": [i for i in rv["open"] if i["item_id"] not in resolved],
             "assessment_missing": any(i["item_id"] == "required:assessment_text" for i in rv["items"])}
 
