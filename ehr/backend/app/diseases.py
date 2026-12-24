@@ -4,6 +4,7 @@
 reads the dictation with it. A problem list line warns unless it plainly is not the patient's: a missed heart block is worse than one press."""
 import datetime as dt
 import re
+from contextvars import ContextVar
 from functools import lru_cache
 
 _KIDNEY = (r"ckd(?:[1-5][ab]?)?|crf|esrd|esrf|eskd|aki|on hd|hd (?:mwf|tts)|(?<!retinal )dialysis|kidneys? (?:are |is )?failing|ha?emodialysis|"
@@ -86,8 +87,17 @@ JUST_AN_EYE = re.compile(rf"\W*{_EYE_WORDS}+", re.I)
 _ELSEWHERE_EYE = re.compile(r"\b(?:fellow|other|opposite|contralateral) eye\b", re.I)
 
 
+# The clinic's day, set by drug_check (a route's db.today): "Iritis OS 2026" is of this year or of an earlier one
+DAY: ContextVar[dt.date | None] = ContextVar("DAY", default=None)
+
+
+def _year() -> int:
+    today = DAY.get()
+    return (today or dt.date.today()).year
+
+
 @lru_cache(maxsize=4096)
-def _eased(before: str, disease: str, after: str) -> bool:
+def _eased(before: str, disease: str, after: str, year: int) -> bool:
     """Is this infection or inflammation surely over (or in "the other eye", which cannot be told here)? Then it is a quiet line, no stop."""
     listed = _LIST_OF_OLD.search(before)
     before, mine = re.split(r"[,;:.]", before)[-1], re.split(r"[;.]", after)[0]
@@ -110,7 +120,7 @@ def _eased(before: str, disease: str, after: str) -> bool:
         return True
     first = re.match(rf"\W*{_EYE_WORDS}*", mine, re.I).end()                       # the date must stand at the disease: "Blebitis left eye, trabeculectomy years ago" is of today
     ago = _LONG_AGO.search(before + " " + re.split(r"[,(]", mine)[0]) or _LONG_AGO.match(re.sub(r"^\W*(?:(?:s/p|status post|after|ppv|vitrectomy|tap|treated|treatment|drained|admitted|in)\b\W*)+", "", mine[first:], flags=re.I))
-    return bool(ago and (not re.fullmatch(r"20\d\d", ago[0]) or int(ago[0]) < dt.date.today().year))
+    return bool(ago and (not re.fullmatch(r"20\d\d", ago[0]) or int(ago[0]) < year))
 
 
 _LIVE = re.compile(r"(?<!no )(?<!in)\b(?:active|recurr\w+|acute|epithelial|new)\b(?! (?:years|months))", re.I)
@@ -149,7 +159,7 @@ def body(words: str) -> list[tuple[str, int, int]]:
 
 def named(words: str, told: bool = False) -> list[tuple[str, int, int]]:
     """[(group, start, end)] for every disease these words name, denied or not."""
-    out, old = [], bool(_OLD.search(words)) and not _LIVE.search(words)
+    year, out, old = _year(), [], bool(_OLD.search(words)) and not _LIVE.search(words)
     shingles, lpi, eyes_named = not re.search(r"simplex|hsv|hsk", words, re.I) and bool(_SHINGLES.search(words)), opened(words, told), sides(words)
     for g, finders in _FIND.items():
         for m in (m for r in finders for m in r.finditer(words)):
@@ -171,7 +181,7 @@ def named(words: str, told: bool = False) -> list[tuple[str, int, int]]:
             if g == "infected cornea" and old and re.search(r"herpe|hsv|hsk|dendr", m[0], re.I):
                 here = "infected cornea, eased"
             if g in ("infected eye", "inflamed eye", "corneal ulcer"):                         # its own part of the sentence: "right eye quiet, left eye endophthalmitis"
-                if _eased(words[max(0, a - 160):a], m[0], words[b:b + 160]):
+                if _eased(words[max(0, a - 160):a], m[0], words[b:b + 160], year):
                     here = g + ", eased"
             if g == "narrow angle" and lpi is not None and (not lpi or eyes_named <= lpi):
                 here = "narrow angle, eased"
@@ -189,7 +199,7 @@ _RULED_OUT = re.compile(r"\W{0,3}(?:was |were |is |has been |have been )?(?:rule
 
 
 @lru_cache(maxsize=4096)
-def _groups(code: str, words: str) -> frozenset:
+def _groups(code: str, words: str, year: int) -> frozenset:
     found = {g for g, (prefixes, *_) in DISEASES.items() if prefixes and code.startswith(prefixes)}
     exact = set()
     if not code.startswith(("Z80", "Z81", "Z82", "Z83", "Z84")):              # a code for the family's diseases
@@ -220,7 +230,7 @@ def groups(p: dict) -> frozenset:
     if p.get("group"):
         return frozenset([p["group"]])
     code = str(p.get("code") or "").strip().upper()
-    return _groups(code if "." in code or len(code) < 4 else f"{code[:3]}.{code[3:]}", p.get("description") or "")
+    return _groups(code if "." in code or len(code) < 4 else f"{code[:3]}.{code[3:]}", p.get("description") or "", _year())
 
 
 def _code_eye(code: str) -> frozenset:

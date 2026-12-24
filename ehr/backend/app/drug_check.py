@@ -64,10 +64,11 @@ def _antiseptic(allergies: list[dict]) -> list[dict]:
             and not ("indocyanine" in (r := cds.read(a.get("substance") or "").ingredients) and "povidone iodine" not in r)]
 
 
-def filled_in(lists: dict, said: str, treatment: dict) -> list[str]:
+def filled_in(lists: dict, said: str, treatment: dict, day: dt.date) -> list[str]:
     """What a label rules out for a drug that was recorded after the signature (treatment_routes.fill_treatment). said: the dictation of its visit, masked."""
     if treatment["code"] not in NEEDS_DRUG and not re.search("inject|implant", treatment["name"], re.I):
         return []
+    diseases.DAY.set(day)
     allergies, problems = said_risks.not_on_chart(lists, said or "")
     line = {"name": treatment["drug"], "eye": treatment["eye"], "sig": "", "given": True, "label": f"{treatment['drug']} given on {treatment['done_on']}"}
     return [a["message"] for a in cds.alerts(lists["allergies"] + allergies, lists["problems"] + problems, [line]) if a["severity"] == "stop"]
@@ -145,6 +146,7 @@ def ages(meds: list[dict], born: dt.date | None, day: dt.date) -> list[dict]:
 
 def visit(lists: dict, said: str, medications, procedures, treatments, diagnoses, plan: str | None, born: dt.date | None, day: dt.date) -> list[dict]:
     """said: the dictation, masked. plan: the note's plan, to know which lines of the medication list end today."""
+    diseases.DAY.set(day)
     meds = [m.model_dump() for m in medications]
     allergies, problems = said_risks.not_on_chart(lists, said or "")
     out = cds.alerts(lists["allergies"] + allergies, lists["problems"] + problems, meds)
