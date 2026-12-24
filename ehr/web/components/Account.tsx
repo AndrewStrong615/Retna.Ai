@@ -20,7 +20,7 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
   const start = (kind: string, visit?: any) => {
     saveId.current = crypto.randomUUID(); setErr(""); setVoiding(null);
     const today = a.payments.some((p: any) => day(p.taken_at) === day(new Date().toISOString()));   // today's copay may be in it
-    const due = Number(a.balance) > 0 ? a.balance : !Number(a.balance) && !today && copay ? copay : "";
+    const due = Number(a.balance) > 0 ? a.balance : !Number(a.balance) && !Number(a.waiting) && !today && copay ? copay : "";
     if (kind === "writeoff") api("/clinic/billing-rules").then((r) => setLimit(r.writeoff_limit)).catch(() => {});   // only the hint: the server decides
     setF({ kind, amount: kind === "payment" && due ? Number(due).toFixed(2) : "", method: "card", note: "", ...(visit && { claim: visit.claim_id, amount: Math.min(Number(a.balance), left(visit)).toFixed(2) }) });
   };

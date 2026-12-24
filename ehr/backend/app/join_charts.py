@@ -140,6 +140,8 @@ def _blank(v) -> bool:
 
 
 def _same(a, b) -> bool:
+    if isinstance(a, dict) and isinstance(b, dict):      # the person who holds a plan
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
     return a == b or isinstance(a, str) and isinstance(b, str) and " ".join(a.lower().split()) == " ".join(b.lower().split())
 
 

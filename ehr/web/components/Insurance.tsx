@@ -1,7 +1,7 @@
 "use client";
 // A second insurer, and plans that belong to somebody else: behind one button, so that nobody with one insurer of their own sees more boxes.
 // Which insurer comes first is what the clinic says; nothing here guesses it (backend/app/insured.py).
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { born } from "@/lib/people";
 
 type V = Record<string, string>;
@@ -10,6 +10,8 @@ const RELATION: Record<string, string> = { spouse: "husband or wife", child: "pa
 /** The form keeps plain text: "insurance_holder.first_name". */
 export const INSURED = ["second_payer_id", "second_member_id", ...HOLDERS.flatMap((h) => HOLDER.map((k) => `${h}.${k}`))];
 export const SHOWN: [string, string][] = [["insurance_holder", "Insured through"], ["second_payer_id", "Second insurer, payer ID"], ["second_member_id", "Second insurer, member ID"], ["second_holder", "Second insurer, insured through"]];
+/** One plan in a line: "PLAN-A, member A1, through Ann Holder, born ...". */
+export const plan = (c: any, k: "insurance" | "second") => [c[`${k}_payer_id`], c[`${k}_member_id`] && `member ${c[`${k}_member_id`]}`, c[`${k}_holder`] && `through ${words(c[`${k}_holder`])}`].filter(Boolean).join(", ");
 export const words = (x: any): any => (x && typeof x === "object" ? `${x.first_name} ${x.last_name}, born ${born(x.dob)} (${RELATION[x.relation]})` : x);
 
 /** What the API takes, from the changed boxes: a plan holder goes as a whole. Throws what is still missing, in words. */
@@ -21,8 +23,9 @@ export function toSend(v: V, keys: string[]) {
 }
 
 export function MoreInsurance({ v, set }: { v: V; set: (x: V) => void }) {
-  const [open, setOpen] = useState(false);
-  if (!open && !INSURED.some((k) => v[k])) return <button type="button" className="mini" style={{ marginTop: 10 }} onClick={() => setOpen(true)}>Second insurer, or a plan held by someone else</button>;
+  const [open, setOpen] = useState(false), shown = useRef(false);      // once there it stays: emptying its last box must not take it away under the hand
+  shown.current ||= open || INSURED.some((k) => v[k]);
+  if (!shown.current) return <button type="button" className="mini" style={{ marginTop: 10 }} onClick={() => setOpen(true)}>Second insurer, or a plan held by someone else</button>;
   const box = (k: string, label: string, type = "text") => <label>{label}<input type={type} value={v[k]} {...(type === "date" && { min: "1900-01-01", max: new Date().toLocaleDateString("en-CA") })} onChange={(e) => set({ [k]: e.target.value })} /></label>;
   const through = (h: string, whose: string) => <><label>{whose}<select value={v[`${h}.relation`]} onChange={(e) => set(e.target.value ? { [`${h}.relation`]: e.target.value } : Object.fromEntries(HOLDER.map((k) => [`${h}.${k}`, ""])))}>
       <option value="">The patient</option>{Object.entries(RELATION).map(([k, w]) => <option key={k} value={k}>Their {w === "somebody else" ? "guardian, or somebody else" : w}</option>)}</select></label>

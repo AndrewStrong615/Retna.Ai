@@ -69,7 +69,7 @@ def clinic(env, tmp_path_factory):  # noqa: F811
             claims[status] = run(env["owner"], "INSERT INTO billing_claims (clinic_id, encounter_id, clearinghouse_status, lease_until) VALUES "
                                  "(%s, %s, %s, CASE WHEN %s = 'submitting' THEN now() + interval '5 min' END) RETURNING claim_id",
                                  (cid, enc, status, status))[0][0]
-            run(env["owner"], "INSERT INTO second_claims (clinic_id, encounter_id, claim_id, payer_id, status, lease_until, open_since) VALUES (%s, %s, %s, 'PLAN-B', %s, "
+            run(env["owner"], "INSERT INTO second_claims (clinic_id, encounter_id, claim_id, payer_id, status, lease_until, sent_at) VALUES (%s, %s, %s, 'PLAN-B', %s, "
                 "CASE WHEN %s = 'submitting' THEN now() + interval '5 min' END, CASE WHEN %s = 'accepted' THEN now() END)", (cid, enc, claims[status], status, status, status))
         else:
             run(env["owner"], "INSERT INTO ambient_sessions (clinic_id, encounter_id, patient_id, provider_id, state, consent_given_by, consent_method, "

@@ -23,7 +23,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, charges, clearinghouse, coding, db, scribe
+from . import audit, auth, charges, clearinghouse, coding, db, insured, scribe
 from .main import _amendment, _task, app, conn_for
 from .textcheck import required_text
 
@@ -295,7 +295,10 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     moved = bool(old["payer_id"]) and payer != old["payer_id"]
     if body.member_id and (not payer or insurers[payer]["on_chart"]):
         raise HTTPException(422, "the member ID of the insurer on the chart is changed on the patient's page")
-    member = body.member_id or (insurers[payer]["member_id"] if payer else None)
+    member, holder = (body.member_id or insurers[payer]["member_id"], insurers[payer]["holder"]) if payer else (None, None)
+    # both plans at one insurer, and the clinic has changed their order since: this claim stays with the plan it went to, unless it was taken back
+    if not moved and not cancelled and insured.is_second(insured.chart(conn, old["patient_id"]), old["payer_id"], old["member_id"]):
+        member, holder = old["member_id"], old["plan_holder"]
     paid_by = next((v["payer_id"] for v in versions if v["clearinghouse_status"] == "paid" and not _same_insurer(v, payer)), None)
     if paid_by:
         raise HTTPException(409, f"{paid_by} paid this visit: take that claim back before billing {payer}")
@@ -320,6 +323,13 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     # A replacement that was rejected on the way still replaces the claim the payer processed before it.
     # So does one that never arrived: "not on file" is about the claim that failed or was not answered, not about the one before.
     ref = body.payer_claim_number or (_payer_number(conn, {**old, "payer_id": payer}) if processed or (unsure and not moved) else None)
+    # This insurer got the visit as the SECOND one before (the clinic has changed the order since): what it decided is replaced by its number, never billed beside it
+    as_second = conn.execute("SELECT status, payer_claim_number AS n, sent_at IS NOT NULL AND (posted_at IS NULL OR posted_at < sent_at) OR status = 'submitting' AS undecided FROM second_claims WHERE encounter_id = %s "
+                             "AND payer_id = %s AND (sent_at IS NOT NULL OR status = 'submitting') ORDER BY posted_at DESC NULLS LAST", (old["encounter_id"], payer)).fetchall()
+    if any(s["undecided"] for s in as_second) and not body.not_on_file:
+        raise HTTPException(422, f"{payer} got a claim for this visit as the second insurer and has not decided it: ask them first, then confirm it is not on file there")
+    number_as_second = next((s["n"] for s in as_second if s["n"]), None)
+    ref = ref or number_as_second
     if processed and not ref:
         raise HTTPException(422, "the payer's claim number (on the remittance) is needed to replace a claim it has processed")
     if old["original_ref"] and not ref and not body.not_on_file and not cancelled and not moved:
@@ -355,6 +365,8 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         reasons.append(NO_INSURER)
     if moved:
         reasons.append(f"goes to {payer}; the claim before it went to {old['payer_id']}")
+    if ref and ref == number_as_second:
+        reasons.append(f"replaces claim {ref}, which {payer} got as the second insurer")
     reasons += _unknown_insurer([old, *versions] if ref else [], insurers)
     if len(insurers) > 1 and body.prior_auth_number:
         reasons.append(f"check that prior authorization {body.prior_auth_number} is from {payer or 'the right insurer'}: this patient has had {' and '.join(insurers)}")
@@ -372,7 +384,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         (old["encounter_id"], Jsonb(new_bill["cpt_codes"]), Jsonb([d.model_dump() for d in body.icd10_codes]),
          Jsonb(new_bill["modifiers"]), new_bill["total_charges"], Jsonb(new_bill["to_do"]), Jsonb(new_bill["drugs_unbilled"]),
          Jsonb(reasons), clearinghouse.environment(), coding.label(rules), claim_id, body.reason, user["sub"],
-         "7" if ref else "1", ref, body.prior_auth_number, payer, member, Jsonb(insurers[payer]["holder"]) if payer and insurers[payer]["holder"] else None,
+         "7" if ref else "1", ref, body.prior_auth_number, payer, member, holder and Jsonb(holder),
          next((p for p, x in insurers.items() if x["on_chart"]), None))).fetchone()
     charges.ask_admin(conn, new_bill["to_do"])
     charges.ended(conn, new, old)

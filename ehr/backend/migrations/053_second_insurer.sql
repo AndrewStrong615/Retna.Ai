@@ -23,7 +23,7 @@ CREATE TABLE second_claims (
   status       text NOT NULL CHECK (status IN ('review', 'pending', 'submitting', 'submitted', 'accepted', 'forwarded', 'rejected', 'error', 'paid', 'denied', 'closed')),
   status_detail text,
   original_ref text,                                 -- this insurer's number of the claim that this one replaces
-  open_since   timestamptz,                          -- the insurer has it, or may have it, and has not decided; also after closing
+  sent_at      timestamptz,                          -- when the insurer last got it, or may have got it; undecided while posted_at is not later. Never erased while the insurer is the same
   paid_amount numeric(10, 2), patient_responsibility numeric(10, 2), adjustment numeric(10, 2), denial_code text, payer_claim_number text,
   posted_at    timestamptz,
   closed_at    timestamptz,
@@ -32,7 +32,7 @@ CREATE TABLE second_claims (
   FOREIGN KEY (encounter_id, clinic_id) REFERENCES encounters (encounter_id, clinic_id),
   CHECK ((status = 'submitting') = (lease_until IS NOT NULL)),
   CHECK (status <> 'paid' OR (patient_responsibility IS NOT NULL AND posted_at IS NOT NULL)),
-  CHECK (status NOT IN ('submitted', 'accepted', 'forwarded') OR open_since IS NOT NULL)
+  CHECK (status NOT IN ('submitted', 'accepted', 'forwarded') OR sent_at IS NOT NULL)
 );
 CREATE INDEX second_claims_visit ON second_claims (encounter_id);
 CREATE INDEX second_claims_open ON second_claims (next_attempt_at) WHERE status IN ('pending', 'submitting');
@@ -49,7 +49,7 @@ CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON second_claims FOR EACH 
 ALTER TABLE second_claims ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant ON second_claims USING (clinic_id = current_clinic()) WITH CHECK (clinic_id = current_clinic());
 GRANT SELECT, INSERT, UPDATE ON second_claims TO ehr_app;
-GRANT SELECT, UPDATE (status, status_detail, open_since, attempts, next_attempt_at, lease_until) ON second_claims TO ehr_worker;
+GRANT SELECT, UPDATE (status, status_detail, sent_at, attempts, next_attempt_at, lease_until) ON second_claims TO ehr_worker;
 
 -- as claim_jobs_due (008, 009): ids only, for the worker alone
 CREATE FUNCTION second_jobs_due(max_rows integer) RETURNS TABLE (clinic_id uuid, second_id uuid)
@@ -88,6 +88,13 @@ CREATE OR REPLACE VIEW patient_balances WITH (security_invoker = true) AS
   FROM patients p,
        LATERAL (SELECT coalesce(sum(share), 0) AS owed, coalesce(sum(written_off), 0) AS written_off, coalesce(sum(waiting), 0) AS waiting FROM visit_shares v WHERE v.patient_id = p.patient_id) s,
        LATERAL (SELECT coalesce(sum(amount), 0) AS received FROM patient_payments y WHERE y.patient_id = p.patient_id AND method <> 'writeoff') r;
+
+-- for the worker, which may not read payments: is this the claim that the patient's account counts now?
+CREATE FUNCTION claim_stands(p_encounter uuid, p_claim uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT EXISTS (SELECT 1 FROM visit_shares WHERE encounter_id = p_encounter AND claim_id = p_claim AND NOT self_pay)
+$$;
+REVOKE ALL ON FUNCTION claim_stands(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION claim_stands(uuid, uuid) TO ehr_worker;
 
 -- as in 048, with the new columns
 CREATE OR REPLACE FUNCTION chart_fill(p_patient uuid, p_values jsonb) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$

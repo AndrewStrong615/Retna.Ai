@@ -5,6 +5,7 @@ uses db.scoped(), so Postgres RLS limits it to the caller's clinic, writes are a
 by triggers, and reads are audited by audit.read().
 """
 import datetime as dt
+import json
 import logging
 import pathlib
 import time
@@ -402,10 +403,15 @@ class Demographics(BaseModel):
 
 def _insurance(data: dict, chart: dict, today: dt.date) -> dict:
     """data as it can be stored; 422 if the two plans on the chart would not make sense together."""
-    data = {k: Jsonb(v) if k in ("insurance_holder", "second_holder") and v else v for k, v in data.items()}
+    data |= {f"{k}_holder": None for k in ("insurance", "second") if f"{k}_payer_id" in data and not insured.key(data[f"{k}_payer_id"]) and not data.get(f"{k}_holder")}      # who held a plan goes with the plan
+    data = {k: Jsonb(v, lambda x: json.dumps(x, ensure_ascii=False)) if k in ("insurance_holder", "second_holder") and v else v for k, v in data.items()}      # as it is, so that what cannot be stored is a 422 (_unusable)
     if data.keys() & set(insured.FIELDS) and (wrong := insured.problem({k: v.obj if isinstance(v := data.get(k, chart.get(k)), Jsonb) else v for k in insured.FIELDS}, today)):
         raise HTTPException(422, wrong)
     return data
+
+
+class DetailsIn(Demographics):
+    insurance_was: dict | None = None      # the insurance (insured.FIELDS) the change was typed over: first and second may have been swapped since
 
 
 class PatientIn(Demographics):
@@ -431,13 +437,15 @@ def create_patient(body: PatientIn, confirm_new: bool = False, conn=conn_for):
 
 
 @app.patch("/patients/{patient_id}", dependencies=[Depends(auth.require_role(*FRONT))])
-def update_patient(patient_id: UUID, body: Demographics, conn=conn_for):
-    data = body.model_dump(exclude_unset=True)
+def update_patient(patient_id: UUID, body: DetailsIn, conn=conn_for):
+    data = body.model_dump(exclude_unset=True, exclude={"insurance_was"})
     if not data:
         raise HTTPException(422, "no fields")
     chart = conn.execute("SELECT * FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,)).fetchone()
     if not chart:
         raise HTTPException(404, "patient not found")
+    if body.insurance_was is not None and any((body.insurance_was.get(k) or None) != (chart[k] or None) for k in insured.FIELDS):
+        raise HTTPException(409, "somebody has changed this patient's insurance meanwhile: look at what is on file now, then enter your change again")
     data = _insurance({**data, **body.model_dump(mode="json", exclude_unset=True, include={"insurance_holder", "second_holder"})}, chart, db.today(conn))
     p = conn.execute(sql.SQL("UPDATE patients SET {s} WHERE patient_id = %(pid)s RETURNING *").format(
         s=sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in data)),
@@ -1972,7 +1980,7 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, b.to_do, b.drugs_unbilled, "
-                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, CASE WHEN b.self_pay_amount IS NOT NULL AND self_pay_stands(b) THEN b.self_pay_amount END AS self_pay_amount, "
+                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, (SELECT s.status FROM second_claims s WHERE s.claim_id = b.claim_id) AS second_status, CASE WHEN b.self_pay_amount IS NOT NULL AND self_pay_stands(b) THEN b.self_pay_amount END AS self_pay_amount, "
                         f"claim_overdue(b) AND b.closed_at IS NULL AS overdue, claim_late(b) AS late, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
                         "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
                         "p.first_name, p.last_name, payer_key(p.insurance_payer_id) IS NULL AS no_insurer FROM billing_claims b "
@@ -2507,8 +2515,8 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
               "NA", "biller", detail=f"{r.detail} Fix the cause (e.g. get the prior auth), then correct the claim on the Claims page.")
     second.first_answered(conn, {**c, **out}, r)
     if claims_mod._taken_back({**c, **out}):
-        b = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (c["patient_id"],)).fetchone()
-        if b["balance"] < 0:
+        b = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s AND balance + waiting < 0", (c["patient_id"],)).fetchone()      # not while a second insurer may leave it to them
+        if b:
             _task(conn, c["patient_id"], c["encounter_id"], "claim-review", "Patient may be due money back", None, "biller",
                   detail=f"The payer took the claim back. The patient has now paid {-b['balance']} more than they owe.")
     return out

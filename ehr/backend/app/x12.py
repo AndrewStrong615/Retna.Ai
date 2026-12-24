@@ -30,7 +30,7 @@ def line_charge(line: dict, fees: dict, back=False) -> float:
 
 def _clean(v) -> str:
     """X12 separators may not appear inside values."""
-    return str(v or "").replace(SEG, " ").replace(ELEM, " ").replace(COMP, " ").upper().strip()
+    return re.sub(r"[\x00-\x1f^]", " ", str(v or "")).replace(SEG, " ").replace(ELEM, " ").replace(COMP, " ").upper().strip()
 
 
 OTHER_EYE = {"RT": "OS", "E3": "OS", "E4": "OS", "LT": "OD", "E1": "OD", "E2": "OD"}   # E1-E4: eyelids, 1-2 left, 3-4 right
@@ -97,7 +97,7 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
         raise ValueError(f"the lines come to {sum(charge):.2f}, the claim says {total}")
 
     first, second, holder = c.get("first"), c.get("second"), c.get("insurance_holder")
-    payer = ["NM1", "PR", "2", c["insurance_payer_id"], "", "", "", "", "PI", c["insurance_payer_id"]]
+    payer = ["NM1", "PR", "2", _clean(c["insurance_payer_id"]), "", "", "", "", "PI", _clean(c["insurance_payer_id"])]
     born = ["DMG", "D8", c["dob"].strftime("%Y%m%d"), c["sex"] or "U"]
     sbr = _sbr("S" if first else "P", c["insurance_member_id"], "" if holder else "18")
     if holder:      # 2000B whoever holds the plan, 2000C the patient

@@ -83,7 +83,7 @@ async function apiLogin(email) {
     await page.locator('text=Insured through: Ann Holder, born 03/04/1980 (parent)').first().waitFor();
 
     // ---- one press makes the second one the first; pressed again it is as before
-    const details = page.getByTestId('details'), open = () => page.locator('button', { hasText: /^Edit details$|^Details$|^Edit$/ }).first().click();
+    const box2 = () => page.getByTestId('more-insurance'), details = page.getByTestId('details'), open = () => page.locator('button', { hasText: /^Edit details$|^Details$|^Edit$/ }).first().click();
     await open();
     await details.locator('button:has-text("Make DEMO2 the first insurer")').click();
     await shot(page, '2_swap');
@@ -156,6 +156,35 @@ async function apiLogin(email) {
     await account.locator('text=DEMO2 paid $32.00').waitFor();
     check(await page.getByTestId('balance').innerText() === 'owes $8.00', 'the second insurer paid $32, the patient owes $8');
     await account.scrollIntoViewIfNeeded(); await shot(page, '6_paid');
+
+    // ---- the first claim is corrected afterwards: the second insurer's payment is asked about, never lost
+    const full = await api(`/claims/${claim.claim_id}`, { token: bill });
+    const fixed = await api(`/claims/${claim.claim_id}/correct`, { token: bill, body: { reason: 'place of service', icd10_codes: full.icd10_codes, cpt_codes: full.cpt_codes.map(({ code, description, modifiers }) => ({ code, description, modifiers })) } });
+    await api(`/claims/${fixed.claim_id}/approve`, { method: 'POST', token: bill });
+    work();
+    await api(`/claims/${fixed.claim_id}/remit`, { method: 'POST', token: bill });
+    await b.reload();
+    await line.locator('text=already paid 32.00').waitFor();
+    await line.locator('button:has-text("Bill the patient")').click();
+    await line.getByLabel('Why does nothing come from DEMO2?').fill('they will not pay it again');
+    await line.locator('button:has-text("The patient owes $40.00")').click();
+    await line.getByLabel('It stands: the patient owes only the rest').check();
+    await shot(b, '7_stands');
+    await line.locator('button:has-text("Count the earlier payment")').click();
+    await line.waitFor({ state: 'detached' });
+    await page.reload();
+    await account.locator('text=DEMO2 paid $32.00').waitFor();
+    check(await page.getByTestId('balance').innerText() === 'owes $8.00', 'the payment made before the correction still counts');
+
+    // ---- two people at the desk: what was typed over the old plans is not put on the new ones
+    await open();
+    await api(`/patients/${pid}`, { method: 'PATCH', token: desk, body: { insurance_payer_id: 'DEMO2', insurance_member_id: 'B1', second_payer_id: 'DEMO1', second_member_id: 'A1' } });
+    await details.getByLabel('Member ID', { exact: true }).fill('A2');
+    await details.locator('button:has-text("Save")').click();
+    await page.locator('text=has changed this patient\'s insurance meanwhile').first().waitFor();
+    check(chart().insurance_member_id === 'B1' && await details.getByLabel('Member ID', { exact: true }).inputValue() === 'B1', 'the form shows what is on file now');
+    await box2().getByLabel('Payer ID (second)').fill('');
+    check(await box2().isVisible(), 'emptying a box does not take it away');
     check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
   } catch (x) { if (page) await shot(page, 'failed'); throw x; } finally { await browser.close(); }
   console.log('second insurer: all checks passed');

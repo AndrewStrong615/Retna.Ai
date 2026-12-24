@@ -15,6 +15,7 @@ export const CONTACT: [string, string][] = [["phone", "Phone"], ["email", "Email
   ["emergency_contact", "Emergency contact"], ["insurance_payer_id", "Payer ID"], ["insurance_member_id", "Member ID"],
   ["primary_care_name", "Primary care doctor"], ["primary_care_contact", "Primary care address or fax"], ["referring_name", "Referring doctor"], ["referring_contact", "Referring doctor's address or fax"]];
 const WHO = ["first_name", "last_name", "dob", "sex"] as const, REST = [...CONTACT.map(([k]) => k), "language", "needs_interpreter", ...INSURED];
+const INSURANCE = ["insurance_payer_id", "insurance_member_id", ...INSURED];
 const SEX: Record<string, string> = { M: "male", F: "female", U: "not recorded" };
 type V = Record<string, string>;
 const pick = (p: any, keys: readonly string[]): V => Object.fromEntries(keys.map((k) => [k, String(k.split(".").reduce((x, y) => x?.[y], p) ?? (k === "sex" ? "U" : ""))]));
@@ -45,7 +46,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
           : { text: `Corrected to ${r.first_name} ${r.last_name}, born ${born(r.dob)}. Insurance was checked again with these details: ${r.insurance}.`, cls: "warn" };
       }
       const rest = [...changed(REST), ...(first ? ["sex"] : [])];
-      if (rest.length) await api(`/patients/${p.patient_id}`, { method: "PATCH", body: toSend(v, rest) });
+      if (rest.length) await api(`/patients/${p.patient_id}`, { method: "PATCH", body: { ...toSend(v, rest), ...(rest.some((k) => INSURANCE.includes(k)) && { insurance_was: toSend(was, INSURANCE) }) } });
       done(said); return;
     } catch (x: any) {
       setJoined(x.detail?.joined_into ?? "");
@@ -57,6 +58,8 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
           const mine = Object.fromEntries(Object.keys(v).map((k) => [k, v[k].trim() !== was[k].trim() ? v[k] : now[k]]));
           if (Object.keys(mine).every((k) => mine[k].trim() === now[k].trim())) return done(said ?? { text: "Saved.", cls: "ok" });
           const other = words(now) !== words(was) && words(now) !== words(mine);
+          // the plans on file are others now, or in another order: what was typed over the old ones may belong to neither
+          if (INSURANCE.some((k) => now[k].trim() !== was[k].trim())) for (const k of INSURANCE) mine[k] = now[k];
           setWas(now); setV(mine); setAsk(null); reload();
           setErr((said ? `${said.text} The other details were not saved: ` : "") + errText(x) + (other ? ` On file now: ${words(now)}.` : ""));
         } else setErr((said ? `${said.text} The other details were not saved: ` : "") + errText(x));

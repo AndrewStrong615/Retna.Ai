@@ -39,13 +39,22 @@ def problem(chart, today: dt.date) -> str | None:
     """What cannot be right about the insurance on a chart, in words."""
     if not key(chart["second_payer_id"]) and (key(chart["second_member_id"]) or chart["second_holder"]):
         return "the second insurer has no payer ID"
+    if chart["insurance_holder"] and not key(chart["insurance_payer_id"]):
+        return "the plan of the person who holds it has no payer ID"
     if key(chart["second_payer_id"]) and not key(chart["insurance_payer_id"]):
         return "there is a second insurer but no first one: make it the first, or remove it"
+    if key(chart["second_payer_id"]) and not key(chart["second_member_id"]):
+        return "the second insurer has no member ID"
     if key(chart["second_payer_id"]) and all(key(chart[f"insurance_{k}"]) == key(chart[f"second_{k}"]) for k in ("payer_id", "member_id")):
         return "both insurers are the same plan"
     if any(chart[f"{k}_holder"] and not "1900-01-01" <= chart[f"{k}_holder"]["dob"] <= today.isoformat() for k in ("insurance", "second")):
         return "the birthday of the person who holds the plan cannot be right"
     return None
+
+
+def is_second(chart, payer, member) -> bool:
+    """Both plans are with one insurer, and this is the one the chart names second."""
+    return bool(key(payer)) and key(payer) == key(chart["insurance_payer_id"]) == key(chart["second_payer_id"]) and key(member) == key(chart["second_member_id"])
 
 
 def other(chart, payer, member) -> tuple[dict | None, bool]:
@@ -56,4 +65,4 @@ def other(chart, payer, member) -> tuple[dict | None, bool]:
         mine = [p for p in mine if key(p["member"]) == key(member)] or mine
     if mine:
         return next((p for p in both if p is not mine[0]), None), True
-    return (both[1] if len(both) == 2 else None), False
+    return (both[-1] if both else None), False

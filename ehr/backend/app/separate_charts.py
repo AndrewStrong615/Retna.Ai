@@ -186,9 +186,10 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
     for x in since("prior_auths", "auth_id"):
         desk.append(f"Prior authorization for {x['cpt_code']}{_eye(x)} ({x['status']}{f', number {x['auth_number']}' if x['auth_number'] else ''}): stands on {{kept}}.")
     was = {**j["kept_details"], **{k: v[1] for k, v in j["filled"].items()}}
+    words = lambda v: f"{v['first_name']} {v['last_name']}, born {v['dob']} (the patient is their {v['relation']})" if isinstance(v, dict) else v or "nothing"      # noqa: E731
     for k in ("first_name", "last_name", "dob", *(k for g in GROUPS for k in g)):
         if (was.get(k) or None) != (str(before[k]) if k == "dob" else before[k] or None):
-            desk.append(f"{'Birthday' if k == 'dob' else k.replace('_', ' ').capitalize()} was changed from \u201c{was.get(k) or 'nothing'}\u201d to \u201c{before[k] or 'nothing'}\u201d: "
+            desk.append(f"{'Birthday' if k == 'dob' else k.replace('_', ' ').capitalize()} was changed from \u201c{words(was.get(k))}\u201d to \u201c{words(before[k])}\u201d: "
                         + ("taken off {kept} again, because it had come from {other}." if k in j["filled"] else "it stands on {kept}."))
     return clinical, desk
 
@@ -286,19 +287,19 @@ def _sent_out(conn, j: dict) -> list[str]:
     """Claims and letters that left while the charts were joined, with the other person's insurer or doctor; and letters that have not gone yet, addressed to the other one's doctor."""
     both, out = (j["kept"], j["other"]), []
     for c in conn.execute("SELECT b.claim_id, b.encounter_id, b.payer_id, b.member_id, e.patient_id, e.date_of_service, payer_key(b.payer_id) AS payer, payer_key(b.member_id) AS member, payer_key(w.d ->> 'insurance_payer_id') AS own_payer, "
-                          "payer_key(w.d ->> 'insurance_member_id') AS own_member FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p ON p.patient_id = e.patient_id "
+                          "payer_key(w.d ->> 'insurance_member_id') AS own_member, b.plan_holder AS holder, nullif(w.d -> 'insurance_holder', 'null') AS own_holder FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p ON p.patient_id = e.patient_id "
                           "CROSS JOIN LATERAL (SELECT CASE WHEN e.patient_id = %s THEN %s::jsonb ELSE %s::jsonb END AS d) w "
                           "WHERE e.patient_id IN (%s, %s) AND b.superseded_at IS NULL AND greatest(b.submitted_at, b.last_attempt_at) > %s AND payer_key(b.payer_id) IS NOT NULL "
                           "AND b.clearinghouse_status IN ('submitted', 'accepted', 'rejected', 'error', 'paid', 'denied') "
-                          "AND (payer_key(b.payer_id), payer_key(b.member_id)) IS DISTINCT FROM (payer_key(p.insurance_payer_id), payer_key(p.insurance_member_id)) ORDER BY e.date_of_service",
+                          "AND (payer_key(b.payer_id), payer_key(b.member_id), b.plan_holder) IS DISTINCT FROM (payer_key(p.insurance_payer_id), payer_key(p.insurance_member_id), p.insurance_holder) ORDER BY e.date_of_service",
                           (j["kept"], json.dumps(j["kept_details"], default=str), json.dumps(j["details"], default=str), *both, j["joined_at"])).fetchall():
-        if (c["payer"], c["member"]) == (c["own_payer"], c["own_member"]):       # the insurance this patient had when the charts were joined: it has only changed since
+        if (c["payer"], c["member"], c["holder"]) == (c["own_payer"], c["own_member"], c["own_holder"]):       # the insurance this patient had when the charts were joined: it has only changed since
             continue
         line = f"The claim for the visit of {_day(c['date_of_service'])} went to {' '.join(v for v in (c['payer_id'], c['member_id']) if v)} while two charts were joined by mistake"
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "This claim went to another person's insurance", None, "biller", detail=f"{line}. This patient's chart names another insurance. Correct the claim on the Claims page.")
         out.append(f"{line}: the biller is asked to correct it.")
     for c in conn.execute("SELECT s.encounter_id, s.payer_id, s.member_id, e.patient_id, e.date_of_service, to_jsonb(p) AS now FROM second_claims s JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id) "
-                          "WHERE e.patient_id IN (%s, %s) AND greatest(s.created_at, s.open_since, s.posted_at) > %s AND s.attempts > 0 AND s.status NOT IN ('review', 'pending') ORDER BY e.date_of_service", (*both, j["joined_at"])).fetchall():      # not sent yet: the worker looks at the chart
+                          "WHERE e.patient_id IN (%s, %s) AND greatest(s.created_at, s.sent_at, s.posted_at) > %s AND (s.sent_at IS NOT NULL OR s.status = 'submitting') ORDER BY e.date_of_service", (*both, j["joined_at"])).fetchall():      # not sent yet: the worker looks at the chart
         then = {**dict.fromkeys(insured.FIELDS), **(j["kept_details"] if c["patient_id"] == j["kept"] else j["details"])}
         if any((p["payer"], insured.key(p["member"])) == (c["payer_id"], insured.key(c["member_id"])) for p in insured.plans(c["now"]) + insured.plans(then)):
             continue

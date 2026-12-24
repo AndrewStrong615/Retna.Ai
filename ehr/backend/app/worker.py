@@ -42,7 +42,9 @@ SELECT b.*, b.next_attempt_at <= now() AS due, b.lease_until < now() AS lease_ov
 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
 JOIN patients p USING (patient_id, clinic_id) JOIN clinics c ON c.clinic_id = b.clinic_id
 JOIN users u ON u.user_id = e.provider_id
-CROSS JOIN LATERAL (SELECT b.payer_id IS NULL OR b.payer_id IS NOT DISTINCT FROM payer_key(p.insurance_payer_id) AS chart) i
+-- both plans at one insurer: a claim to the plan that the chart names second now stays with that plan
+CROSS JOIN LATERAL (SELECT b.payer_id IS NULL OR (b.payer_id IS NOT DISTINCT FROM payer_key(p.insurance_payer_id)
+  AND NOT (b.payer_id IS NOT DISTINCT FROM payer_key(p.second_payer_id) AND payer_key(b.member_id) IS NOT DISTINCT FROM payer_key(p.second_member_id))) AS chart) i
 WHERE b.claim_id = %s FOR UPDATE OF b"""
 
 
@@ -214,7 +216,7 @@ def process_second(clinic_id, second_id, house=None):
     """One attempt at a second insurer's claim (second_claims.py): the same three steps as process(). It shows on the Claims page, so it makes no tasks."""
     def put(conn, to, detail, attempt, frm="submitting", wait=0, **extra):
         conn.execute("UPDATE second_claims SET status = %s, status_detail = %s, lease_until = NULL, next_attempt_at = now() + make_interval(secs => %s), "
-                     "open_since = CASE WHEN %s IN ('submitted', 'accepted') OR %s THEN now() END WHERE second_id = %s", (to, detail, wait, to, extra.get("failure") in ("lease expired", "ambiguous"), second_id))
+                     "sent_at = CASE WHEN %s IN ('submitted', 'accepted') OR %s THEN now() ELSE sent_at END WHERE second_id = %s", (to, detail, wait, to, extra.get("failure") in ("lease expired", "ambiguous"), second_id))
         if to != frm:
             _event(conn, second_id, frm, to, attempt, "second_claims", **extra)
         return to
@@ -222,7 +224,8 @@ def process_second(clinic_id, second_id, house=None):
     with db.scoped(clinic_id, "", _db()) as conn:
         s = conn.execute("SELECT claim_id FROM second_claims WHERE second_id = %s", (second_id,)).fetchone()
         c = s and conn.execute(CLAIM_SQL, (s["claim_id"],)).fetchone()      # the first insurer's claim is locked first, as everywhere
-        s = c and conn.execute(f"SELECT s.*, s.next_attempt_at <= now() AS due, s.lease_until < now() AS lease_over, {insured.CORRECTING} AS correcting FROM second_claims s JOIN billing_claims b USING (claim_id) "
+        s = c and conn.execute(f"SELECT s.*, s.next_attempt_at <= now() AS due, s.lease_until < now() AS lease_over, {insured.CORRECTING} AS correcting, "
+                               "claim_stands(s.encounter_id, s.claim_id) AS stands FROM second_claims s JOIN billing_claims b USING (claim_id) "
                                "WHERE second_id = %s FOR UPDATE OF s", (second_id,)).fetchone()
         if not s or s["status"] not in ("pending", "submitting") or not (s["due"] if s["status"] == "pending" else s["lease_over"]):
             return None
@@ -231,6 +234,8 @@ def process_second(clinic_id, second_id, house=None):
         if s["correcting"]:
             put(conn, "pending", "Waits: the first insurer's claim is being corrected.", s["attempts"], "pending", 3600)
             return None
+        if not s["stands"]:
+            return put(conn, "review", "Not sent: the first insurer's claim was replaced or taken back.", s["attempts"], "pending", failure="outdated")
         plan = insured.other(insured.chart(conn, c["patient_id"]), c["payer_id"], c["member_id"])[0]
         if not plan or (plan["payer"], insured.key(plan["member"]), plan["holder"]) != (s["payer_id"], insured.key(s["member_id"]), s["plan_holder"]):
             return put(conn, "review", "Not sent: the insurance on the patient's chart has changed. Send it again to use what the chart says now.", s["attempts"], "pending", failure="insurer changed")

@@ -5,7 +5,7 @@ import { api, errText, go, link, qs } from "@/lib/api";
 import { askBeforeLeaving, leaveAnyway } from "@/lib/keys";
 import { born } from "@/lib/people";
 import { dateWords } from "@/lib/time";
-import { SHOWN, words } from "@/components/Insurance";
+import { plan, SHOWN, words } from "@/components/Insurance";
 import { mayJoin, SEX, speaks } from "@/components/JoinCharts";
 import { CONTACT } from "@/components/PatientDetails";
 import { PatientPicker } from "@/components/PatientPicker";
@@ -107,7 +107,7 @@ export default function JoinPage() {
             {row("Chart since", (c) => dateWords(c.created_at))}
           </tbody></table>
         {x.two_insurers && <div className="callout" data-testid="which-insurer"><b>Which insurance is right now?</b>
-          {(["kept", "other"] as const).map((k) => <label key={k} className="check"><input type="radio" name="insurer" checked={insurer === k} onChange={() => setInsurer(k)} />{[x[k].insurance_payer_id, x[k].insurance_member_id].filter(Boolean).join(", member ")}{x[k].second_payer_id && `, then ${[x[k].second_payer_id, x[k].second_member_id].filter(Boolean).join(", member ")}`}</label>)}
+          {(["kept", "other"] as const).map((k) => <label key={k} className="check"><input type="radio" name="insurer" checked={insurer === k} onChange={() => setInsurer(k)} />{plan(x[k], "insurance")}{x[k].second_payer_id && `; second: ${plan(x[k], "second")}`}</label>)}
           <span className="muted sm">Claims already sent keep the insurer they went to. One that is not sent yet and would change its insurer waits for the biller. Does this person have both? Choose the one that comes first, and enter the other one as the second insurer on the chart afterwards.</span></div>}
         {x.questions.map((q: any) => <label key={q.code} className="check callout" data-testid={`ask-${q.code}`}><input type="checkbox" checked={yes.includes(q.code)} onChange={(e) => setYes(e.target.checked ? [...yes, q.code] : yes.filter((c) => c !== q.code))} />
           <span><b>{q.text}</b> {q.code === "open_visits" ? "I will see to it." : "It is one person all the same."}</span></label>)}
