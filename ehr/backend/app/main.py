@@ -1770,6 +1770,8 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     key = (task_id, user["role"], user["role"])
     # the study before the task, as removing a page does: a report cannot disappear while its referral is being closed
     conn.execute("SELECT 1 FROM imaging_studies WHERE study_id = (SELECT report_study_id FROM tasks WHERE task_id = %s) FOR SHARE", (task_id,))
+    # a call or its refill: the chart first, as a doctor's answer, a cancelled booking and /sign do
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM tasks WHERE task_id = %s AND call_id IS NOT NULL) FOR NO KEY UPDATE", (task_id,))
     if body.outcome == "waiting":
         t = conn.execute("UPDATE tasks SET due_on = %s, detail = concat_ws(E'\n', detail, concat(current_date, ' ', (SELECT "
                          "full_name FROM users WHERE user_id = %s), ': ', %s::text)) " + mine,
@@ -1777,6 +1779,8 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     else:
         t = conn.execute("UPDATE tasks SET status = %s, done_at = now(), done_by = %s, resolution = %s " + mine,
                          ("done" if body.outcome == "done" else "cancelled", user["sub"], said, *key)).fetchone()
+    if not t and body.outcome == "done" and (late := calls.sent_after_all(conn, user, task_id, said)):
+        return late
     if not t:
         raise HTTPException(409, calls.changed(conn, task_id) or "task not found, not yours, or already done")
     if body.outcome == "done" and treatments_mod.drug_unknown(conn, t):
