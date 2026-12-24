@@ -101,12 +101,12 @@ def test_words_that_speak_of_that_day():
 SAID = json.loads((pathlib.Path(__file__).parent / "unchanged_sentences.json").read_text())
 
 
-@pytest.mark.parametrize("part", range(4))
+@pytest.mark.parametrize("part", range(6))
 def test_what_a_reviewer_dictated(part):
-    """1,827 dictations of three reviewers, written to break this. [words, the fields that must not be offered, "all" of them | "ask": it is about the exam | "nothing": it is not]. The first version offered a wrong line
+    """2,442 dictations of four reviewers, written to break this. [words, the fields that must not be offered, "all" of them | "ask": it is about the exam | "nothing": it is not]. The first version offered a wrong line
     with nothing beside it 254 times. A line that must not be offered may stand there only beside the words that speak against it (then no answer is highlighted)."""
     wrong, silent, needless = [], [], []
-    for said, what in SAID[part::4]:
+    for said, what in SAID[part::6]:
         text = f"Here for glaucoma check. {said} Assessment: primary open angle glaucoma both eyes, stable. Plan: continue same drops. Return in 4 months."
         r = scribe.structure(text, {})
         got = unchanged.lines(coverage.physician_words(text), r.findings, then())
@@ -118,7 +118,7 @@ def test_what_a_reviewer_dictated(part):
         elif off and (what == "all" or off & set(what.split())) and not got["rest"] and not got["also"] and not any("findings" in (i.field or "") or (i.field or "").endswith(("_od", "_os")) for i in scribe.review(r, text, {}) if i.field != unchanged.FIELD):
             wrong.append(said)
     assert not wrong, wrong
-    assert len(silent) <= 9 and len(needless) <= 1, (silent, needless)         # these numbers may only fall
+    assert len(silent) <= 7 and len(needless) <= 1, (silent, needless)         # these numbers may only fall
 
 
 @pytest.mark.parametrize("said, eyes", [("Exam unchanged. Just the right eye.", "od"), ("Exam unchanged from last visit, left eye only.", "os")])
@@ -179,7 +179,7 @@ def test_a_sentence_with_an_unknown_word_is_shown_wherever_it_is_said(before, af
 
 
 @pytest.mark.parametrize("words, may", [
-    ("0.7 cup with inferior thinning", True), ("PCIOL with 2+ posterior capsular opacity", True), ("few drusen, no fluid", True), ("flat without edema", True), ("posterior vitreous detachment", True), ("no new vessels", True), ("3 mm pearly lesion, lower lid", True),
+    ("0.7 cup with inferior thinning", True), ("PCIOL with 2+ posterior capsular opacity", True), ("few drusen, no fluid", True), ("flat without edema", True), ("posterior vitreous detachment", True), ("no new vessels", True), ("lattice at 6 o\u2019clock", True), ("3 mm pearly lesion, lower lid", True),
     ("2 mm central epithelial erosion", False), ("trace subretinal fluid", False), ("1+ cell", False), ("bandage contact lens in place", False), ("flat as far as visible", False), ("two lashes epilated", False), ("pending culture", False), ("0.7, left 0.5", False), ("2+ injection", False),
 ])
 def test_only_words_that_describe_an_eye_for_good_are_offered_again(words, may):
