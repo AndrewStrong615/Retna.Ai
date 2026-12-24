@@ -157,7 +157,7 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
     await doc.goto(`${WEB}/visit?id=${dv}`);
     if (await visitScreen(doc) === 'workspace') {
       await doc.click('[data-testid=review-sign]:not([disabled])'); const line = doc.getByTestId('sum-away'); await line.waitFor(); const x = await line.innerText();
-      check(x.startsWith(`Tomorrow: you are away. You are next here on ${dates(plus(today, 9))}, `) && x.endsWith(`on ${dates(d1)}.`), `the signing window says it while the patient is still here (${x})`);
+      check(x.startsWith(`Tomorrow: you are away. You are here again on ${dates(plus(today, 9))}, `) && x.endsWith(`on ${dates(d1)}.`), `the signing window says it while the patient is still here (${x})`);
       check(await doc.locator('[data-testid=confirm-sign][aria-disabled=false]').count() === 1, 'it asks nothing: Sign can be pressed'); await shot(doc, 'sign-away'); await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
     } else throw new Error('FAILED: this script needs the new visit screen');
     const wait = async (p) => { await fd.goto(WEB + '/tasks'); const li = fd.getByTestId('follow-ups').locator('.li', { hasText: p.last_name }); await li.getByRole('button', { name: 'Book', exact: true }).click(); return li; };
@@ -165,6 +165,7 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
     await offer.first().waitFor(); check(await when.inputValue() === '' && await go.isDisabled(), 'nothing past the limit is filled in, and nothing can be booked before somebody chooses');
     const [one, last] = [await offer.first().innerText(), await offer.last().innerText()];
     check(await offer.count() === 2 && one.startsWith(dates(d1)) && one.endsWith('in time') && !one.includes(adams) && last.startsWith(dates(plus(today, 9))) && last.includes(`with ${adams}`) && last.endsWith('8 days late'), `two lines: another doctor in time, or the own doctor late (${one} | ${last})`); await shot(fd, 'offers');
+    await offer.first().click(); await filled(`${d1}T08:00`); await li.getByRole('button', { name: 'Book', exact: true }).click(); await offer.first().waitFor(); check(await when.inputValue() === '' && await offer.locator('[aria-pressed=true]').count() === 0, 'Book pressed again: the form begins anew, the chosen day is not left beside the doctor who is away');
     await offer.last().click(); await filled(`${plus(today, 9)}T08:00`); check((await li.innerText()).includes('If no earlier day is possible, book it: the physicians will be told.') && await go.isEnabled(), 'the late day takes one press and says that the physicians will be told');
     await offer.first().click(); await filled(`${d1}T08:00`); check(!(await li.innerText()).includes('the physicians will be told') && await li.getByLabel('Provider').inputValue() !== A, 'the other doctor, in time: one press, day and doctor are filled in');
     await go.click(); await li.waitFor({ state: 'detached' }); check(true, 'booked with the other doctor');
@@ -174,6 +175,20 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
     const his = (await api(`/appointments?day=${d1}`, { token: desk })).find((x) => x.patient_id === dora.patient_id); await api(`/appointments/${his.appointment_id}/move`, { token: desk, body: { provider_id: B, starts_at: `${d1}T09:00:00Z` } });
     await shut({ from_day: d1, to_day: plus(today, 2), provider_id: B }); await fd.goto(WEB + '/schedule'); await row(dora).getByRole('button', { name: 'Move' }).click(); await fd.getByTestId('offers').waitFor();
     check(await when.inputValue() === '' && (await fd.getByTestId('offers').locator('button').first().innerText()).endsWith('in time'), '"call and move" past the limit offers a doctor who is here in time'); await shot(fd, 'offers-move');
+    // full days: the form answers with who is really free. `packed`: whose day is full on which day
+    const packed = {}; await fd.route('**/api/appointments?day=*', async (x) => { const day = new URL(x.request().url()).searchParams.get('day'), got = await (await x.fetch()).json();
+      return x.fulfill({ json: [...got, ...(packed[day] ?? []).flatMap((p) => Array.from({ length: 30 }, (_, i) => ({ appointment_id: `${day}${p}${i}`, provider_id: p, status: 'scheduled', first_name: 'Full', last_name: 'Day', starts_at: new Date(Date.parse(`${day}T08:00:00Z`) + i * 12e5).toISOString() })))] }); });
+    psql('DELETE FROM closures'); await shut({ from_day: d1, to_day: plus(today, 8), provider_id: A }); const them = doctors.map((d) => d.user_id).filter((x) => x !== A && x !== B); packed[d1] = them;
+    const gus = await person('Gus'); await back(gus, true); const gl = await wait(gus), go1 = gl.getByTestId('offers').locator('button').first(); await go1.waitFor(); check((await go1.innerText()).includes(`with ${baker} `) && (await go1.innerText()).endsWith('in time'), `a doctor who is full that day is passed over for one who is free (${await go1.innerText()})`);
+    packed[d1] = [...them, B]; await wait(gus); await go1.waitFor(); check((await go1.innerText()).endsWith('in time, but that day is full'), `everybody full: said, and still offered before a day that is too late (${await go1.innerText()})`);
+    // a booking that was in time is moved because the clinic closes: the nearest day with a free place, not the nearest day
+    psql('DELETE FROM closures'); const hal = await person('Hal'); await back(hal, true, 'return 4 weeks'); const rc = (await api('/recalls', { token: desk })).find((x) => x.patient_id === hal.patient_id), day = rc.due_on;
+    const hv = await api(`/recalls/${rc.recall_id}/schedule`, { token: desk, body: { provider_id: A, starts_at: `${day}T10:00:00Z` } }); await shut({ from_day: day, label: 'Water damage' }); packed[plus(day, -1)] = packed[plus(day, 1)] = [A];
+    const moved = async () => { await fd.goto(WEB + '/schedule'); await row(hal).getByRole('button', { name: 'Move' }).click(); }; await moved(); await filled(`${plus(day, -2)}T08:00`).catch(async () => { throw new Error(`FAILED: moved to ${await when.inputValue()}: ${await hint.innerText()}`); });
+    check(!(await fd.getByTestId('offers').count()), 'call and move: the days beside it are full, so the nearest one with a free place');
+    // booked far too late, and then moved: the days are counted from the day the doctor wanted, and an earlier one is filled in
+    await api(`/appointments/${hv.appointment_id}/move`, { token: desk, body: { provider_id: A, starts_at: `${plus(day, 40)}T10:00:00Z` } }); await shut({ from_day: plus(day, 38), to_day: plus(day, 45), provider_id: A }); await moved(); await filled(`${plus(day, -2)}T08:00`);
+    check(true, 'a visit booked weeks too late is moved back into the time the doctor wanted, when there is a place'); await fd.unroute('**/api/appointments?day=*');
     // a US holiday nobody has marked is never the day filled in: it stands there as a question
     await back(emil, true); named = [{ day: d1, name: 'Test Day' }]; psql('DELETE FROM closures'); const em = await wait(emil), first = em.getByTestId('offers').locator('button').first(); await first.waitFor();
     check(await when.inputValue() === '' && /in time\. This is Test Day, and the clinic is not marked as closed\. Ask first\.$/.test(await first.innerText()), `an unmarked holiday is not filled in (${await first.innerText()})`);

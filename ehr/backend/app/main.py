@@ -1699,8 +1699,9 @@ def overlooked_after(t: dict) -> int:
 
 # The last day an ordered return visit (recall r, ordered in visit e) can wait: a quarter of its interval past the due date, at most 30 days.
 LATE_AFTER = "r.due_on + least(30, greatest(0, r.due_on - e.date_of_service) / 4)"
-# The same for the return visit that appointment a was booked for; NULL for any other appointment.
-LAST_DAY = f"(SELECT {LATE_AFTER} FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) WHERE r.recall_id = a.recall_id AND r.status = 'scheduled')"
+# Both days for the return visit that appointment a was booked for; NULL for any other appointment.
+RETURN_OF = ", ".join(f"(SELECT {x} FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) WHERE r.recall_id = a.recall_id AND r.status = 'scheduled') AS {name}"
+                      for x, name in (("r.due_on", "due_on"), (LATE_AFTER, "late_after")))
 # An appointment of recall r still to come, or a visit that began and is not signed (that one is on GET /encounters/unsigned).
 BOOKED = ("EXISTS (SELECT 1 FROM appointments a LEFT JOIN encounters v ON v.encounter_id = a.encounter_id WHERE a.recall_id = r.recall_id AND "
           "(a.status = 'checked-in' AND v.status IN ('queued', 'in-progress') OR a.status = 'scheduled' AND a.starts_at::date >= current_date))")
@@ -2077,7 +2078,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
     appointments with no outcome: never checked in, or checked in but the visit never signed (`note_started`: the
     doctor has to finish it). 12 hours old, so no time zone calls today past."""
     rows = conn.execute(
-        f"SELECT a.*, {LAST_DAY} AS late_after, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
+        f"SELECT a.*, {RETURN_OF}, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
         "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, (SELECT full_name FROM users u WHERE u.user_id = a.provider_id) AS provider, "
         "el.active AS insurance_active, el.copay, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
@@ -2387,11 +2388,13 @@ def _booked_late(conn, user, a):
                      "AND r.status = 'scheduled' FOR UPDATE OF r", (a["appointment_id"],)).fetchone()
     if not r or not r["late"] or user["role"] == "provider":
         return False   # not ordered by a physician, already done at another visit, in time, or a physician chose the day
-    away = next((c for c in hours.load(conn)["closures"] if c["provider_id"] == str(r["provider_id"]) and c["from_day"] <= r["day"]), None)
+    known = hours.load(conn)
+    back = hours.away_until(known, db.today(conn), r["provider_id"])
+    name = back and next(c["provider"] for c in known["closures"] if c["provider_id"] == str(r["provider_id"]))
     _task(conn, r["patient_id"], r["encounter_id"], "clinical", f"{LATE}{r['due_on']}): {r['reason'] or 'follow-up'}", None, "provider",
           urgent=(r["due_on"] - r["date_of_service"]).days <= 3,
           detail=f"Booked for {r['day']}. Decide whether the patient can wait until then; if not, ask the front desk for an earlier day." + (
-              f" {away['provider']}, who ordered it, is away {away['from_day']} to {away['to_day']}: a doctor who is here must decide." if away else ""))
+              f" {name}, who ordered it, is away until {back}: a doctor who is here must decide." if back else ""))
     return True
 
 

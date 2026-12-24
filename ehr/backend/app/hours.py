@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import audit, auth, db
-from .main import FRONT, LAST_DAY, app, conn_for
+from .main import FRONT, RETURN_OF, app, conn_for
 
 USUAL = {"days": [None, *[["09:00", "17:00"]] * 5, None], "lunch": None, "minutes": {}}     # nobody has entered the hours yet
 MINUTES = 20
@@ -119,6 +119,14 @@ def odd(known: dict, at: dt.datetime, provider_id) -> tuple[list[str], str]:
     return [c["closure_id"] for c in clinic + away] + [key] * bool(key and entered and not clinic), " ".join(said)
 
 
+def away_until(known: dict, today: dt.date, provider_id) -> dt.date | None:
+    """The day this doctor is here again, when they are away today or on the next day the clinic is open; None when they are here."""
+    span, pid = (known["hours"] or USUAL)["days"], str(provider_id)
+    shut = lambda d, who: any(c["provider_id"] == who and c["from_day"] <= d <= c["to_day"] for c in known["closures"])
+    ahead = [d for d in (today + dt.timedelta(days=n) for n in range(1, 1100)) if span[d.isoweekday() % 7] and not shut(d, None)]
+    return next((d for d in ahead if not shut(d, pid)), None) if shut(today, pid) or ahead and shut(ahead[0], pid) else None
+
+
 def local(conn, at: dt.datetime) -> dt.datetime:
     """The clinic's own clock (the transaction's time zone, db.scoped)."""
     return conn.execute("SELECT %s::timestamptz::timestamp AS t", (at,)).fetchone()["t"]
@@ -145,7 +153,7 @@ def unknown(conn) -> tuple[dict, set]:
 
 def to_move(conn) -> list[dict]:
     hit, _ = unknown(conn)
-    rows = conn.execute(f"SELECT a.*, {LAST_DAY} AS late_after, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, u.full_name AS provider FROM appointments a "
+    rows = conn.execute(f"SELECT a.*, {RETURN_OF}, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, u.full_name AS provider FROM appointments a "
                         "JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id WHERE appointment_id = ANY(%s) "
                         "ORDER BY starts_at", (list(hit),)).fetchall() if hit else []
     return [{**r, "why_keys": hit[r["appointment_id"]][0], "why": hit[r["appointment_id"]][1]} for r in rows]
@@ -176,9 +184,9 @@ def holidays(year: int) -> list[tuple[dt.date, str]]:
 
 
 def offered(known: dict, today: dt.date) -> list[dict]:
-    """The holidays of the next twelve months on which the clinic is not closed yet."""
+    """The holidays on which the clinic is not closed yet, far enough ahead for a return visit in two years (the settings show twelve months)."""
     h = known["hours"] or USUAL
-    return [{"day": d, "name": name} for d, name in sorted(x for y in range(3) for x in holidays(today.year + y)) if today <= d <= today + dt.timedelta(days=365)
+    return [{"day": d, "name": name} for d, name in sorted(x for y in range(4) for x in holidays(today.year + y)) if today <= d <= today + dt.timedelta(days=800)
             and h["days"][d.isoweekday() % 7] and not any(c["provider_id"] is None and c["from_day"] <= d <= c["to_day"] for c in known["closures"])]
 
 
