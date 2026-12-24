@@ -12,7 +12,9 @@ export const getEncounter = (id: string, background = false, once = false) => ap
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
 export const structure = (id: string, transcript: string) => api<Note>(`/encounters/${id}/process`, { body: { transcript } });
 // ICD-10 codes by words, or the best matches for the assessment (backend/app/diagnosis_search.py). Offers only: nothing is stored.
-export const diagnosisCodes = (q: string, assessment: string) => api<{ codes: Note["billing"]["icd10_codes"]; named: number }>("/diagnosis-codes", { body: { q: q.slice(0, 200), assessment: assessment.slice(0, 20000) } });
+// problems = the patient's problem list: today's assessment names no stage, the list does, then that code stands first (on_list = the codes that came from there).
+type Dx = Note["billing"]["icd10_codes"][number];
+export const diagnosisCodes = (q: string, assessment: string, problems: Dx[] = []) => api<{ codes: Dx[]; named: number; on_list?: string[] }>("/diagnosis-codes", { body: { q: q.slice(0, 200), assessment: assessment.slice(0, 20000), problems } });
 // Dictated words that are in no note yet (backend/app/spoken_words.py; lib/encounter/useSpokenWords.ts is the only caller)
 export type Kept = { words: string; draft_version: number; revision: number; saved_at: string | null };
 const soon = () => AbortSignal.timeout(10_000);   // a save that never answers is a failed one: the screen says so and tries again

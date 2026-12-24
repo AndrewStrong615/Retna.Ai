@@ -20,9 +20,10 @@ TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fiel
 
 
 def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_file: dict,
-                 acknowledged: list[str]) -> dict:
+                 acknowledged: list[str], taken: dict | None = None) -> dict:
     """ai: the stored AI draft. final: the physician's note. masked: the original dictation, de-identified exactly as
-    it was sent. on_file: the encounter's clinical_findings row (technician values). Returns open items, provenance."""
+    it was sent. on_file: the encounter's clinical_findings row (technician values). taken: the fields one press took over from the last exam
+    ("unchanged"), with the day they were described (unchanged.taken). Returns open items, provenance."""
     baseline = {k: v for k, v in on_file.items() if k.startswith(("iop_", "va_")) and v is not None}
     items = scribe.review(ai, masked, baseline)          # recomputed, not read back from the stored draft
     quotes: dict[str, list[str]] = {}
@@ -44,7 +45,7 @@ def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_fi
             if av not in (None, ""):
                 corrections.append({"field": field, "ai_value": av, "final_value": fv, "change": "kept chart value"})
         else:
-            provenance[field] = {"source": "physician"}
+            provenance[field] = {"source": "last exam", "since": taken[field]} if field in (taken or {}) else {"source": "physician"}
             corrections.append({"field": field, "ai_value": av, "final_value": fv,
                                 "change": "added" if av in (None, "") else "changed"})
         if field in TECH_FIELDS and ov is not None and str(fv) != str(ov) and not (field in refraction.FIELDS.values() and refraction.is_answered(field, fv, ov, masked)):
@@ -53,8 +54,9 @@ def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_fi
     # Slips the physician's own edits introduced (finding moved to the other eye, a number nobody said, assessment and
     # plan about different eyes). New wording is never flagged: see scribe_review.final_note_checks.
     have = {scribe.item_id(i) for i in items}
+    # What was taken over from the last exam is worded as it was that day: nobody said its numbers today.
     items += [i for k, fld, m in scribe_review.final_note_checks(a, f, masked, on_file)
-              if scribe.item_id(i := scribe.ReviewItem(kind=k, field=fld, message=m)) not in have]
+              if fld not in (taken or {}) and scribe.item_id(i := scribe.ReviewItem(kind=k, field=fld, message=m)) not in have]
     # Whether the note agrees with itself is judged on the note as submitted: correcting the exam or the assessment answers it.
     # So is what a finding lost or swapped, for the findings the draft was asked about.
     items = scribe.unjoined(items)
@@ -88,14 +90,14 @@ def list_diff(ai: list, final: list, key) -> dict:
 
 
 def review_submission(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_file: dict, acknowledged: list[str], *,
-                      medications: list, orders: list, billing: scribe.Billing, follow_up: str | None) -> dict:
+                      medications: list, orders: list, billing: scribe.Billing, follow_up: str | None, taken: dict | None = None) -> dict:
     """review_final() for the findings PLUS scribe_final.review_lists() for the final medication, order, procedure and
     follow-up lists, in one report. The report has review_final's keys unchanged, and:
       items      every item (findings: kind/field/message as before, plus id/blocking/category/edited)
       open_items open blocking items (dicts), open: their messages (still what the /sign error shows)
       stale      confirmations that name content no longer submitted
     Confirmations (`acknowledged`) are ids: legacy "kind:field" for findings, "kind:field#digest" for list items."""
-    rep = review_final(ai, final, masked, on_file, acknowledged)
+    rep = review_final(ai, final, masked, on_file, acknowledged, taken)
     # Something dictated that the draft had lost stops being open once the submitted note holds it (never by any other edit).
     still = {f for _, f, _ in coverage.unfiled(ai, masked, medications=medications, orders=orders, billing=billing,
                                                follow_up=follow_up, findings=final)} | {said_findings.FIELD}      # review_final has judged that one

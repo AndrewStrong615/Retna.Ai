@@ -827,10 +827,13 @@ def _where(fields: list) -> str:
 
 def questions(text: str, findings, asked=(), codes=()) -> list[sr.Item]:
     """What was said this way and the exam does not hold. asked: fields the omission check asks about already."""
+    from . import unchanged                                       # here, not at the top: it reads this module's words
     note = findings.model_dump()
     out, general, seen, beside = [], [], set(), {}
     for st in read(text):
         lost = [(n, x) for x in st.exceptions for n in _lost(x, note)]
+        if st.same and any(c.quote in st.sentence for c in unchanged.claims(text)):      # asked about there, with the last exam's findings as lines
+            continue
         if st.same:
             half = all(2 * sum(bool(note.get(f"{f}_{e.lower()}")) for f in st.families) >= len(st.families) for e in st.eyes)
             written = half or any(v and SURE_SAME.search(str(v)) and (sr.family(k) in WHOLE or re.search(r"\bexam", str(v), I)) for k, v in note.items())

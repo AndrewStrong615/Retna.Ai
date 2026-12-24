@@ -17,7 +17,7 @@ import re
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth, coding, diagnoses, treatments
+from . import auth, coding, diagnoses, problem_list, treatments
 from . import scribe_review as sr
 from .main import app
 from .scribe import ICD, Diagnosis
@@ -584,10 +584,73 @@ def for_words(q: str, assessment: str = "", n: int = 9) -> list[Diagnosis]:
     return list({r.code: r for r in rows}.values())[:n]
 
 
+# ---- the patient's problem list: the stage that is known already ----
+# a code that says no stage (or not which kind), and the codes on the list that say the same with it
+_KINDS_OF = {"H40.9": re.compile(r"H40[1-6]"), "H35.30": re.compile(r"H353[12]"), "E11.319": re.compile(r"E113[2-5]"), "E11.311": re.compile(r"E113[2-5]"), "E10.319": re.compile(r"E103[2-5]"), "E10.311": re.compile(r"E103[2-5]")}
+# The words today's assessment may say of that disease and still mean the stage on the list. A list of words that speak against it was walked past ("wet, with
+# subretinal fluid", "from uveitis", "neovascularization of the disc"): add words here, never relax the rule that every word is known.
+_SAME_STAGE = {"H40": (re.compile(r"\b(?:glaucoma\w*|poag|coag|ntg|oag)\b", I), "primary open angle chronic normal low tension glaucoma poag coag ntg oag"), "H35": (re.compile(r"\b(?:macular degeneration|amd|armd)\b", I), "age related dry nonexudative non-exudative macular degeneration amd armd"),
+               "E": (re.compile(r"\b(?:retinopathy|npdr|dr)\b", I), "type 1 2 one two diabetes diabetic mellitus dm with retinopathy dr edema macular no without")}
+_STEADY = set("stable controlled well good at goal target pressure pressures iop doing no not progression progressing worse worsening change changes unchanged same as before last visit since the her his a an and is are in of on with drops drop therapy treatment current remains still continue continues left right both eye eyes od os ou bilateral "
+              "assessment impression today on by".split())
+_ANOTHER = re.compile(r"\b(?:cataracts?|dry eyes?|blepharitis|presbyopia|pseudophak\w*|refractive|myopia|hyperopia|astigmatism|pvd|floaters?|drusen of|nevus|pterygium|ocular hypertension|dermatochalasis|ptosis|allergic|mgd|meibomian)\b", I)
+
+
+def _steady(code: str, said: str) -> bool:
+    """Do today's words say this disease, and nothing about it that a stage could hang on?"""
+    rx, own = _SAME_STAGE["E" if code[0] == "E" else code[:3]]
+    parts = [p for p in re.split(r"[.;:\n]+|,", said) if p.strip()]
+    mine = [n for n, p in enumerate(parts) if rx.search(p)]
+    if not mine:
+        return False
+    for p in parts[mine[0]:]:
+        if _ANOTHER.search(p) and not rx.search(p):
+            break
+        if set(re.findall(r"[a-z0-9'-]+", p.lower())) - _STEADY - set(own.split()):
+            return False
+    return not re.search(r"\b(?:not|no longer) (?:stable|controlled|well|at)\b|(?<!no )(?<!not )(?<!without )\b(?:progress\w+|worse\w*|changes?)\b", said, I)
+
+
+def from_chart(found: list[Diagnosis], named: int, assessment: str, problems: list[Diagnosis]) -> tuple[list[Diagnosis], int, list[str]]:
+    """(the codes, how many the assessment names, which of them stand on the problem list). "Open angle glaucoma, stable" is the stage that is on the
+    list: that code is offered first, for the eyes named today. Not when today's words name a stage or a change; nothing is filed without a press."""
+    names, first, known = _list()[0], [], []
+    said = _spoken(assessment[:3000])
+    for d in found[:named]:
+        stage, kinds = problem_list._stage(d.code, d.eye), _KINDS_OF.get(d.code)
+        if any(p.code == d.code and (p.eye == d.eye or d.eye == "NA") for p in problems):
+            known.append(d.code)
+        if not (kinds or stage and stage[2] == "0") or not _steady(d.code, assessment[:3000]):
+            first.append(d)
+            continue
+        wanted, mine = {"OD", "OS"} & ({d.eye} if d.eye in ("OD", "OS") else {"OD", "OS"} if d.eye == "OU" else sr.sides(said) or {"OD", "OS"}), []
+        for p in problems:
+            was, at = problem_list._stage(p.code, p.eye), 6 if p.code.startswith("E") else 5
+            if not was or was[2] in ("0", "4") or not (kinds.match(p.code.replace(".", "")) if kinds else was[0] == stage[0]) \
+                    or p.code[0] == "E" and re.search(r"\bedema\b", said, I) and (p.code.replace(".", "")[5] == "1") == bool(re.search(r"\b(?:no|without) (?:\w+ )?(?:macular )?edema\b", said, I)) \
+                    or p.code.startswith("H35.32"):              # with or without macular edema: as today's words say; a wet eye changes from month to month: never from the list
+                continue
+            both = wanted & ({"OD", "OS"} if was[1] == "OU" else {was[1]})
+            if not both:
+                continue
+            code = p.code
+            if was[1] == "OU" and len(both) == 1:                               # on the list for both eyes, today said of one: that eye's code
+                bare = code.replace(".", "")
+                code = f"{bare[:3]}.{bare[3:at]}{'12'[both == {'OS'}]}{bare[at + 1:]}"
+            if code in names and code not in {x.code for x in mine}:
+                mine.append(Diagnosis(code=code, description=names[code], eye=was[1] if len(both) == 2 or was[1] != "OU" else next(iter(both))))
+        known += [x.code for x in mine]
+        first += [*mine, d]
+    rows = list({r.code: r for r in [*first, *found[named:]]}.values())
+    top = sum(1 for r in rows if r.code in {x.code for x in first})
+    return rows[:max(len(found), top)], top, [c for c in dict.fromkeys(known)]
+
+
 class Ask(BaseModel):
     model_config = ConfigDict(extra="forbid")
     q: str = Field("", max_length=200)                       # what was typed; empty = the best matches for the assessment
     assessment: str = Field("", max_length=20000)
+    problems: list[Diagnosis] = Field([], max_length=100)    # the patient's active problem list, as the screen shows it
 
 
 @app.post("/diagnosis-codes", dependencies=[Depends(auth.require_role("provider"))])
@@ -597,8 +660,8 @@ def diagnosis_codes(body: Ask) -> dict:
     if body.q.strip():
         codes = for_words(body.q, body.assessment)
         return {"codes": codes, "named": len(codes)}
-    codes, named = for_assessment(body.assessment)
-    return {"codes": codes, "named": named}
+    codes, named, known = from_chart(*for_assessment(body.assessment), body.assessment, body.problems)
+    return {"codes": codes, "named": named, "on_list": known}
 
 
 VISIT = {"92002": "Eye exam, new patient, focused", "92004": "Eye exam, new patient, full", "92012": "Eye exam, established patient, focused", "92014": "Eye exam, established patient, full",

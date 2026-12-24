@@ -16,7 +16,7 @@ import { claim, errText, leaveTo, role, type Role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
-import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type ExamLine, type Own, type Rx, type Write, type Findings, type Item, type Note } from "./model";
+import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type ExamLine, type Unchanged, type Own, type Rx, type Write, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 import { givenToday, warnedAbout } from "./treatments";
 import { clock, useSpokenWords } from "./useSpokenWords";
@@ -28,7 +28,7 @@ export type SyncStatus = "none" | "modified" | "saving" | "saved" | "failed" | "
 export type Conflict = { kind: "revision" | "source" | "signed" | "stale_sign" | "remote"; working?: dr.Working | null; current?: number; latestSource?: number };
 type Decision = { item_id: string; decision: dr.DecisionKind; fingerprint: string; scope: string };
 export type ItemState = "open" | "confirmed" | "reopened" | "checking";
-export type ReviewRow = { id: string; kind: string; field: string | null; message: string; fingerprint: string | null; actions: string[]; category: string; blocking: boolean; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: Item["test"]; tasks?: Item["tasks"]; state: ItemState; decision?: dr.DecisionKind };
+export type ReviewRow = { id: string; kind: string; field: string | null; message: string; fingerprint: string | null; actions: string[]; category: string; blocking: boolean; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: Item["test"]; tasks?: Item["tasks"]; state: ItemState; decision?: dr.DecisionKind } & Unchanged;
 const IDLE_AFTER_MS = 15000, DEBOUNCE_MS = 1200, POLL_MS = 15000;
 const NOTHING: Findings = {};
 const FINDING_FIELD = /^[a-z_]+_(od|os)$|^(eom|test_results|assessment_text|plan_text)$/;
@@ -400,11 +400,11 @@ export function useEncounter(id: string) {
   // With server drafts the server's review of the SAVED note is the authority: its items (with the server's own fingerprints and the
   // actions it allows), which decisions are resolved, and what is still open. Nothing is computed locally except "this is not saved yet".
   const inSync = mode === "on" && status === "saved" && seq === savedSeqRef.current && reviewSeq === savedSeqRef.current && !!review;
-  type Src = { id: string; kind: string; field: string | null; message: string; fingerprint: string | null; actions: string[]; category: string; blocking: boolean; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: Item["test"]; tasks?: Item["tasks"] };
+  type Src = { id: string; kind: string; field: string | null; message: string; fingerprint: string | null; actions: string[]; category: string; blocking: boolean; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: Item["test"]; tasks?: Item["tasks"] } & Unchanged;
   const FIELDY = (f: string | null) => !!f && FINDING_FIELD.test(f);
   const meds = JSON.stringify(note?.medications ?? []);
   const sourceItems: Src[] = mode === "on" && review
-    ? review.items.map((i) => ({ id: i.item_id, kind: i.kind, field: i.field, message: i.message, fingerprint: i.fingerprint, actions: i.actions, category: i.category, blocking: i.blocking, code: i.code ?? null, lines: i.lines, rest: i.rest, own: i.own, rx: i.rx, write: i.write, test: i.test, tasks: i.tasks }))
+    ? review.items.map((i) => ({ id: i.item_id, kind: i.kind, field: i.field, message: i.message, fingerprint: i.fingerprint, actions: i.actions, category: i.category, blocking: i.blocking, code: i.code ?? null, lines: i.lines, rest: i.rest, own: i.own, rx: i.rx, write: i.write, test: i.test, tasks: i.tasks, last: i.last, out: i.out }))
     : [...(note?.review ?? []).map((i) => ({ id: `${i.kind}:${i.field ?? "-"}`, kind: i.kind, field: i.field, message: i.message, fingerprint: null, actions: FIELDY(i.field) ? ["confirm", "correct", "remove"] : ["confirm"], category: FIELDY(i.field) ? "finding" : "other", blocking: BLOCKING.includes(i.kind), code: i.code ?? null })),
       ...(note?.alerts ?? []).filter((a) => a.severity === "stop").map((a) => ({ id: a.id, kind: "alert", field: null, message: a.message, fingerprint: null, actions: ["confirm"], category: "alert", blocking: true }))];
   const rows: ReviewRow[] = sourceItems.filter((i) => i.blocking).map((it) => {

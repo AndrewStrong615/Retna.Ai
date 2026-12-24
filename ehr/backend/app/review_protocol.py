@@ -22,7 +22,7 @@ lists come from signing.py, alerts from cds.alerts. This file only identifies, b
 import hashlib
 import json
 
-from . import coverage, own_words, plan_lines, refraction, said_findings, scribe, signing, test_results
+from . import coverage, own_words, plan_lines, refraction, said_findings, scribe, signing, test_results, unchanged
 
 EXAM_FIELDS = set(scribe.Exam.model_fields)
 
@@ -33,27 +33,29 @@ def _h(*parts, n=16) -> str:
 
 def evaluate(*, encounter_id, source_version: int, working_revision: int | None, ai: scribe.ScribeResult, masked: str,
              on_file: dict, findings: scribe.Exam, billing: scribe.Billing, orders, medications, follow_up,
-             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=()) -> dict:
+             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=(), last: unchanged.Last | None = None) -> dict:
     """Review the exact submitted note. acks: [(item_id, fingerprint)] confirmations to judge. legacy_ids: bare ids
-    from the old protocol (only passed when the caller allows them). stops: cds.alerts for the submitted medications (only severity "stop" blocks). on_list: the patient's active medication rows. Returns
+    from the old protocol (only passed when the caller allows them). stops: cds.alerts for the submitted medications (only severity "stop" blocks). on_list: the patient's active medication rows. last: the last signed exam, when "unchanged" was said (unchanged.on_file). Returns
       items      every current item, structured (see `public`)
       open       the blocking items nothing valid confirms
       accepted   {item_id: how} confirmations that count
       rejected   [{item_id, reason}] confirmations that do not (unknown_item | stale_fingerprint | not_confirmable)
+      unchanged  {field: day}: findings taken over from the last exam, with the day they were really described
       r          signing.review_final's result for the accepted finding ids (provenance, corrections, ...)
     """
     # The clinical review of the submitted note. signing.review_submission (scribe thread, PR 75) also judges the final
     # medication / order / procedure / follow-up lists, one item per line with an id bound to the line's values; without
     # it (older branches) only the findings are reviewed, as before. The rules live there; this file only binds.
     sub = getattr(signing, "review_submission", None)
+    said = coverage.physician_words(masked)
+    taken = unchanged.taken(ai.findings, said, findings, last)
     if sub:
         r0 = sub(ai, findings, masked, on_file, [], medications=medications, orders=orders, billing=billing,
-                 follow_up=follow_up)
+                 follow_up=follow_up, taken=taken)
     else:
         r0 = signing.review_final(ai, findings, masked, on_file, [])
     fdict = findings.model_dump()
     codes = {}   # item id -> machine name of the discrepancy ("not_in_draft"), so a screen can word its button for it
-    said = coverage.physician_words(masked)
     raw = []   # (id, kind, field, message, content, category, tech)
     for i in r0["items"]:
         field = i["field"]
@@ -72,6 +74,14 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         raw.append((c["item_id"], c["kind"], c.get("field"), c["message"], c.get("content"), "ambient", None))
         if not c.get("confirmable", True):
             locked.add(c["item_id"])
+    # "exam unchanged": the draft's own review does not know what is on file. What the last exam holds and nobody may copy ("new subretinal hemorrhage") stays asked about
+    # after the rest was filed; and words of that exam that stand here although something speaks against them by now are asked about.
+    if last and not any(row[2] == unchanged.FIELD for row in raw) and (q := unchanged.questions(said, findings, last)):
+        left = unchanged.lines(said, findings, last)
+        if any(x.get("since") for x in left["lines"]) or any(not x["why"].startswith("today:") for x in left["out"]):
+            raw.append((f"{q[0][0]}:{q[0][1]}", q[0][0], q[0][1], q[0][2], None, "finding", None))
+    if last and (odd := unchanged.doubtful(ai.findings, said, findings, last)):
+        raw.append((f"uncertain:{unchanged.DOUBT}", "uncertain", unchanged.DOUBT, odd[0], odd[1], "finding", None))
     # Fail safe, never collapse: two distinct blocking items must never share an id (a dict keyed by id would let one
     # confirmation resolve both). Ids are made unique deterministically by their order (~2, ~3 ...); the fingerprint
     # carries the new id, so a confirmation of one cannot be replayed on the other.
@@ -86,10 +96,10 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         if f and codes.get(i) == coverage.CODE:
             asked.setdefault(f, []).extend(own_words.quoted(message))
     filed = " ; ".join([findings.plan_text or "", follow_up or "", *(o.title for o in orders or []), *(f"{m.name} {m.sig}" for m in medications or [])])
-    items, held = [], []      # held: "continue latanoprost at bedtime both eyes", in the plan and on the patient's list exactly so: nothing to ask
+    items, held = [], []      # held: "continue latanoprost at bedtime both eyes", in the plan and on the patient's list exactly so: nothing to ask; "exam unchanged", and the note holds that exam
     for item_id, kind, field, message, content, category, tech in raw:
         more = own_words.extras(field, message, said, asked, filed) if codes.get(item_id) == coverage.CODE and category != "ambient" else {}
-        if own_words.on_the_list(more, on_list, findings.plan_text):
+        if own_words.on_the_list(more, on_list, findings.plan_text) or field == unchanged.FIELD and category != "ambient" and not unchanged.questions(said, findings, last):
             held.append(item_id)
             continue
         blocking = kind in scribe.BLOCKING or kind == "alert" or category == "ambient"
@@ -103,6 +113,8 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         items[-1].update(more)        # the item's own words and the line one press may prescribe: no part of the fingerprint (they follow from the message)
         if field == said_findings.FIELD:      # what one press may put into the exam; no part of the fingerprint (it follows from the message)
             items[-1]["lines"], items[-1]["rest"] = said_findings.lines(said, findings, said_findings.quoted(message))
+        if field == unchanged.FIELD and category != "ambient":
+            items[-1].update(unchanged.lines(said, findings, last, {row[2] for row in raw}))
         if field == refraction.FIELD and category != "ambient":
             items[-1]["lines"], items[-1]["rest"] = refraction.lines(said, findings, on_file)
         if codes.get(item_id) == test_results.CODE and kind == "uncertain" and category != "ambient":
@@ -136,11 +148,11 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
     rejected = [x for x in rejected if x["item_id"] not in accepted]
     if sub:
         r = sub(ai, findings, masked, on_file, [*accepted, *held], medications=medications, orders=orders, billing=billing,
-                follow_up=follow_up)
+                follow_up=follow_up, taken=taken)
     else:
         r = signing.review_final(ai, findings, masked, on_file, list(accepted))   # ignores ids it has no item for
     return {"items": items, "open": [i for i in items if i["blocking"] and i["item_id"] not in accepted],
-            "accepted": accepted, "rejected": rejected, "r": r}
+            "accepted": accepted, "rejected": rejected, "unchanged": taken, "r": r}
 
 
 def carried(content: dict | None) -> list[dict]:

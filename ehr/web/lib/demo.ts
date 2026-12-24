@@ -200,6 +200,13 @@ const need = (role: string, ...ok: string[]) => { if (!ok.includes(role)) fail("
 
 const newest = (a: Row, b: Row) => String(a.status ?? "").localeCompare(String(b.status ?? "")) || Date.parse(b.recorded_at ?? b.created_at ?? 0) - Date.parse(a.recorded_at ?? a.created_at ?? 0);   // a chart list as the server reads it: by status, newest first
 
+// The signed visits before this one, newest first.
+const earlierVisits = (db: Db, e: Row) => db.encounters.filter((x) => x.patient_id === e.patient_id && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status) && x.date_of_service <= e.date_of_service)
+  .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service) || b.signed_at.localeCompare(a.signed_at));
+const LAST = ["lids", "conjunctiva", "cornea", "anterior_chamber", "iris", "lens", "vitreous", "macula", "optic_nerve", "vessels", "periphery"].flatMap((k) => [`${k}_od`, `${k}_os`]);   // unchanged.FIELDS
+const signedNote = (db: Db, id: string) => db.notes.find((n) => n.encounter_id === id && n.kind === "signed")?.content ?? null;
+const amendedBy = (db: Db, id: string) => db.notes.filter((n) => n.encounter_id === id && n.kind === "amendment");
+
 // ---- what backend/app is told about one visit (demo_engine/bridge.py: Db) ----
 function visitOf(db: Db, e: Row, user: string) {
   const pid = e.patient_id, pt = db.patients.find((x) => x.patient_id === pid)!, before = [...(pt.corrections ?? [])].reverse();
@@ -208,6 +215,10 @@ function visitOf(db: Db, e: Row, user: string) {
   const notes = db.notes.filter((x) => x.encounter_id === e.encounter_id), draft = notes.filter((x) => x.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
   return { today: today(), user, encounter: { ...e, first_name: names("first_name"), last_name: names("last_name"), dob: pt.dob }, patient: { first_name: pt.first_name, last_name: pt.last_name, dob: pt.dob }, corrections: before,
     findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: of(db.tasks),
+    // for "exam unchanged" (backend/app/unchanged.py: history)
+    exams: earlierVisits(db, e).slice(0, 30).map((x) => ({ id: x.encounter_id, on: x.date_of_service, provider: "Dr. Demo Provider", findings: db.findings[x.encounter_id] ?? {}, note: signedNote(db, x.encounter_id),
+      amended: amendedBy(db, x.encounter_id).filter((n) => !n.content.billing_codes && !n.content.glasses).map((n) => n.content.text ?? "") })),
+    given: (db.treatments ?? []).filter((t) => t.patient_id === pid && !t.removed_at).map((t) => ({ code: t.code, name: t.name, eye: t.eye, on: t.done_on })),
     ai_draft: draft ?? null, last_version: Math.max(0, ...notes.map((x) => x.version)), working: db.drafts?.find((x) => x.encounter_id === e.encounter_id) ?? null };
 }
 
@@ -571,11 +582,12 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (p[0] === "encounters" && p.length === 2) {
     const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
-    const earlier = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status) && x.date_of_service <= e.date_of_service)
-      .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service) || b.signed_at.localeCompare(a.signed_at))
+    const earlier = earlierVisits(db, e)
       .map((x) => ({ ...x, provider: "Dr. Demo Provider", ...(db.findings[x.encounter_id] ?? {}),
-        amendments: db.notes.filter((n) => n.encounter_id === x.encounter_id && n.kind === "amendment").map((n) => ({ text: n.content.text, at: n.created_at })) })) as Row[];
+        amendments: amendedBy(db, x.encounter_id).map((n) => ({ text: n.content.text, at: n.created_at })) })) as Row[];
     const previous = earlier.slice(0, 3), trend = earlier.slice(0, 8).map((x) => ({ ...x, amended: x.amendments.length > 0 }));
+    const exam = earlier.slice(0, 8).find((x) => LAST.some((k) => x[k])), held = exam ? Object.fromEntries([...LAST, "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"].filter((k) => exam[k]).map((k) => [k, exam[k]])) : {};
+    const last_exam = exam ? { encounter_id: exam.encounter_id, on: exam.date_of_service, provider: exam.provider, findings: held, since: signedNote(db, exam.encounter_id)?.unchanged ?? {}, amended: amendedBy(db, exam.encounter_id).filter((n) => !n.content.glasses).map((n) => n.content.text) } : null;
     const glasses = earlier.find((x) => x.refraction_od || x.refraction_os);
     const el = [...db.eligibility].reverse().find((x) => x.patient_id === pid) ?? null;
     if (role === "provider" && ["queued", "in-progress"].includes(e.status)) warm();
@@ -592,7 +604,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const stopped = db.medications.filter((m) => m.patient_id === pid && m.status === "stopped" && !m.replaced_by && (!previous.length || m.stopped_at.slice(0, 10) >= (previous[0] as Row).date_of_service));
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: { ...l, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, last_refraction: glasses ? { on: glasses.date_of_service, od: glasses.refraction_od ?? null, os: glasses.refraction_os ?? null, amended: glasses.amendments.length > 0 } : null, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
+      context: { ...l, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, last_exam, last_refraction: glasses ? { on: glasses.date_of_service, od: glasses.refraction_od ?? null, os: glasses.refraction_os ?? null, amended: glasses.amendments.length > 0 } : null, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
         open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: known?.rules_version ?? null } };
   }
   if (p[2] === "cancel") {
@@ -684,7 +696,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const version = Math.max(0, ...db.notes.filter((n) => n.encounter_id === p[1]).map((n) => n.version)) + 1;
     db.notes.push({ note_id: uid(), encounter_id: p[1], version, kind: "signed", transcript: draft?.transcript ?? null, created_at: now(),
       content: { findings: db.findings[p[1]], billing: body.billing, orders: body.orders ?? [], medications: body.medications ?? [], follow_up: body.follow_up,
-        treatments: given, recalls_fulfilled: fulfilled, acknowledged: x.acknowledged, corrections: x.corrections, draft_version: draft.version, draft_simulated: true, coding_version: x.coding_version } });
+        treatments: given, recalls_fulfilled: fulfilled, acknowledged: x.acknowledged, corrections: x.corrections, unchanged: x.unchanged, draft_version: draft.version, draft_simulated: true, coding_version: x.coding_version } });
     for (const { replaces, ended_reason, ...d } of x.problems) {
       const problem_id = uid();
       db.problems.filter((y) => replaces.includes(y.problem_id)).forEach((y) => Object.assign(y, { status: "replaced", ended_at: now(), ended_by_name: "Dr. Demo Provider", ended_reason, replaced_by: problem_id }));

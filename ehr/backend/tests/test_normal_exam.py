@@ -155,7 +155,7 @@ def test_a_finding_in_the_part_nobody_called_normal_is_asked_about():
     "Undilated fundus view normal."])
 def test_an_unclear_sentence_fills_nothing_and_is_asked_about(text):
     d, got = filled(text)
-    assert not got and any(i.field == "findings[normal exam]" and i.code == coverage.CODE for i in asked(d, text))
+    assert not got and any(i.field in ("findings[normal exam]", "findings[unchanged]") and i.code == coverage.CODE for i in asked(d, text))      # "unchanged" has a question of its own since 2026-12-24
 
 
 @pytest.mark.parametrize("text", ["Exam was normal last visit.", "Last visit, exam was normal.", "Neuro exam normal.", "If the dilated exam is normal we will see her in a year.", "Return in one year for a dilated exam.",

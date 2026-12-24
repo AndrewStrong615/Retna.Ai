@@ -319,7 +319,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     """(kind, field, message) for every instruction or abnormal finding the physician spoke that the note does not hold.
     The keyword arguments replace the draft's own lists with the ones being signed. flagged: messages already asking the
     physician about something (a blocking item that names it is enough; it is not asked twice)."""
-    from . import coverage_more, left_out, normal_exam, said_findings, test_results           # here, not at the top: they read this module's word lists
+    from . import coverage_more, left_out, normal_exam, said_findings, test_results, unchanged           # here, not at the top: they read this module's word lists
     findings = findings or result.findings
     medications = result.medications if medications is None else medications
     orders = result.orders if orders is None else orders
@@ -328,7 +328,8 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     text = physician_words(transcript)
     spoken = {v for _, v in sr.intervals(text)}
     asked = " ; ".join(flagged)
-    unheld = said_findings.lost(text, findings)            # what the exam question quotes, with the structure and the eye
+    apart = unchanged.exceptions(text, findings)            # "unchanged except ...": asked about there
+    unheld = [q for q in said_findings.lost(text, findings) if not unchanged.is_claim(text, q) and not any(q in x for x in apart)]      # what the exam question quotes, with the structure and the eye
     out: dict[str, list[tuple[bool, str, str]]] = {}      # field -> [(is it missing?, what, words)]
 
     def heard(field, missing, what, words):
@@ -471,7 +472,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             back_again(main, sent)          # a condition may stand between two visits: "in 2 weeks, sooner if it hurts, then in 6 months"
         # --- abnormal findings
         flat, to = " ".join(sent.split()), 0
-        shown = [m.span() for q in unheld for m in re.finditer(re.escape(q), flat)]
+        shown = [m.span() for q in [*unheld, *apart] for m in re.finditer(re.escape(q), flat)]
         elsewhere = any(missing and words.startswith(sent) for f, L in out.items() if not f.startswith("findings[") for missing, _, words in L)
         for k, clause in enumerate(live):
             to = main.find(clause, to)                     # where this clause stands in the sentence
@@ -511,6 +512,8 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     rx = {f"findings[{n}]": r for n, r in LESION_RX}
     words = [q for q in unheld if q not in asked and not any(q in m and (rx[f].search(q) if f in rx else f.startswith("findings[") or not said_findings.exam_words(q)) for _, f, m in items)]
     items += [said_findings.ask(words)] if words else []
+    # "exam unchanged from last visit": the last signed findings are offered there, and filed only by a press
+    items += unchanged.questions(text, findings)
     items += coverage_more.injections(text, findings, filed, orders, asked, items)
     # last: a treatment given today or a drug with its own dosing that is in no entry and in no question by now
     return items + left_out.questions(text, orders, billing or result.billing, " ; ".join(typed), findings.plan_text or "", filed["meds"], asked, items)

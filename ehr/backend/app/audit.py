@@ -35,10 +35,11 @@ class Request:
         self.number = number if re.fullmatch("[0-9a-f]{16}", number or "") else None
         self.logged = {}
         self.a_line = False
+        self.again = False
         self.reads = []   # outside the transaction, so failed() can log them again after a rollback
 
     def new(self, pairs, rows, key):
-        if not self.background or self.route not in REPEATED:
+        if not self.again and (not self.background or self.route not in REPEATED):
             return pairs
         content = {}
         for r in rows:
@@ -81,6 +82,18 @@ def a_line(conn):
         yield
     finally:
         request.a_line = False
+
+
+@contextlib.contextmanager
+def again(conn):
+    """What is read in here is read anew with every save of an open draft, and the open visit shows it already: the same unchanged record is logged once per
+    REPEAT_SECONDS, session and route, like a screen that refreshes by itself."""
+    request = getattr(conn, "_audit_request", None) or Request(None, "part of a change", False)
+    request.again = True
+    try:
+        yield
+    finally:
+        request.again = False
 
 
 def read(conn, table, rows, key):
