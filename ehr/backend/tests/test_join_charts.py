@@ -466,13 +466,13 @@ def test_a_wrong_join_is_taken_back_with_what_was_written_since(env, h):
     since = visit(env, h, a)
     add(env, h, a, "allergies", substance="iodine")
     r = separate(env, h, j)
-    assert r.status_code == 200 and any(t.startswith("The visit of ") and t.endswith("stands on this chart.") for t in r.json()["stayed"]) and any("Allergy iodine" in t and "now on both" in t for t in r.json()["stayed"]), r.text
+    assert r.status_code == 200 and any(t.startswith("The visit of ") and t.endswith("stands on this chart.") for t in r.json()["stayed"]), r.text
     back, stayed = chart(env, h, b), chart(env, h, a)
     assert [e["encounter_id"] for e in back["encounters"]] == [eid] and [m["name"] for m in back["medications"]] == ["timolol 0.5%"] and back["recalls"] and [p["code"] for p in back["problems"]]
     assert [e["encounter_id"] for e in stayed["encounters"]] == [since] and [x["substance"] for x in stayed["allergies"]] == ["iodine"] and not stayed["medications"] and not stayed["recalls"]
     assert [x["substance"] for x in back["allergies"]] == ["iodine"]          # nobody can say whose it is: the drug checks of both must know it
     for x in (back, stayed):
-        assert "iodine" in [t["detail"] for t in x["tasks"] if t["title"] == join_charts.MIXED][0]
+        assert "Allergy iodine, written down on" in (told := [t["detail"] for t in x["tasks"] if t["title"] == join_charts.MIXED][0]) and "now on both" in told
 
 
 def test_who_opened_the_other_chart_stays_in_the_report(env, h):

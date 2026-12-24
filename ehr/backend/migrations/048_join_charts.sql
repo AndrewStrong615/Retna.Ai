@@ -191,7 +191,7 @@ BEGIN
 END $$;
 
 -- It was the wrong person: what came from the other chart goes back, with everything written since on its visits. What the kept chart had of its own stays there, whatever visit it was used at.
--- What else was written since stays on the kept chart; join_charts.py names it to the people who must sort it out.
+-- What else was written since stays on the kept chart; separate_charts.py names it to the people who must sort it out.
 CREATE FUNCTION chart_separate(p_join uuid, p_reason text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE j chart_joins; t record; visits uuid[];
 BEGIN
@@ -213,11 +213,11 @@ BEGIN
                      WHEN 'encounters' THEN 'false'
                      WHEN 'patient_payments' THEN 'x.voids::text IN (SELECT jsonb_array_elements_text($3)) OR x.for_claim IN (SELECT claim_id FROM billing_claims WHERE encounter_id = ANY($4))'
                      -- a new booking: where the visit it became is, else where the follow-up is that it was made for
-                     WHEN 'appointments' THEN 'x.encounter_id = ANY($4) OR x.encounter_id IS NULL AND x.recall_id IN (SELECT jsonb_array_elements_text($6 -> ''recalls'')::uuid)'
+                     WHEN 'appointments' THEN 'x.encounter_id = ANY($4) OR x.encounter_id IS NULL AND x.recall_id IN (SELECT recall_id FROM recalls WHERE encounter_id = ANY($4) OR recall_id::text IN (SELECT jsonb_array_elements_text($6 -> ''recalls'')))'
                      -- a follow-up made because one of its bookings was missed or cancelled (appointments come first in this loop)
                      WHEN 'recalls' THEN 'x.encounter_id = ANY($4) OR x.encounter_id IS NULL AND x.recall_id IN (SELECT recall_id FROM appointments WHERE patient_id = $1)'
                      -- the report that answers one of its referrals
-                     WHEN 'imaging_studies' THEN 'x.encounter_id = ANY($4) OR x.encounter_id IS NULL AND x.study_id IN (SELECT report_study_id FROM tasks WHERE task_id IN (SELECT jsonb_array_elements_text($6 -> ''tasks'')::uuid))'
+                     WHEN 'imaging_studies' THEN 'x.encounter_id = ANY($4) OR x.encounter_id IS NULL AND x.study_id IN (SELECT report_study_id FROM tasks WHERE encounter_id = ANY($4) OR task_id::text IN (SELECT jsonb_array_elements_text($6 -> ''tasks'')))'
                      ELSE CASE WHEN t.by_visit THEN 'x.encounter_id = ANY($4)' ELSE 'false' END END)
       USING j.other, j.kept, coalesce(j.moved -> t.tab, '[]'), visits, coalesce(j.had -> t.tab, '[]'), j.moved;
   END LOOP;
@@ -230,17 +230,14 @@ BEGIN
     UPDATE recalls r SET status = 'scheduled' FROM again WHERE r.recall_id = again.recall_id AND again.status = 'scheduled' AND r.status = 'due';
   -- a follow-up that the other person's visit completed is still to come; one without a booking of its own is to be booked;
   INSERT INTO recalls (clinic_id, patient_id, encounter_id, due_on, reason) SELECT r.clinic_id, r.patient_id, (SELECT o.encounter_id FROM encounters o WHERE o.encounter_id = r.encounter_id AND o.patient_id = r.patient_id), r.due_on, r.reason
-    FROM recalls r JOIN encounters e ON e.encounter_id = r.fulfilled_by_encounter WHERE r.patient_id IN (j.kept, j.other) AND e.patient_id <> r.patient_id AND r.done_at > j.joined_at;
+    FROM recalls r JOIN encounters e ON e.encounter_id = r.fulfilled_by_encounter WHERE r.patient_id IN (j.kept, j.other) AND e.patient_id IN (j.kept, j.other) AND e.patient_id <> r.patient_id AND r.done_at > j.joined_at;
   UPDATE recalls r SET status = 'due' WHERE r.patient_id IN (j.kept, j.other) AND r.status = 'scheduled'
     AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.recall_id = r.recall_id AND a.status IN ('scheduled', 'checked-in'));
-  -- a diagnosis of one chart that was signed at the other person's visit stands on both.
-  INSERT INTO problems (clinic_id, patient_id, encounter_id, code, description, eye, source) SELECT p.clinic_id, e.patient_id, p.encounter_id, p.code, p.description, p.eye, 'signed visit'
-    FROM problems p JOIN encounters e ON e.encounter_id = p.encounter_id WHERE p.patient_id IN (j.kept, j.other) AND e.patient_id <> p.patient_id AND p.status = 'active'
-      AND NOT EXISTS (SELECT 1 FROM problems k WHERE k.patient_id = e.patient_id AND k.status = 'active' AND (k.code, k.eye) IS NOT DISTINCT FROM (p.code, p.eye));
+  -- a diagnosis of one chart that was signed at the other person's visit is no longer that visit's (separate_charts.py writes it on the other chart too).
   UPDATE problems p SET encounter_id = NULL FROM encounters e WHERE p.patient_id IN (j.kept, j.other) AND e.encounter_id = p.encounter_id AND e.patient_id <> p.patient_id AND p.status = 'active';
   PERFORM set_config('app.correction_reason', 'charts separated: ' || p_reason, true);                                 -- a sex that was taken over
   PERFORM chart_fill(j.kept, (SELECT coalesce(jsonb_object_agg(key, jsonb_build_array(value -> 1, value -> 0)), '{}') FROM jsonb_each(j.filled)));
-  UPDATE chart_joins SET moving = NULL, undone_at = clock_timestamp(), undone_by = current_app_user(), undone_reason = p_reason WHERE join_id = p_join;
+  UPDATE chart_joins SET moving = NULL, undone_at = now(), undone_by = current_app_user(), undone_reason = p_reason WHERE join_id = p_join;
   INSERT INTO charts_apart (clinic_id, chart_a, chart_b) VALUES (j.clinic_id, least(j.kept, j.other), greatest(j.kept, j.other)) ON CONFLICT DO NOTHING;
 END $$;
 REVOKE ALL ON FUNCTION chart_join_allowed(uuid, uuid), chart_fill(uuid, jsonb), chart_join(uuid, uuid, text, jsonb), chart_separate(uuid, text), chart_tables() FROM PUBLIC;

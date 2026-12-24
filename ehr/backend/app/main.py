@@ -461,7 +461,7 @@ def get_patient(patient_id: UUID, user=Depends(auth.require_role(*FRONT, "biller
     patients_mod.shown(p)["corrections"] = patients_mod.corrections(conn, patient_id)
     p["joins"] = join_charts.joins(conn, patient_id)
     if user["role"] != "biller":
-        p |= {"other_charts": join_charts.others(conn, p), "mixed_up": join_charts.mixed_up(conn, patient_id)}
+        p |= {"other_charts": join_charts.others(conn, p, user["role"]), "mixed_up": join_charts.mixed_up(conn, patient_id, user["role"])}
     p["today"] = db.today(conn)   # the clinic's day: what the chart counts "weeks ago" and "overdue" from
     if allowed is not None:   # non-clinical role: only its sections are queried (so only those reads are logged)
         full = _chart(conn, patient_id, user["role"])
@@ -727,7 +727,7 @@ def end_problem(problem_id: UUID, body: EndProblem, background: BackgroundTasks,
         _task(conn, p["patient_id"], None, "clinical", f"Problem taken off the list: {p['description']}", p["eye"], "provider",
               detail=f"{'Resolved' if body.outcome == 'resolved' else 'Entered by mistake'}: {body.reason}. If that is wrong, record the problem again.")
     back = conn.execute("UPDATE problems SET status = 'active', ended_at = NULL, ended_by = NULL, ended_reason = NULL, replaced_by = NULL WHERE replaced_by = %s "
-                        "AND status = 'replaced' RETURNING *", (problem_id,)).fetchall() if body.outcome == "mistake" else []   # the disease does not go with the wrong stage
+                        "AND status = 'replaced' AND patient_id = %s RETURNING *", (problem_id, p["patient_id"])).fetchall() if body.outcome == "mistake" else []   # the disease does not go with the wrong stage
     if body.outcome == "mistake" and p["code"]:      # every visit that signed it
         background.add_task(summary.look, user["clinic"], user["sub"], p["patient_id"], [r["encounter_id"] for r in conn.execute(
             "SELECT encounter_id FROM notes JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s AND kind = 'signed' AND content->'billing'->'icd10_codes' @> %s",
@@ -963,7 +963,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}), "mixed_up": join_charts.mixed_up(conn, pid), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
+    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -2480,7 +2480,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 from . import imaging  # noqa: E402,F401
 from . import charges  # noqa: E402   # prices, drug lines (migration 041)
 from . import patients as patients_mod  # noqa: E402   # Finding a patient, near matches, corrections (migration 040): POST /patients/{id}/correct
-from . import join_charts  # noqa: E402   # Two charts of one person become one, and back (migration 048): /patients/{id}/join, /chart-doubles
+from . import join_charts  # noqa: E402   # Two charts of one person become one, and back (migration 048): /patients/{id}/join, /chart-doubles; and two again (separate_charts.py)
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import glasses_routes  # noqa: E402,F401   # A corrected or withdrawn glasses prescription (migration 047): POST /encounters/{id}/glasses
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target

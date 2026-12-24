@@ -8,8 +8,9 @@ import pytest
 
 from app import join_charts
 from tests.test_join_charts import add, chart, h, joined, look, press, register, separate, two, visit  # noqa: F401
-from tests.test_imaging import store  # noqa: F401
-from tests.test_integrity import new_visit, owner_rows
+from app import worker
+from tests.test_imaging import PNG, store, study, up  # noqa: F401
+from tests.test_integrity import CountingHouse, new_visit, owner_rows, queue  # noqa: F401
 from tests.test_outside_reports import send as send_report
 from tests.test_task_outcomes import PLAN
 from tests.test_phase1 import env, pytestmark  # noqa: F401
@@ -53,6 +54,11 @@ def names(env, h, pid, what, key):
 
 
 # ---------- each gets back what is theirs ----------
+
+def told(env, pid) -> str:
+    """What the technician is told about this chart."""
+    return "\n".join(t["detail"] for t in rows(env, "tasks", pid) if t["title"] == join_charts.MIXED)
+
 
 def test_a_follow_up_goes_back_with_its_booking(env, h):
     a, b = two(env, h)
@@ -158,7 +164,7 @@ def test_what_was_taken_off_meanwhile_is_back(env, h):
     assert c.post(f"/problems/{p['problem_id']}/end", headers=h["technician"], json={"outcome": "mistake", "reason": "no asthma"}).status_code == 200
     r = separate(env, h, j).json()["stayed"]
     assert names(env, h, b, "allergies", "substance") == ["sulfa"] and "Asthma" in [x["description"] for x in chart(env, h, b)["problems"] if x["status"] == "active"]
-    assert not chart(env, h, a)["allergies"] and any("sulfa" in t and "again" in t for t in r) and any("Asthma" in t for t in r)
+    assert not chart(env, h, a)["allergies"] and "sulfa" in told(env, a) and "Asthma" in told(env, b) and not any("sulfa" in t or "Asthma" in t for t in r)      # no diseases in the front desk's answer
 
 
 def test_a_medicine_stopped_for_the_other_person_is_back_and_one_stopped_by_hand_is_asked_about(env, h):
@@ -175,7 +181,7 @@ def test_a_medicine_stopped_for_the_other_person_is_back_and_one_stopped_by_hand
     assert env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["provider"], json={"reason": "never took it"}).status_code == 200
     r = separate(env, h, j).json()["stayed"]
     assert [x["name"] for x in rows(env, "medications", a) if x["status"] == "active"] == ["timolol 0.5%"]
-    assert any("timolol" in x and "again" in x for x in r) and any("latanoprost" in x and "ask both" in x for x in r)
+    assert any("timolol" in x and "again" in x for x in told(env, a).split("\n")) and any("latanoprost" in x and "ask both" in x for x in told(env, b).split("\n")) and not r
 
 
 def test_a_disease_signed_at_the_other_persons_visit_stays_on_both(env, h):
@@ -320,3 +326,223 @@ def test_an_old_number_in_a_form_leads_to_the_kept_chart(env, h):
     for r in (c.post("/appointments", headers=h["frontdesk"], json={"patient_id": b, "starts_at": "2031-01-05T15:00:00Z", "reason": "x", "provider_id": doctor(env)}),
               c.post("/encounters", headers=h["provider"], json={"patient_id": b}), pay(env, h, b, 10)):
         assert r.status_code == 409 and r.json()["detail"]["code"] == "joined" and r.json()["detail"]["joined_into"] == a, r.text
+
+
+# ---------- notes signed while two people shared a chart (second review) ----------
+
+def sign(env, h, eid, text, meds=None, codes=(), **more):
+    """Dictate and sign a visit that is open; every question about the medication list is answered with "stopped"."""
+    c = env["client"]
+    n = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": text}).json()
+    body = {k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    body["billing"]["icd10_codes"] += codes
+    if meds:
+        body["medications"] = meds
+    ml = c.post(f"/encounters/{eid}/medication-list", headers=h["provider"], json={"medications": body["medications"], "plan_text": body["findings"].get("plan_text"), "orders": body["orders"], "follow_up": body["follow_up"]}).json()
+    body["medication_list"] = {"shown": ml["shown"], "answers": [{"med_id": q["med_id"], "stop": True} for q in ml["questions"]]}
+    r = sign_confirming(c, h["provider"], eid, body | more)
+    assert r.status_code == 200, r.text
+    return body
+
+
+def active(env, pid, table="medications", key="sig"):
+    return [r[key] for r in rows(env, table, pid) if r["status"] == "active"]
+
+
+TIMOLOL = {"name": "timolol 0.5%", "eye": "OU", "sig": "twice a day"}
+ASTHMA = {"code": "J45.909", "description": "Asthma", "eye": "NA"}
+
+
+@pytest.mark.parametrize("own", ["a", "b"])
+def test_a_diagnosis_the_other_person_had_already_is_written_down_for_the_one_it_was_signed_for(env, h, own):
+    a, b = two(env, h)
+    had, signs = (a, b) if own == "a" else (b, a)
+    add(env, h, had, "problems", **ASTHMA)
+    v = visit(env, h, signs)
+    j = joined(env, h, a, b)
+    sign(env, h, v, CATARACT, codes=[ASTHMA])
+    assert separate(env, h, j).status_code == 200
+    for pid in (a, b):
+        assert active(env, pid, "problems", "code").count("J45.909") == 1 and any(s == "stop" for s, _ in alerts(env, h, visit(env, h, pid), "timolol 0.5%"))
+    assert "Asthma, signed at the visit" in told(env, signs)
+
+
+def test_a_stage_signed_for_one_is_the_stage_of_that_one_only(env, h):
+    """Both had mild glaucoma; the visit of B says severe. A keeps mild, B's mild is history, and ending B's severe as a mistake gives B, not A, the old line back."""
+    a, b = two(env, h)
+    for pid in (a, b):
+        add(env, h, pid, "problems", code="H40.1131", description="POAG mild", eye="OU")
+    v = visit(env, h, b)
+    j = joined(env, h, a, b)
+    sign(env, h, v, CATARACT, codes=[{"code": "H40.1133", "description": "POAG severe", "eye": "OU"}])
+    assert separate(env, h, j).status_code == 200
+    glaucoma = lambda pid: [p["code"] for p in rows(env, "problems", pid) if p["status"] == "active" and p["code"].startswith("H40")]      # noqa: E731
+    assert (glaucoma(a), glaucoma(b)) == (["H40.1131"], ["H40.1133"])
+    [severe] = [p for p in rows(env, "problems", b) if p["code"] == "H40.1133"]
+    assert env["client"].post(f"/problems/{severe['problem_id']}/end", headers=h["provider"], json={"outcome": "mistake", "reason": "wrong stage"}).status_code == 200
+    assert (glaucoma(a), glaucoma(b)) == (["H40.1131"], ["H40.1131"])
+
+
+@pytest.mark.parametrize("text,meds,then", [
+    ("Assessment: dry eye OU. Plan: stop timolol both eyes. Return 1 year.", None, []),
+    ("Assessment: dry eye OU. Plan: Timolol 0.5% both eyes once a day. Return 1 year.", [TIMOLOL | {"sig": "once a day"}], ["once a day"])])
+def test_a_medicine_both_had_follows_the_note_of_the_one_who_was_seen(env, h, text, meds, then):
+    a, b = two(env, h)
+    for pid in (a, b):
+        add(env, h, pid, "medications", **TIMOLOL)
+    v = visit(env, h, b)
+    j = joined(env, h, a, b)
+    sign(env, h, v, text, meds)
+    assert separate(env, h, j).status_code == 200
+    assert active(env, a) == ["twice a day"] and active(env, b) == then
+
+
+def test_a_medicine_only_the_other_person_had_is_prescribed_for_the_one_who_was_seen(env, h):
+    a, b = two(env, h)
+    add(env, h, a, "medications", **TIMOLOL)
+    v = visit(env, h, b)
+    j = joined(env, h, a, b)
+    sign(env, h, v, "Assessment: dry eye OU. Plan: Timolol 0.5% both eyes twice a day. Return 1 year.", [TIMOLOL])
+    assert separate(env, h, j).status_code == 200
+    assert active(env, a) == active(env, b) == ["twice a day"]
+    assert [t["kind"] for t in rows(env, "tasks", b) if "timolol" in t["title"]] == ["rx"]         # it was never sent for this patient
+
+
+def test_a_medicine_of_one_visit_that_the_other_visit_stopped_is_back(env, h):
+    a, b = two(env, h)
+    va, vb = visit(env, h, a), visit(env, h, b)
+    j = joined(env, h, a, b)
+    sign(env, h, va, "Assessment: dry eye OU. Plan: Timolol 0.5% both eyes twice a day. Return 1 year.", [TIMOLOL])
+    sign(env, h, vb, "Assessment: dry eye OU. Plan: stop timolol both eyes. Return 1 year.")
+    assert separate(env, h, j).status_code == 200
+    assert active(env, a) == ["twice a day"] and active(env, b) == []
+
+
+def test_what_was_written_down_and_taken_off_meanwhile_stands_on_both(env, h):
+    a, b = two(env, h)
+    j = joined(env, h, a, b)
+    s, p = add(env, h, a, "allergies", substance="penicillin", reaction="anaphylaxis"), add(env, h, a, "problems", **ASTHMA)
+    c = env["client"]
+    assert c.post(f"/allergies/{s['allergy_id']}/remove", headers=h["technician"], json={"reason": "patient says never"}).status_code == 200
+    assert c.post(f"/problems/{p['problem_id']}/end", headers=h["technician"], json={"outcome": "mistake", "reason": "no asthma"}).status_code == 200
+    assert separate(env, h, j).status_code == 200
+    for pid in (a, b):
+        assert sum(x == "stop" for x, _ in alerts(env, h, visit(env, h, pid), "amoxicillin 500 mg", "timolol 0.5%")) == 2
+
+
+def test_an_allergy_said_at_both_visits_and_the_same_orders_are_tasks_for_both(env, h):
+    a, b = two(env, h)
+    va, vb = visit(env, h, a), visit(env, h, b)
+    j = joined(env, h, a, b)
+    text = "Patient is allergic to sulfa. Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year. Order OCT macula OU. Refer to retina OD."
+    sign(env, h, va, text)
+    sign(env, h, vb, text)
+    assert separate(env, h, j).status_code == 200
+    for pid in (a, b):
+        open_ = [t["title"] for t in rows(env, "tasks", pid) if t["status"] == "open"]
+        assert [sum(w in t for t in open_) for w in ("sulfa", "OCT macula", "retina")] == [1, 1, 1], open_
+
+
+def test_a_scan_of_one_person_does_not_close_the_order_of_the_other(env, h):
+    c = env["client"]
+    a, b = two(env, h)
+    signed(env, h, a, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year. Order OCT macula OU.")
+    with psycopg.connect(env["owner"]) as o:
+        o.execute("SET session_replication_role = replica")
+        o.execute("UPDATE tasks SET created_at = created_at - interval '20 days' WHERE patient_id = %s", (a,))
+        o.execute("UPDATE encounters SET date_of_service = date_of_service - 20 WHERE patient_id = %s", (a,))
+    v = visit(env, h, b)
+    j = joined(env, h, a, b)
+    s = study(c, h, a, encounter_id=v, kind="oct_macula", eye="OU")
+    assert up(c, h, s["study_id"], PNG, "image/png", eye="OU").status_code == 201
+    order = lambda: [t["status"] for t in rows(env, "tasks", a) if t["kind"] == "order"]      # noqa: E731
+    assert order() == ["done"]
+    assert separate(env, h, j).status_code == 200
+    assert order() == ["open"]
+
+
+def test_the_booking_of_a_new_follow_up_and_one_closed_by_hand_go_with_their_patient(env, h):
+    a, b = two(env, h)
+    signed(env, h, a)
+    v = visit(env, h, b)
+    j = joined(env, h, a, b)
+    [old] = rows(env, "recalls", a)
+    sign(env, h, v, CATARACT)
+    [new] = [r for r in rows(env, "recalls", a) if r["recall_id"] != old["recall_id"]]
+    book(env, h, new)
+    assert env["client"].post(f"/recalls/{old['recall_id']}/close", headers=h["frontdesk"], json={"reason": "has another one"}).status_code == 200
+    stayed = separate(env, h, j).json()["stayed"]
+    assert [r["status"] for r in rows(env, "recalls", b)] == ["scheduled"] and len(rows(env, "appointments", b)) == 1
+    assert sorted(r["status"] for r in rows(env, "recalls", a)) == ["closed", "due"] and any("has another one" in t and "due again" in t for t in stayed)
+
+
+def test_a_follow_up_done_at_a_third_persons_visit_comes_back_once(env, h):
+    a, b = two(env, h)
+    third = register(env, h, last_name=chart(env, h, a)["last_name"])["patient_id"]
+    signed(env, h, a)
+    first = joined(env, h, a, b)
+    v = visit(env, h, third)
+    second = joined(env, h, a, third)
+    [r] = rows(env, "recalls", a)
+    sign(env, h, v, "Lens OD 2+ NS. Assessment: cataract OD. Plan: observe.", fulfilled_recalls=[str(r["recall_id"])])
+    assert separate(env, h, second).status_code == separate(env, h, first).status_code == 200
+    assert sorted(x["status"] for x in rows(env, "recalls", a)) == ["done", "due"]
+
+
+def test_a_claim_and_a_letter_that_went_out_are_told_to_the_people_who_can_put_them_right(env, h, tmp_path, queue):
+    c = env["client"]
+    a, b = two(env, h, {"insurance_payer_id": "DEMO1", "insurance_member_id": "AAA1", "primary_care_name": "Dr. Ann Lee", "primary_care_contact": "1 Main"})
+    gone, waits = visit(env, h, b), visit(env, h, b)
+    j = joined(env, h, a, b)
+    for v in (gone, waits):
+        sign(env, h, v, "Lens OS 2+ NS. Assessment: cataract OS. Plan: Letter to primary care. Return 1 year.")
+    worker.run_once(CountingHouse(tmp_path))
+    [l] = [x for x in rows(env, "letters", a) if str(x["encounter_id"]) == gone]
+    version = c.get(f"/letters/{l['letter_id']}", headers=h["frontdesk"]).json()["content"]["version"]
+    assert c.post(f"/letters/{l['letter_id']}/sent", headers=h["frontdesk"], json={"how": "mailed", "to_name": "Dr. Ann Lee", "to_contact": "1 Main", "version": version}).status_code == 200
+    assert c.post(f"/patients/{a}/prior-auths", headers=h["biller"], json={"cpt_code": "67028", "eye": "OD"}).status_code == 201
+    stayed = "\n".join(separate(env, h, j).json()["stayed"])
+    assert "DEMO1 AAA1" in stayed and "Dr. Ann Lee" in stayed and "Prior authorization for 67028 OD" in stayed
+    tasks = {(t["role"], t["title"]) for t in rows(env, "tasks", b) if t["status"] == "open"}
+    assert {("biller", "This claim went to another person's insurance"), ("admin", "A letter may have gone to another person's doctor"), ("frontdesk", "Letter to primary care")} <= tasks
+    [l] = [x for x in rows(env, "letters", b) if str(x["encounter_id"]) == waits]
+    assert l["to_name"] is None and l["to_contact"] is None
+
+
+def test_the_warning_stands_until_somebody_has_gone_through_the_lists_and_ends_when_they_are_joined_again(env, h):
+    c = env["client"]
+    a, b = two(env, h)
+    add(env, h, b, "problems", **ASTHMA)
+    j = joined(env, h, a, b)
+    add(env, h, a, "problems", description="Diabetes", code="E11.9", eye="NA")
+    assert not any("Diabetes" in t for t in separate(env, h, j).json()["stayed"])                    # the front desk sees no diseases ...
+    assert "Diabetes" not in chart(env, h, a, "frontdesk")["mixed_up"] and "Diabetes" in chart(env, h, a, "admin")["mixed_up"]
+    [t] = [t for t in rows(env, "tasks", a) if t["title"] == join_charts.MIXED]
+    assert c.post(f"/tasks/{t['task_id']}/done", headers=h["technician"], json={"outcome": "not-done", "resolution": "no answer"}).status_code == 200
+    assert "Diabetes" in chart(env, h, a)["mixed_up"]                                             # nobody has asked yet
+    j = joined(env, h, a, b)
+    assert chart(env, h, a)["mixed_up"] is None and not [t for t in rows(env, "tasks", a) if "mixed up" in t["title"] and t["status"] == "open"]
+    assert separate(env, h, j).status_code == 200
+    [t] = [t for t in rows(env, "tasks", a) if t["title"] == join_charts.MIXED and t["status"] == "open"]
+    assert c.post(f"/tasks/{t['task_id']}/done", headers=h["technician"], json={"outcome": "done", "resolution": "asked both"}).status_code == 200
+    assert chart(env, h, a)["mixed_up"] is None and chart(env, h, b)["mixed_up"]
+
+
+def test_the_front_desk_sees_no_diseases_of_the_other_chart(env, h):
+    a, b = two(env, h)
+    add(env, h, b, "problems", **ASTHMA)
+    add(env, h, b, "allergies", substance="sulfa")
+    for role, sees in (("frontdesk", False), ("admin", True)):
+        [o] = chart(env, h, a, role)["other_charts"]
+        assert ("problems" in o) is sees and [x["substance"] for x in o["allergies"]] == ["sulfa"]
+        x = look(env, h, a, b, role).json()
+        assert ("problems" in x["kept"], "problems" in x["other"]) == (sees, sees)
+
+
+def test_the_line_tells_what_was_mentioned_and_why_a_medicine_was_stopped(env, h):
+    a, b = two(env, h)
+    signed(env, h, b, "Patient is allergic to sulfa. " + CATARACT)
+    m = add(env, h, b, "medications", **TIMOLOL)
+    assert env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["provider"], json={"reason": "short of breath"}).status_code == 200
+    [o] = chart(env, h, a)["other_charts"]
+    assert o["mentioned"] == ["sulfa"] and [(x["name"], x["reason"]) for x in o["stopped"]] == [("timolol 0.5%", "short of breath")]

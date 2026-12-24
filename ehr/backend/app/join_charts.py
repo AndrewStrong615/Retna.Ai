@@ -13,17 +13,20 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db, med_list, patients, pressure, summary
+from . import audit, auth, db, med_list, patients, pressure, said_risks, summary
 from .main import app, chart_list, check_eligibility, conn_for
 from .textcheck import required_text, trim
 
 DESK = ("frontdesk", "admin")
+DESK_ONLY = ("frontdesk",)                              # sees no diseases
 BUSY = "Somebody is working on one of these charts at this moment. Nothing was changed: try again in a minute."
 # What belongs together is taken over together, never the street of one chart with the city of the other.
 GROUPS = (("sex",), ("phone",), ("email",), ("address_line", "city", "state", "zip"), ("emergency_contact",), ("insurance_payer_id", "insurance_member_id"), ("language", "needs_interpreter"),
           ("primary_care_name", "primary_care_contact"), ("referring_name", "referring_contact"))
 INSURER, LANGUAGE = GROUPS[5], GROUPS[6]
 MIXED = "Two people were mixed up on this chart: go through the lists with the patient"
+MIXED_DESK = "Two people were mixed up on this chart: sort out what belongs to whom"
+NOT_GONE = f"Not done: {MIXED}"                           # what the physicians are told when the technician closes it unfinished (main.finish_task)
 
 
 # ---------- a chart that was joined, seen from outside ----------
@@ -59,7 +62,7 @@ FACES = ("(SELECT patient_id, first_name, last_name, dob, phone, name_key FROM p
          "FROM former_identities f JOIN patients p USING (patient_id))")
 
 
-def others(conn, p: dict) -> list[dict]:
+def others(conn, p: dict, role: str) -> list[dict]:
     """Charts that look like the same person's, with what no check of this chart knows about. Read for one line: nobody has opened those charts (audit.a_line)."""
     pid = p["patient_id"]
     mine = conn.execute(f"SELECT * FROM {FACES} f WHERE patient_id = %s", (pid,)).fetchall()
@@ -71,21 +74,29 @@ def others(conn, p: dict) -> list[dict]:
     now = lambda x: (patients.plain(x["first_name"]), patients.plain(x["last_name"]), x["dob"])      # noqa: E731
     with audit.a_line(conn):
         rows = audit.read(conn, "patients", conn.execute("SELECT patient_id, first_name, last_name, dob FROM patients WHERE patient_id = ANY(%s) ORDER BY created_at", (found,)).fetchall(), "patient_id")
-        return [{**r, "same": now(r) == now(p), **_checked_lists(conn, r["patient_id"]),
+        return [{**r, "same": now(r) == now(p), **_checked_lists(conn, r["patient_id"], role),
                  "last_visit": conn.execute("SELECT max(date_of_service) AS d FROM encounters WHERE patient_id = %s AND status IN ('signed', 'billed')", (r["patient_id"],)).fetchone()["d"]} for r in rows]
 
 
-def _checked_lists(conn, pid) -> dict:
-    """What the drug checks read."""
-    return {"allergies": [{k: a[k] for k in ("substance", "reaction")} for a in chart_list(conn, pid, "allergies", True)],
-            "medications": [{k: m[k] for k in ("name", "eye", "sig")} for m in chart_list(conn, pid, "medications", True)],
-            "problems": [{k: x[k] for k in ("description", "eye")} for x in chart_list(conn, pid, "problems", True)]}
+def _checked_lists(conn, pid, role) -> dict:
+    """What the drug checks read, and what they would need to know: an allergy somebody mentioned, a medicine that was stopped and why. No diseases for the front desk (CHART_SECTIONS)."""
+    lists = {"allergies": [{k: a[k] for k in ("substance", "reaction")} for a in chart_list(conn, pid, "allergies", True)],
+             "medications": [{k: m[k] for k in ("name", "eye", "sig")} for m in chart_list(conn, pid, "medications", True)]}
+    if role in DESK_ONLY:
+        return lists
+    stopped = conn.execute("SELECT med_id, name, eye, stopped_reason AS reason FROM medications m WHERE patient_id = %s AND status = 'stopped' AND replaced_by IS NULL AND stopped_reason <> '' AND stopped_encounter IS NULL "
+                           "AND NOT EXISTS (SELECT 1 FROM medications k WHERE k.patient_id = m.patient_id AND k.status = 'active' AND lower(k.name) = lower(m.name)) ORDER BY stopped_at DESC LIMIT 5", (pid,)).fetchall()
+    said = conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND status = 'open' AND starts_with(title, %s) ORDER BY created_at", (pid, said_risks.ALLERGY_TASK)).fetchall()
+    return {**lists, "problems": [{k: x[k] for k in ("description", "eye")} for x in chart_list(conn, pid, "problems", True)],
+            "stopped": [{k: x[k] for k in ("name", "eye", "reason")} for x in audit.read(conn, "medications", stopped, "med_id")],
+            "mentioned": [x["title"][len(said_risks.ALLERGY_TASK):] for x in audit.read(conn, "tasks", said, "task_id")]}
 
 
-def mixed_up(conn, pid) -> str | None:
-    """This chart was joined with another person's and separated again, and nobody has gone through its lists since."""
-    t = conn.execute("SELECT detail FROM tasks WHERE patient_id = %s AND title = %s AND status = 'open' ORDER BY created_at DESC LIMIT 1", (pid, MIXED)).fetchone()
-    return t and t["detail"]
+def mixed_up(conn, pid, role: str) -> str | None:
+    """This chart was joined with another person's and separated again, and nobody has gone through its lists since: the task is open, or was closed as not done and no physician has decided."""
+    rows = conn.execute("SELECT detail FROM tasks WHERE patient_id = %(p)s AND title = %(t)s AND (status = 'open' OR status = 'cancelled' AND EXISTS (SELECT 1 FROM tasks n WHERE n.patient_id = %(p)s "
+                        "AND n.title = %(n)s AND n.status = 'open' AND n.created_at >= tasks.done_at)) ORDER BY created_at DESC", {"p": pid, "t": MIXED, "n": NOT_GONE}).fetchall()
+    return "\n".join(t["detail"].split("\n")[0] if role in DESK_ONLY else t["detail"] for t in rows) or None
 
 
 @app.get("/chart-doubles", dependencies=[Depends(auth.require_role(*DESK))])
@@ -140,20 +151,26 @@ def _two_insurers(kept: dict, other: dict) -> bool:
     return not _blank(kept[INSURER[0]]) and not _blank(other[INSURER[0]]) and any(not _blank(other[k]) and not _same(kept[k], other[k]) for k in INSURER) and not _filled(kept, other, None).keys() & set(INSURER)
 
 
-def _side(conn, p: dict) -> dict:
+def _side(conn, p: dict, role: str) -> dict:
     """One of the two columns: what the front desk knows people by."""
     pid = p["patient_id"]
     visits = conn.execute("SELECT e.encounter_id, e.date_of_service, e.status, u.full_name AS provider FROM encounters e JOIN users u ON u.user_id = e.provider_id WHERE e.patient_id = %s AND e.status <> 'cancelled' "
                           "ORDER BY e.date_of_service DESC, e.created_at DESC", (pid,)).fetchall()
     booked = conn.execute("SELECT appointment_id, starts_at, reason FROM appointments WHERE patient_id = %s AND status = 'scheduled' AND starts_at::date >= current_date ORDER BY starts_at LIMIT 5", (pid,)).fetchall()
     return {**{k: p[k] for k in ("patient_id", "first_name", "last_name", "dob", "created_at", *(k for g in GROUPS for k in g))},
-            "allergies": chart_list(conn, pid, "allergies", True), "medications": chart_list(conn, pid, "medications", True), "problems": chart_list(conn, pid, "problems", True),
+            "allergies": chart_list(conn, pid, "allergies", True), "medications": chart_list(conn, pid, "medications", True),
+            **({} if role in DESK_ONLY else {"problems": chart_list(conn, pid, "problems", True)}),
             "visits": audit.read(conn, "encounters", visits, "encounter_id"), "appointments": audit.read(conn, "appointments", booked, "appointment_id"),
             "joined": len(joins(conn, pid))}
 
 
 def _day(d) -> str:
     return f"{d:%b} {d.day}, {d.year}"
+
+
+def _on(conn, at) -> str:
+    """The clinic's day of a moment, in words."""
+    return _day(at.astimezone(conn.info.timezone).date())
 
 
 def _born(p) -> str:
@@ -178,23 +195,23 @@ def _questions(conn, a: dict, b: dict) -> list[dict]:
     return out
 
 
-def _pair(conn, kept: UUID, other: UUID) -> dict:
+def _pair(conn, kept: UUID, other: UUID, role: str) -> dict:
     for x in (kept, other):                               # `kept` too: somebody may have joined it while this press waited for the lock
         leads_on(conn, x)
     rows = {r["patient_id"]: r for r in conn.execute("SELECT * FROM patients WHERE patient_id IN (%s, %s)", (kept, other)).fetchall()}
     if kept == other or len(rows) != 2:
         raise HTTPException(404, "patient not found")
     audit.read(conn, "patients", list(rows.values()), "patient_id")
-    a, b = _side(conn, rows[kept]), _side(conn, rows[other])
+    a, b = _side(conn, rows[kept], role), _side(conn, rows[other], role)
     out = {"kept": a, "other": b, "questions": _questions(conn, a, b), "two_insurers": _two_insurers(a, b), "filled": {k: v[1] for k, v in _filled(a, b, None).items() if v[0] != v[1]}}
     out["shown"] = hashlib.sha256(json.dumps([[{k: v for k, v in x.items() if k in ("patient_id", "first_name", "last_name", "dob", *(k for g in GROUPS for k in g))} for x in (a, b)], out["questions"]],
                                              default=str, sort_keys=True).encode()).hexdigest()
     return out
 
 
-@app.get("/patients/{patient_id}/join/{other}", dependencies=[Depends(auth.require_role(*DESK))])
-def side_by_side(patient_id: UUID, other: UUID, conn=conn_for):
-    return _pair(conn, patient_id, other)
+@app.get("/patients/{patient_id}/join/{other}")
+def side_by_side(patient_id: UUID, other: UUID, user=Depends(auth.require_role(*DESK)), conn=conn_for):
+    return _pair(conn, patient_id, other, user["role"])
 
 
 # ---------- joining, and back ----------
@@ -257,8 +274,16 @@ def _crossed(conn, *charts) -> list[str]:
         for what, here in rows[a].items():
             for off in (r for r in here if not r["on"]):
                 if any(r["on"] and drugs(what, r) & drugs(what, off) for r in rows[b][what]) and not any(r["on"] and drugs(what, r) & drugs(what, off) for r in here):
-                    out.append(f"{what} {off['name']}: taken off{f' on {_day(db_day(conn, off['at']))}' if off['at'] else ''}, \u201c{off['why'] or 'no reason given'}\u201d.")
+                    out.append(f"{what} {off['name']}: taken off{f' on {_on(conn, off['at'])}' if off['at'] else ''}, \u201c{off['why'] or 'no reason given'}\u201d.")
     return list(dict.fromkeys(out))
+
+
+def _joined_again(conn, user, kept, other):
+    """They had been joined before and separated: "two people were mixed up" is not true any more. created_at of those tasks is the moment of that separation (one transaction)."""
+    pair = {"a": kept, "b": other, "u": user["sub"], "t": [MIXED, MIXED_DESK], "n": NOT_GONE}
+    conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = %(u)s, resolution = 'out of date: the two charts were joined again' WHERE patient_id = %(a)s AND status = 'open' AND "
+                 "(title = ANY(%(t)s) AND created_at IN (SELECT undone_at FROM chart_joins WHERE (kept, other) IN ((%(a)s, %(b)s), (%(b)s, %(a)s))) "
+                 "OR title = %(n)s AND NOT EXISTS (SELECT 1 FROM chart_joins WHERE undone_at IS NOT NULL AND (kept IN (%(a)s, %(b)s) OR other IN (%(a)s, %(b)s)) AND NOT (kept IN (%(a)s, %(b)s) AND other IN (%(a)s, %(b)s))))", pair)
 
 
 class Join(BaseModel):
@@ -275,7 +300,7 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
     """`patient_id` stays, `other` is joined into it."""
     try:
         _locked(conn, patient_id, body.other)
-        now = _pair(conn, patient_id, body.other)
+        now = _pair(conn, patient_id, body.other, user["role"])
         if now["shown"] != body.shown:
             raise HTTPException(409, {"code": "changed", "message": "One of the charts was changed meanwhile. Nothing was joined: look at both once more."})
         if open_ := [q["text"] for q in now["questions"] if q["code"] not in body.confirmed]:
@@ -294,111 +319,11 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
         _task(conn, patient_id, "provider", "Target pressure: two charts said different things", f"Two charts of this patient were joined. Targets: {'; '.join(two)} mmHg. The newer one counts until you set another.")
     if crossed:
         _task(conn, patient_id, "technician", "Two charts were joined: ask the patient about these", "On one chart it is on the list, on the other it was taken off. It is on the list now. " + " ".join(crossed))
+    _joined_again(conn, user, patient_id, body.other)
     _checked_again(conn, patient_id)
     background.add_task(summary.look, user["clinic"], user["sub"], patient_id)
     return {"patient_id": patient_id, "join_id": join_id}
 
 
-class Separate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    reason: required_text(3, 300)
-
-
-@app.post("/chart-joins/{join_id}/separate")
-def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=Depends(auth.require_role(*DESK)), conn=conn_for):
-    """They were two people after all. What came from the other chart goes back; what was written since stays where its visit is, else on the kept chart, and people are told to look."""
-    j = conn.execute("SELECT * FROM chart_joins WHERE join_id = %s", (join_id,)).fetchone()
-    if not j:
-        raise HTTPException(404, "these charts are not joined")
-    try:
-        _locked(conn, j["kept"], j["other"])
-        claims = _unsent(conn, j["kept"])
-        before = conn.execute("SELECT * FROM patients WHERE patient_id = %s", (j["kept"],)).fetchone()
-        if not before:
-            leads_on(conn, j["kept"])
-        conn.execute("SELECT chart_separate(%s, %s)", (join_id, body.reason))
-        _hold(conn, claims, "Two charts that had been joined were separated again.", j["kept"], j["other"])
-    except psycopg.errors.LockNotAvailable:
-        raise HTTPException(409, BUSY)
-    clinical, desk = _sort_out(conn, j, before, user)
-    first, last = _day(db_day(conn, j["joined_at"])), _day(db.today(conn))
-    days = f"This chart was joined with another person's {f'on {first}' if first == last else f'from {first} to {last}'}, by mistake, and is separate again."
-    for pid in (j["kept"], j["other"]):
-        lines = lambda x: "\n".join(f"- {t}" for t in (t.replace("{kept}", "this chart" if pid == j["kept"] else "the other chart").replace("{other}", "the other chart" if pid == j["kept"] else "this chart") for t in x))      # noqa: E731, B023
-        _task(conn, pid, "technician", MIXED, f"{days} Ask this patient about every allergy, medicine and problem." + (f" From that time, for one of the two:\n{lines(clinical)}" if clinical else ""))
-        if desk:
-            _task(conn, pid, "frontdesk", "Two people were mixed up on this chart: sort out what belongs to whom", f"{days} From that time, for one of the two:\n{lines(desk)}")
-        _checked_again(conn, pid)
-        background.add_task(summary.look, user["clinic"], user["sub"], pid)
-    return {"kept": j["kept"], "other": j["other"], "stayed": [t.replace("{kept}", "this chart").replace("{other}", "the other chart") for t in dict.fromkeys(clinical + desk)]}
-
-
-def _sort_out(conn, j: dict, before: dict, user) -> tuple[list[str], list[str]]:
-    """After chart_separate(): what was written while the charts were joined and is not tied to a visit can be either person's. An allergy or a disease then stands on both, and what was taken off is
-    back, because the drug checks must not lose it; all the rest is named. Returns the lines for the technician and for the front desk ({kept}, {other} = the two charts)."""
-    kept, other, at = j["kept"], j["other"], j["joined_at"]
-    q = lambda sql, *a: conn.execute(sql, a).fetchall()      # noqa: E731
-    on = lambda t: _day(db_day(conn, t))      # noqa: E731
-    since = lambda tab, key, more="true": q(f"SELECT * FROM {tab} x WHERE patient_id = %s AND NOT (%s::jsonb ? x.{key}::text) AND {more} ORDER BY 1", kept, json.dumps(j["had"].get(tab, [])))      # noqa: E731
-    where, clinical, desk = {kept: "{kept}", other: "{other}"}, [], []
-
-    def once(pid, tab, r, *same):
-        """The entry on this chart too, unless it is there."""
-        cols = {"allergies": ("substance", "reaction", "severity"), "problems": ("code", "description", "eye"), "medications": ("name", "eye", "sig")}[tab]
-        is_on = "removed_at IS NULL" if tab == "allergies" else "status = 'active'"
-        if not q(f"SELECT 1 FROM {tab} WHERE patient_id = %s AND {is_on} AND " + " AND ".join(f"lower({c}) IS NOT DISTINCT FROM lower(%s)" for c in same), pid, *(r[c] for c in same)):
-            conn.execute(f"INSERT INTO {tab} (clinic_id, patient_id, source, {', '.join(cols)}) VALUES (current_clinic(), %s, %s, {', '.join(['%s'] * len(cols))})", (pid, user["role"], *(r[c] for c in cols)))
-
-    eye = lambda r: "" if r["eye"] in (None, "NA") else f" {r['eye']}"      # noqa: E731
-    for a in since("allergies", "allergy_id", "removed_at IS NULL"):
-        once(other, "allergies", a, "substance", "reaction")
-        clinical.append(f"Allergy {a['substance']}{f' ({a['reaction']})' if a['reaction'] else ''}, written down on {on(a['recorded_at'])}: now on both charts.")
-    for p in since("problems", "problem_id", "status = 'active' AND encounter_id IS NULL"):
-        once(other, "problems", p, "code", "description", "eye")
-        clinical.append(f"Problem {p['description']}{eye(p)}, written down on {on(p['recorded_at'])}: now on both charts.")
-    for m in since("medications", "med_id", "status = 'active' AND encounter_id IS NULL"):
-        clinical.append(f"Medicine {m['name']}{eye(m)}, written down on {on(m['recorded_at'])}: stands on {{kept}}.")
-    here = "patient_id IN (%s, %s) AND (%s::jsonb ? {k}::text OR patient_id = %s)"
-    mine = lambda tab, k, more: q(f"SELECT * FROM {tab} x WHERE {here.format(k=k)} AND {more} ORDER BY 1", kept, other, json.dumps(j["had"].get(tab, [])), other, at)      # noqa: E731
-    for a in mine("allergies", "allergy_id", "removed_at > %s"):
-        once(a["patient_id"], "allergies", a, "substance", "reaction")
-        clinical.append(f"Allergy {a['substance']} was taken off on {on(a['removed_at'])} (\u201c{a['removed_reason']}\u201d): it is on {where[a['patient_id']]} again.")
-    # ended or stopped at a visit of one's own, it stays so
-    theirs = "NOT EXISTS (SELECT 1 FROM {t} JOIN encounters e USING (encounter_id) WHERE {on} AND e.patient_id = x.patient_id)"
-    for p in mine("problems", "problem_id", "ended_at > %s AND " + theirs.format(t="problems r", on="r.problem_id = x.replaced_by")):
-        once(p["patient_id"], "problems", p, "code", "description", "eye")
-        clinical.append(f"Problem {p['description']}{eye(p)} was ended on {on(p['ended_at'])} (\u201c{p['ended_reason']}\u201d): it is on {where[p['patient_id']]} again.")
-    for m in mine("medications", "med_id", "stopped_at > %s AND NOT EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = x.stopped_encounter AND e.patient_id = x.patient_id)"):
-        why = f"Medicine {m['name']}{eye(m)} was stopped on {on(m['stopped_at'])} (\u201c{m['stopped_reason'] or 'no reason given'}\u201d)"
-        if m["stopped_encounter"]:      # by the plan for the other person
-            once(m["patient_id"], "medications", m, "name", "eye", "sig")
-            clinical.append(f"{why} at a visit of the other person: it is on {where[m['patient_id']]} again.")
-        else:
-            clinical.append(f"{why} on {where[m['patient_id']]}: ask both patients whether they still take it.")
-    for t in since("treatments", "treatment_id", "encounter_id IS NULL AND removed_at IS NULL"):
-        clinical.append(f"Treatment {t['name']}{eye(t)} of {_day(t['done_on'])}: stands on {{kept}}.")
-    for t in since("iop_targets", "target_id"):
-        clinical.append(f"Target pressure {t['eye']} {t['mmhg'] or 'taken away'}, set on {on(t['set_at'])}: stands on {{kept}}. Ask the physician.")
-    for s in since("imaging_studies", "study_id", "encounter_id IS NULL"):
-        clinical.append(f"Images ({s['kind']}{eye(s)}) filed on {on(s['created_at'])}: stand on {{kept}}.")
-    for v in since("encounters", "encounter_id", "status <> 'cancelled'"):
-        line = f"The visit of {_day(v['date_of_service'])}, with all that was written at it: stands on {{kept}}."
-        clinical.append(line)
-        desk.append(line)
-    # the day of an appointment is the clinic's, as is every date here
-    for a in since("appointments", "appointment_id", "encounter_id IS NULL AND status = 'scheduled'"):
-        desk.append(f"Appointment on {on(a['starts_at'])}{f' ({a['reason']})' if a['reason'] else ''}: stands on {{kept}}.")
-    for r in since("recalls", "recall_id", "encounter_id IS NULL AND status IN ('due', 'scheduled')"):
-        desk.append(f"Follow-up due on {_day(r['due_on'])}: stands on {{kept}}.")
-    for y in since("patient_payments", "payment_id"):
-        desk.append(f"{y['kind'].capitalize()} of ${abs(y['amount'])} ({y['method']}) on {on(y['taken_at'])}: stands on {{kept}}. If it belongs to {{other}}, take it back on {{kept}} and enter it on {{other}}.")
-    was = {**j["kept_details"], **{k: v[1] for k, v in j["filled"].items()}}
-    for k in ("first_name", "last_name", "dob", *(k for g in GROUPS for k in g)):
-        if (was.get(k) or None) != (str(before[k]) if k == "dob" else before[k] or None):
-            desk.append(f"{'Birthday' if k == 'dob' else k.replace('_', ' ').capitalize()} was changed from \u201c{was.get(k) or 'nothing'}\u201d to \u201c{before[k] or 'nothing'}\u201d: "
-                        + ("taken off {kept} again, because it had come from {other}." if k in j["filled"] else "it stands on {kept}."))
-    return clinical, desk
-
-
-def db_day(conn, at):
-    return at.astimezone(conn.info.timezone).date()
+# ... and two again: /chart-joins/{id}/separate
+from . import separate_charts  # noqa: E402,F401
