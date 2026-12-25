@@ -6,6 +6,7 @@ import { TreatmentHistory } from "@/components/Treatments";
 import { saidNone } from "@/components/ChartLists";
 import { unsure } from "@/lib/assistant/answer";
 import { takenOn, type Mode, type useAssistant } from "@/lib/assistant/useAssistant";
+import type { Fact } from "@/lib/encounter/adapter";
 import { dateWords } from "@/lib/time";
 import { LastExam } from "./Unchanged";
 
@@ -15,6 +16,12 @@ const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure
 const WHY = { unknown: ["Not understood:", "It stays in your text."], "went on": ["Not answered:", "You went on speaking, so it stays in your text. Ask, then wait a moment."],
   part: ["Not answered:", "It could be part of a sentence, so it stays in your text."], hand: ["Please take it out of the text by hand:", ""],
   value: ["Put back into your text:", "A value came right behind it."], eye: ["Said after your question:", "It stays in your text."] } as const;
+
+const fileOf = (f: Fact) => `${f.file}${f.on ? ` (${dateWords(f.on)})` : ""}`;
+/** One difference between what was said and the chart. It never says which of the two is right. */
+export function FactLine({ f }: { f: Fact }) {
+  return <><b>{f.about}.</b> {f.said && <>Today: {f.said}. On file: </>}{fileOf(f)}</>;
+}
 
 export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boolean }) {
   const last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
@@ -31,6 +38,14 @@ export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boo
         {before.length > 0 && <details><summary>Asked before ({before.length})</summary><ul>{before.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>}
         <details><summary>What it understands</summary><p>Begin with “Chart”, then:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
     </div>);
+}
+
+/** What was said and the chart says otherwise. It stands below the dictated text: above it, a new line pushed the text box away under the hand. */
+export function Differs({ a, exam }: { a: Helper; exam?: string }) {
+  if (a.mode === "off" || !a.facts.length) return null;
+  return <ul className="asst facts" aria-label="Differs from the chart" aria-live={a.mode === "screen" ? "polite" : "off"}>{a.facts.map((f) => <li key={f.id} data-testid="fact"><FactLine f={f} />
+    <span className="acts">{exam && f.on === exam && /^(?:Right|Left) eye, (?!last)/.test(f.about) && <button className="mini" onClick={() => a.open("exam")}>Show that exam</button>}{/^(?:Last injection|Earlier treatment)$/.test(f.about) && <button className="mini" onClick={() => a.open("treatments")}>Show the treatments</button>}
+      <button className="mini" onClick={() => a.dismiss(f)} data-testid="fact-seen">Seen</button></span></li>)}</ul>;
 }
 
 const TITLE = { visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports" };

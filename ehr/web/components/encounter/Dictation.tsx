@@ -8,7 +8,7 @@ import { ReadyDictations } from "@/components/Demo";
 import { Heard, SpeechLoading } from "@/components/Heard";
 import { DEMO } from "@/lib/api";
 import { mmss } from "@/lib/encounter/model";
-import { Assistant, type Helper } from "./Assistant";
+import { Assistant, Differs, type Helper } from "./Assistant";
 import { WordsKept } from "./WordsKept";
 import { chartOf } from "@/lib/speech/open";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -75,6 +75,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {dict.silent && <p role="status" data-testid="speech-silent">Nothing heard yet. If you are speaking, check that the microphone is not muted and that the browser uses the right one.</p>}
       {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}
       {!w.fromRecording && <Heard dict={dict} text={w.transcript} from={from} note={w.note} setText={w.setText} box={() => box.current} off={busy || signing} />}
+      {helper.can && !w.fromRecording && <Differs a={helper} exam={w.enc?.context?.last_exam?.on} />}
       {!compact && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}
     </section>
   );
