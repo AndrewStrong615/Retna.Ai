@@ -12,6 +12,7 @@ import { dateWords } from "@/lib/time";
 import { answer, heardSoFar, type Answer, type Clip } from "./answer";
 import { eyeAlone, hangs, passed, questions, unclear, valueFirst, without, type Ask, type Found } from "./ask";
 import { scansFor, type Scan } from "./records";
+import { isInjection, type Given } from "../encounter/treatments";
 import { useListening } from "./useListening";
 import { Voice, type Playing } from "./voice";
 
@@ -119,5 +120,5 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const shut = useRef(close); shut.current = close;
   /** "That was no question": its words go back, to the end of the text, where they can be seen and moved. */
   const putBack = (id: number) => { const q = asked.find((x) => x.id === id); if (!q || q.back) return; voice.current?.hush(); w.setText((w.transcript.trimEnd() + " " + q.words).trim()); setAsked((a) => a.map((x) => (x.id === id ? { ...x, back: true } : x))); setSheet(null); };
-  return { can, mode, setMode, asked, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, current, open: (show: "exam" | "treatments") => { seq.current++; setSheet({ show, eye: null }); } };
+  return { can, mode, setMode, asked, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, current, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && isInjection(t)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
 }

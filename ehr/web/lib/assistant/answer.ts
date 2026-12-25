@@ -6,10 +6,10 @@ import { under, type Past } from "../encounter/trend.ts";
 import type { Ask, What } from "./ask.ts";
 
 export type Clip = string;
-export type Show = "visit" | "exam" | "medicines" | "treatments" | "oct" | "photo" | "field" | "report" | null;
+export type Show = "visit" | "exam" | "medicines" | "treatments" | "oct" | "photo" | "field" | "report" | "before" | null;
 export type Answer = { say: Clip[]; lines: string[]; show: Show; eye?: "OD" | "OS" | null };
 const NAME = { OD: "Right eye", OS: "Left eye" } as const, SIDES = ["OD", "OS"] as const;
-const SHOWS: Partial<Record<What, Show>> = { visit: "visit", exam: "exam", medicines: "medicines", treatments: "treatments", oct: "oct", photo: "photo", field: "field", report: "report" };
+const SHOWS: Partial<Record<What, Show>> = { visit: "visit", exam: "exam", medicines: "medicines", treatments: "treatments", oct: "oct", photo: "photo", field: "field", report: "report", before: "before" };
 const LINES = [10, 12, 13, 15, 16, 20, 25, 30, 32, 40, 50, 60, 63, 70, 80, 100, 125, 150, 160, 200, 250, 300, 320, 400];
 const DRUGS: [RegExp, Clip][] = [[/^aflibercept(?: 2 ?mg)?$/i, "drug_aflibercept"], [/^(?:aflibercept(?: 2 ?mg)? \(eylea\)|eylea(?: 2 ?mg)?)$/i, "drug_eylea"], [/^(?:aflibercept 8 ?mg(?: \(eylea hd\))?|eylea hd)$/i, "drug_eylea_hd"],
   [/^bevacizumab$/i, "drug_bevacizumab"], [/^(?:bevacizumab \(avastin\)|avastin)$/i, "drug_avastin"], [/^ranibizumab$/i, "drug_ranibizumab"], [/^(?:ranibizumab \(lucentis\)|lucentis)$/i, "drug_lucentis"],
@@ -99,6 +99,11 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
     if (!ctx.pressure) return { say: ["look"], lines: ["Corneal thickness is at hand here for patients with glaucoma only. Look in the earlier notes."], show: null };
     const words = (ctx.pressure?.tests ?? []).filter((w: any) => /thick|pachy|\bcct\b|micron/i.test(w.said));      // the note's own words: which number is which eye's is for the doctor to read
     return words.length ? { say: ["look"], lines: words.map((w: any) => `Note of ${dates(w.on)}${w.amended ? " (corrected later)" : ""}: “${w.said}”`), show: null } : { say: ["none"], lines: ["No corneal thickness in the signed notes."], show: null };
+  }
+  if (ask.what === "before") {
+    // the record beside the needle: aloud only the last injection, then always the screen. It never says that all is well.
+    const last = answer({ what: "injection", eye: ask.eye }, enc, heard, dates), p = answer({ what: "pressure", eye: ask.eye }, enc, heard, dates), a = answer({ what: "allergies", eye: null }, enc, heard, dates);
+    return { say: last.say.at(-1) === "look" ? last.say : [...last.say, "look"], lines: [...a.lines, ...last.lines, ...p.lines.map((l) => `Pressure, ${l[0].toLowerCase()}${l.slice(1)}`)], show: "before", eye };
   }
   if (ask.what === "injection") {
     const past = byEye(ctx.treatments as Given[], enc), of = (e: string) => (past.find((g) => g.eye === e)?.rows ?? []).filter(isInjection), nobody = of("NA").length > 0;

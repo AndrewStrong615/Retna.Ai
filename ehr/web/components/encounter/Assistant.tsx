@@ -11,7 +11,7 @@ import { dateWords } from "@/lib/time";
 import { LastExam } from "./Unchanged";
 
 export type Helper = ReturnType<typeof useAssistant>;
-const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure? target pressure?", "last injection, left eye?", "corneal thickness?", "allergies? medications?", "show the last OCT, left eye", "show the last visual field, photo or report", "show the last visit, the last exam or the treatments", "what is still missing?", "repeat, close"];
+const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure? target pressure?", "last injection, left eye?", "corneal thickness?", "allergies? medications?", "injection check, left eye", "show the last OCT, left eye", "show the last visual field, photo or report", "show the last visit, the last exam or the treatments", "what is still missing?", "repeat, close"];
 
 const WHY = { unknown: ["Not understood:", "It stays in your text."], "went on": ["Not answered:", "You went on speaking, so it stays in your text. Ask, then wait a moment."],
   part: ["Not answered:", "It could be part of a sentence, so it stays in your text."], hand: ["Please take it out of the text by hand:", ""],
@@ -35,6 +35,7 @@ export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boo
         {last && <div aria-live={a.mode === "screen" ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className="ans" data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>}
         {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q ? "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}</p>}
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}
+        {a.injected && <button className="mini" onClick={() => a.open("before")} data-testid="injection-check">Injection check</button>}
         {before.length > 0 && <details><summary>Asked before ({before.length})</summary><ul>{before.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>}
         <details><summary>What it understands</summary><p>Begin with “Chart”, then:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
     </div>);
@@ -51,7 +52,7 @@ export function Differs({ a, exam }: { a: Helper; exam?: string }) {
     {open.length > 0 && <section className="asst facts" aria-labelledby="leaving"><h3 id="leaving">{LEAVING}</h3><ul aria-live={live}>{open.map((f) => <li key={f.id} data-testid="leaving"><FactLine f={f} /><span className="acts">{seen(f)}</span></li>)}</ul></section>}</>;
 }
 
-const TITLE = { visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports" };
+const TITLE = { visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports", before: "Before the injection" };
 /** The record that was asked for: over the page and beside the dictation, or (`flow`, one column) under the dictation, never on top of it. The dictation goes on. "Chart, close" or the button closes it. */
 export function RecordSheet({ a, enc, flow }: { a: Helper; enc: any; flow?: boolean }) {
   const s = a.sheet!, { urls, get } = useLinks(), c = enc.context ?? {}, last = c.previous?.[0], doubt = unsure(enc);
@@ -62,6 +63,9 @@ export function RecordSheet({ a, enc, flow }: { a: Helper; enc: any; flow?: bool
       {s.err && <p className="bad" role="alert">The scans could not be loaded: {s.err}</p>}
       {s.show === "visit" && last && <><p><b>{dateWords(last.date_of_service)}</b>{last.provider && ` · ${last.provider}`}</p><p><b>Assessment</b> {last.assessment_text || "none on file"}</p>{last.plan_text && <p><b>Plan</b> {last.plan_text}</p>}
         {(last.amendments ?? []).map((x: any) => <p key={x.at} className="warn"><b>Corrected {dateWords(x.at)}:</b> {x.text}</p>)}</>}
+      {s.show === "before" && <><ul>{a.check(s.eye).map((l, i) => <li key={i} className={/^Allergy:|^A reaction/.test(l) ? "bad" : undefined}>{l}</li>)}</ul>
+        {last && <><h3>Last visit, {dateWords(last.date_of_service)}</h3><p><b>Assessment</b> {last.assessment_text || "none on file"}</p><p><b>Plan</b> {last.plan_text || "none on file"}</p>{(last.amendments ?? []).map((x: any) => <p key={x.at} className="warn"><b>Corrected {dateWords(x.at)}:</b> {x.text}</p>)}</>}
+        <h3>Treatments</h3><TreatmentHistory rows={c.treatments} visit={enc} /></>}
       {s.show === "exam" && <LastExam exam={c.last_exam} open />}
       {s.show === "medicines" && <ul>{(c.medications ?? []).map((m: any) => <li key={m.med_id}><b>{m.name}</b>{m.eye ? ` ${m.eye}` : ""} {m.sig}</li>)}{!c.medications?.length && <li>{saidNone(c, "medications") ? "Takes none (asked)." : "None recorded."}</li>}</ul>}
       {s.show === "treatments" && <TreatmentHistory rows={c.treatments} visit={enc} />}

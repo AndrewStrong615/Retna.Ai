@@ -202,3 +202,17 @@ def test_listening_does_not_fill_the_log(env, h):  # noqa: F811
     for text in ("Lens OD clear.", "Lens OD clear. Lens OS clear.", "Lens OD clear. Lens OS clear. Cornea clear OU."):
         heard(env, h, eid, text)
     assert owner_rows(env, q, old)[0]["n"] == 1
+
+
+def test_an_injection_too_soon():
+    of = lambda *mods: [scribe.Code(code="67028", description="Intravitreal injection", modifiers=list(mods))]      # noqa: E731
+    chart = lambda *given: listen.Chart(DAY, given=[{"code": "67028", "name": "Intravitreal injection", "eye": e, "on": ago(n), "drug": d} for e, n, d in given])      # noqa: E731
+    lines = lambda mods, text, *given: [(f["about"], f["file"], f["on"]) for f in listen.too_soon(of(*mods), text, chart(*given))]      # noqa: E731
+    left = ("OS", 13, "aflibercept (Eylea)")
+    assert lines(["LT"], "Eylea left eye today.", left) == [("Left eye, injection", "aflibercept (Eylea), 13 days before this visit", str(ago(13)))]
+    assert lines(["LT"], "Injection left eye today.", left) and lines(["50"], "Avastin both eyes today.", left, ("OD", 40, "bevacizumab"))[0][0] == "Left eye, injection"
+    # the eye whose turn it is, four weeks, a drug nobody recorded, another family, no eye
+    assert not lines(["RT"], "Eylea right eye today.", left, ("OD", 42, "aflibercept (Eylea)"))
+    assert not lines(["LT"], "Eylea left eye today.", ("OS", 27, "faricimab")) and not lines(["LT"], "Eylea left eye today.", ("OS", 5, None))
+    assert not lines(["LT"], "Ozurdex left eye today.", left) and not lines(["LT"], "Vancomycin and ceftazidime injected left eye.", left)
+    assert not lines(["LT"], "Eylea left eye today.", ("OS", 7, "triamcinolone (Triesence)")) and not lines([], "Eylea today.", left)

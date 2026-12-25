@@ -3,7 +3,7 @@
 // to one of the wordings below, and NOTHING is said behind it, because who asks waits for the answer ("Chart, last pressure right eye. 18." is dictated). Anything
 // else stays in the text, word for word: a finding must never disappear, nor lose its heading or its eye, because it sounded like a question.
 export type What = "pressure" | "highest" | "target" | "vision" | "injection" | "thickness" | "allergies" | "medicines" | "visit" | "missing" | "repeat" | "close"
-  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "same";      // same: "what about the left eye?"
+  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same";      // before: what is looked at before an injection; same: "what about the left eye?"
 export type Eye = "OD" | "OS" | "OU" | null;                       // null: none was named, so both are answered, each by its name
 export type Ask = { what: What; eye: Eye };
 export type Found = Ask & { start: number; end: number; words: string };
@@ -17,6 +17,7 @@ const LEAD = /^(?:(?:please|what is|what s|whats|what was|what were|what are|wha
 const OWN = /\b(?:the|a|an|his|her|their|this|that|patient s|patients|my|any|please|for me|again please|now|currently|current|today s|is (?:she|he) (?:on|using|taking)|(?:she|he) (?:on|using|taking)|it been since) ?\b/g;
 const LAST = "(?:last |previous |prior |latest |most recent |earlier )?", TAIL = "(?: last time| last visit| at the last visit| from last time| from last visit| on file| list| results?)?";
 const WORDINGS: [What, string][] = [
+  ["before", "(?:(?:pre|before) )?(?:injections?|shots?) (?:safety )?check(?: ?list)?|(?:pre|before)(?: (?:the|an?|this|today s|we do the))? ?(?:injections?|shots?)|time ?out"],
   ["pressure", "(?:eye )?(?:pressures?|iops?|i o p|intraocular pressures?)(?: today)?"], ["highest", "(?:highest|maximum|max|peak) (?:eye )?(?:pressures?|iops?|i o p)|t ?max"],
   ["target", "(?:target|goal)(?: pressures?| iops?| i o p)?|(?:pressure|iop) (?:target|goal)"], ["vision", "(?:visions?|visual acuity|visual acuities|acuity|v ?a)(?: today)?"],
   ["injection", "(?:intravitreal )?(?:injections?|shots?)|(?:eylea|avastin|vabysmo|lucentis|anti vegf)(?: injections?| shots?)?"], ["thickness", "(?:central )?(?:corneal? )?thickness(?:es)?|pachymetry|pachy|c ?c ?t|how thick is the cornea"], ["allergies", "(?:drug |medication )?allerg(?:y|ies)|(?:patient |he |she |they )?allergic(?: to)?(?: anything| what)?"],

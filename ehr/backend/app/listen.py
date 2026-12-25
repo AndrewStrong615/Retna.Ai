@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, scribe
+from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, scribe, treatments
 from . import scribe_review as sr
 from .treatments import DRUGS
 from .main import _latest_draft, _own_open_encounter, _plan_words, app, chart_lists, conn_for, scribe_input
@@ -314,6 +314,22 @@ def claims(text: str, chart: Chart, unfinished: bool = False) -> list[dict]:
     return [x for f in (allergies, last_pressure, last_injection, never) for x in f(text, chart, unfinished)]
 
 
+_EVERY = 25                                                    # days: the labels of these drugs say every four weeks at most, and a few days either way are ordinary (ours: an eye doctor must confirm it)
+
+
+def too_soon(procedures, text: str, chart: Chart) -> list[dict]:
+    """An injection billed for today, and the same eye had one of the same family a short while ago: a wrong eye when both are treated in turn, or one that is too early."""
+    of_it = lambda drug: bool(cds.read(drug or "").ingredients & cds.read("anti vegf").ingredients)      # noqa: E731
+    if any(not of_it(d) for d in treatments.heard(text)):
+        return []                                              # a steroid or an antibiotic was named: they follow each other within days
+    out = []
+    for e in sorted({x["eye"] for x in treatments.done(procedures) if x["code"] == "67028" and x["eye"] in EYES}):
+        g = max((g for g in chart.given if g["eye"] in (e, "OU") and of_it(g["drug"])), key=lambda g: g["on"], default=None)
+        if g and (n := (chart.day - g["on"]).days) < _EVERY:
+            out.append(_fact(f"{EYES[e]}, injection", "one more", f"{g['drug']}, {n} day{'s' if n > 1 else ''} before this visit", g["on"]))
+    return out
+
+
 # ---------- the route ----------
 
 LONG = 40_000                                                  # letters; an hour of speech. More is not compared: it would take seconds each time
@@ -419,4 +435,4 @@ def _facts(e, body: Heard, text: str, lists: dict, tech: dict, chart: Chart, pas
         eyes = [x for x in eyes if x["what"] not in {y["what"] for y in eyes if y["now"] == "nothing said"}]
     if _MOVED.search(f"{text} {said}"):
         eyes = [x for x in eyes if x["what"] in ("lens", "cup", "cataract", "artificial eye", "laser capsulotomy")]
-    return list({x["id"]: x for x in _of_an_eye(eyes) + drugs + (claims(said, chart, unfinished=not body.findings) if len(said) < LONG else []) + stopped_before(meds, chart, lists["medications"])}.values())[:6]
+    return list({x["id"]: x for x in _of_an_eye(eyes) + drugs + (too_soon(body.billing.procedures, text, chart) if body.findings and body.billing else []) + (claims(said, chart, unfinished=not body.findings) if len(said) < LONG else []) + stopped_before(meds, chart, lists["medications"])}.values())[:6]
