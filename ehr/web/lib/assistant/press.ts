@@ -16,6 +16,8 @@ export function ended(lv: number[], faint: number): boolean {
 // Ordinary ways to ask for what the assistant has an answer of its own for. Only here: nothing asked by press can be a dictated sentence, so these need no "chart" and no exact wording of theirs.
 const HER = "(?:her|him|them|this patient|the patient)", OPEN = "(?:open|outstanding|pending|overdue)", SHE = "(?:she|he|they|the patient|this patient)", LAST = "(?: last time| last visit| at the last visit)";
 const SAME: [RegExp, string][] = [
+  [new RegExp(`^(?:what (?:was|did) (?:(?:we|i) )?inject(?:ed)?|which injection did ${SHE} (?:get|have))(?: last| last time| last visit| at the last visit)?(,? (?:(?:in|into) )?(?:the )?(?:right|left|both) eyes?)?$`, "i"), "last injection$1"],
+  [/^compare (?:(?:the|her|his) )?(?:last (?:two |2 )?)?(oct|visual field|field|photo)(?:s| scans)?(,? (?:(?:of|in|on|for) )?(?:the )?(?:right|left|both) eyes?)?$/i, "last $1$2"],
   [new RegExp(`^(?:what|which) (?:eye ?)?(?:drops?|medications?|medicines?|meds) (?:does ${SHE} (?:take|use)|(?:is|are) ${SHE} (?:taking|using))(?: now| currently| at the moment)?$`, "i"), "medications"],
   [new RegExp(`^(?:when was ${SHE} last (?:here|seen)|when did i last see ${SHE}|when did i last see (?:her|him|them)|what did (?:i|we) (?:do|decide|say|write|find)${LAST}|what happened${LAST})$`, "i"), "last visit"],
   [new RegExp(`^what did the (?:eye )?exam show${LAST}$`, "i"), "last exam"],
@@ -27,7 +29,7 @@ const SAME: [RegExp, string][] = [
 const HELLO = /^(?:(?:ok(?:ay)?|so|hey|hi|well|um+|uh+|let(?:'|\u2019)?s see|please|and|now|(?:can|could) you(?: please)? (?=show|tell|open|give|read|pull|find)|i(?:(?:'|\u2019)d| would) like to (?:see|know)|i (?:want|need) to (?:see|know)|i need|let me see|remind me(?: of)?|do you know)[ ,]+)+/i;
 /** "Wait. Last pressure left eye?" A "no" is not one of these: it may be the last word dictated before the press. */
 const WAIT = /^(?:(?:oh|oops|wait|sorry|actually|hold on|one (?:moment|second))\b[.,!\s]+)+/i;
-const plainly = (s: string) => { const t = bare(s).replace(WAIT, "").replace(HELLO, "").replace(/[,\s]+(?:please|thanks|thank you)(?: very much| so much| a lot)?(?=[\s.?!]*$)/i, "").replace(/[\s.?!]+$/, ""), same = SAME.find(([re]) => re.test(t)); return same ? same[1] : t.replace(/\b(?:the )?right(?: eye)? and (?:the )?left eye\b|\b(?:the )?left(?: eye)? and (?:the )?right eye\b/i, "both eyes"); };
+const plainly = (s: string) => { const t = bare(s).replace(WAIT, "").replace(HELLO, "").replace(/[,\s]+(?:please|thanks|thank you)(?: very much| so much| a lot)?(?=[\s.?!]*$)/i, "").replace(/[\s.?!]+$/, ""), same = SAME.find(([re]) => re.test(t)); return same ? t.replace(same[0], same[1]) : t.replace(/\b(?:the )?right(?: eye)? and (?:the )?left eye\b|\b(?:the )?left(?: eye)? and (?:the )?right eye\b/i, "both eyes"); };
 /** One of our wordings, whole? "Thank you" is politeness here (and what the engine likes to hear in silence): it closes nothing. */
 const known = (s: string): Found | null => { if (POLITE.test(s)) return null; const q = questions(`Chart, ${plainly(s)}`); return q.length === 1 && q[0].start === 0 ? { ...q[0], words: s, start: 0, end: 0 } : null; };
 

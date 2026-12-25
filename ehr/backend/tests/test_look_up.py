@@ -348,5 +348,11 @@ def test_the_route_reads_this_patient_only_and_keeps_no_question(env, h):  # noq
     n = len(reads)
     look(eid, "timolol?")
     assert len(owner_rows(env, "SELECT 1 AS x FROM audit_logs WHERE action = 'READ' AND detail->>'route' = '/encounters/{encounter_id}/look-up'")) > n      # a person asked again: it is in the log again
+    # who the patient is, is read and logged only when that was asked
+    seen = lambda: {x["t"] for x in owner_rows(env, "SELECT table_name AS t FROM audit_logs WHERE action = 'READ' AND detail->>'route' = '/encounters/{encounter_id}/look-up' AND table_name IN ('patients', 'eligibility_checks')")}      # noqa: E731
+    assert not seen()
+    card = look(eid, "who saw her last?").json()
+    assert card["who"]["asked"] == "last" and card["who"]["rows"][0]["text"].endswith("(today), Demo Provider") and not card["chart"] and not card["visits"], card
+    assert "patients" in seen()
     assert look(eid, "zolpidem?", "technician").status_code == 403 and look(uuid.uuid4(), "x").status_code == 404
     assert look(eid, "").status_code == 422 and look(eid, "x" * 301).status_code == 422

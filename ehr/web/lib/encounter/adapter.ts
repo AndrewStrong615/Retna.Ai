@@ -37,7 +37,9 @@ export type May = { kinds: boolean; eye: "OD" | "OS" | "OU" | null; rows: { titl
 /** "Catch me up", "What is still open?" (backend/app/story.py): the rows of the chart by eye and by day. Events: newest first, `until` when it is a stretch. */
 export type StoryPart = { problems: string[]; medicines: string[]; events: { on: string; until: string | null; text: string }[]; quiet: string };
 export type Story = { only_open: boolean; eyes: (StoryPart & { eye: "OD" | "OS"; measured: string[]; target: string | null })[]; rest: StoryPart | null; allergies: string[]; visits: string[]; scans: string[]; open: string[]; star: boolean };
-export type Look = { worked?: Worked | null; may?: May | null; story?: Story | null; read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; partly: number; dropped: string[]; count: string | null; chart: Entry[];
+/** Small questions about the patient (backend/app/who.py): always the same card, the line that was asked for first. */
+export type Who = { asked: string; rows: { key: string; title: string; text: string }[] };
+export type Look = { worked?: Worked | null; may?: May | null; story?: Story | null; who?: Who | null; read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; partly: number; dropped: string[]; count: string | null; chart: Entry[];
   visits: { on: string; encounter_id: string; lines: Entry[]; corrections: { on: string; text: string; marks: [number, number][] }[] }[]; more: { chart: number; visits: number }; searched: { visits: number; since: string | null; unsigned: string[] } };
 export const lookUp = (id: string, question: string) => api<Look>(`/encounters/${id}/look-up`, { body: { question } });
 // One eye over the years (backend/app/over_time.py; lib/encounter/overTime.ts arranges it)
