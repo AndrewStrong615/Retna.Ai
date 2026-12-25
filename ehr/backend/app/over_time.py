@@ -12,13 +12,16 @@ from fastapi import Depends
 from uuid import UUID
 
 from . import audit, auth, db, main, pressure_change
-from .look_up import _day
 from .main import _own_open_encounter, app, conn_for
 
 EYES = ("OD", "OS")
 _INTO_THE_EYE = re.compile(r"intravitreal", re.I)
 # the only entries that surely put no drug into the eye: every other name ("Beovu", "IVT OD") may have, and then the days between two injections are not known
 _NO_DRUG_IN = re.compile(r"\b(?:laser|trabeculoplasty|slt|alt|iridotomy|lpi|capsulotomy|yag|photocoagulation|prp|cataract|phaco\w*|punctal|plugs?|chalazion|blepharoplasty)\b", re.I)
+
+
+def _day(x):
+    return x.date() if isinstance(x, dt.datetime) else x
 
 
 def _number(v) -> bool:
