@@ -64,11 +64,11 @@ async function apiLogin(email) {
     await row(ada).getByText('Not printed yet').waitFor();
     const due = (await api('/statements', { token: desk })).due; check(due >= 2, `${due} statements are due`);
     await page.screenshot({ path: `${SHOTS}/statements_1_balances.png`, fullPage: true });
-    // the first answer is lost: pressing again prints the same people, nobody twice
-    let lost = 0;
-    await page.route('**/api/statements', async (r) => { if (r.request().method() !== 'POST' || lost++) return r.fallback(); await r.fetch(); await r.abort(); });
+    // no answer gets through until the page gives up: pressing again prints the same people, nobody twice
+    let lost = true, tries = 0;
+    await page.route('**/api/statements', async (r) => { if (r.request().method() !== 'POST' || !lost) return r.fallback(); tries++; await r.fetch(); await r.abort(); });
     await box.getByRole('button', { name: `Print ${due} statements` }).click();
-    await box.locator('.bad').waitFor(); check(await page.evaluate(() => window.printed) === 0 && onFile(ada) === 1, 'the answer is lost: nothing is printed, and it says so');
+    await box.locator('.bad').waitFor({ timeout: 60000 }); lost = false; check(tries > 1, `the page asked ${tries} times by itself`); check(await page.evaluate(() => window.printed) === 0 && onFile(ada) === 1, 'the answer is lost: nothing is printed, and it says so');
     check(await box.getByRole('button', { name: 'Print them again' }).count() === 0, 'only one button says what to do now');
     await box.getByRole('button', { name: 'Print again', exact: true }).click(); await pressed(1);
     check(onFile(ada) === 1 && onFile(ben) === 1, 'pressed again: the same statements, nobody has two');
@@ -80,6 +80,7 @@ async function apiLogin(email) {
     await page.getByTestId('to-hand').getByText(/Ben Synthpaper/).waitFor(); check(true, 'who has no address is named');
     await row(ada).getByText(/^Printed /).waitFor(); await box.getByText('No statement is due').waitFor();
     await page.screenshot({ path: `${SHOTS}/statements_3_printed.png`, fullPage: true });
+    let once = 1; await page.route('**/api/statements', async (r) => { if (r.request().method() !== 'POST' || !once--) { once = 0; return r.fallback(); } await r.fetch(); await r.abort(); });      // one lost answer: the page heals it, without a press
     await box.getByRole('button', { name: 'Print them again' }).click(); await pressed(2);
     check((await paper('4_again')).length === due && onFile(ada) === 1, 'printed again after a paper jam: the same pages, nothing new on file');
 
