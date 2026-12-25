@@ -33,6 +33,10 @@ function save(name: string, text: string) {
   a.href = url; a.download = name.replace(/\.[^.]*$/, "") + " - left behind.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+// Files of many megabytes take their time, on the way and on the server, so they are not sent again by themselves (lib/api.ts, `own`). Nothing can come in twice: `state` is
+// good for one import only, and after a lost answer the files are simply read once more.
+const PATIENCE = 120000;
+
 export default function Bring() {
   const [files, setFiles] = useState<Sent[]>([]), [said, setSaid] = useState<Asked>(NONE);
   const [x, setX] = useState<any>(null);                              // how the server understood exactly these files and answers; null while it reads
@@ -54,7 +58,7 @@ export default function Bring() {
     if (!f.length) { setX(null); setBusy(""); setTyped({}); return; }
     setBusy("look");
     let r: any = null;
-    try { r = await api<any>("/bring-over/look", { body: { files: f, ...a } }); if (mine === turn.current) setX(r); }
+    try { r = await api<any>("/bring-over/look", { body: { files: f, ...a }, own: PATIENCE }); if (mine === turn.current) setX(r); }
     catch (e) { if (mine === turn.current) { setX(null); setErr(errText(e)); } }
     if (mine === turn.current) setBusy("");
     return r;
@@ -79,7 +83,7 @@ export default function Bring() {
     if (waiting.length) { if (await usePayers()) setErr("The payer IDs you typed are used now. Look once more, then press again."); return; }
     turn.current++; setBusy("bring"); setErr("");
     try {
-      const r = await api<any>("/bring-over", { body: { files, ...said, state: x.state } });
+      const r = await api<any>("/bring-over", { body: { files, ...said, state: x.state }, own: PATIENCE });
       setMsg({ text: `Brought in: ${list(r.made)}.${r.left ? ` ${n(r.left, "row stays", "rows stay")} behind or came without a detail: the files below.` : ""}`, cls: "ok" });
       setBehind(x.files.filter((f: any) => f.leftovers).map((f: any) => ({ name: f.name, left: f.left, text: f.leftovers })));
       setFiles([]); setSaid(NONE); setGiven({}); setTyped({}); setX(null); void history();

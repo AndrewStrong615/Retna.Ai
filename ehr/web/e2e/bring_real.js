@@ -2,7 +2,7 @@
 // asked, brings them in, a chart shows the entries with where they come from, and the import is taken back. Real screens (Next.js -> FastAPI -> PostgreSQL), invented patients.
 const { chromium } = require('playwright');
 const { execFileSync } = require('child_process');
-const fs = require('fs');
+const crypto = require('crypto'), fs = require('fs');
 const { freshCode } = require('./totp');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
@@ -17,25 +17,35 @@ const PATIENTS = csv('patients.csv', `MRN,Last Name,First Name,DOB,Sex,Cell Phon
 const ALLERGIES = csv('allergies.csv', `MRN,Allergen,Reaction,Severity\n${nr},Penicillin,hives,severe\n${nr + 1},NKDA,,\n`);
 const BOOKINGS = csv('bookings.csv', `MRN,Appointment Date,Time,Provider,Reason,Status\n${nr},${D},10:30 AM,Dr. Oldname,Pressure check,Left message\n${nr},12/13/2019,9:00 AM,Dr. Oldname,Check,Completed\n`);
 
+// a fresh copy of a seeded account with a known secret: other scripts on the same database have signed in with the seeded ones already
+const secrets = {};
+function own(role) {
+  const email = `bring-${crypto.randomBytes(3).toString('hex')}-${role}@demo.example`;
+  secrets[email] = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+  sql(`INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled) SELECT clinic_id, '${email}', full_name, role, password_hash, '${secrets[email]}', true FROM users WHERE email = '${role}@demo.example'`);
+  return email;
+}
+
 (async () => {
-  const browser = await chromium.launch(), secrets = {};
+  const browser = await chromium.launch();
   const open = async () => (await browser.newContext({ viewport: { width: 1200, height: 900 }, acceptDownloads: true })).newPage();
   async function signIn(p, email) {
     await p.goto(WEB + '/'); await p.fill('input[autocomplete=username]', email); await p.fill('input[type=password]', 'demo-password-1234'); await p.click('button:has-text("Continue")');
     await p.waitForSelector('input[autocomplete=one-time-code]');
-    if (await p.locator('pre').count()) secrets[email] = (await p.textContent('pre')).trim();
     await p.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email])); await p.click('button:has-text("Sign in")'); await p.waitForURL((u) => u.pathname !== '/');
   }
   const p = await open(), shot = (name) => p.screenshot({ path: `${SHOTS}/bring-${name}.png`, fullPage: true });
   const idle = () => p.waitForFunction(() => !document.querySelector('[data-testid=busy]') && document.querySelector('[data-testid=sum]'));
   try {
     sql(`INSERT INTO patients (clinic_id, first_name, last_name, dob, sex) SELECT clinic_id, 'Katherine', v.n, v.d::date, 'F' FROM users, (VALUES ('${tag}ton', '1961-05-20'), ('${tag}son', '1962-06-21')) v(n, d) WHERE email = 'admin@demo.example'`);
-    await signIn(p, 'admin@demo.example');
+    await signIn(p, own('admin'));
     await p.click('nav a:has-text("Staff")');
     await p.click('a:has-text("Bring patients from an old system")');
     await p.waitForSelector('[data-testid=drop]'); await shot('1-empty');
 
-    await p.setInputFiles('.drop input', [PATIENTS, ALLERGIES, BOOKINGS]); await idle(); await shot('2-understood');
+    // reading the files is no save: its answer lost, one press reads them again, and nobody says that something "arrived after all"
+    await p.route('**/api/bring-over/look', async (r) => { await r.fetch(); await r.abort(); }, { times: 1 });
+    await p.setInputFiles('.drop input', [PATIENTS, ALLERGIES, BOOKINGS]); await p.click('.bring .bad button:has-text("Try again")'); await idle(); await shot('2-understood');
     const card = (name) => p.locator('[data-testid=file]', { has: p.locator(`h2:text-is("${name}")`) });
     check(/4 rows: 1 new, 2 waiting for your answer, 1 stays behind/.test(await card('patients.csv').textContent()), 'every row of the file is counted in one place');
     check(/Birthday\s*Mar 14, 1950/.test(await card('patients.csv').locator('[data-testid=first]').textContent()), 'the first rows stand there as they were understood, the month in words');
@@ -71,7 +81,7 @@ const BOOKINGS = csv('bookings.csv', `MRN,Appointment Date,Time,Provider,Reason,
     check(sql(`SELECT insurance_payer_id FROM patients WHERE last_name = '${tag}'`) === '60055', 'with the payer ID typed last');
     check(sql(`SELECT count(*) FROM patients WHERE last_name LIKE '${tag}%'`) === '3', 'one new chart, and the two that were here');
 
-    const doc = await open(); await signIn(doc, 'provider@demo.example');
+    const doc = await open(); await signIn(doc, own('provider'));
     await doc.goto(`${WEB}/patient?id=${sql(`SELECT patient_id FROM patients WHERE last_name = '${tag}'`)}`);
     await doc.waitForSelector('text=Penicillin');
     check(true, 'the chart shows the allergy');
