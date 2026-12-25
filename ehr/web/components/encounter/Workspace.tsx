@@ -160,7 +160,7 @@ function Inner({ id }: { id: string }) {
           {mid && side && <aside className="margin" aria-label="Dictation and review">{dictation}{review}{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
         </div>
         {mid && helper.sheet && <RecordSheet a={helper} enc={enc} />}
-        <ActionBar w={w} facts={helper.facts} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
+        <ActionBar w={w} facts={helper.current} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>
   );

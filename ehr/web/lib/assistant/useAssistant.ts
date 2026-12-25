@@ -112,12 +112,12 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   useEffect(() => () => voice.current?.close(), []);
   useEffect(() => { if (!can) { voice.current?.close(); voice.current = null; setSheet(null); } }, [can]);
   const setMode = (m: Mode) => { try { localStorage.setItem(key(), m); } catch { /* for this page only */ } setModeState(m); setNote(""); muted.current = false; now.current.mode = m; if (m === "aloud") assist.begin(); else { voice.current?.close(); voice.current = null; } if (m === "off") { setSheet(null); setLeft(null); } };
-  const { facts, dismiss } = useListening(w, can && mode !== "off", () => free.current() && !voice.current?.playing, () => speak(["look"], true));
+  const { facts, dismiss, current } = useListening(w, can && mode !== "off", () => free.current() && !((voice.current?.playing?.until ?? 0) > Date.now()), () => speak(["look"], true));
   const close = () => { seq.current++; voice.current?.hush(); setSheet(null); };
   // Escape, wherever the cursor is: the voice stops and the record closes. A window on top of the page comes first.
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !dialogOpen()) shut.current(); }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, []);
   const shut = useRef(close); shut.current = close;
   /** "That was no question": its words go back, to the end of the text, where they can be seen and moved. */
   const putBack = (id: number) => { const q = asked.find((x) => x.id === id); if (!q || q.back) return; voice.current?.hush(); w.setText((w.transcript.trimEnd() + " " + q.words).trim()); setAsked((a) => a.map((x) => (x.id === id ? { ...x, back: true } : x))); setSheet(null); };
-  return { can, mode, setMode, asked, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, open: (show: "exam" | "treatments") => { seq.current++; setSheet({ show, eye: null }); } };
+  return { can, mode, setMode, asked, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, current, open: (show: "exam" | "treatments") => { seq.current++; setSheet({ show, eye: null }); } };
 }

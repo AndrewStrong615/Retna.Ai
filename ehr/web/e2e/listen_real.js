@@ -71,11 +71,15 @@ async function apiLogin(seeded) {
     await mode.selectOption('screen'); await page.getByTestId('fact').waitFor();
     let f = await facts(); check(f.length === 1 && /Right eye, last pressure/.test(f[0]) && /12/.test(f[0]) && /On file: 24/.test(f[0]), 'what differs from the chart is one line: ' + f[0]); await shot('listen_line');
     check((await said('Last pressure was 24 in the right eye.')).length === 0, 'corrected: the line is gone');
+    check((await said('Last pressure was 12 in the right eye. Sorry, 24.')).length === 0, 'corrected in the next words: no line');
     f = await said('Last pressure was 24 in the right eye. No known drug allergies.'); check(f.length === 1 && /sulfa \(hives\)/.test(f[0]), 'an allergy that was denied: ' + f[0]);
     await page.getByTestId('fact-seen').click(); check((await facts()).length === 0, '"Seen" puts it away');
     check((await said('Last pressure was 24 in the right eye. No known drug allergies. Lids normal.')).length === 0, 'and it stays away while the dictation goes on');
-    await page.route('**/api/encounters/*/listen', (r) => r.abort()); await box.fill('Last pressure was 11 in the right eye.'); await page.waitForTimeout(3000);
-    check((await facts()).length === 0 && !await page.getByText(/did not answer|Failed to fetch/).count(), 'no answer from the server: not a word about it'); await page.unroute('**/api/encounters/*/listen');
+    f = await said('Last pressure was 11 in the right eye.'); check(f.length === 1, 'a line stands');
+    await page.route('**/api/encounters/*/listen', (r) => r.abort()); await box.fill('Last pressure was 24 in the right eye. Lids normal.'); await page.waitForTimeout(2500);
+    check((await facts()).length === 0 && !await page.getByText(/did not answer|Failed to fetch/).count(), 'corrected while the server does not answer: the old line goes all the same, without a word');
+    await box.fill('Last pressure was 11 in the right eye. Lids normal.'); await page.waitForTimeout(2000); await page.unroute('**/api/encounters/*/listen');
+    await page.getByTestId('fact').waitFor({ timeout: 9000 }); check(true, 'the server is back: it is compared without new words');
 
     // the eyes exchanged: the lens that was clear has the cataract now
     const NOTE = 'Lens OD clear, posterior chamber implant centered. Lens OS 3+ nuclear sclerosis. Assessment: cataract OS. Plan: observe.';
@@ -86,13 +90,21 @@ async function apiLogin(seeded) {
     await page.waitForFunction(() => !document.querySelector('[data-testid=review-sign]').disabled, null, { timeout: 15000 }).catch(() => { throw new Error('FAILED: it holds the signature up'); });
     await page.getByTestId('review-sign').click(); await page.getByTestId('sum-facts').waitFor(); check(/Right eye, lens/.test(await page.getByTestId('sum-facts').innerText()), 'and in the signing window'); await shot('listen_signing');
     await page.getByTestId('sign-back').click();
+    // corrected a moment before Sign: the window shows the lines of the note as it is now
+    await page.fill('#f-lens_od', '3+ nuclear sclerosis'); await page.fill('#f-lens_os', 'posterior chamber implant centered'); await page.locator('#f-lens_os').blur();
+    await page.getByTestId('review-sign').click(); await page.getByTestId('sum-codes').waitFor(); await page.waitForTimeout(2500);
+    check(!await page.getByTestId('sum-facts').count() || !/Right eye, lens|Today: "3\+/.test(await page.getByTestId('sum-facts').innerText()), 'put right a moment before: the signing window does not show the old line');
+    await page.getByTestId('sign-back').click(); await page.fill('#f-lens_od', 'clear, posterior chamber implant centered'); await page.fill('#f-lens_os', '3+ nuclear sclerosis'); await page.locator('#f-lens_os').blur();
+    await page.getByTestId('fact').first().waitFor(); await page.waitForTimeout(2500);
 
     // aloud: one short sentence that says nothing about the patient, in a pause
     await page.reload(); await page.getByTestId('dictation').waitFor(); await mode.selectOption('aloud'); await page.waitForTimeout(3500); check(await page.evaluate(() => window.__played) === 0, 'with the microphone off it says nothing');
     await page.evaluate(() => { window.__talks = true; }); await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 });
     await page.waitForTimeout(6000); check(await page.evaluate(() => window.__played) === 0, 'while somebody speaks it waits');
     await page.evaluate(() => { window.__talks = false; }); await page.waitForFunction(() => window.__played > 0, null, { timeout: 12000 }); const once = await page.evaluate(() => window.__played); await page.waitForTimeout(6000);
-    check(await page.evaluate(() => window.__played) === once && once === 1, 'then it says "please look at the screen", once'); await page.getByTestId('dict-toggle').click();
+    check(await page.evaluate(() => window.__played) === once && once === 1, 'then it says "please look at the screen", once');
+    await page.fill('#f-assessment_text', 'Cataract OS. No known drug allergies.'); await page.locator('#f-assessment_text').blur(); await page.waitForFunction(() => window.__played === 2, null, { timeout: 20000 }); check(true, 'a new line later is announced too');
+    await page.fill('#f-assessment_text', 'Cataract OS'); await page.locator('#f-assessment_text').blur(); await page.waitForTimeout(2500); await page.getByTestId('dict-toggle').click();
     await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
 
     await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('review-sign').waitFor(); await page.waitForFunction(() => !document.querySelector('[data-testid=review-sign]').disabled, null, { timeout: 15000 });

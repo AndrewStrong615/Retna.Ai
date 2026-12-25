@@ -44,7 +44,7 @@ CUP = re.compile(r"(?<![\d.])(?:0?\.\d{1,2}|1\.0)(?![\d%]|\s?(?:mm|dd|disc))", I
 STAYS = {f: [(n, re.compile(rf"\b(?:{w})", I)) for n, w in xs] for f, xs in {
     "lids": [("ptosis", r"ptosis"), ("lid lesion", r"(?:pearly |pigmented |raised )?(?:lesion|papilloma|nevus|bcc|basal cell)"), ("ectropion", r"ectropion"), ("entropion", r"entropion")],
     "conjunctiva": [("bleb", r"(?:filtering )?bleb\b"), ("pterygium", r"pterygi\w+"), ("tube", r"tube|plate"), ("symblepharon", r"symblephar\w+"), ("nevus", r"nevus")],
-    "cornea": [("scar", r"scar|leukoma|(?:stromal |old )?opacit\w+"), ("guttata", r"guttat?ae?|guttae"), ("keratoconus", r"keratoconus|steepening|ectasia|cone\b|fleischer|vogt"), ("graft", r"graft|pkp?\b|dsaek|dmek|dalk"),
+    "cornea": [("scar", r"scar|leukoma|(?:stromal |old )?opacit\w+"), ("guttata", r"guttat?ae?|guttae"), ("keratoconus", r"keratoconus|steep\w*|ectasia|cone\b|fleischer|vogt"), ("graft", r"graft|pkp?\b|dsaek|dmek|dalk"),
                ("band keratopathy", r"band kerat\w+"), ("LASIK flap", r"(?:lasik )?flap"), ("pterygium", r"pterygi\w+"), ("dystrophy", r"dystrophy")],
     "anterior_chamber": [("tube", r"tube|shunt")],
     "iris": [("iridotomy", r"(?:patent |open )?(?:l?pi\b|iridotomy|iridectomy)"), ("synechiae", r"(?:posterior )?synechiae?"), ("pseudoexfoliation", r"pseudo-?exfol\w+|pxf|pex\b"), ("iris defect", r"transillumination|tids?\b|coloboma|nevus|heterochromia")],
@@ -100,12 +100,17 @@ def lens(words) -> str | None:
     t = _t(words)
     if ICL.search(t):
         return None
+    if re.search(r"cataracts?\b.*\b(?:surger\w*|extract\w+|remov\w+|operat\w+)|\b(?:post|after|since|following|history|hx|pod)\b.*cataract", t, I):
+        t = re.sub(r"\bcataracts?\b", " ", t, flags=I) if not _said(IMPLANT, t) else t        # the operation, not the disease
     one, own = _said(IMPLANT, t), _said(NATURAL, re.sub(r"(?:after-?|secondary )cataract|" + IMPLANT.pattern, " ", t, flags=I))
     return "implant" if one and not own else "natural" if own and not one else None
 
 
 def cup(words) -> float | None:
-    found = [float(x) for x in CUP.findall(_ACTUALLY.sub("", _t(words)))]
+    t = _ACTUALLY.sub("", _t(words))
+    if re.search(r"\brim\b[^,;.]*?0?\.\d", t, I):
+        return None                                              # the rim's width, not the cup
+    found = [float(x) for x in CUP.findall(t)]
     return max(found) if found else None
 
 
@@ -269,7 +274,7 @@ def today(findings, billing, orders, past: Past | None) -> list[dict]:
 
     # a disease of one eye is now only in the other one
     of: dict[str, dict] = {}                                                                  # disease -> eye -> (day, words)
-    for v in reversed(past.visits):
+    for v in reversed(sound):
         for c, x in v["dx"]:
             for e in _of(x):
                 n = _lasting(c)
@@ -279,7 +284,9 @@ def today(findings, billing, orders, past: Past | None) -> list[dict]:
         for e in _of(p["eye"], p["description"] or "") if _lasting(p["code"] or "") else ():
             of.setdefault(_lasting(p["code"]), {}).setdefault(e, (p["on"], p["code"]))
     now_: dict[str, dict] = {}
-    for d in billing.icd10_codes:
+    # "converted to wet AMD in the left eye as well": the second eye has it now, and says so
+    second = re.search(r"\b(?:as well|too|also|new|newly|now|conver\w+|onset|develop\w+|second eye|fellow|other eye)\b", str(note.get("assessment_text") or ""), I)
+    for d in billing.icd10_codes if not second else ():
         for e in _of(d.eye):
             now_.setdefault(_lasting(d.code) or d.code[:5], {})[e] = d
     for n, eyes in now_.items():

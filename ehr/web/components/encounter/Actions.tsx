@@ -89,25 +89,26 @@ function dueNow(w: E): Due[] {
   return [...out.values()];
 }
 
-export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: Fact[]; onOpenNext: () => void; onWrite: (x: Write) => void }) {
+export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms: number) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
   const [dlg, setDlgState] = useState(false);
   // Injections without a drug when the dialog opened: they stay in the questions after the answer, so a wrong press can be put right there.
   const [drugAsks, setDrugAsks] = useState<number[]>([]), [answered, setAnswered] = useState(false), [words, setWords] = useState(false);
   // Follow-ups that are due and that this visit does not complete yet, as they were when the dialog opened: one press says that today was it.
   const [due, setDue] = useState<Due[]>([]);
-  const [differs, setDiffers] = useState<Fact[]>([]);      // from the assistant, as they were when the dialog opened: nothing may move in it
+  const [differs, setDiffers] = useState<Fact[]>([]);      // from the assistant, about the note as it is now: they come with the list, and nothing moves afterwards
   const unread = useUnread(w.enc?.encounter_id);     // also redraws while reads are being saved
   // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
   const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false), [lettersOn, setLettersOn] = useState<string[]>([]), [glassesOn, setGlassesOn] = useState<boolean | null>(null);
   useEffect(() => {
-    setMl(null); setMlErr(false); setAns({}); setSettled(false); setGlassesOn(null); setDiffers(dlg ? facts : []);
+    setMl(null); setMlErr(false); setAns({}); setSettled(false); setGlassesOn(null); setDiffers([]);
     if (!dlg || !w.note || !w.enc) return;
     let on = true;
     // Signing waits for the list, not for a server that does not answer. A list that comes later is not shown any more: nothing may move under a finger.
     const slow = setTimeout(() => { if (on) { on = false; setMlErr(true); } }, 5000);
     // The scans come at the same moment: a window opened right after the note was made said "Nothing was said about this scan", because the words were still on their way.
     // Asked when the list is here, not at opening: opening reads the chart again, which can fetch the words anew.
-    const id = w.enc.encounter_id, until = performance.now() + 4000, at = (then: () => void) => scansHere(id, Math.max(0, until - performance.now())).then(() => { clearTimeout(slow); if (on) then(); });
+    const id = w.enc.encounter_id, until = performance.now() + 4000, off = facts(1500);
+    const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now()))]).then(([d]) => { clearTimeout(slow); if (on) { setDiffers(d); then(); } });
     medList(id, w.note, w.enc.provider_id).then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps

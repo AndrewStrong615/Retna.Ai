@@ -145,9 +145,12 @@ def test_once_there_is_a_note_the_note_counts(env, h):  # noqa: F811
     pid, _ = last_time(env, h)
     eid, _, _, body = new_visit(env["client"], h, pid=pid, text="Last pressure was 15 right eye. Lens OD 2+ nuclear sclerosis. Assessment: cataract. Plan: observe. Return in 4 months.")
     note = {k: body[k] for k in ("findings", "billing", "orders", "medications")}
-    assert {x["about"] for x in heard(env, h, eid, "", **note)} == {"Right eye, lens", "Right eye, last pressure"}      # its dictation is read on the server
-    note["findings"] = {**note["findings"], "lens_od": "PCIOL centered"}
-    assert {x["about"] for x in heard(env, h, eid, "", **note)} == {"Right eye, last pressure"}                         # put right on the screen
+    about = lambda: {x["about"] for x in heard(env, h, eid, "", **note)}      # noqa: E731
+    assert about() == {"Right eye, lens"}                                   # the dictation said something of the last pressure, but nobody could take that back any more; the note says nothing of it
+    note["findings"] = {**note["findings"], "lens_od": "PCIOL centered", "assessment_text": "Cataract. Last pressure was 15 right eye."}
+    assert about() == {"Right eye, last pressure"}
+    note["findings"]["assessment_text"] = "Cataract. Last pressure was 24 right eye."
+    assert about() == set()                                                 # put right on the screen
 
 
 @pytest.mark.parametrize("what", ["another patient", "open", "cancelled", "later", "corrected"])
