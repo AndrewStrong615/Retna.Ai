@@ -106,6 +106,7 @@ jobs:
       - run: node --experimental-transform-types e2e/scans_unit.mjs        # what stands in the read box of a scan
       - run: node --experimental-transform-types e2e/late_unit.mjs         # overdue work: one row per patient
       - run: node --experimental-transform-types e2e/trend_unit.mjs        # the small lines in the eye cards
+      - run: node --experimental-transform-types e2e/over_time_unit.mjs    # one eye over the years
       - run: node --experimental-transform-types e2e/people_unit.mjs       # a search becomes the start of a new patient's form
       - run: node --experimental-transform-types e2e/hours_unit.mjs        # opening hours: the same answers as the server
       - run: node --experimental-transform-types e2e/unchanged_unit.mjs    # "same drops": when the names may be written into the plan

@@ -33,7 +33,7 @@ def test_drugs_that_lower_the_pressure(name, n):
     assert len(pc.lowers(name)) == n and not pc.steroid(name)
 
 
-@pytest.mark.parametrize("name", ["Lumify", "brimonidine 0.025%", "Mirvaso", "Latisse", "Vuity", "Qlosi", "atenolol 25 mg", "metoprolol", "Pred Forte", "artificial tears"])
+@pytest.mark.parametrize("name", ["Lumify", "brimonidine 0.025%", "Mirvaso", "Latisse", "Vuity", "Qlosi", "pilocarpine 5 mg tablet", "Salagen", "atenolol 25 mg", "metoprolol", "Pred Forte", "artificial tears"])
 def test_drugs_that_are_taken_for_something_else(name):
     assert not pc.lowers(name)
 

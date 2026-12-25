@@ -19,7 +19,7 @@ TOO_LOW = 6               # a pressure under this was itself too low: coming bac
 
 _KINDS = ("beta blocker drop", "prostaglandin drop", "brimonidine-type drop", "carbonic anhydrase inhibitor drop", "carbonic anhydrase inhibitor tablet", "netarsudil drop")
 PRESSURE = frozenset(x for k in _KINDS for x in drug_labels.KINDS[k].split(", ")) | {"omidenepag", "pilocarpine", "echothiophate"}
-_NOT_FOR_PRESSURE = re.compile(r"\b(?:lumify|mirvaso|latisse|vuity|qlosi|brimonidine\b.*(?:0?\.025|gel))\b", re.I)      # redness, lashes, reading
+_NOT_FOR_PRESSURE = re.compile(r"\b(?:lumify|mirvaso|latisse|vuity|qlosi|brimonidine\b.*(?:0?\.025|gel)|salagen|pilocarpine\b.*\d ?mg(?! ?/))\b", re.I)      # redness, lashes, reading, a dry mouth
 _SYSTEMIC = {"prednisone", "methylprednisolone"}
 _TABLET = re.compile(r"\b(?:tablets?|tabs?|capsules?|caps|pills?|dose ?pa(?:ck|k)|\d+ ?mg(?! ?(?:/|per) ?ml))\b", re.I)
 _FOR_THE_EYE = re.compile(r"%|\b(?:drops?|gtts?|ointment|suspension|solution|gel|inserts?|implants?|dextenza)\b", re.I)

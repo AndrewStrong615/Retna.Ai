@@ -155,6 +155,7 @@ export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms:
   // A drug or a follow-up answered here is being saved: Sign may be pressed meanwhile. doSign saves first and signs only what the server has reviewed (useEncounter).
   const savingAnswer = answered && w.checking && !submitting && ["modified", "saving"].includes(w.status) && r.blockers.every((b) => b.group === "state" || w.rows.some((x) => "review:" + x.id === b.id && x.state === "checking"));   // a confirmed item is "checking" during any save
   const canSign = (r.ready || savingAnswer) && !readsSaving();
+  const wanted = useRef<{ id?: string; at: number; by: Event } | null>(null);
   signLatest.current = () => { if (dlg && canSign && (ml || mlErr)) signNow(); };
   // Ctrl+Enter (Cmd+Enter on a Mac) opens the sign summary, only when signing is possible (the same rule as the button).
   useEffect(() => {
@@ -163,9 +164,17 @@ export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms:
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing) return;
       if (dialogOpen() || submitting || e.repeat) { e.preventDefault(); return; }
       if (w.open && r.ready) { e.preventDefault(); setDlg(true); void w.refreshChart(); }
+      else if (w.open && r.blockers.length && r.blockers.every((b) => b.group === "state")) { e.preventDefault(); wanted.current = { id: w.enc?.encounter_id, at: Date.now(), by: e }; }
     };
-    window.addEventListener("keydown", on); return () => window.removeEventListener("keydown", on);
-  }, [w.open, r.ready, submitting, w.note]);
+    // Nothing is open but a save or check of a moment (it comes and goes with every answer): the press is kept for it and never lost. Anything else pressed meanwhile ends it.
+    const other = (e: Event) => { if (e !== wanted.current?.by && !(e as KeyboardEvent).repeat && !["Control", "Meta"].includes((e as KeyboardEvent).key)) wanted.current = null; };
+    window.addEventListener("keydown", on); window.addEventListener("keydown", other); window.addEventListener("pointerdown", other);
+    return () => { window.removeEventListener("keydown", on); window.removeEventListener("keydown", other); window.removeEventListener("pointerdown", other); };
+  }, [w.open, r.ready, r.blockers, submitting, w.note, w.enc?.encounter_id]);
+  useEffect(() => {
+    const p = wanted.current; if (!p || !r.ready) return;
+    wanted.current = null; if (p.id === w.enc?.encounter_id && Date.now() - p.at < 4000 && !dialogOpen() && !submitting) { setDlg(true); void w.refreshChart(); }
+  }, [r.ready]);
   // while a signature is on its way, navigation shortcuts wait (lib/keys.ts)
   useEffect(() => { setBusy(submitting); return () => setBusy(false); }, [submitting]);
   if (!w.enc) return null;

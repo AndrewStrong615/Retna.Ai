@@ -39,10 +39,10 @@ FAMILIES = [(re.compile(rf"\b(?:{a})\b", I), f) for a, f in (
 FAMILY_WORDS = {"corticosteroid": r"(?:cortico)?steroids?", "beta blocker": r"beta[- ]?blockers?", "nsaid": r"nsaids?", "latanoprost": r"prostaglandins?|bimatoprost|lumigan|travoprost|travatan|tafluprost|zioptan|vyzulta",
                 "fluoroquinolone": r"antibiotics?", "sulfa": r"sulfa", "acyclovir": r"anti-?virals?"}
 # "right pressure", "left cataract": an eye, too. Taking one for an eye that is none does no harm: nothing is left out for its eye, the other one only stands below and says so
-_EYE = [("OU", re.compile(r"\b(?:both eyes?|each eye|either eye|o\.?u\.?)(?!\w)", I)), ("OD", re.compile(r"\b(?:(?:(?:in|on|of|for) )?(?:the |her |his )?right(?: eye| side)?(?!\s+(?:now|away|after|before))|o\.?d\.?)(?!\w)", I)),
+_EYE = [("OU", re.compile(r"\b(?:both eyes?|each eye|either eye|o\.?u\.?)(?!\w)", I)), ("OD", re.compile(r"\b(?:(?:(?:in|on|of|for) )?(?:the |her |his )?right(?: eye| side)?(?!\s+(?:now|away|after|before|when|at the time))|o\.?d\.?)(?!\w)", I)),
         ("OS", re.compile(r"\b(?:(?:(?:in|on|of|for) )?(?:the |her |his )?left(?: eye| side)?(?!\s+(?:without|before|the|after))|o\.?s\.?)(?!\w)", I))]
 # words that ask and look for nothing by themselves
-SMALL = set("""a an the and or of in on at to for from with by about into over than as is are was were be been being am do does did done has have had having can could would should will shall may might must
+SMALL = set("""far apart a an the and or of in on at to for from with by about into over than as is are was were be been being am do does did done has have had having can could would should will shall may might must
     i me my we us our you your she he they her him them his hers their it its this that these those there here who whom whose what what's whats which when when's where why how hows if so then not no any some all every each ever never
     chart please tell show find look looking looked search give get got see saw seen know knew check open pull bring read list say says said ask asked asking talk talked mention mentioned mentions discuss discussed discussion write wrote written note notes noted record records recorded history hx file
     patient patients patient's pt eye eyes visit visits time times day days ago long many much often last latest previous prior recent recently most past earlier before after since until during first now current currently still yet again already
@@ -507,7 +507,27 @@ def _out(q: Question, e: Entry) -> dict:
 
 
 def search(question: str, chart: dict, today: dt.date) -> dict:
-    """`chart`: the rows of main._chart, already read. Pure."""
+    """`chart`: the rows of main._chart, already read. Pure. `worked`: what could be worked out of this patient's measurements (worked_out.py), above the entries."""
+    out = _entries(question, chart, today)
+    text = question
+    for r in out["read_as"]:
+        text = re.sub(rf"\b{re.escape(r['said'])}\b", r["as"], text)
+    q = Question(re.sub(r"\s+", " ", re.sub(r"[’‘]", "'", text)).strip())
+    text, eyes = _period(q, today), set()
+    for eye, rx in _EYE:
+        if rx.search(text):
+            q.eye, text = eye if q.eye is None else "OU", rx.sub(" ", text)
+            eyes.add(eye)
+    from . import worked_out                 # it reads over_time, and that one reads this module
+    asked = worked_out.understand(text)
+    if len(eyes) > 1 and asked and asked.form == "around":
+        return out                            # the pressure of one eye after a laser in the other: only the entries
+    if worked := worked_out.work_out(text, q.eye, q.since, q.until, chart, today):
+        out |= {"worked": worked, "dropped": [], "missing": []}      # every word was understood
+    return out
+
+
+def _entries(question: str, chart: dict, today: dt.date) -> dict:
     seen = {v["encounter_id"]: v for v in chart["encounters"]}
     by: dict = {}
     for n in chart["notes"]:
@@ -520,7 +540,7 @@ def search(question: str, chart: dict, today: dt.date) -> dict:
     q = understand(question, today, vocabulary, signed[0]["date_of_service"] if signed else None)
     dated = q.since is not None or q.until is not None
     out = {"read_as": q.read_as, "looked_for": [g.said for g in q.groups], "period": [str(q.since) if q.since else None, str(q.until) if q.until else None] if dated else None, "missing": [], "chart": [], "visits": [], "more": {"chart": 0, "visits": 0}, "partly": 0, "dropped": q.dropped,
-           "count": None, "searched": {"visits": len(signed), "since": str(signed[-1]["date_of_service"]) if signed else None, "unsigned": sorted(str(v["date_of_service"]) for v in seen.values() if v["status"] in ("queued", "in-progress") and v["date_of_service"] < today)}}
+           "count": None, "worked": None, "searched": {"visits": len(signed), "since": str(signed[-1]["date_of_service"]) if signed else None, "unsigned": sorted(str(v["date_of_service"]) for v in seen.values() if v["status"] in ("queued", "in-progress") and v["date_of_service"] < today)}}
     if q.many and re.search(r"\bvisits?\b|\btimes\b.*\b(?:seen|see|here|come|came|been)\b", question, I) and not any(not g.title for g in q.groups):
         n = [v["date_of_service"] for v in signed if (q.since is None or v["date_of_service"] >= q.since) and (q.until is None or v["date_of_service"] <= q.until)]
         out["count"] = f"{len(n)} signed visit{'' if len(n) == 1 else 's'}{f': the first on {_on(min(n))}, the last on {_on(max(n))}' if len(n) > 1 else f', on {_on(n[0])}' if n else ''}."

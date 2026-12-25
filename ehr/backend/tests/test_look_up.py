@@ -277,7 +277,9 @@ def test_the_drop_that_was_started_last_comes_first():
 
 
 def test_a_limit_that_cannot_be_applied_is_said():
-    assert ask("was the pressure ever above 40")["dropped"] == ["above 40"] and ask("pressure on timolol")["dropped"] == [] and ask("pressure in 2025")["dropped"] == []
+    assert ask("was the vision ever worse than 20/40")["dropped"] == ["worse than 20/40"] and ask("pressure notes above 40")["dropped"] == ["above 40"]
+    assert ask("was the pressure ever above 40")["dropped"] == [] and ask("was the pressure ever above 40")["worked"]      # this one can be (worked_out.py)
+    assert ask("pressure on timolol")["dropped"] == [] and ask("pressure in 2025")["dropped"] == []
 
 
 def test_how_many_visits_are_signed_visits():
