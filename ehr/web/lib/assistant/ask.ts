@@ -106,13 +106,19 @@ export function valueFirst(text: string, asked: What = "pressure", before = "", 
 export const eyeAlone = (text: string): string | null => new RegExp(`^\\s*(?:(?:in|of|for) )?${EYE}\\s*[.?!]*\\s*$`, "i").test(text) ? text.trim() : null;
 /** Does this passage end with a question (then it is answered at once), and with nothing dictated behind it? */
 export const endsAsking = (text: string): boolean => { const q = questions(text).at(-1) ?? freely(text); return !!q && !text.slice(q.end).trim(); };
-// "Chart, why did she stop timolol?": no wording of ours, but nothing else than a question: "chart" at the start of a sentence, a word that asks right behind it, a question mark, no number (a value
-// would be lost with it), and the passage ends there. It is looked up in the whole record; whatever is less plain stays in the text.
-const FREE = new RegExp(`(?:^|[.?!\\n]\\s*)(${HEY}chart[,.:]?\\s+(?:and |so |please )?(?:why|when|who|which|what|how|where|did|does|do|has|have|is|was|were|are|any|tell me|look up|find out) [^.?!\\n\\d]{6,160}\\?)\\s*$`, "i");
+// "Chart, why did she stop timolol?": no wording of ours, but surely a question: "chart" at the start of a sentence, then the order of words that only a question has ("did she", "was the last"; a
+// statement read with a rising voice has it the other way round: "Chart, has cataract right eye?"), a question mark, no comma, nobody spoken to, no number that may be a value, and the passage ends
+// there. It is looked up in the whole record; whatever is less plain stays in the text.
+const WHO = "(?:she|he|they|we|there|(?:the|this|our) (?:patient|lady|man|woman|boy|girl)|m(?:r|rs|s)_? \\w+)", OF = "(?:did|does|do|has|have|had|was|were|is|are|will)";
+const FREELY = `(?:(?:why|when|who|which|what|how|where)(?: [\\w'-]+){0,4}? ${OF}(?:n't)? (?:${WHO}|(?:the|her|his|their) (?:first|last|next|latest|previous) )\\b|(?:why|when|how|where|what|who|which \\w+) did |why ${OF} (?!we |i )|(?:when|what) (?:was|were) |what happened |how many |did |(?:does|has|had|is|was|were|are)(?:n't)? ${WHO}\\b|do we |have we |(?:tell me|look up|find out) (?:why|when|who|which|what|how|where|whether|if|about) )`;
+const FREE = new RegExp(`(?:^|[.?!\\n]\\s*)(${HEY}chart[,.:]?\\s+(?:and |so |please )?${FREELY}[^.?!\\n]{0,160}\\?)\\s*$`, "i");
+const NO_VALUE = /\b(?:(?:in|since|before|after|until|from|of) (?:(?:january|february|march|april|may|june|july|august|september|october|november|december) )?(?:19|20)\d\d|(?:last|past) \d{1,2} (?:days|weeks|months|years|visits))\b/gi, VALUES = /\d|\b(?:ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|point|plus|minus)\b/i;
+const titles = (text: string) => text.replace(/\b(dr|mr|mrs|ms)\./gi, "$1_");      // their full stop ends no sentence
 export function freely(text: string): Found | null {
-  const m = FREE.exec(text); if (!m || questions(text).length) return null;
-  const start = m.index + m[0].indexOf(m[1]);
-  return { what: "free", eye: null, start, end: start + m[1].length, words: m[1].trim() };
+  const m = FREE.exec(titles(text)); if (!m || questions(text).length) return null;
+  const start = m.index + m[0].indexOf(m[1]), words = text.slice(start, start + m[1].length), asked = bare(words);
+  if (asked.length > 160 || /,|\b(?:you|your|yours|do(?:n't)? we (?:start|stop|try|add|do|switch|change|go|see|give|get|wait|keep|continue))\b/i.test(asked) || VALUES.test(asked.replace(NO_VALUE, ""))) return null;
+  return { what: "free", eye: null, start, end: start + m[1].length, words: words.trim() };
 }
 /** What is looked for: the question without its "chart". */
 export const bare = (words: string) => words.replace(new RegExp(`^\\s*${WAKE}\\b[,.:]?\\s*`, "i"), "").trim() || words.trim();
@@ -122,9 +128,9 @@ export const without = (text: string, qs: Found[]): string =>
 /** Somebody spoke to the assistant and it did not understand: the words stay in the text, and the page says so. */
 export function unclear(text: string): string | null {
   const known = readable(text);
-  for (const m of text.matchAll(new RegExp(`(^|[.?!\\n]\\s*)${WAKE}[,.:]?\\s+([^.?!\\n]*[.?!]?)`, "gi"))) {
+  for (const m of titles(text).matchAll(new RegExp(`(^|[.?!\\n]\\s*)${WAKE}[,.:]?\\s+([^.?!\\n]*[.?!]?)`, "gi"))) {
     const start = m.index + m[1].length, asks = (!/charge|shark/i.test(m[0]) && /^(?:get|find|check|do) /i.test(m[2])) || /^(?:what|when|show|open|pull|which|tell|is there|are there|did|do we|how|why|who|last|bring|read)\b|\?$/i.test(m[2]);
-    if (asks && !known.some((q) => q.start === start)) return m[0].slice(m[1].length).trim();
+    if (asks && !known.some((q) => q.start === start)) return text.slice(start, m.index + m[0].length).trim();
   }
   const bare = new RegExp(`(?:^|[.?!\\n]\\s*)(${HEY}chart)[,.?]*\\s*$`, "i").exec(text); if (bare) return bare[1];                 // "Chart," and a long breath
   const m = new RegExp(`[,;]\\s*(${HEY}chart\\b([^.?!\\n]*)[.?!]?)\\s*$`, "i").exec(text);                                       // in the middle of a sentence it may be a thing: said, not taken

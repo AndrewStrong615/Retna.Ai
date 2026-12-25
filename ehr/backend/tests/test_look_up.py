@@ -1,11 +1,13 @@
 """A question in the doctor's own words (app/look_up.py): the entries of this patient's record that hold its words, each with its day and its place, whole boxes, corrections beside them; never a
 conclusion, and what no entry holds is said of the words only."""
 import datetime as dt
+import json
+import pathlib
 import uuid
 
 import pytest
 
-from app import look_up
+from app import look_up, own_words
 from tests.test_integrity import h, new_visit, owner_rows, sign  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
 
@@ -104,7 +106,8 @@ def test_redness_is_no_injection():
 
 def test_two_things_stand_together():
     r = ask("pressure on timolol")
-    assert days(r) == ["2026-03-10", "2025-09-10"] and {"Eye pressure, right eye", "Plan"} <= {e["title"] for e in r["visits"][0]["lines"]} and not r["chart"]
+    assert days(r) == ["2026-03-10", "2025-09-10"] and {"Eye pressure, right eye", "Plan"} <= {e["title"] for e in r["visits"][0]["lines"]}
+    assert [e["title"] for e in r["chart"]] == ["Medication list, not taken any more, both eyes"]      # that it was stopped always stands there
     r = ask("diabetes and flashes")      # in no entry, in no visit together
     assert r["apart"] and r["chart"][0]["title"] == "Problem list" and days(r) == ["2026-09-12"]
 
@@ -127,7 +130,7 @@ def test_years():
 
 
 @pytest.mark.parametrize("q, since, until", [
-    ("pressure in March", "2026-03-01", "2026-03-31"), ("what happened last december", "2026-12-01", "2026-12-31"), ("pressure since May", "2026-05-01", None), ("last month", "2026-11-01", "2026-12-25"), ("pressure in the last 6 months", "2026-06-25", "2026-12-25"),
+    ("pressure in March", "2026-03-01", "2026-03-31"), ("what happened last december", "2025-12-01", "2025-12-31"), ("pressure since May", "2026-05-01", None), ("last month", "2026-11-01", "2026-12-25"), ("pressure in the last 6 months", "2026-06-25", "2026-12-25"),
     ("over the past two years, pressure", "2024-12-25", "2026-12-25"), ("pressure 9 months ago", "2025-11-09", "2026-08-10"), ("what did we do a year ago", "2025-06-25", "2026-06-25"), ("since three weeks ago", "2026-12-04", None), ("last week", "2026-12-11", "2026-12-25")])
 def test_a_stretch_of_time_is_said_with_its_days(q, since, until):
     assert ask(q)["period"] == [since, until]
@@ -144,6 +147,99 @@ def test_a_whole_list_can_be_asked_for():
         assert [e["title"].split(",")[0] for e in r["chart"]] == ["Medication list"] * len(r["chart"]) and [e["title"] for e in r["chart"]] == sorted((e["title"] for e in r["chart"]), key=lambda t: "not taken" in t) and len(r["chart"]) >= 3 and not r["visits"], q
     assert {x["title"] for v in ask("what did we do last time")["visits"] for x in v["lines"]} == {"Assessment", "Plan"} and ask("what did we do last time")["visits"][0]["corrections"]
     assert all(e["title"].startswith("Treatment") for e in ask("what treatments did she have")["chart"])
+
+
+def chart(**k):
+    return {**{x: [] for x in CHART}, **k}
+
+
+NAMES = json.loads((pathlib.Path(__file__).parent / "look_up_names.json").read_text())
+
+
+@pytest.mark.parametrize("pair", NAMES["pairs"])
+def test_one_thing_by_two_names(pair):
+    asked, says = pair.split("|")
+    r = ask(asked + "?", chart(problems=[dict(problem_id=1, code=None, description=says, eye="NA", status="active", recorded_at=T(2024, 1, 1), encounter_id=None)]))
+    assert bool(r["chart"]) != (pair in NAMES["missed"]), r
+
+
+def test_no_name_is_found_in_the_small_words():
+    """"ON" is optic neuritis and stands in "On the list since": such a name would find every line."""
+    for rx, find in look_up.SAME:
+        assert not [w for w in look_up.SMALL if find.fullmatch(w)], rx.pattern
+
+
+def test_an_unknown_word_never_becomes_an_ordinary_one():
+    c = chart(encounters=CHART["encounters"], notes=[note(V1, {"assessment_text": "Seen later than stated. Written advice about light, water and hats. Patient paced around."})])
+    for q in ("is she allergic to latex", "statins", "brittle bones", "pacer", "hates drops", "lighter"):
+        assert not ask(q, c)["read_as"], q
+    assert ask("visual feild")["read_as"] == [{"said": "feild", "as": "field"}] and own_words._is_word("latex", own_words._common()) is False
+
+
+def test_a_named_drug_always_stands_there_with_its_state():
+    """A visit alone holds both words; without the line of the list a stopped drug looked as if it went on."""
+    for q in ("is she on timolol for her glaucoma?", "timolol after the glaucoma visit", "beta blocker for glaucoma"):
+        r = ask(q)
+        assert any("Stopped on Mar 10, 2026: burning" in e["text"] for e in r["chart"]), (q, r)
+    r = ask("what is she taking for glaucoma")
+    assert "latanoprost 0.005%, at bedtime" in str(r["chart"])
+    assert ask("timolol")["partly"] == 0 and ask("pressure and glaucoma")["partly"] > 0      # and that more holds a part of the words is said
+
+
+def test_right_and_left_without_the_word_eye():
+    for q, first_, other in (("right pressure", "right eye", "left eye"), ("left pressure", "left eye", "right eye"), ("pressure on the right", "right eye", "left eye")):
+        lines = [x for v in ask(q)["visits"] for x in v["lines"] if x["title"].startswith("Eye pressure")]
+        assert all(x["other"] == (other in x["title"]) for x in lines) and first_ in lines[0]["title"], q
+    c = chart(appointments=[dict(starts_at=T(2026, 5, 1), status="no-show", reason="check, left without being seen")])
+    assert ask("did he leave, left without being seen", c)["chart"]
+
+
+def test_a_number_is_only_counted_when_it_is_the_answer():
+    assert ask("how many Avastin injections has she had")["count"] is None      # none of them was Avastin
+    assert ask("how many Eylea injections")["count"].startswith("3 ") and ask("how many injections in the left eye")["count"]
+    for q in ("how many injections before the cataract surgery", "how many injections since the laser", "how many injections and strokes"):
+        assert ask(q)["count"] is None, q
+
+
+def test_the_last_few_and_what_was_above():
+    for q in ("pressure last 3 visits", "pressures at the last three visits", "pressure above 18", "last few pressures"):
+        r = ask(q)
+        assert not r["missing"] and days(r) == ["2026-09-12", "2026-03-10", "2025-09-10"], (q, r["missing"])
+
+
+@pytest.mark.parametrize("q, since, until", [
+    ("pressure over the last year", "2025-12-25", "2026-12-25"), ("pressure in the last year", "2025-12-25", "2026-12-25"), ("pressure last year", "2025-01-01", "2025-12-31"), ("what happened on March 10, 2026", "2026-03-10", "2026-03-10"), ("pressure on 3/10/2026", "2026-03-10", "2026-03-10"),
+    ("pressure in 3/2026", "2026-03-01", "2026-03-31"), ("visit of March 10", "2026-03-10", "2026-03-10"), ("pressure between 2024 and 2025", "2024-01-01", "2025-12-31"), ("pressure from March 2025 to May 2026", "2025-03-01", "2026-05-31"), ("pressure 2024-2025", "2024-01-01", "2025-12-31"),
+    ("does she have an appointment in January", "2027-01-01", "2027-01-31"), ("is she booked in February", "2027-02-01", "2027-02-28"), ("did she miss an appointment in January", "2026-01-01", "2026-01-31"), ("pressure after March 2026", "2026-04-01", None), ("pressure until March 2026", None, "2026-03-31")])
+def test_dates_as_they_are_said(q, since, until):
+    r = ask(q)
+    assert r["period"] == [since, until] and not {"2024", "2025", "2026", "10", "3"} & set(r["looked_for"]), r
+
+
+def test_what_comes_next():
+    c = chart(appointments=[dict(starts_at=T(2027, 2, 24), status="scheduled", reason="injection right eye"), dict(starts_at=T(2027, 1, 24), status="scheduled", reason="injection right eye")], treatments=CHART["treatments"])
+    for q in ("when is the next injection due", "is an injection booked", "upcoming injections"):
+        assert [e["on"] for e in ask(q, c)["chart"]][:2] == ["2027-01-24", "2027-02-24"], q
+    for q in ("when was her last injection", "injections", "did she have an injection"):
+        assert ask(q, c)["chart"][0]["on"] == "2026-07-05" and ask(q, c)["chart"][-1]["title"] == "Booked visit", q
+
+
+def test_what_was_taken_off_as_a_mistake_stands_beside_the_note_that_says_it():
+    n = note(V1, {"assessment_text": "x"}, medications=[dict(name="pilocarpine 1%", eye="OD", sig="4x")], billing={"icd10_codes": [{"code": "H33.001", "description": "Retinal detachment, right eye", "eye": "OD"}]})
+    c = chart(encounters=CHART["encounters"], notes=[n, note(V1, {"text": "x", "billing_codes": ["92014"]}, "amendment", 2, T(2025, 9, 20))],
+              problems=[dict(problem_id=1, code="H33.001", description="Retinal detachment, right eye", eye="OD", status="mistake", recorded_at=T(2025, 9, 10), ended_at=T(2025, 9, 12), encounter_id=V1)], medications=[med("pilocarpine 1%", eye="OD", status="stopped", off=T(2025, 9, 11), mistake=True, visit=V1)],
+              treatments=[dict(name="YAG capsulotomy", drug=None, note=None, done_on=D(2025, 9, 10), eye="OS", removed_at=T(2025, 9, 13), encounter_id=V1)])
+    for q in ("has she had a retinal detachment", "is she on pilocarpine"):
+        r = ask(q, c)
+        assert not r["chart"] and [x["text"] for x in r["visits"][0]["corrections"]][1:] == ["The codes of the bill were changed later", "Taken off the problem list as a mistake: Retinal detachment, right eye", "Taken off the list of treatments as a mistake: YAG capsulotomy, left eye",
+                                                                                              "Taken off the medication list as a mistake: pilocarpine 1%, right eye"], (q, r)
+
+
+def test_targets_and_glasses_are_searched():
+    c = chart(targets=[dict(eye="OD", mmhg=15, set_at=T(2026, 5, 1)), dict(eye="OD", mmhg=18, set_at=T(2025, 5, 1))], prescriptions=[dict(kind="glasses", od={"sphere": "-1.25"}, os={"sphere": "-0.75"}, created_at=T(2026, 5, 1), standing={"state": "newer"}), dict(kind="glasses", od={}, os={}, created_at=T(2026, 6, 1), standing={"state": "unsigned"})])
+    assert [(e["title"], e["text"]) for e in ask("what target did we set", c)["chart"]] == [("Target pressure, right eye", "15 mmHg"), ("Target pressure, not any more, right eye", "18 mmHg")]
+    r = ask("glasses prescription", c)["chart"]
+    assert len(r) == 1 and r[0]["text"].endswith("Not to be used any more: a newer one was written")
 
 
 def test_what_is_not_searched():
@@ -193,6 +289,6 @@ def test_the_route_reads_this_patient_only_and_keeps_no_question(env, h):  # noq
     assert {"encounters", "notes", "medications"} <= {x["table_name"] for x in reads} and not any("zolpidem" in x["d"] for x in reads)
     n = len(reads)
     look(eid, "timolol?")
-    assert len(owner_rows(env, "SELECT 1 AS x FROM audit_logs WHERE action = 'READ' AND detail->>'route' = '/encounters/{encounter_id}/look-up'")) == n      # the same rows, looked through once more
+    assert len(owner_rows(env, "SELECT 1 AS x FROM audit_logs WHERE action = 'READ' AND detail->>'route' = '/encounters/{encounter_id}/look-up'")) > n      # a person asked again: it is in the log again
     assert look(eid, "zolpidem?", "technician").status_code == 403 and look(uuid.uuid4(), "x").status_code == 404
     assert look(eid, "").status_code == 422 and look(eid, "x" * 301).status_code == 422

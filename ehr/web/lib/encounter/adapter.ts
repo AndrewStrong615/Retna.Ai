@@ -28,7 +28,7 @@ export const billingCodes = () => api<BillingCodes>("/billing-codes");
 export type Fact = { id: string; about: string; said: string; file: string; on: string | null; kind?: "leaving" };
 // A question in the doctor's own words, answered with the entries of this patient's own record (backend/app/look_up.py). marks: where the words of the question stand in the text.
 export type Entry = { on: string | null; title: string; text: string; marks: [number, number][]; other: boolean };
-export type Look = { read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; count: string | null; chart: Entry[];
+export type Look = { read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; partly: number; count: string | null; chart: Entry[];
   visits: { on: string; encounter_id: string; lines: Entry[]; corrections: { on: string; text: string; marks: [number, number][] }[] }[]; more: { chart: number; visits: number }; searched: { visits: number; since: string | null; unsigned: string[] } };
 export const lookUp = (id: string, question: string) => api<Look>(`/encounters/${id}/look-up`, { body: { question } });
 export const listen = (id: string, body: string) => api<{ facts: Fact[] }>(`/encounters/${id}/listen`, { body: JSON.parse(body), background: true, once: true });
