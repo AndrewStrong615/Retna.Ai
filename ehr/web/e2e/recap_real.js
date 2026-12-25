@@ -1,7 +1,8 @@
 // Real-stack check of the visit assistant at the door (components/encounter/Recap.tsx, backend/app/recap.py), built with NEXT_PUBLIC_ASSISTANT=1:
 //  1. off: nothing is looked up. On: what is different since the last visit stands above it, dated;
 //  2. a corrected measurement takes its line away; no answer from the server is said, with one button; nothing found = no box;
-//  3. it is gone once there is a note, and none of it is in the note.
+//  3. a drug that needs a yearly test with none on file (backend/app/watching.py) is one line of its own;
+//  4. it is gone once there is a note, and none of it is in the note.
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=recap_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -66,6 +67,14 @@ async function apiLogin(seeded) {
     await page.getByText('17', { exact: true }).first().waitFor(); await page.waitForTimeout(400);
     check(!(await page.locator('[data-kind=pressure]').count()), 'measured again: the line about the old number goes at once'); await page.getByTestId('recap-line').first().waitFor(); check(slow === 1, 'and the rest comes with the new answer'); await page.unroute('**/recap');
     await box.waitFor(); check(!(await page.locator('[data-kind=pressure]').count()) && (await lines()).length === 2 && (await lines()).some((x) => x.startsWith('Added to the medication list: Pred Forte')), 'measured again and normal: its lines are gone');
+
+    // over the years: a drug that needs a yearly test, and none on file; gone when a scan of that kind was stored
+    const day2 = new Date(Date.now() - 2300 * 864e5), H = await visit(Q, { iop_od: 17 }), watch = page.locator('[data-kind=watch]');
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO medications (clinic_id, patient_id, name, sig, erx_status, source, recorded_at) SELECT clinic_id, patient_id, 'Plaquenil 200 mg', 'twice a day', 'n/a', 'patient', '${day2.toISOString()}' FROM patients WHERE patient_id = '${Q}'`]);
+    await open(H); await watch.waitFor(); const years = day2.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    check((await watch.innerText()) === `Plaquenil 200 mg on the medication list at least since ${years}. Stored scans, exams and billed tests here: no OCT of the macula or visual field` && /Over the years/.test(await box.innerText()), 'over the years: what the list and the images hold, with its day'); await shot('recap-years');
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE medications SET status = 'stopped', stopped_at = now(), stopped_reason = 'x' WHERE patient_id = '${Q}'`]);
+    await page.reload(); await page.getByTestId('dictation').waitFor(); await page.waitForTimeout(1200); check(!(await watch.count()), 'the drug was stopped: no line'); await open(E); await page.getByTestId('recap-line').first().waitFor();
 
     // no answer
     await page.route('**/recap', (r) => r.abort()); await page.reload(); const again = box.getByRole('button', { name: 'Try again' }); await again.waitFor({ timeout: 40000 });

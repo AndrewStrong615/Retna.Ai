@@ -28,7 +28,7 @@ export const billingCodes = () => api<BillingCodes>("/billing-codes");
 export type Fact = { id: string; about: string; said: string; file: string; on: string | null; kind?: "leaving" };
 export const listen = (id: string, body: string) => api<{ facts: Fact[] }>(`/encounters/${id}/listen`, { body: JSON.parse(body), background: true, once: true });
 // What is different since the last visit, before the doctor walks in (backend/app/recap.py; components/encounter/Recap.tsx). quote: what was said in a call.
-export type RecapLine = { kind: "pressure" | "call" | "missed" | "added"; eye: "OD" | "OS" | null; text: string; quote: string | null };
+export type RecapLine = { kind: "pressure" | "call" | "missed" | "added" | "watch"; eye: "OD" | "OS" | null; text: string; quote: string | null };
 export const recap = (id: string) => api<{ since: string | null; lines: RecapLine[] }>(`/encounters/${id}/recap`, { background: true });
 export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounters/${id}/check-meds`, { body: { medications: n.medications, ...givenToday(n) } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.

@@ -33,11 +33,13 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
   const person = async (first) => (await api('/patients?confirm_new=true', { token: token.frontdesk, body: { first_name: first, last_name: last, dob: '1950-01-02' } })).patient_id;
   const doctor = psql(`SELECT user_id FROM users WHERE email = ${lit(mails.provider)}`);
   const browser = await chromium.launch();
+  const turn = {};      // the server takes the codes of one account in their order only: one sign-in after the other
   const signIn = async (role, mail = mails[role]) => {
     const page = await (await browser.newContext({ viewport: { width: 1366, height: 1000 }, timezoneId: 'UTC' })).newPage(); page.setDefaultTimeout(40000);
     page.on('pageerror', (x) => { throw x; }); await page.goto(WEB + '/');
+    const before = turn[mail]; let done; turn[mail] = new Promise((f) => { done = f; }); await before;
     await page.fill('input[autocomplete=username]', mail); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
-    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[mail])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => u.pathname !== '/');
+    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[mail])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => u.pathname !== '/'); done();
     page.token = await page.evaluate(() => sessionStorage.getItem('token')); page.asked = []; page.on('dialog', (d) => { page.asked.push(d.message()); return d.accept('typed on the wrong chart'); });
     // what happens to a save on its way. arrived: the server has it, only the answer is lost. never: it does not get there. silent: it arrives, and nothing ever comes back (the browser waits)
     const how = { arrived: async (r) => { await r.fetch(); await r.abort('connectionfailed'); }, never: (r) => r.abort('connectionfailed'), silent: async (r) => { await r.fetch(); },

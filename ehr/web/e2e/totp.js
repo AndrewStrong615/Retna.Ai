@@ -19,8 +19,8 @@ async function freshCode(secret) {
   const now = () => Math.floor(Date.now() / 30000);
   const step = Math.max(now(), (lastStep[secret] ?? 0) + 1);
   // one step ahead is accepted too (clock drift, auth.totp_step), so a second sign-in in the same half minute need not wait
+  lastStep[secret] = step;      // taken before waiting: two sign-ins of one account at the same time would else get the same code
   while (step > now() + 1) await new Promise((r) => setTimeout(r, 30000 - (Date.now() % 30000) + 300));
-  lastStep[secret] = step;
   return totp(secret, step);
 }
 
