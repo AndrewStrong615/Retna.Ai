@@ -13,9 +13,9 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
   window.__played = []; let ctx, out; const play = AudioBufferSourceNode.prototype.start;
   AudioBufferSourceNode.prototype.start = function (when, offset, secs) { if (this.context !== ctx) window.__played.push(secs); return play.apply(this, arguments); };
   const open = () => { if (ctx) return; ctx = new AudioContext(); out = ctx.createMediaStreamDestination();
-    const n = ctx.createBufferSource(), b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), x = b.getChannelData(0); for (let i = 0; i < x.length; i++) x[i] = (Math.random() - 0.5) * 0.0012; n.buffer = b; n.loop = true; n.connect(out); play.call(n); };   // a quiet room
+    const n = ctx.createBufferSource(), b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), x = b.getChannelData(0); for (let i = 0; i < x.length; i++) x[i] = (Math.random() - 0.5) * 0.0012; n.buffer = b; n.loop = true; const g = ctx.createGain(); window.__room = g.gain; n.connect(g); g.connect(out); play.call(n); };   // a quiet room; __room.value = 0: noise suppression leaves nothing of it
   navigator.mediaDevices.getUserMedia = async () => { open(); return new MediaStream(out.stream.getAudioTracks().map((t) => t.clone())); };
-  window.__say = async () => { open(); const s = ctx.createBufferSource(); s.buffer = await ctx.decodeAudioData(Uint8Array.from(atob(clip), (c) => c.charCodeAt(0)).buffer); s.connect(out); play.call(s); };
+  window.__say = async (secs) => { open(); const s = ctx.createBufferSource(); s.buffer = await ctx.decodeAudioData(Uint8Array.from(atob(clip), (c) => c.charCodeAt(0)).buffer); s.connect(out); play.call(s, 0, 0, secs ?? 60); };
 };
 (async () => {
   const browser = await chromium.launch({ args: ['--autoplay-policy=user-gesture-required'] }), errs = [];
@@ -63,6 +63,14 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     await box.fill((await box.inputValue()).replace('No known allergies.', 'Allergic to penicillin.'));
     await page.waitForFunction(() => ![...document.querySelectorAll('[data-testid=fact]')].some((x) => /Allergies/.test(x.innerText)), null, { timeout: 30000 });
     ok((await facts()).length === 2, 'a line goes away once the text says what the chart says');
+
+    // dictated right after a pressed question was answered aloud, in a room without a sound: words, and no "words missing" (the answer had ended before the microphone opened)
+    { const text = await box.inputValue(); n = await played(); await press('Allergies?'); await page.waitForFunction((k) => window.__played.length > k, n, { timeout: 15000 }); await page.waitForTimeout(3000);
+      await page.evaluate(() => { document.querySelector('[data-testid=dict-toggle]').click(); setTimeout(() => { window.__room.value = 0; window.__say(1.55); }, 60); });      // "Lens clear both eyes." and not the question behind it
+      await page.waitForFunction((t) => document.querySelector('#tx').value.length > t.length, text, { timeout: 90000 }); const got = (await box.inputValue()).slice(text.length);
+      ok(/lens clear both eyes/i.test(got), 'what is dictated right after an answer stands there in words:' + got);
+      await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
+      await page.evaluate(() => { window.__room.value = 1; }); await box.fill(text); }
 
     // spoken: the real speech model
     const text = await box.inputValue(); n = await played(); const before = (await answers()).join(' ');

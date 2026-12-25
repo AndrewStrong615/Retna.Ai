@@ -241,7 +241,8 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
       setStatus(ready.current ? "listening" : "loading"); // audio is kept while the model loads
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
       if (mine !== run.current) { stream.getTracks().forEach((t) => t.stop()); return; }   // Stop was pressed (or it failed) while the browser was asking
-      over.current = null;
+      // An answer that had ended before the microphone opened is not in the recording. Counted as if it were, the first sentence came back as "words missing", not as words.
+      over.current = null; const last = helper.current?.playing() ?? null; met.current = last && last.until <= Date.now() ? last : null;
       const ctx = new AudioContext(); // the device's own rate; resampled to 16 kHz below
       const node = ctx.createScriptProcessor(4096, 1, 1);
       node.onaudioprocess = (e) => hearing(e.inputBuffer.getChannelData(0), ctx.sampleRate);
