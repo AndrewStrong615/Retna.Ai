@@ -122,7 +122,89 @@ Chart is reviewed, medications updated, any allergies none?
 Chart does say she had a stroke last spring?
 Chart was wrong, she is not on timolol, right?
 Chart is correct, right?
-Chart has her on Eliquis, right?`.split('\n')) eq(freely(t), null, 'dictated, stays in the text: ' + t);
+Chart has her on Eliquis, right?
+Chart, did well with the first eye, wants the second eye done?
+Chart, did not show for the last two visits?
+Chart, did see the retina specialist last month?
+Chart, did have a fall on Sunday?
+Chart, did notice a shadow in the left eye?
+Chart, did respond to the injection, continue monthly?
+Chart, did complain of glare at night?
+Chart, did poorly on the visual field test?
+Chart, did stop the timolol on her own?
+Chart, did use her drops this morning?
+Chart, did tolerate the laser well right eye?
+Chart, did have pain after the last injection left eye?
+Chart, did bring her glasses today?
+Chart, did require suture removal right eye?
+Chart, did lose vision in the left eye after surgery?
+Chart, when did the pain start, two days ago?
+Chart, what was a small tear is now sealed?
+Chart, what was a hemorrhage in the left macula has cleared?
+Chart, what were drusen are now geographic atrophy right eye?
+Chart, when was seen in the emergency room, had a corneal abrasion?
+Chart, when was last seen the pressure was high?
+Chart, what happened to the left eye was a chemical burn?
+Chart, what happened is that she fell and hit the right eye?
+Chart, what happened was a retinal tear in the left eye?
+Chart, how did the surgery go was discussed with the patient?
+Chart, who did the surgery wants a letter?
+Chart, whose mother has glaucoma is worried?
+Chart, why she stopped the drops is not clear?
+Chart, why did she stop is not clear to me?
+Chart, does she understand the risks of surgery, she agrees?
+Chart, can she see the light with the right eye?
+Chart, will she need surgery on the left eye?
+Chart, is she allergic to betadine, use chlorhexidine?
+Chart, do we need consent for the left eye?
+Chart, do we inject today?
+Chart, do we treat the left eye as well?
+Chart, do we laser the tear in the left eye today?
+Chart, do we operate on the right eye first?
+Chart, do we need an OCT of the macula today?
+Chart, do we refer her to retina?
+Chart, do we order an MRI of the orbits?
+Chart, do we taper the prednisolone?
+Chart, do we stop timolol in the left eye?
+Chart, do we restart latanoprost?
+Chart, do we repeat the visual field in three months?
+Chart, do we observe the nevus in the left eye?
+Chart, how many drops a day in the right eye?
+Chart, how many fingers am I holding up?
+Chart, how many fingers is she seeing with the left eye?
+Chart, what are the cells doing in the left eye?
+Chart, how is the pressure today in the right eye?
+Chart, how are the discs, pink and healthy both eyes?
+Chart, how does the lens look, cloudy in the left eye?
+Chart, how does the left cornea look today?
+Chart, where is the tear, superotemporal in the left eye?
+Chart, where is the scar in the right macula?
+Chart, where does it hurt?
+Chart, what is she allergic to, sulfa?
+Chart, what is she here for, blurred vision left eye?
+Chart, tell me how it started?
+Chart, tell me what the vision is like in the left eye?
+Chart, tell me where the pain is?
+Chart, tell me when it hurts?
+Chart, tell me if this hurts?
+Chart, tell me which is better?
+Chart, tell me what is the lowest line that is clear?
+Chart, tell me when the light goes away?
+Chart, find out if the insurance covers Eylea for the left eye?
+Chart, find out when the last A1c was drawn?
+Chart, find out what drops the outside doctor gave her?
+Chart, look up which drops are covered?
+Chart, look up if there are samples of Rocklatan?
+Chart, was the left eye treated today without complication?
+Chart, did resolve with artificial tears?
+Chart, did fail two pressure drops in the right eye?
+Chart, did hit her head and lost vision in the left eye?
+Chart, how many has she missed is unknown?
+Chart. What were you doing when it happened?
+Reviewed the chart. Why did she stop the drops?
+Put it in the chart. When is she coming back?
+Hand me the chart. Who is she seeing next?
+Close the chart. How is she getting home?`.split('\n')) eq(freely(t), null, 'dictated, stays in the text: ' + t);
 for (const t of ['Chart, what did Dr. Patel say?', 'Chart, what happened with brimonidine?', 'Chart, what was the pressure in 2024?', 'Chart, how many injections did she have in the last 2 years?', 'Chart, did the laser work?', 'Chart, when was the left cataract surgery?', 'Chart, why was timolol stopped?', "Chart, why didn't she tolerate brimonidine?"]) {
   const f = freely('Lens clear. ' + t); eq(f?.words, t, 'a question: ' + t); eq(without('Lens clear. ' + t, f ? [f] : []), 'Lens clear.', 'taken out whole: ' + t); }
 for (const t of ['Chart, was the pressure eighteen?', "Chart, why don't we stop the timolol?", 'Chart, is the left one blurrier?', 'Chart, did the pressure of twenty two worry you?']) { eq(freely(t), null, 'stays: ' + t); eq(unclear(t), t, 'and the page says so: ' + t); }

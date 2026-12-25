@@ -21,6 +21,7 @@ export function Found({ asked, look: l }: { asked: string; look?: Look }) {
       {l.read_as.map((r) => <p key={r.said} className="warn" data-testid="read-as">Read “{r.said}” as “{r.as}”.</p>)}
       {l.period && <p className="small">Only {from && to ? `from ${dateWords(from)} to ${dateWords(to)}` : from ? `since ${dateWords(from)}` : `until ${dateWords(to!)}`}.</p>}
       {!l.looked_for.length && !l.period && <p data-testid="found-none">Please ask with a word to look for: a drug, a disease, a test, a year.</p>}
+      {l.dropped.length > 0 && <p className="warn" data-testid="found-dropped">{list(l.dropped)} was not looked at: numbers are not compared. Shown is what holds the rest.</p>}
       {l.missing.length > 0 && <p className="warn" data-testid="found-missing">No entry{l.period ? " of that time" : ""} holds {list(l.missing)}{nothing ? ". That says nothing about the patient, only about these words." : ". Shown is what holds the rest."}</p>}
       {l.looked_for.length === 0 && l.period && nothing && <p data-testid="found-none">No entry of that time.</p>}
       {l.apart && !nothing && <p className="warn">Not all of it stands in one entry or one visit: {list(l.looked_for)} one by one.</p>}

@@ -77,9 +77,10 @@ async function apiLogin(seeded) {
     let t = await ask('why did she stop timolol?'); await shot('look_up');
     check(/timolol 0\.5%, 1 drop twice daily/i.test(t) && /Stopped on .*: burning/.test(t), 'the line of the list with the day and the reason it was stopped');
     check(/stay off timolol\. Return in 2 months/i.test(t) && /Corrected .*: Timolol burned in the LEFT eye only/.test(t), 'the whole plan that names it, and its correction');
-    check(/2 signed visits since .*Not searched: pictures, today's note/s.test(t), 'and what was searched');
+    check(/2 signed visits since .*Not searched: pictures, letters, bills, today's note/s.test(t), 'and what was searched');
     t = await ask('is she on timelol'); check(/Read “timelol” as “timolol”/.test(t), 'a misspelled drug is read, and the page says so');
     t = await ask('does she smoke'); check(/No entry holds “smoke”\. That says nothing about the patient/.test(t) && !(await page.getByTestId('found-row').count()), 'what no entry holds is said of the words only');
+    t = await ask('was the pressure ever above 40'); check(/“above 40” was not looked at/.test(t) && /24/.test(t), 'a limit that is not compared is said, never left out in silence');
     t = await ask('pressure 6 months ago'); check(/Only from .* to /.test(t) && /24/.test(t) && !/\b18\b/.test(t), 'a stretch of time, with its days');
     for (const [w, h] of [[834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits a screen ${w} wide`); await shot(`look_up_${w}`); }
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.keyboard.press('Escape'); check(!(await found.count()), 'Escape closes it');

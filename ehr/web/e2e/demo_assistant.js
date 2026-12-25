@@ -81,7 +81,8 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     // On a slow machine the speech model is not always sure when it heard a word; then a mark with its sound stands beside the words (lib/speech/hear.ts). None of them is missing.
     await page.waitForFunction((t) => document.querySelector('#tx').value.startsWith(t) && /lens clear both eyes/i.test(document.querySelector('#tx').value.slice(t.length).replace(/ ?\[words missing [\d:]+\]/g, '')), text, { timeout: 60000 });   // the recording says a finding first, then the question
     const added = (await box.inputValue()).slice(text.length); if (!/^\s*lens clear both eyes\.?\s*$/i.test(added)) console.log('    heard besides: ' + added);
-    ok(!/chart|pressure/i.test(added), 'the same question spoken: answered, and only the finding before it is in the text: ' + (await answers()).join(' ')); ok(await played() > n, 'and aloud');
+    ok(!/chart|pressure/i.test(added), 'the same question spoken: answered, and only the finding before it is in the text: ' + (await answers()).join(' ')); for (let k = 0; k < 50 && await played() <= n; k++) await page.waitForTimeout(100);      // the voice begins a moment after the words
+    ok(await played() > n, 'and aloud');
     await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
 
     // the click of the microphone can come out as "You can see the video." (known, CLAUDE.md). A sentence nobody understands beside "start timolol" keeps the line about timolol away on purpose, so it is taken out here as a physician would
