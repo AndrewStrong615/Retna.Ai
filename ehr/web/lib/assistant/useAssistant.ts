@@ -35,6 +35,7 @@ const EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both
 /** What the look-up found, in one line. "Nothing" is said of the words, never of the patient. */
 export const foundLine = (l: Look) => {
   const c = l.chart.length + l.more.chart, v = l.visits.length + l.more.visits, n = (k: number, one: string, more: string) => (k ? `${k} ${k === 1 ? one : more}` : "");
+  if (l.may) return "On the screen: what this chart and the drug labels say.";
   if (l.worked) return "On the screen: worked out of the signed visits.";
   return c || v ? `On the screen: ${[n(c, "entry on the chart", "entries on the chart"), n(v, "visit", "visits")].filter(Boolean).join(", ")}.` : "No entry holds these words.";
 };
@@ -66,7 +67,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
       setSheet({ show: "found", eye: null, asked });
       lookUp(w.enc.encounter_id, asked).then((look) => {
         if (seq.current !== mine) return;
-        setSheet({ show: "found", eye: null, asked, look }); change(id, [foundLine(look)]); speak(look.worked || look.chart.length || look.visits.length ? ["on_screen"] : ["look"], fresh);
+        setSheet({ show: "found", eye: null, asked, look }); change(id, [foundLine(look)]); speak(look.worked || look.may || look.chart.length || look.visits.length ? ["on_screen"] : ["look"], fresh);
       }).catch((x) => { if (seq.current === mine) { setSheet({ show: "found", eye: null, asked, err: errText(x) }); change(id, ["Could not be looked up."]); speak(["look"], fresh); } });
       return [LOOKING];
     }
@@ -142,7 +143,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   };
   /** Public demo: a question that is pressed, for visitors without a microphone. While somebody dictates it is answered like a spoken one: aloud only when nobody speaks. */
   const press = (words: string, live: boolean) => {
-    const q = questions(words)[0]; if (!DEMO || !q || !now.current.can || mode === "off") return;
+    const q = questions(words)[0] ?? freely(words); if (!DEMO || !q || !now.current.can || mode === "off") return;
     assist.begin();
     pressed.current = !live; const x = row(q, true, now.current.w.transcript); setAsked((a) => [...a, { ...x, pressed: true }]);
   };

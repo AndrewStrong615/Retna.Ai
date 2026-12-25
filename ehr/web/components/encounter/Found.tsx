@@ -1,6 +1,6 @@
 // The answer to a question in the doctor's own words: the entries of this record that hold those words, each with its day and its place (backend/app/look_up.py).
 // It shows what is written and concludes nothing. A box of a note is shown whole, and a corrected note with its corrections.
-import type { Entry, Look } from "@/lib/encounter/adapter";
+import type { Entry, Look, May } from "@/lib/encounter/adapter";
 import { EyeTag } from "@/components/Imaging";
 import { dateWords } from "@/lib/time";
 
@@ -11,10 +11,32 @@ function Marks({ e }: { e: Marked }) {
   return <>{out}{e.text.slice(at)}</>;
 }
 const Row = ({ e, day }: { e: Entry; day?: boolean }) => <li data-testid="found-row" className={e.other ? "other" : undefined}>{day && e.on && <span className="day">{dateWords(e.on)}</span>} <b>{e.title}</b>{e.other && <span className="muted"> (the other eye)</span>}<br /><Marks e={e} /></li>;
+/** What the chart and the labels say about a drug, or about each kind of pressure drug. A silent check is said as what it is: compared with these entries, and not with those. */
+const MayHave = ({ m, ask }: { m: May; ask: (q: string) => void }) => {
+  const read = [m.compared.allergies.length && `allergies (${m.compared.allergies.join(", ")})`, m.compared.problems.length && `problems (${m.compared.problems.join(", ")})`].filter(Boolean), one = !m.kinds;
+  return <section data-testid="may" className="worked may">
+    {m.empty.map((t) => <p key={t} className="warn" data-testid="may-empty">{t}</p>)}
+    {m.unread.allergies.length > 0 && <p className="warn" data-testid="may-unread">The check does not know what is meant by the allergy {list(m.unread.allergies)}. Please compare it yourself.</p>}
+    {m.unread.medications.length > 0 && <p className={m.unread.medications.some((x) => x.includes("(taken off")) ? "warn" : "small"} data-testid="may-lines">On the medication list, now or before, and not known to the check: {m.unread.medications.join("; ")}.</p>}
+    {(m.eye === "OD" || m.eye === "OS") && <p className="small">Asked for the {m.eye === "OD" ? "right" : "left"} eye. Earlier use is shown for both.</p>}
+    <ul>{m.rows.map((r) => {
+      const warned = r.warnings.filter((w) => !/checked for allergies only/.test(w.text)), quiet = warned.length ? ": no stop." : ": no warning.";
+      return <li key={r.title} data-testid="may-row"><b>{r.title}</b>{r.members && <span className="muted"> ({r.members})</span>}
+        {r.warnings.map((w) => <p key={w.text} className={w.level === "stop" ? "warn stop" : "small"} data-testid={`may-${w.level}`}>{w.level === "stop" && <b>Warning: </b>}{w.text}</p>)}
+        {r.had.map((h) => <p key={h} data-testid="may-had">{h}</p>)}
+        {one && !r.had.length && <p className="muted small" data-testid="may-none">No line of the medication list and no treatment on file holds it.</p>}
+        {r.kin.length > 0 && <div data-testid="may-kin"><p className="small"><b>Related entries</b></p>{r.kin.map((h) => <p key={h}>{h}</p>)}</div>}
+        {r.named ? <p data-testid="may-named">{r.had.length ? "Also named" : "Named"} in {r.named}. {m.rows.length > 1 && r.ask && <button type="button" className="mini" onClick={() => ask(r.ask!)}>Show these entries</button>}</p>
+          : !one && !r.had.length && !r.kin.length && !r.warnings.length && <p className="muted small">No entry found.</p>}
+        {one && !r.warnings.some((w) => w.level === "stop") && <p data-testid="may-silent">{r.allergies_only ? (m.compared.allergies.length ? `Compared with the allergies only (${m.compared.allergies.join(", ")})${quiet} Diseases were not compared.` : "Nothing was compared: no allergy to compare with, and diseases are not compared for this drug.")
+          : read.length ? `The label check compared ${read.join(" and ")}${quiet}` : "The label check had no allergy and no disease to compare."}</p>}</li>; })}</ul>
+    {m.unread.problems.length > 0 && <p className="small" data-testid="may-unused">Not used by the check: {m.unread.problems.join("; ")}.</p>}
+    <p className="muted small" data-testid="may-limits">The same check as when you prescribe: the drug labels against this chart. Not checked: doses, kidney values, pregnancy and breast feeding, how soon after the last one, most effects of two drugs on each other, reasons why a drug was stopped, and what was only said today.{m.kinds && " The rows always stand in this order; it is no advice. No warning means only that the check found none."} On the list says nothing about use, and no entry says nothing about elsewhere.</p></section>;
+};
 const list = (xs: string[]) => xs.map((x) => `“${x}”`).join(", ");
 
 /** `now` = this visit's numbers of an eye: in no signed note yet, so they are named and not counted. */
-export function Found({ asked, look: l, now }: { asked: string; look?: Look; now: (eye: "OD" | "OS", of: "iop" | "va") => string | null }) {
+export function Found({ asked, look: l, now, ask }: { asked: string; look?: Look; ask: (q: string) => void; now: (eye: "OD" | "OS", of: "iop" | "va") => string | null }) {
   if (!l) return <p className="muted">Looking for: {asked}</p>;
   const nothing = !l.chart.length && !l.visits.length, s = l.searched, [from, to] = l.period ?? [null, null];
   return (
@@ -24,7 +46,8 @@ export function Found({ asked, look: l, now }: { asked: string; look?: Look; now
       {l.period && <p className="small">Only {from && to ? `from ${dateWords(from)} to ${dateWords(to)}` : from ? `since ${dateWords(from)}` : `until ${dateWords(to!)}`}.</p>}
       {l.worked && <section data-testid="worked" className="worked"><div className="sides">{l.worked.eyes.map((e) => <div key={e.eye}><p><EyeTag eye={e.eye} big /></p>{e.blocks.map((b, i) => <div key={i}><h3>{b.title}</h3><ul>{b.lines.map((x, k) => <li key={k}>{x}</li>)}</ul></div>)}{l.worked!.of && now(e.eye, l.worked!.of) && <p className="small">Today, not counted: {now(e.eye, l.worked!.of)}</p>}</div>)}</div>
         <p className="muted small">Counted from the signed visits of this record. {l.worked.star && "* the note of that day was corrected later. "}On the list says nothing about use.</p></section>}
-      {!l.worked && !l.looked_for.length && !l.period && <p data-testid="found-none">Please ask with a word to look for: a drug, a disease, a test, a year.</p>}
+      {l.may && <MayHave m={l.may} ask={ask} />}
+      {!l.worked && !l.may && !l.looked_for.length && !l.period && <p data-testid="found-none">Please ask with a word to look for: a drug, a disease, a test, a year.</p>}
       {l.dropped.length > 0 && <p className="warn" data-testid="found-dropped">{list(l.dropped)} was not looked at: numbers are not compared. Shown is what holds the rest.</p>}
       {l.missing.length > 0 && <p className="warn" data-testid="found-missing">No entry{l.period ? " of that time" : ""} holds {list(l.missing)}{nothing ? ". That says nothing about the patient, only about these words." : ". Shown is what holds the rest."}</p>}
       {!l.worked && l.looked_for.length === 0 && l.period && nothing && <p data-testid="found-none">No entry of that time.</p>}
