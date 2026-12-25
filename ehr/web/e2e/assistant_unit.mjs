@@ -1,0 +1,96 @@
+// The assistant beside the doctor without a browser: what counts as a question, what is answered (and what is only shown), and how its own voice is told from
+// the doctor's. node --experimental-transform-types e2e/assistant_unit.mjs
+import { readFileSync } from 'node:fs';
+import { acuity, agoClips, answer, dateClips, heardSoFar } from '../lib/assistant/answer.ts';
+import { endsAsking, joined, questions, read, unclear, without } from '../lib/assistant/ask.ts';
+import { judge, norm, own } from '../lib/assistant/own.ts';
+import { scansFor } from '../lib/assistant/records.ts';
+const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
+let n = 0, bad = 0; const eq = (a, b, msg) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.error(`FAILED ${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); } };
+
+// ---- a question
+const asks = (t, what, eye = null) => { const q = questions(t); eq(q.map((x) => [x.what, x.eye]), [[what, eye]], t); };
+for (const [t, w, e] of [
+  ['Chart, last pressure right eye?', 'pressure', 'OD'], ['Chart last pressure, right eye.', 'pressure', 'OD'], ['Char, what was the last pressure in the right eye?', 'pressure', 'OD'], ['Charred, last pressure, rate I.', 'pressure', 'OD'],
+  ['Hey chart, last IOP OS?', 'pressure', 'OS'], ['Chart, pressures?', 'pressure'], ['Chart. Last pressure. Right eye.', 'pressure', 'OD'], ['chart, what is the eye pressure in both eyes', 'pressure', 'OU'],
+  ['Chart, highest pressure left eye?', 'highest', 'OS'], ['Chart, what was the highest pressure?', 'highest'], ['Chart, Tmax?', 'highest'], ['Chart, target pressure?', 'target'], ["Chart, what's the target pressure right eye?", 'target', 'OD'], ['Chart, last vision?', 'vision'],
+  ['Chart, visual acuity left eye?', 'vision', 'OS'], ['Chart, last injection left eye?', 'injection', 'OS'], ['Chart, when was the last injection in the left eye?', 'injection', 'OS'], ['Chart, corneal thickness?', 'thickness'], ['Chart, pachymetry right eye?', 'thickness', 'OD'],
+  ['Chart, any allergies?', 'allergies'], ['Chart, what is the patient allergic to?', 'allergies'], ['Chart, medications?', 'medicines'], ['Chart, show me the medication list.', 'medicines'], ['Chart, what drops?', null],
+  ['Chart, what is missing?', 'missing'], ["Chart, what's still missing?", 'missing'], ['Chart, what is left?', 'missing'], ['Chart, repeat.', 'repeat'], ['Chart, say that again.', 'repeat'], ['Chart, close.', 'close'], ['Chart, close it.', 'close'],
+  ['Chart, open the last OCT, left eye.', 'oct', 'OS'], ['Chart, show me the last OCT of the right eye.', 'oct', 'OD'], ['Chart, pull up the last visual field.', 'field'], ['Chart, open the fundus photo right eye.', 'photo', 'OD'], ['Chart, open the last visit.', 'visit'],
+  ['Chart, show me the last note.', 'visit'], ['Chart, what was the last plan?', 'visit'], ['Chart, show the last exam.', 'exam'], ['Chart, show treatments.', 'treatments'], ['Chart, open the outside report.', 'report'],
+  ['Lens clear both eyes. Chart, last pressure right eye?', 'pressure', 'OD'], ['lens clear both eyes, chart, last pressure right eye?', 'pressure', 'OD'],
+]) if (w) asks(t, w, e ?? null);
+// what is said to a colleague, dictated or not understood is no question, and stays word for word
+for (const t of ['Chart reviewed.', 'Chart, pressure 18 right eye.', 'Chart shows a pressure of 22.', 'Charts were reviewed with the patient.', 'I looked at the chart, last pressure right eye was 18.', 'Chart, last pressure right eye. 18.', 'Chart, last pressure right eye, 18.',
+  'Chart, last pressure right eye was fine.', 'The eye chart, right eye 20/40.', 'Eye chart. 20/40 right eye.', 'Chart, right eye left eye pressure?', 'Chart, stop timolol.', 'Chart, stop the injection.', 'Chart, allergies to sulfa.', 'Chart, allergic to penicillin.', 'Chart, medications: timolol.', 'Chart, injection given today left eye.',
+  'Chart, vision worse left eye.', 'Chart, no allergies.', 'Chart, exam normal.', 'Chart, retina right eye?', 'Chart.', 'Pressure right eye?', 'Chart, plan surgery.', 'Chart, last visit in March.', 'Chart, close the punctum.', 'Chart, close follow up.', 'Chart, repeat the visual field.', 'Chart, repeat OCT left eye.', 'Chart, field loss left eye.',
+  'Uncharted, last pressure?', 'Chart, left eye.', 'Chart, open angle glaucoma.', 'Chart, open globe.', 'Chart, treatment stopped.', 'Chart, last injection left eye, Avastin.', 'Chart, pictures taken today.'])
+  { eq(questions(t).length, 0, 'no question: ' + t); }
+{ const t = 'Cornea clear OD. Chart, last pressure right eye? Lens 2+ NS OD.', q = questions(t); eq(without(t, q), 'Cornea clear OD. Lens 2+ NS OD.', 'the question is taken out, nothing else'); eq(endsAsking(t), false, 'words follow'); }
+eq(without('Cornea clear OD, chart, last pressure right eye?', questions('Cornea clear OD, chart, last pressure right eye?')), 'Cornea clear OD', 'no comma is left behind');
+eq(without('Chart, last vision? Chart, last pressure?', questions('Chart, last vision? Chart, last pressure?')), '', 'two questions');
+eq(endsAsking('Lens clear. Chart, last pressure right eye?'), true, 'ends with a question');
+eq(unclear('Lens clear. Chart, what is the meaning of this?'), 'Chart, what is the meaning of this?', 'not understood is told');
+eq(unclear('Chart, last pressure right eye?'), null, 'understood'); eq(unclear('Chart reviewed. Lens clear.'), null, 'no question at all');
+eq(read(''), null, 'nothing');
+eq(joined('Chart, last pressure.', 'Right eye. Lens clear.'), 'Chart, last pressure, Right eye. Lens clear.', 'the eye comes after a breath'); eq(without('Chart, last pressure, Right eye. Lens clear.', questions('Chart, last pressure, Right eye. Lens clear.')), 'Lens clear.', 'and only it is taken');
+eq(joined('Chart, last pressure.', 'Right eye lens clear.'), null, 'a finding'); eq(joined('Chart, medications?', 'Right eye. Lens clear.'), null, 'no eye belongs to that'); eq(joined('Chart, last pressure.', 'Right eye. 18.'), null, 'a dictated value');
+
+// ---- an answer
+const say = (a) => a.say.map((c) => { if (!CLIPS[c]) { bad++; console.error('no such clip: ' + c); return '??'; } return CLIPS[c].text; }).join(' ');
+const visit = (day, f, amended = false) => ({ encounter_id: day, date_of_service: day, amended, ...f });
+const base = (o = {}, ctx = {}) => ({ encounter_id: 'now', date_of_service: '2026-12-22', findings: {}, ...o, context: { trend: [visit('2026-11-03', { iop_od: 18, iop_os: 16, va_cc_od: '20/25 -2', va_sc_os: 'CF 3 FT' }), visit('2025-06-21', { iop_od: 20, iop_os: 21 })], treatments: [], allergies: [], medications: [], previous: [], asked: {}, pressure: null, ...ctx } });
+const all = { assessment: true, plan: true, back: true }, ask = (what, eye, enc, heard = all) => answer({ what, eye }, enc, heard, (d) => d);
+const said = (what, eye, enc, want, msg, heard) => eq(say(ask(what, eye, enc, heard)), want, msg);
+said('pressure', 'OD', base(), 'Pressure. Right eye. eighteen on November third', 'the last signed one, with eye and date');
+said('pressure', null, base({ findings: { iop_od: 17, iop_os: 15 } }), 'Pressure. Right eye. seventeen today. eighteen on November third Left eye. fifteen today. sixteen on November third', 'no eye said: both, each by its name');
+said('pressure', 'OD', base({}, { trend: [visit('2025-06-21', { iop_od: 20 })] }), 'Pressure. Right eye. twenty on June twenty-first twenty twenty-five', 'another year is said');
+said('pressure', 'OD', base({}, { trend: [visit('2026-11-03', { iop_od: 18 }, true)] }), 'Pressure. Right eye. Please look at the screen.', 'a corrected note is not read out');
+said('pressure', 'OD', base({ findings: { iop_od: 17 } }, { trend: [visit('2026-11-03', { iop_od: 18 }, true)] }), 'Pressure. Right eye. Please look at the screen.', 'nor half of it');
+said('pressure', 'OD', base({}, { trend: [] }), 'Pressure. Right eye. Nothing on file.', 'nothing');
+said('pressure', 'OD', base({ findings: { iop_od: 17.5 } }, { trend: [] }), 'Pressure. Right eye. Please look at the screen.', 'a decimal');
+said('pressure', 'OD', base({ findings: { iop_od: 17 } }), 'Pressure. Right eye. Please look at the screen.', "today's note says something else than the technician", { ...all, noted: { iop_od: 27 } });
+said('pressure', 'OD', base({}, { mixed_up: { task_id: 1 } }), 'Please look at the screen.', 'a chart two people shared');
+said('pressure', 'OD', base({}, { newer_visit: '2026-12-23' }), 'Please look at the screen.', 'an older visit');
+said('vision', 'OD', base(), 'Vision. Right eye. twenty twenty-five minus two with correction on November third', 'letters missed, and how it was measured');
+said('vision', 'OS', base(), 'Vision. Left eye. Please look at the screen.', 'counting fingers is not said in front of the patient');
+const goal = (o = {}) => ({ OD: { target: { mmhg: 16, on: '2026-05-02', by: 'x' }, highest: { mmhg: 31, on: '2024-02-10', amended: false } }, OS: { target: null, highest: { mmhg: 24, on: '2024-02-10', amended: true } }, words: [], tests: [], ...o });
+said('target', 'OD', base({}, { pressure: goal() }), 'Target. Right eye. sixteen on May second', 'target'); said('target', 'OS', base({}, { pressure: goal() }), 'Target. Left eye. Nothing on file.', 'no target');
+said('target', 'OD', base({}, { pressure: goal({ words: [{ said: 'Target now 12.', on: '2026-11-03' }] }) }), 'Target. Right eye. Please look at the screen.', 'newer words about the target');
+said('target', 'OD', base(), 'Nothing on file.', 'no glaucoma'); said('highest', 'OD', base({}, { pressure: goal() }), 'Highest. Right eye. thirty-one on February tenth twenty twenty-four', 'highest');
+said('highest', 'OD', base({ findings: { iop_od: 34 } }, { pressure: goal() }), 'Highest. Right eye. thirty-four today.', 'today is higher'); said('highest', 'OS', base({}, { pressure: goal() }), 'Highest. Left eye. Please look at the screen.', 'highest from a corrected note');
+const shot = (eye, on, drug, o = {}) => ({ treatment_id: eye + on + drug, code: '67028', name: 'Intravitreal injection', eye, drug, done_on: on, encounter_id: on, ...o });
+said('injection', 'OS', base({}, { treatments: [shot('OS', '2026-11-10', 'aflibercept 2 mg (Eylea)'), shot('OS', '2026-10-01', 'bevacizumab (Avastin)')] }), 'Last injection. Left eye. Eylea. November tenth six weeks ago.', 'the last one of that eye');
+said('injection', 'OD', base({}, { treatments: [shot('OS', '2026-11-10', 'faricimab (Vabysmo)')] }), 'Last injection. Right eye. Nothing on file.', 'the other eye had one');
+said('injection', 'OS', base({}, { treatments: [shot('OS', '2026-11-10', 'aflibercept-abzv')] }), 'Last injection. Left eye. Please look at the screen.', 'a drug the voice does not know');
+said('injection', 'OS', base({}, { treatments: [shot('OS', '2026-11-10', null)] }), 'Last injection. Left eye. Please look at the screen.', 'no drug recorded');
+said('injection', 'OS', base({}, { treatments: [shot('OS', '2026-11-10', 'aflibercept 8 mg (Eylea HD)')] }), 'Last injection. Left eye. Eylea, H D. November tenth six weeks ago.', 'another strength is another drug');
+said('injection', 'OD', base({}, { treatments: [shot('OD', '2026-11-10', 'faricimab'), shot('NA', '2026-12-01', 'faricimab')] }), 'Last injection. Right eye. Please look at the screen.', 'a later one whose eye nobody recorded');
+said('allergies', null, base({}, { allergies: [{ substance: 'Sulfa' }] }), 'Please look at the screen.', 'allergies are shown'); said('allergies', null, base(), 'Please look at the screen.', 'an empty list is not "none"');
+said('allergies', null, base({}, { asked: { allergies: { known_none: true, asked_on: '2026-12-22' } } }), 'No known allergies.', 'asked, and none'); said('allergies', null, base({}, { asked: { allergies: { known_none: true, asked_on: '2026-12-22' } } }), 'Please look at the screen.', 'an allergy was spoken of today', { ...all, allergy: true });
+said('thickness', null, base({}, { pressure: goal({ tests: [{ said: 'Pachymetry 520 right, 515 left.', on: '2026-05-02' }] }) }), 'Please look at the screen.', 'thickness is only shown');
+said('visit', null, base({}, { previous: [{ date_of_service: '2026-11-03' }] }), 'Last visit. November third It is on the screen.', 'last visit'); said('visit', null, base(), 'Nothing on file.', 'no visit');
+said('missing', null, base(), 'Not heard yet. Plan. Return visit.', 'what is missing', { assessment: true, plan: false, back: false }); said('missing', null, base(), 'Assessment, plan and return visit were heard.', 'nothing is missing');
+{ const h = heardSoFar('Lens clear. Assessment: cataract. Plan: observe.'); eq([h.assessment, h.plan, h.back], [true, true, false], 'heard so far'); eq(heardSoFar('Return in 6 months.').back, true, 'return'); }
+eq(acuity('20/20'), ['n20', 'n20'], 'acuity'); for (const v of ['HM', 'LP', '20/23', 'CF', '20/40+2', null, '']) eq(acuity(v), null, 'not said: ' + v);
+eq(dateClips('2025-01-01', '2026-01-01'), ['m1', 'd1', 'n20', 'n25'], 'year'); eq(agoClips(1), ['n1', 'day_ago'], 'one day'); eq(agoClips(200), ['n6', 'months_ago'], 'months');
+for (let d = 0; d < 800; d++) for (const c of agoClips(d)) if (!CLIPS[c]) eq(c, 'a clip', 'days ago ' + d);
+for (let v = 0; v < 100; v++) if (CLIPS['n' + v]?.text === undefined) eq(v, 'a clip', 'number');
+
+// ---- scans
+const st = (id, kind, at, eyes, status = 'stored') => ({ study_id: id, kind, eye: 'OU', study_at: at, study_local: null, created_at: at, instances: eyes.map((e, i) => ({ instance_id: id + i, status, laterality: e })) });
+const S = [st('a', 'oct_macula', '2026-01-01T10:00:00Z', ['OD', 'OS']), st('b', 'oct_macula', '2026-06-01T10:00:00Z', ['OD']), st('c', 'oct_macula', '2026-08-01T10:00:00Z', ['OD'], 'withdrawn'), st('d', 'fundus_photo', '2026-08-01T10:00:00Z', ['OS']), st('e', 'oct_nerve', '2026-03-01T10:00:00Z', ['NA'])];
+eq(scansFor(S, 'oct', 'OD').map((x) => x.s.study_id + x.eye), ['bOD', 'aOD', 'eNA'], 'newest first, never a withdrawn one or the other eye; one without an eye under its own name'); eq(scansFor(S, 'oct', 'OS').map((x) => x.s.study_id + x.eye), ['aOS', 'eNA'], 'left'); eq(scansFor(S, 'field', null), [], 'none');
+
+// ---- its own voice
+const A = 'Pressure. Right eye. eighteen on November third';
+for (const h of ['Pressure, right eye, 18 on November 3rd.', 'Right eye. 18 on November 3.', 'Ride eye 18', 'write I. Eighteen.', 'November 3rd', '']) eq(own(A, h), true, 'the answer itself: ' + h);
+for (const h of ['Right eye 18 on November 3rd. Lens clear.', 'left eye 18', 'Pressure right eye 19', 'cornea clear', 'right eye 18 no', 'eye right', 'Right eye 18 on November 3rd 18', 'Stop timolol.', 'right eye 81']) eq(own(A, h), false, 'somebody else: ' + h);
+eq(own('Vision. Right eye. twenty twenty-five', '20 25'), true, 'digits run together'); eq(own('Last injection. Left eye. Eylea. November tenth six weeks ago.', 'Last injection left eye Eylea November 10th 6 weeks ago.'), true, 'injection');
+eq(norm('twenty twenty-five'), ['2025'], 'numbers'); eq(own('Last injection. Left eye. Eylea, H D. October thirtieth', 'Last injection, left eye, ilea HD, October 30s.'), true, 'as the engine writes it');
+{ const doctor = Array.from({ length: 500 }, (_, i) => (i % 3 ? 0.08 : 0.001)), low = doctor.map((x) => x * 0.1), full = 'Pressure. Right eye. 18 on November 3rd.';
+  eq(judge(A, '', false, low, doctor), 'drop', 'nothing was heard'); eq(judge(A, full, false, low, doctor), 'drop', 'a trace of the voice'); eq(judge(A, full, false, doctor, doctor), 'mute', 'as loud as a person: somebody may have spoken over it');
+  eq(judge(A, 'Lens clear.', false, doctor, doctor), 'keep', 'the doctor'); eq(judge(A, 'Lens clear.', false, low, doctor), 'keep', 'the doctor, in a low voice'); eq(judge(A, 'right eye', true, low, doctor), 'mute', 'speech without words'); eq(judge(A, '', true, low, doctor), 'keep', 'speech without any word');
+  eq(judge(A, full + ' Lens clear.', false, doctor, doctor), 'mute', 'both'); }
+console.log(bad ? `${bad} of ${n} FAILED` : `ok: ${n} checks of the assistant's questions, answers and voice`); process.exit(bad ? 1 : 0);
