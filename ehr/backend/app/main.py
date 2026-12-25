@@ -2599,6 +2599,7 @@ from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (
 from . import hours  # noqa: E402   # Opening hours, closed days, doctors' days away (migration 052): /clinic/hours, /clinic/closures, /appointments/to-move
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
 from . import summary  # noqa: E402   # The page a patient takes home, the clinic's own address (migration 044): GET /encounters/{id}/summary, /clinic/details
+from . import bring_over  # noqa: E402,F401   # Patients of an old system, out of CSV files (migration 056): /bring-over
 from . import statements  # noqa: E402,F401   # Bills and receipts on paper (migration 057): /statements, /patients/{id}/statement, /payments/{id}/receipt
 from . import record_copy  # noqa: E402,F401   # A copy of the record for the patient (migration 054): /patients/{id}/record-copies
 from . import spoken_words  # noqa: E402   # Dictated words that are in no note yet (migration 050): GET/PUT .../spoken-words

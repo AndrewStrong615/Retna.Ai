@@ -141,7 +141,7 @@ def test_no_audited_table_of_a_patient_is_forgotten(env):  # noqa: F811
     """A new table with an audit trigger must be in audit.CHART, or its changes would be missing from the report."""
     tables = owner(env, "SELECT c.relname, encode(t.tgargs, 'escape') FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid "
                         "WHERE p.proname = 'audit_write'")
-    not_a_patients = {"users", "imaging_object_cleanup", "clinic_prices", "closures"}
+    not_a_patients = {"users", "imaging_object_cleanup", "clinic_prices", "closures", "bring_overs"}
     assert {t: k.removesuffix("\\000") for t, k in tables if t not in not_a_patients} == {t: k for t, (k, _) in audit.CHART.items()}
 
 

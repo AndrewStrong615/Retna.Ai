@@ -241,6 +241,10 @@ _ALLERGY = r"\b(?:allerg(?:y|ies|ic)|(?<!contrast )(?<!light )(?:hyper)?sensitiv
 _WHOSE = "; probably a relative's"        # said_risks._relative
 
 
+def _from_old(row) -> str:
+    return "from the old system, " if row.get("source") == "old system" else ""      # brought along by bring_over.py: nobody here has asked the patient yet
+
+
 def only_stops(sig: str | None) -> bool:
     return bool(_ONLY_STOPS.fullmatch(sig or ""))
 
@@ -289,7 +293,7 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
                                   "rules": RULES_VERSION},
                         "message": (f"{shown}: allergy to {a['substance']} said today, not on the chart (\u201c{a['said']}\u201d{_WHOSE if a.get('kin') else ''})" if a.get("said") else
                                     f"{shown}: documented allergy to {a['substance']}" + (f" ({a['reaction']})" if a.get("reaction") else "")) + (f"; {why}" if why else ""),
-                        "source": f"today's dictation; {RULES_VERSION}" if a.get("said") else f"problem list; {RULES_VERSION}" if a.get("listed") else f"allergy list, recorded {str(a.get('recorded_at'))[:10]}; {RULES_VERSION}"})
+                        "source": f"today's dictation; {RULES_VERSION}" if a.get("said") else f"problem list; {RULES_VERSION}" if a.get("listed") else f"allergy list, {_from_old(a)}recorded {str(a.get('recorded_at'))[:10]}; {RULES_VERSION}"})
         for p in problems:
             level, why = _disease_risk(m, p, problems)
             level = "info" if level and p.get("kin") else level
@@ -299,7 +303,7 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
                         "bound": {"med": m, "record": {k: p.get(k) for k in ("code", "description", "eye", "status")},
                                   "rules": RULES_VERSION, "why": why},
                         "message": f"{shown} with {p.get('description') or p.get('code')}: {why}" + (f" (said today: \u201c{p['said']}\u201d{_WHOSE if p.get('kin') else '; not on the problem list'})" if p.get("said") else ""),
-                        "source": f"today's dictation; {RULES_VERSION}" if p.get("said") else f"today's diagnoses; {RULES_VERSION}" if p.get("today") else f"problem list; {RULES_VERSION}"})
+                        "source": f"today's dictation; {RULES_VERSION}" if p.get("said") else f"today's diagnoses; {RULES_VERSION}" if p.get("today") else f"problem list, {_from_old(p)}{RULES_VERSION}" if _from_old(p) else f"problem list; {RULES_VERSION}"})
         only = sorted(read(name).ingredients & NOT_COMPARED)
         if only and any(diseases.groups(p) - diseases.INTO_THE_EYE for p in problems):
             out.append({"id": f"cds:allergies-only:{key}#{n}", "severity": "info", "message": f"{name}: checked for allergies only, not against the problem list.", "source": RULES_VERSION})

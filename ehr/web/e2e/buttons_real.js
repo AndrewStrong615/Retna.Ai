@@ -55,7 +55,7 @@ const plain = (touch) => {
   const drafts = { laptop: await visit(NOTE), tablet: await visit(NOTE) }, empty = await visit();
   const signed = psql(`SELECT encounter_id FROM encounters JOIN users u ON u.user_id = provider_id WHERE u.email = 'provider@demo.example' AND status IN ('signed', 'billed') ORDER BY encounters.created_at DESC LIMIT 1`);
   const PAGES = { provider: ['/worklist', '/tasks', '/patients', `/patient?id=${P}`, `/visit?id=${empty}`, `/visit?id=${empty}&view=classic`, `/visit?id=${drafts.laptop}&view=classic`, ...(signed ? [`/visit?id=${signed}`, `/summary?id=${signed}`] : []), '/sessions'],
-    technician: ['/worklist', `/intake?id=${empty}`, `/patient?id=${P}`, '/tasks'], frontdesk: ['/schedule', '/patients', '/tasks', `/patient?id=${P}`, `/join?a=${P}&b=${Q}`, `/record?id=${P}`, '/balances', `/statement?id=${P}`], biller: ['/claims', '/claims/prices', '/tasks', '/balances', `/patient?id=${P}`], admin: ['/staff', '/reports', '/balances', `/patient?id=${P}`] };
+    technician: ['/worklist', `/intake?id=${empty}`, `/patient?id=${P}`, '/tasks'], frontdesk: ['/schedule', '/patients', '/tasks', `/patient?id=${P}`, `/join?a=${P}&b=${Q}`, `/record?id=${P}`, '/balances', `/statement?id=${P}`], biller: ['/claims', '/claims/prices', '/tasks', '/balances', `/patient?id=${P}`], admin: ['/staff', '/bring', '/reports', '/balances', `/patient?id=${P}`] };
   const browser = await chromium.launch(), found = [];   // every page is looked at before the script says what is wrong
   try {
     for (const [size, width, height, touch] of [['laptop', 1366, 900, false], ['tablet', 834, 1194, true]]) await Promise.all(Object.entries(PAGES).map(async ([role, pages]) => {

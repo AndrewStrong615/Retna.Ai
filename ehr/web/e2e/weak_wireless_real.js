@@ -71,7 +71,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
     technician: ['/worklist', `/intake?id=${open}`, '/tasks', `/patient?id=${anna}`],
     frontdesk: ['/schedule', '/tasks', '/patients', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/letter?id=${letter}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
     biller: ['/claims', '/claims/prices', '/tasks'],
-    admin: ['/balances', '/claims', '/staff', '/reports', `/patient?id=${anna}`],
+    admin: ['/balances', '/claims', '/staff', '/bring', '/reports', `/patient?id=${anna}`],
   };
   const answers = [['a server fault', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Internal Server Error"}' })], ['no connection', (r) => r.abort('connectionfailed')],
     ['an answer cut off', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[{"patient_id":"' })], ['an empty answer of a gateway', (r) => r.fulfill({ status: 502, contentType: 'text/html', body: '<html>Bad Gateway</html>' })]];
