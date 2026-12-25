@@ -332,4 +332,8 @@ def _sent_out(conn, j: dict) -> list[str]:
         line = f"A copy of the whole record, made for {c['who']} on {_day(c['on'])}, holds both persons' records"
         _task(conn, c["patient_id"], None, "system", "A copy of the record holds another person's record too", None, "admin", detail=f"{line}: two charts were joined by mistake. Get it back if you can, and decide who has to be told.")
         out.append(f"{line}: the administrator is told.")
+    for s in conn.execute("SELECT patient_id, amount, content ->> 'patient' AS who, printed_at::date AS on FROM patient_statements WHERE patient_id IN (%s, %s) AND printed_at > %s ORDER BY printed_at", (*both, j["joined_at"])).fetchall():
+        line = f"The statement of {_day(s['on'])} for {s['who']} (${s['amount']}) may name visits and payments of both persons"
+        _task(conn, s["patient_id"], None, "system", "A statement may name another person's visits", None, "admin", detail=f"{line}: two charts were joined by mistake. Get it back if you can, and decide who has to be told. Under Balances a new one is ready if it asked for too much.")
+        out.append(f"{line}: the administrator is told.")
     return out

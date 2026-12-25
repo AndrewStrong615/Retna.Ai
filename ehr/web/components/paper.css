@@ -1,0 +1,28 @@
+/* Statements and receipts as sheets of paper. Large type: the reader has an eye disease. */
+.sheet { max-width: 760px; margin: 18px 0; padding: 40px 46px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: #111; font-size: 16px; line-height: 1.4; }
+.sheet header { display: flex; justify-content: space-between; gap: 20px; } .sheet header b { font-size: 18px; } .sheet header + h1 { margin-top: 34px; } .sheet .phone { white-space: nowrap; }
+.sheet .frame, .sheet .frame > :is(thead, tbody, tfoot), .sheet .frame > * > tr, .sheet .frame > * > tr > td { display: block; width: auto; margin: 0; padding: 0; border: 0; text-align: left; } .sheet .frame > :is(thead, tfoot) { display: none; }      /* on the screen it is no table */
+.sheet address { font-style: normal; margin: 40px 0 34px; overflow-wrap: anywhere; } .sheet h1 { font-size: 24px; margin: 0 0 2px; } .sheet h2 { font-size: 17px; margin: 16px 0 3px; color: #111; }
+.sheet p { margin: 0 0 6px; overflow-wrap: anywhere; } .sheet ul { margin: 0 0 4px; padding-left: 20px; } .sheet li { margin: 0 0 2px; }
+.sheet .ask { border: 2px solid #111; padding: 10px 14px; margin: 14px 0; font-size: 18px; } .sheet .ask b { font-size: 26px; margin-left: 10px; } .sheet .void { border: 2px solid #111; padding: 10px 14px; margin: 14px 0; font-weight: 700; }
+.sheet table { width: 100%; border-collapse: collapse; margin: 14px 0 6px; font-size: inherit; } .sheet th { text-align: left; font-size: 14px; color: #333; text-transform: none; letter-spacing: 0; padding: 4px 10px 4px 0; border-bottom: 1px solid #111; background: none; vertical-align: bottom; }
+.sheet td { padding: 7px 10px 7px 0; border-bottom: 1px solid #bbb; color: #111; font-size: inherit; font-variant-numeric: tabular-nums; } .sheet tr:hover td { background: none; }
+.sheet :is(th, td):not(:first-child) { text-align: right; } .sheet :is(th, td):last-child { padding-right: 0; } .sheet .plain :is(th, td) { text-align: left; border-bottom: 1px solid #bbb; font-size: inherit; font-weight: 400; } .sheet .plain th { width: 34%; }
+.sheet footer { margin-top: 18px; border-top: 1px solid #bbb; padding-top: 6px; font-size: 13px; color: #333; }
+.papers, .onlypaper { display: none; }
+@media screen and (max-width: 620px) {      /* a phone: each number on a line of its own, with its name */
+  .sheet { padding: 20px 16px; } .sheet header { flex-wrap: wrap; } .wideonly { display: none; }
+  .sheet .frame table:not(.plain) thead { display: none; } .sheet .frame table:not(.plain) tr { display: block; padding: 8px 0; border-bottom: 1px solid #bbb; } .sheet .frame table:not(.plain) td { display: flex; justify-content: space-between; padding: 2px 0; border: 0; } .sheet .frame td[data-label]::before { content: attr(data-label); }
+}
+@media print {
+  body.papers-on > *:not(.papers) { display: none !important; } body.papers-on .papers { display: block; }
+  body.papers-on, html:has(> body.papers-on) { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+  .preview { display: none !important; } .onlypaper { display: block; }
+  .papers .sheet { position: relative; max-width: none; border: 0; border-radius: 0; margin: 0; padding: 0; font-size: 12pt; line-height: 1.32; } .papers .sheet + .sheet { break-before: page; }
+  /* the frame is a table on paper: a browser repeats its head and foot on every sheet, and they are the margins */
+  .papers .frame { display: table; width: 100%; table-layout: fixed; } .papers .frame > thead { display: table-header-group; } .papers .frame > tbody { display: table-row-group; } .papers .frame > tfoot { display: table-footer-group; }
+  .papers .frame > * > tr { display: table-row; } .papers .frame > * > tr > td { display: table-cell; padding: 0 15mm; } .papers .frame > thead > tr > td { height: 16mm; padding-top: 7mm; font-size: 9pt; color: #333; vertical-align: top; } .papers .frame > tfoot > tr > td { height: 13mm; }
+  /* the address stands where the window of the envelope is (US no. 10, page folded in three): 63.5 to 80 mm from the top, 24 to 110 mm from the left */
+  .papers .sheet:has(address) header { height: 78mm; } .papers .sheet address { position: absolute; top: 65mm; left: 24mm; width: 86mm; margin: 0; font-size: 11pt; line-height: 1.15; }
+  .sheet .frame table tr, .sheet li, .sheet .ask, .sheet .void { break-inside: avoid; } .sheet h2 { break-after: avoid; } .sheet footer { font-size: 10pt; }
+}

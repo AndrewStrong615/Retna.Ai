@@ -160,7 +160,7 @@ def _print(d) -> str:
     and a payment or a booking of this minute is no reason to begin a long copy again: the page says of which day its numbers are."""
     calls = [{k: c[k] for k in ("call_id", "said", "taken_at", "answers", "ordered")} for c in d["calls"]]
     notes = [n for v in d["visits"] for n in d["notes"][v["encounter_id"]]]
-    return json.dumps({**d, "calls": calls, "notes": notes, **dict.fromkeys(("people", "bills", "payments", "balance", "booked"))}, default=str, sort_keys=True)
+    return json.dumps({**d, "calls": calls, "notes": notes, **dict.fromkeys(("people", "bills", "payments", "statements", "balance", "booked"))}, default=str, sort_keys=True)
 
 
 def _money(conn, pid, ids, new) -> dict:
@@ -176,6 +176,7 @@ def _money(conn, pid, ids, new) -> dict:
     paid = conn.execute("SELECT y.payment_id, y.kind, y.amount, y.method, y.taken_at FROM patient_payments y WHERE y.patient_id = %s AND y.kind NOT IN ('void', 'writeoff') AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id) "
                         "ORDER BY y.taken_at DESC", (pid,)).fetchall()
     return {"bills": audit.read(conn, "billing_claims", bills, "claim_id"), "payments": [y for y in audit.read(conn, "patient_payments", paid, "payment_id") if new(of_day(y["taken_at"]))],
+            "statements": [s for s in audit.read(conn, "patient_statements", conn.execute("SELECT statement_id, printed_at, amount FROM patient_statements WHERE patient_id = %s ORDER BY printed_at DESC", (pid,)).fetchall(), "statement_id") if new(of_day(s["printed_at"]))],
             "balance": conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (pid,)).fetchone()["balance"]}
 
 
@@ -410,6 +411,7 @@ def write(d: dict, paper: bool, keep):
                  _table(("Visit", "Codes", "Charge", "Paid by insurance", "Your part", "Where it stands"), [(day(b["date_of_service"]), ", ".join("-".join((x["code"], *(x.get("modifiers") or []))) for x in b["cpt_codes"]), money(b["total_charges"]),
                          money((b["paid_amount"] or 0) + (b["second_paid"] or 0)) if b["clearinghouse_status"] == "paid" else "", money(b["share"]) + (f", of which {money(b['written_off'])} is not charged" if b["written_off"] else ""), state(b)) for b in d["bills"]]) if d["bills"] else "",
                  _table(("Day", "", "Amount", "How"), [(day(of_day(y["taken_at"])), PAID.get(y["kind"], y["kind"]), money(abs(y["amount"])), kinds.get(y["method"], "another way")) for y in d["payments"]]) if d["payments"] else "",
+                 _table(("Statement printed on", "Asked for"), [(day(of_day(s["printed_at"])), money(s["amount"])) for s in d["statements"]]) if d["statements"] else "",
                  (f"<p><b>{'Still to pay' if d['balance'] > 0 else 'Paid ahead'} on {e(day(d['today']))}: {money(abs(d['balance']))}</b>{' (all visits and payments together, also the earlier ones that are not in this copy)' if d['since'] else ''}</p>" if d["balance"] else "")),
         f"<footer><p>End of the copy of the record of {e(p['first_name'])} {e(p['last_name'])}. {e(c['name'])}, {e(day(d['today']))}.</p></footer>"))
     return f"<div class='rec'><style>{STYLE}</style>{page}</div>", {"visits": len(d["visits"]), "letters": len(d["letters"]), "slips": d["slips"], **n}
