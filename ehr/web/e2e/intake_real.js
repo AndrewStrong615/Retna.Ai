@@ -60,7 +60,7 @@ async function apiLogin(seeded) {
   await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
   await page.goto(`${WEB}/intake?id=${E}`);
   const box = (l) => page.locator(`[aria-label="${l}"]`), save = () => page.click('button:text-is("Save") >> nth=0');
-  const allergy = page.locator('section:has(h3:text-is("Allergies"))'), shown = (t) => page.waitForSelector(`text=${t}`);
+  const allergy = page.locator('section:has(h3:text-is("Allergies"))'), shown = (t) => page.waitForSelector(`:text(${JSON.stringify(t)}):not(.savenote)`);   // the page's own word: the notice about an earlier save stays for 5 s
 
   await box('Reason for visit').fill('Flashes in the left eye since Friday');
   await page.click('button:has-text("Dilating drops given now")'); await box('Fields (confrontation) OS').fill('full');
