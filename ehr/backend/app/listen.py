@@ -59,11 +59,13 @@ def _fact(about: str, said: str, file: str, on=None, key: str | None = None) -> 
 # somebody else's measurement, or one nobody is sure of: it may well differ from ours, and so may the sentence behind it
 ELSEWHERE = re.compile(r"\b(?:outside|elsewhere|another|other|referr\w+|dr\.?|doctor|clinic|hospital|urgent care|emergency|records?|optometrist|home|per|reports?|reported|says?|said|states?|claims?|thinks?|believes?|"
                        r"unsure|not sure|maybe|perhaps|possibly|mother|mom|father|dad|parents?|brother|sister|siblings?|family|wife|husband|spouse|partner|son|daughter|twin|aunt|uncle|cousin|nephew|niece|grand\w+|neighbou?r|friend|boyfriend|girlfriend|roommate|caregiver|co-?worker|if|when)\b", I)
-_MEANT = re.compile(rf"{sr.CORRECTION.pattern}|\b(?:my mistake|my bad|excuse me|scratch|strike|oops|misspoke|i misread|meant|wrong|not (?:the )?(?:right|left|od|os)|other eye|instead|never mind|forget (?:that|it)|take that back|let me|(?:cancel|delete|ignore|erase|disregard|undo|remove) (?:that|this|it|the last)|second thought|(?:make|change) (?:it|that|this|them)|change to|the (?:left|right) (?:one|eye) (?:only|instead))\b|^\W*(?:disregard|oh|hmm|only)\b|^\W*(?:that|this|it(?!(?: has|\'s) been)|those|these|which|except|but|well|hold on|(?:no|nope)(?=\W*$|,|\W+(?:wait|sorry|that|the|it|right|left|od|os|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b))(?!\w)|\bshould (?:say|be|have)\b", I)
+_MEANT = re.compile(rf"{sr.CORRECTION.pattern}|\b(?:my mistake|my bad|excuse me|scratch|strike|oops|misspoke|i misread|meant|wrong|not (?:the )?(?:right|left|od|os)|other eye|instead|never mind|forget (?:that|it)|take that back|let me|(?:cancel|delete|ignore|erase|disregard|undo|remove) (?:that|this|it|the last)|second thought|(?:make|change) (?:it|that|this|them)|change to|the (?:left|right) (?:one|eye) (?:only|instead))\b|^\W*(?:disregard|oh|hmm|only)\b|^\W*(?:that|this|it(?!(?: has|\'s) been)|those|these|which|except|but|well(?=\W*,|\W+(?:no|it|that|the|actually))|hold on|(?:no|nope)(?=\W*$|,|\W+(?:wait|sorry|that|the|it|right|left|od|os|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b))(?!\w)|\bshould (?:say|be|have)\b", I)
+# goes on about the same thing and takes nothing back
+_IT_IS = re.compile(r"\W*(?:it|this|that)(?:'s| is| has been| remains) (?:not )?(?:now )?(?:stable|unchanged|mild|moderate|(?:visually )?significant|asymptomatic|well[- ]controlled|improving|improved|worse|better|new|old|chronic)\W*", I)
 # the physician says that the disease is in the other eye now
 _MOVED = re.compile(r"\b(?:switched|spread|moved|now (?:also )?(?:in|on) the (?:right|left|other|fellow)|(?:other|fellow|second) eye)\b", I)
 # both eyes were exchanged all along: then nothing said before it counts
-_ALL_BACK = re.compile(r"\b(?:backwards?|reverse[ds]?|swap(?:ped)?|switch(?:ed)? (?:the|those|that|them|it|sides|eyes)|mix(?:ed)?(?: up)?|other way (?:a)?round|exchanged?)\b", I)
+_ALL_BACK = re.compile(r"\b(?:backwards?|reverse[ds]?|swap(?:ped)?|switch(?:ed)? (?:the|those|that|them|it|sides|eyes)|mix(?:ed)? (?:up|those|them|that|the|it)|other way (?:a)?round|exchanged?)\b", I)
 # Words about the past are compared only when the sentences beside them are plainly something else: "Last pressure was 26 right eye. Before the tube was placed." is not about the last visit. So the next sentence
 # must open with a topic of its own, and the one before with that or with the patient ("On Ozempic once a week. Last injection was 3 days ago."). Add topics here, never "she" or "the" to the next one.
 _TOPIC = (r"(?:lids?|lashes|conjunctiva\w*|sclera|cornea\w*|anterior|a/?c|iris|irides|pupils?|lens(?:es)?|vitreous|discs?|nerves?|optic|cups?|c/d|macula\w*|foveal?|vessels|periphery|retinas?|fundus|extraocular|eoms?|motility|confrontation|visual|vision|va|acuity|"
@@ -92,6 +94,7 @@ _LAST_IOP = re.compile(rf"(?:(?:the|her|his) )?last (?:visit'?s? |time'?s? )?{_P
                        rf"(?:(?:the|her|his) )?{_P} (?:at (?:the )?)?last (?:visit|time|exam)\b(?P<c>{_FILL})|(?:at (?:the )?)?last (?:visit|time|exam),? (?:(?:the|her|his) )?{_P}\b(?P<d>{_FILL})|"
                        rf"(?:(?:the|her|his) )?{_P} (?:was |were )(?P<e>{_FILL})(?<=[a-z\d]) ?last (?:visit|time|exam)", I)
 _NOW = re.compile(r",? (?:and )?(?:today|now)\b", I)
+_AGAIN_TODAY = re.compile(rf"(?=.*{_P}\b).*\b(?:re-?check\w*|repeat\w*|again|post|after|arrival|given|gave|now|dilat\w+|times|twice)\b", I)
 _KNOWN = {  # what was never done -> the treatments that speak against it
     r"(?:intra-?vitreal |eye |intra-?ocular )?(?:injections?|shots?)": lambda g: g["code"] == "67028" or not g["code"] and re.search(r"intra-?vitreal", g["name"], I),
     r"(?:eye |ocular )?lasers?(?: treatments?| surgery)?": lambda g: re.search(r"laser|yag|iridotomy|trabeculoplasty|photocoag|capsulotomy|retinopathy treatment", g["name"], I),
@@ -109,7 +112,7 @@ _NEVER = re.compile(rf"{_AT}{_WHO}(?:(?:has |have |had )?never (?:had|received|b
 _DRUGS = r"(?:drugs?|medications?|medicines?|meds?)"
 _NO_ALLERGY = re.compile(rf"{_WHO}(?:(?:is|has|have|with|allergies?:?|and) )*(?:(?P<drugs>nkd?a|(?:no|denies(?: any)?|without) (?:known )?{_DRUGS}(?: (?:or|and) food)? allerg(?:y|ies)|(?:(?:no|denies(?: any)?) (?:known )?allerg(?:y|ies)|not allergic) to (?:any )?{_DRUGS})|"
                          r"(?P<all>(?:no|denies(?: any)?|without) (?:known )?allerg(?:y|ies)|(?:not )?allergic to (?:anything|nothing)|allerg(?:y|ies)(?: are| is|:)? none)|(?:(?:no|denies(?: an| any)?) (?:known )?allerg(?:y|ies)|not allergic) to (?P<to>[a-z][a-z -]{2,40})|(?:no|denies(?: any)?) (?!true )(?P<of>[a-z][a-z-]{2,20}(?: [a-z][a-z-]{2,20})?) allerg(?:y|ies))", I)
-_REACTS = re.compile(r"allerg\w*|anaphyla\w*|\bhives\b|\brash\w*|\bswell\w* (?:with|from|after|to)\b|\breact\w+|\bintoleran\w+|\bsensitiv\w+ to\b|\btolerat\w+|\b(?:except|only|besides|apart from|other than|aside from|gives? (?:her|him))\b|\bnkd?a\b", I)
+_REACTS = re.compile(r"allerg\w*|anaphyla\w*|\bhives\b|\brash\w*|\bswell\w* (?:with|from|after|to)\b|\breact(?:s|ed|ions?)\b|\bintoleran\w+|\bsensitiv\w+ to\b|\btolerat\w+|\b(?:except|only|besides|apart from|other than|aside from|gives? (?:her|him))\b|\bnkd?a\b", I)
 # why a drug was stopped that matters when it is wanted again; a finished course, or a trouble that has passed, does not
 _PROBLEM = re.compile(r"\b(?:allerg\w*|burn\w*|sting\w*|redness|red\b|irritat\w*|itch\w*|rash|swell\w*|swollen|hives|pain\w*|headaches?|dizz\w*|faint\w*|fatigue|tired\w*|asthma|wheez\w*|breath\w*|cough|slow (?:pulse|heart\w*)|bradycardia|"
                       r"not (?:tolerat\w+|work\w*|help\w*|effective|low\w+)|(?:did|does|do)(?:n't| not) (?:tolerate|work|help|lower|respond)|intoleran\w*|could(?:n't| not) tolerate|poorly tolerated|ineffective|no (?:effect|response)|non-?respon\w+|fail\w*|"
@@ -144,15 +147,19 @@ def settled(text: str, unfinished: bool = False) -> list[str]:
         spans.pop()                                            # "Cataract surgery OS, YAG", and the words go on
     out = [s.strip(" .;,") for s in spans]
     out = [s if len(s) < 600 and raw[-1:] != "?" else "" for s, raw in zip(out, spans)]             # longer is no sentence: speech without a full stop
-    back = {j for i, s in enumerate(out) if _MEANT.search(s) for j in (i - 2, i - 1, i)} | {j for i, s in enumerate(out) if _ONLY_EYE.fullmatch(s) for j in (i - 1, i)}
+    back = {j for i, s in enumerate(out) if _MEANT.search(s) and not _IT_IS.fullmatch(s) for j in (i - 2, i - 1, i)} | {j for i, s in enumerate(out) if _ONLY_EYE.fullmatch(s) for j in (i - 1, i)}
     back |= {j for i, s in enumerate(out) if _ALL_BACK.search(s) for j in range(i + 1)}
     return ["" if i in back else s for i, s in enumerate(out)]
+
+
+# "Follow-up after the tube was 14.", "Pressure after the tube 14.": still about the old value
+_AFTER_CARE = re.compile(r"\b(?:after|since|before|following) (?:the |her |his |that )?(?:tube|surgery|operation|laser|injections?|shots?|shunt|trab\w*|slt|procedure|stents?|drops?|diamox)\b", I)
 
 
 def _alone(said: list[str], i: int) -> bool:
     """Is sentence i about this patient, and are the ones beside it plainly about something else?"""
     before, after = said[i - 1] if i else "", said[i + 1] if i + 1 < len(said) else ""
-    return bool(said[i]) and not ELSEWHERE.search(said[i]) and not ELSEWHERE.search(before) and (not i or bool(_BEFORE.match(before))) and (not after or bool(_NEXT.match(after)))
+    return bool(said[i]) and not ELSEWHERE.search(said[i]) and not ELSEWHERE.search(before) and (not i or bool(_BEFORE.match(before))) and (not after or bool(_NEXT.match(after)) and not _AFTER_CARE.search(after))
 
 
 # something is said about it once more, further on: whatever it is, the first sentence alone is not what was meant
@@ -171,11 +178,11 @@ def _parts(said: list[str], later: re.Pattern):
         parts = re.split(r"\s*,\s*", s)
         for k, p in enumerate(parts):
             named = sr.sides(p) or sr.sides(", ".join(parts[:k])) or sr.sides(said[i - 1] if i else "")
-            yield p, ", ".join(parts[:k] + parts[k + 1:]), None if "OU" in named or not named else {e for e in named if e in EYES}
+            yield p, ", ".join(parts[:k] + parts[k + 1:]), None if "OU" in named or not named else {e for e in named if e in EYES}, bool(sr.sides(s))
 
 
 def allergies(text: str, chart: Chart, unfinished: bool = False) -> list[dict]:
-    for p, _, _ in _parts(settled(text, unfinished), _LATER_ALLERGY) if chart.allergies else ():
+    for p, _, _, _ in _parts(settled(text, unfinished), _LATER_ALLERGY) if chart.allergies else ():
         m = _NO_ALLERGY.fullmatch(p)
         if not m:
             continue
@@ -199,7 +206,10 @@ def last_pressure(text: str, chart: Chart, unfinished: bool = False) -> list[dic
     out = []
     said = settled(text, unfinished)
     for i, s in enumerate(said) if chart.pressures else ():
-        m = _LAST_IOP.fullmatch(_NOW.split(s)[0].strip(" ,"))
+        words, *today = _NOW.split(s)
+        if today and not re.search(r"\d", " ".join(today)) or i and _AGAIN_TODAY.search(said[i - 1]):
+            continue                                           # "Last pressure was 17 right eye today.", "Pressure 28, repeated twice. Last pressure 19.": the last one of today
+        m = _LAST_IOP.fullmatch(words.strip(" ,"))
         if not m or not _alone(said, i) or any(_LATER_IOP.search(x) for x in said[i + 1:]):
             continue
         words = next(m[k] for k in "abcde" if m[k] is not None)
@@ -227,13 +237,13 @@ def last_pressure(text: str, chart: Chart, unfinished: bool = False) -> list[dic
 def last_injection(text: str, chart: Chart, unfinished: bool = False) -> list[dict]:
     shots = [g for g in chart.given if (g["code"] == "67028" or not g["code"] and re.search(r"intra-?vitreal", g["name"], I)) and g["eye"] in ("OD", "OS", "OU")]
     out = []
-    for p, rest, about in _parts(settled(text, unfinished), _LATER_CARE) if shots and not chart.unsigned else ():
+    for p, rest, about, own in _parts(settled(text, unfinished), _LATER_CARE) if shots and not chart.unsigned else ():
         m = _AGO.fullmatch(p) or _SINCE.fullmatch(p) or _WITH.fullmatch(p)
         if not m or _SINCE.fullmatch(p) and rest and not re.match(r"(?:here|returns?|follow|patient|\d+[- ]year|she is here|he is here)\b", rest, I) or not m["drug"] and _of_the_body(text) or re.search(rf"\b(?:injections?|shots?|weeks?|months?|days?|years?|before|flu|{_DRUG})\b", rest, I):
             continue
         drug, long = m["drug"] or m.groupdict().get("with"), m.groupdict().get("n")
         named = cds.read(drug).ingredients if drug else frozenset()
-        side, one = about or set(EYES), named and long        # "last Avastin 8 weeks ago", "last injection with Avastin 8 weeks ago": the last one with Avastin
+        side, one = own and about or set(EYES), named and long        # "Vision left eye blurry. Last injection 5 weeks ago." is about whichever eye was injected then; "last Avastin 8 weeks ago", "last injection with Avastin 8 weeks ago": the last one with Avastin
         mine = [g for e in side for g in [max((g for g in shots if g["eye"] in (e, "OU") and (not one or named & cds.read(g["drug"] or "").ingredients)), key=lambda g: g["on"], default=None)] if g]
         if not mine and long and m.groupdict().get("with"):    # "last injection with Avastin 8 weeks ago", and there was never one: then the last injection is compared
             mine, one = [g for e in side for g in [max((g for g in shots if g["eye"] in (e, "OU")), key=lambda g: g["on"], default=None)] if g], None
@@ -253,7 +263,7 @@ def last_injection(text: str, chart: Chart, unfinished: bool = False) -> list[di
 
 def never(text: str, chart: Chart, unfinished: bool = False) -> list[dict]:
     """"Never had an injection", and one is on file (for that eye, when an eye is named)."""
-    for p, rest, about in _parts(settled(text, unfinished), _LATER_CARE) if chart.given else ():
+    for p, rest, about, _ in _parts(settled(text, unfinished), _LATER_CARE) if chart.given else ():
         m = _NEVER.fullmatch(p)
         if not m or _of_the_body(text) or any(not _BEFORE.match(x) for x in rest.split(", ") if x):
             continue
@@ -306,6 +316,9 @@ def claims(text: str, chart: Chart, unfinished: bool = False) -> list[dict]:
 
 # ---------- the route ----------
 
+LONG = 40_000                                                  # letters; an hour of speech. More is not compared: it would take seconds each time
+
+
 class Heard(BaseModel):
     """transcript: the dictated text as it stands. The rest: the note, once there is one, as it stands on the screen."""
     model_config = ConfigDict(extra="forbid")
@@ -341,6 +354,15 @@ def named(assessment: str | None, text: str, codes=None) -> list[scribe.Diagnosi
         found, n = diagnosis_search.for_assessment(assessment) if assessment else ([], 0)
         codes = found[:n]
     return [d for d in codes if not diagnoses.issues([d], text)]
+
+
+def _good_eye(assessment: str | None) -> bool:
+    """"Wet AMD, right eye not involved.": the eye that is named behind the comma need not be the one with the disease."""
+    for a, b in sr.sentences(assessment or ""):
+        parts = (assessment or "")[a:b].split(",")
+        if any(sr.sides(p) and not _ONLY_EYE.fullmatch(p) and not sr.sides(",".join(parts[:k])) for k, p in enumerate(parts) if k):
+            return True
+    return False
 
 
 def _of_an_eye(facts: list[dict]) -> list[dict]:
@@ -383,9 +405,10 @@ def _facts(e, body: Heard, text: str, lists: dict, tech: dict, chart: Chart, pas
         # the note does not exist yet, so nobody has looked at its drugs; afterwards the review says it
         drugs = [_fact("Drug check", "", a["message"], key="|".join([a["id"].split(":")[1], a["id"].rsplit(":", 1)[-1], *sorted(cds.read(((a.get("bound") or {}).get("med") or {}).get("name") or a["message"]).ingredients)]))
                  for a in drug_check.visit(lists, text, meds, [], None, billing.icd10_codes, _plan_words(note), e["dob"], e["date_of_service"]) if a["severity"] == "stop"]
-    eyes = each_eye.today({**tech, **note.model_dump()}, billing, orders, past) if billing else []
+    of_eyes = billing if body.findings or not _good_eye(note.assessment_text) else billing.model_copy(update={"icd10_codes": []})
+    eyes = each_eye.today({**tech, **note.model_dump()}, of_eyes, orders, past) if billing and len(text) < LONG else []
     if not body.findings and any(x["now"] == "nothing said" for x in eyes):      # the other half of it may come in the next sentence
         eyes = [x for x in eyes if x["what"] not in {y["what"] for y in eyes if y["now"] == "nothing said"}]
     if _MOVED.search(f"{text} {said}"):
         eyes = [x for x in eyes if x["what"] in ("lens", "cup", "cataract", "artificial eye", "laser capsulotomy")]
-    return list({x["id"]: x for x in _of_an_eye(eyes) + drugs + claims(said, chart, unfinished=not body.findings) + stopped_before(meds, chart, lists["medications"])}.values())[:6]
+    return list({x["id"]: x for x in _of_an_eye(eyes) + drugs + (claims(said, chart, unfinished=not body.findings) if len(said) < LONG else []) + stopped_before(meds, chart, lists["medications"])}.values())[:6]

@@ -1,4 +1,4 @@
-"""About 2,300 sentences, visits and corrections two reviewers wrote to break app/listen.py, read against fifteen invented charts. The first version spoke up at 156 of the 768 sentences that say nothing new.
+"""About 3,100 sentences, visits and corrections three reviewers wrote to break app/listen.py, read against fifteen invented charts. The first version spoke up at 156 of the 768 sentences that say nothing new.
 Before a rule there gets looser, these must still be left alone; new sentences go into listen_sentences.json. `still_said`: what the second reviewer wanted silent and a line comes all the same
 (a drug of the family the patient is allergic to, a drug that was stopped for the other eye); `not_noticed`: real differences nobody is told about."""
 import datetime as dt
@@ -162,6 +162,19 @@ def test_the_sentence_beside_a_remark_belongs_to_it(who):
         assert k != who or p.hears(f"Follow-up visit. {text} Pupils round. Return in 4 months.") == [], text
     for k, text in SAID["visits_2"]:
         assert k != who or p.as_it_grows(text, [i for i, c in enumerate(text) if c == " "] + [len(text)]) == [], text
+
+
+@pytest.mark.parametrize("who", PATIENTS)
+def test_a_third_reviewers_sentences(who):
+    p = PATIENTS[who]
+    for said in SAID["silent_3"].get(who, []) + [text for k, text in SAID["corrections_3"] if k == who]:
+        assert p.hears(f"Follow-up visit. {said} Pupils round and reactive.") == [], said
+    if who == "C":                                             # 5 weeks ago the right eye, 10 weeks ago the left one
+        assert p.hears("Left eye vision blurry. Last injection was 5 weeks ago. Pupils round.") == [] != p.hears("Last injection left eye was 5 weeks ago. Pupils round.")
+    if who == "D":
+        assert p.hears("NKDA. Pupils equal, round and reactive to light.")[0]["about"] == "Allergies"
+    if who == "G":
+        assert [x["about"] for x in p.hears("Lens right eye 2 plus nuclear sclerosis. It is stable. Pupils round.")] == ["Right eye, lens"]
 
 
 def test_an_unsigned_visit_in_between_holds_the_last_pressure_and_injection():

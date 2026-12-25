@@ -155,10 +155,15 @@ def _cataract(g: dict) -> bool:
     return g["code"] in SURGERIES or not g["code"] and bool(SURGERY.search(g["name"]))
 
 
-def _own_lens(note, billing, orders, e: str) -> list[str]:
+# "cataract both eyes, right one done": the word cataract is no proof that the eye still has its own lens
+ONE_DONE = re.compile(r"\b(?:done|operated|s/?p|status post|post[- ]?op\w*|after|surgery|extraction|removed|first|second|(?:last|\w+) (?:week|month|year)s? ago|last (?:week|month|year)|in 20\d\d)\b", I)
+
+
+def _own_lens(note, billing, orders, e: str, both: bool) -> list[str]:
     """What today says about the lens of an eye that only an eye with its own lens can have."""
     out = [_short(note[f"lens_{e}"])] if lens(note.get(f"lens_{e}")) == "natural" else []
-    out += [f"the diagnosis {d.code} ({d.description})" for d in billing.icd10_codes if re.match(r"H25|H26\.[0-3]|H26\.[89]", d.code) and e in _of(d.eye, d.description)]
+    settled = ONE_DONE.search(str(note.get("assessment_text") or "")) or re.search(r"\b(?:done|operated|second|last week)\b", str(note.get("plan_text") or ""), I)
+    out += [f"the diagnosis {d.code} ({d.description})" for d in billing.icd10_codes if not settled and (both or len(_of(d.eye, d.description)) == 1) and re.match(r"H25|H26\.[0-3]|H26\.[89]", d.code) and e in _of(d.eye, d.description)]
     out += [f"{name.lower()} on the claim" for code, name, x in _done(billing.procedures) if code in SURGERIES and x == e]
     return out + [f"the order {_short(o.title)}" for o in orders or [] if SURGERY.search(o.title) and not NOT_A_NEW_ONE.search(o.title) and e in _of(o.eye, o.title)]
 
@@ -209,7 +214,7 @@ def today(findings, billing, orders, past: Past | None) -> list[dict]:
     for e in EYES if not gone else ():
         on, _, state, words = was[e]
         o = OTHER[e]
-        if state == "implant" and (now := _own_lens(note, billing, orders, e)):
+        if state == "implant" and (now := _own_lens(note, billing, orders, e, was[o][2] == "implant")):
             add(e, "lens", f"an implant, {words}" if words[0] == '"' else words, on, ", ".join(now))
         elif state == "implant" and was[o][2] == "natural" and lens(note.get(f"lens_{o}")) == "implant" and note.get(f"lens_{e}") and lens(note[f"lens_{e}"]) != "implant":
             add(e, "lens", f"an implant, {words}" if words[0] == '"' else words, on, _short(note[f"lens_{e}"]))
@@ -290,7 +295,7 @@ def today(findings, billing, orders, past: Past | None) -> list[dict]:
     # "converted to wet AMD in the left eye as well": the second eye has it now, and says so
     second = re.search(r"\b(?:as well|too|also|new|newly|now|conver\w+|onset|develop\w+|first|since|remains?|start\w*|second eye|fellow|other eye)\b", str(note.get("assessment_text") or ""), I)
     # "amblyopia, patching the left eye": the eye that is named is the good one
-    lazy = re.search(r"\b(?:patch\w*|atropine|occlu\w+|penali[sz]\w+|sound|good|better|stronger|prefer\w*|fixat\w+)\b", words_now, I)
+    lazy = re.search(r"\b(?:patch\w*|atropine|occlu\w+|penali[sz]\w+|sound|good|better|stronger|bangerter|filter|cover\w*|dominant|fog\w*|prefer\w*|fixat\w+)\b", words_now, I)
     for d in billing.icd10_codes if not second else ():
         if lazy and d.code.startswith("H53.0"):
             continue
