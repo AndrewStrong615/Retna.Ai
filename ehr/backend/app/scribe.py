@@ -384,7 +384,15 @@ def label() -> str:
 def structure(text: str, baseline: dict) -> ScribeResult:
     if simulated() and config.mode() == "production":   # second lock behind the startup check (config.problems)
         raise ScribeError("unavailable", "the simulated scribe is refused in production", False)
-    result = _claude(text, baseline) if provider() == "anthropic" else _mock(text)
+    return _filled(_claude(text, baseline) if provider() == "anthropic" else _mock(text), text)
+
+
+def offline(text: str) -> ScribeResult:
+    """The dictation as the offline reader understands it, whatever makes the notes here. For listen.py, which compares it with the chart and throws it away: never a note."""
+    return _filled(_mock(text), text)
+
+
+def _filled(result: ScribeResult, text: str) -> ScribeResult:
     said_findings.fill(result, text, Evidence)    # "cornea clear both eyes" that the provider left out
     normal_exam.fill(result, text, Evidence)      # "exam normal except ...": the same for every provider
     refraction.clear(result)                      # glasses measurements: never the model's; refraction.questions asks about the dictated ones

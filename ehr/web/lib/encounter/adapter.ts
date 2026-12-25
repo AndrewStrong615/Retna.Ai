@@ -23,6 +23,9 @@ export const keepWords = (id: string, body: { words: string; draft_version: numb
 type Service = { code: string; description: string };
 export type BillingCodes = { visit: Service[]; procedures: Service[]; tests: Service[] };
 export const billingCodes = () => api<BillingCodes>("/billing-codes");
+// What was said against the chart, while dictating (backend/app/listen.py; lib/assistant/useListening.ts is the only caller). about: the eye and the thing; said: today's words, "" for a drug.
+export type Fact = { id: string; about: string; said: string; file: string; on: string | null };
+export const listen = (id: string, body: string) => api<{ facts: Fact[] }>(`/encounters/${id}/listen`, { body: JSON.parse(body), background: true, once: true });
 export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounters/${id}/check-meds`, { body: { medications: n.medications, ...givenToday(n) } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];

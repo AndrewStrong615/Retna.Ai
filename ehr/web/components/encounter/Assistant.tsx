@@ -6,6 +6,7 @@ import { TreatmentHistory } from "@/components/Treatments";
 import { saidNone } from "@/components/ChartLists";
 import { unsure } from "@/lib/assistant/answer";
 import { takenOn, type Mode, type useAssistant } from "@/lib/assistant/useAssistant";
+import type { Fact } from "@/lib/encounter/adapter";
 import { dateWords } from "@/lib/time";
 import { LastExam } from "./Unchanged";
 
@@ -16,7 +17,13 @@ const WHY = { unknown: ["Not understood:", "It stays in your text."], "went on":
   part: ["Not answered:", "It could be part of a sentence, so it stays in your text."], hand: ["Please take it out of the text by hand:", ""],
   value: ["Put back into your text:", "A value came right behind it."], eye: ["Said after your question:", "It stays in your text."] } as const;
 
-export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boolean }) {
+const fileOf = (f: Fact) => `${f.file}${f.on ? ` (${dateWords(f.on)})` : ""}`;
+/** One difference between what was said and the chart. It never says which of the two is right. */
+export function FactLine({ f }: { f: Fact }) {
+  return <><b>{f.about}.</b> {f.said && <>Today: {f.said}. On file: </>}{fileOf(f)}</>;
+}
+
+export function Assistant({ a, live, off, exam }: { a: Helper; live: boolean; off: boolean; exam?: string }) {
   const last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
   const back = (x: (typeof a.asked)[number]) => x.back ? <span className="muted"> put back at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words back</button>;
   return (
@@ -26,6 +33,9 @@ export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boo
       {a.mode !== "off" && <>
         {!last && <p className="small muted">{live ? "Say" : "While you dictate, say"} “Chart, last pressure, right eye?”{a.mode === "aloud" && " The patient hears the answer."}</p>}
         {last && <div aria-live={a.mode === "screen" ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className="ans" data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>}
+        {a.facts.length > 0 && <ul className="facts" aria-label="Differs from the chart" aria-live={a.mode === "screen" ? "polite" : "off"}>{a.facts.map((f) => <li key={f.id} data-testid="fact"><FactLine f={f} />
+          <span className="acts">{exam && f.on === exam && /^(?:Right|Left) eye, (?!last)/.test(f.about) && <button className="mini" onClick={() => a.open("exam")}>Show that exam</button>}{/^(?:Last injection|Earlier treatment)$/.test(f.about) && <button className="mini" onClick={() => a.open("treatments")}>Show the treatments</button>}
+            <button className="mini" onClick={() => a.dismiss(f)} data-testid="fact-seen">Seen</button></span></li>)}</ul>}
         {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q ? "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}</p>}
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}
         {before.length > 0 && <details><summary>Asked before ({before.length})</summary><ul>{before.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>}

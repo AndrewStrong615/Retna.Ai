@@ -32,7 +32,8 @@ def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path):  # noq
         meds = [{"name": "acetazolamide", "eye": "NA", "sig": "250 mg twice a day"}]
         asked = [(desk, "/patients/search", {"q": "Ada"}), (doc, "/diagnosis-codes", {"assessment": "dry eye both eyes"}), (doc, f"/imaging/instances/{iid}/links", None),
                  (desk, f"/patients/{pid}/calls/check", {"said": "severe pain right eye"}), (doc, f"/encounters/{eid}/check-meds", {"medications": meds}),
-                 (doc, f"/encounters/{eid}/medication-list", {"medications": meds}), (tech, f"/encounters/{eid}/urgent-check", {"iop_od": 60})]
+                 (doc, f"/encounters/{eid}/medication-list", {"medications": meds}), (tech, f"/encounters/{eid}/urgent-check", {"iop_od": 60}),
+                 (doc, f"/encounters/{eid}/listen", {"transcript": "No known allergies. Start acetazolamide 250 mg twice a day."})]
         looks_up = re.search(r"const LOOKS_UP = /\^(.+)\$/;", API_TS.read_text())[1].replace("\\/", "/")
         routes = re.search(r"\((.*)\)$", looks_up)[1]
         assert routes.count("|") + 1 == len(asked)      # as many as there are examples
