@@ -18,7 +18,7 @@ from tests.test_integrity import CountingHouse, clean_claim, h, new_visit, owner
 from tests.test_join_charts import joined, separate
 from tests.test_patient_payments import account, owing, pay  # noqa: F401
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
-from tests.test_second_insurer import visit  # noqa: F401
+from tests.test_second_insurer import press, seconds, visit  # noqa: F401
 from tests.test_unanswered_claims import put, remit
 from tests.test_writeoffs_self_pay import bill, forgive, rules, uninsured, void  # noqa: F401
 
@@ -418,6 +418,62 @@ def test_a_page_that_was_paid_is_paid_whatever_comes_later(env, h, owing, tmp_pa
     assert s["page"]["ask"] == "25.00" and not s["last"]["too_much"] and not s["page"]["replaces"]
 
 
+def test_who_paid_a_page_hears_nothing_when_that_claim_is_corrected_later(env, h, owing, tmp_path):
+    """Page $40, paid $40; the next visit is decided; then the first claim goes into correction, and the money counts toward the other visit. No letter "please do not pay"."""
+    pid, _, claim = owing
+    printed(env, h, pid)
+    assert pay(env, h, pid, 40).status_code == 201
+    twenty_days_ago(env, pid, claim)
+    second_visit(env, h, tmp_path, pid, 25)
+    correct(env, h, claim["claim_id"], **body_of(claim))
+    s = page(env, h, pid)
+    assert not s["due"] and s["page"] is None and D(s["ask"]) == 0
+
+
+def test_the_list_and_the_patients_page_agree_when_the_second_insurer_changes_something(env, h, visit, tmp_path):
+    """Both visits waited for the second insurer. A page over $40 for the first one; two payments of $20 at the next visit; the other visit is decided; then the first one's claim is sent again."""
+    pid, eid, claim = visit
+    finish(env, h, claim, tmp_path, to="paid")
+    e2, _ = second_visit(env, h, tmp_path, pid, 30)
+    force(env, "UPDATE encounters SET date_of_service = current_date - 90 WHERE encounter_id = %s", eid)
+    a, b = (next(x for x in seconds(env, h, e) if not x["superseded_at"]) for e in (eid, e2))
+    force(env, "UPDATE second_claims SET status = 'denied', sent_at = now(), posted_at = now() WHERE second_id = %s", a["second_id"])
+    force(env, "UPDATE second_claims SET status = 'accepted', sent_at = now() WHERE second_id = %s", b["second_id"])
+    assert press(env, h, a, "close", patient_owes="40", reason="the patient pays").status_code == 200
+    assert printed(env, h, pid)["ask"] == "40.00"
+    for _ in range(2):
+        assert pay(env, h, pid, 20, note="copay").status_code == 201
+    force(env, "UPDATE second_claims SET status = 'paid', paid_amount = 0, patient_responsibility = 30, posted_at = now() WHERE second_id = %s", b["second_id"])
+    assert press(env, h, a, "send", not_on_file=True).status_code < 300
+    s = page(env, h, pid)
+    assert s["due"] and s["last"]["too_much"] and float(account(env, h, pid)["balance"]) == -10
+    assert due(env, h, pid)["due"] and [x["amount"] for p in mine(env, h, pid, batch(env, h)) for x in p["replaces"]] == ["40.00"]
+
+
+def test_the_same_press_a_third_time_after_the_amount_changed(env, h, owing):
+    """Not another page each time: the newest one is shown instead."""
+    pid, _, claim = owing
+    seen, number = page(env, h, pid), str(uuid.uuid4())
+    assert one(env, h, pid, number=number, seen=seen).status_code == 200
+    put(env, claim["claim_id"], "patient_responsibility = 30")
+    assert [one(env, h, pid, number=number, seen=seen).status_code for _ in range(3)] == [200, 409, 409] and len(page(env, h, pid)["printed"]) == 2
+
+
+@pytest.mark.parametrize("newer", (0, 1))
+def test_a_press_is_printed_again_after_two_of_its_charts_were_joined(env, h, owing, tmp_path, newer):
+    """One of the two got a newer page at the desk in between; the page of the other may still lie in the jammed printer."""
+    a = owing[0]
+    b = another_chart(env, h, a)
+    second_visit(env, h, tmp_path, b, 60)
+    number = str(uuid.uuid4())
+    batch(env, h, number)
+    assert pay(env, h, (a, b)[newer], 5).status_code == 201
+    printed(env, h, (a, b)[newer])
+    joined(env, h, a, b)
+    got = batch(env, h, number)
+    assert [p["ask"] for p in mine(env, h, a, got)] == ["95.00"] and got["left_out"] == 0
+
+
 def test_two_desks_on_one_patients_page_print_it_once(env, h, owing):
     pid, _, claim = owing
     printed(env, h, pid)
@@ -665,7 +721,8 @@ def test_any_order_of_steps_never_asks_for_too_much(env, h, owing, tmp_path):
         if hand:
             came = owner_rows(env, "SELECT coalesce(sum(amount), 0) AS x FROM patient_payments y WHERE patient_id = %s AND kind = 'payment' AND NOT payment_id = ANY (%s) AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)", pid, list(hand[1]))[0]["x"]
             then, now = spread(certain, sum(hand[1].values(), D(0))), spread(certain, money)
-            came -= sum(max(now[e] - then[e], D(0)) for e in now if e not in hand[2])       # what went to other visits did not pay this page
+            single = hand[0] in [y["amount"] for y in owner_rows(env, "SELECT amount FROM patient_payments y WHERE patient_id = %s AND kind = 'payment' AND NOT payment_id = ANY (%s) AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)", pid, list(hand[1]))]
+            came -= 0 if single else sum(max(now[e] - then[e], D(0)) for e in now if e not in hand[2])       # what went to other visits did not pay this page
             would_pay = max(hand[0] - max(came, D(0)), D(0))             # following the page they hold, with what they paid since; money given back does not reopen it
             assert (hand[0] > 0 and would_pay > want) == bool(s["last"]["too_much"]), (step, do, hand, money, want)
             said["too much"] += s["last"]["too_much"]

@@ -24,6 +24,7 @@ from .payments import DESK
 EVERY = 30      # days between two statements
 JAM = dt.timedelta(days=3)      # so long the pages of one press can be printed again; later they would go out with an old day on them
 CLINIC = "name, address_line, city, state, zip, phone"
+NEWER = "A page for this patient was printed a moment ago. Look at it before you print another one."
 WITH_INSURER = ("submitting", "submitted", "accepted")
 # One SQL statement, so that all numbers are of one moment. Money leaves it as text: JSON numbers would come back as floats.
 # `joins`: the moments at which a page or a payment came over from another chart of the same person (join_charts.py)
@@ -45,6 +46,7 @@ FROM patients p JOIN patient_balances b USING (patient_id) WHERE """
 # who can be due at all: somebody who owes, or whose newest page asks for more than was paid since, or something was decided since (then the money may have been for that); of joined charts all, because each had pages of its own
 SOMEBODY = """(b.balance > 0 OR p.patient_id IN (SELECT kept FROM chart_joins WHERE undone_at IS NULL)
               OR (SELECT t.amount > 0 AND (EXISTS (SELECT 1 FROM encounters e JOIN billing_claims c USING (encounter_id) WHERE e.patient_id = p.patient_id AND greatest(c.created_at, c.posted_at, c.closed_at) > t.printed_at)
+                    OR EXISTS (SELECT 1 FROM encounters e JOIN second_claims z USING (encounter_id) WHERE e.patient_id = p.patient_id AND greatest(z.created_at, z.posted_at, z.closed_at, z.superseded_at) > t.printed_at)
                     OR EXISTS (SELECT 1 FROM patient_payments w WHERE w.patient_id = p.patient_id AND w.method = 'writeoff' AND w.taken_at > t.printed_at) OR t.amount > (SELECT coalesce(sum(y.amount), 0) FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.kind = 'payment' AND y.taken_at > t.printed_at
                                                                            AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)))
                   FROM patient_statements t WHERE t.patient_id = p.patient_id ORDER BY t.printed_at DESC LIMIT 1))
@@ -87,12 +89,13 @@ def _held(printed, payments) -> tuple:
     back = {y["voids"] for y in payments if y["kind"] == "void"}
     over = Decimal(0)
     for t in held:
-        t["open"] = t["amount"]
+        t["open"], t["settled"] = t["amount"], False
     for y in payments:
         money = y["amount"] if y["kind"] == "payment" and y["payment_id"] not in back else 0
         its = [t for t in reversed(held) if y["at"] > t["at"] and _chart(y, y["at"]) == _chart(t, y["at"])]
         for t in its:
             part = min(money, t["open"])
+            t["settled"] = t["settled"] or money == t["amount"]      # one payment of exactly what the page asks for is the payment of that page
             t["open"], money = t["open"] - part, money - part
         over += money if its else 0
     return held, over
@@ -132,7 +135,7 @@ def state(f, clinic, today, letter=False) -> dict:
         rows.append({"day": v["day"], "charged": _money(Decimal(v["charged"])), "insurance": None if v["self_pay"] or one else _money(paid_by), "taken_off": None if one else _money(rest), "together": _money(Decimal(v["charged"]) - share) if one else None,
                      "part": _money(share), "not_charged": _money(off), "paid": _money(paid), "left": _money(share - off - paid)})
     for t in held:
-        if others > 0:
+        if others > 0 and not t["settled"]:
             t["open"], others = min(t["open"] + others, t["amount"]), others - (t["amount"] - t["open"])
     ask = sum((Decimal(r["left"]) for r in rows), Decimal(0))
     unknown = [{"day": v["day"], "why": v["why"]} for v in visits if v["why"]]
@@ -221,10 +224,12 @@ def print_due(body: Batch, conn=conn_for):
         return {"pages": [_store(conn, s, body.batch) for s in (state(f, clinic, today) for f in _facts(conn, SOMEBODY)) if s["due"]], "left_out": 0}
     if all_of_it[0]["printed_at"] < dt.datetime.now(dt.timezone.utc) - JAM:
         raise HTTPException(409, "These pages are too old to print again. Open the patient's statement and print a new one.")
-    had = {t["patient_id"]: t for t in audit.read(conn, "patient_statements", all_of_it, "statement_id")}      # the newest of each
-    before, now = ({f["patient_id"]: f for f in _facts(conn, "p.patient_id = ANY (%(who)s)", without=ids, who=list(had))} for ids in ([t["statement_id"] for t in all_of_it], ()))
-    pages = [x for x in (_again(conn, t, before[pid], now[pid], clinic, today, body.batch) for pid, t in had.items() if str(t["statement_id"]) in state(now[pid], clinic, today)["holds"]) if x]
-    return {"pages": pages, "left_out": len(had) - len(pages)}
+    people = list({t["patient_id"] for t in audit.read(conn, "patient_statements", all_of_it, "statement_id")})
+    before, now = ({f["patient_id"]: f for f in _facts(conn, "p.patient_id = ANY (%(who)s)", without=ids, who=people)} for ids in ([t["statement_id"] for t in all_of_it], ()))
+    held = {i for f in now.values() for i in state(f, clinic, today)["holds"]}
+    had = {t["patient_id"]: t for t in all_of_it if str(t["statement_id"]) in held}      # the newest of each that no later page has replaced (two charts that were joined since may have one each)
+    pages = [x for x in (_again(conn, t, before[pid], now[pid], clinic, today, body.batch) for pid, t in had.items()) if x]
+    return {"pages": pages, "left_out": len(people) - len(pages)}
 
 
 def _of(conn, patient_id, without=()) -> dict:
@@ -258,13 +263,16 @@ def print_one(patient_id: UUID, body: One, conn=conn_for):
     had = conn.execute("SELECT * FROM patient_statements WHERE statement_id = %s AND patient_id = %s", (body.statement_id, patient_id)).fetchall()
     if had:
         t = audit.read(conn, "patient_statements", had, "statement_id")[0]
-        again = _again(conn, t, _of(conn, patient_id, [t["statement_id"]]), _of(conn, patient_id), _clinic(conn), db.today(conn))
+        now = _of(conn, patient_id)
+        if now["printed"][0]["id"] != str(t["statement_id"]):      # a newer one is on file: from another desk, or from this very press, whose answer was lost twice
+            raise HTTPException(409, NEWER)
+        again = _again(conn, t, _of(conn, patient_id, [t["statement_id"]]), now, _clinic(conn), db.today(conn))
         if not again:
             raise HTTPException(409, "What this patient owes has changed. Look at the page again before you print it.")
         return again
     s = state(f := _of(conn, patient_id), _clinic(conn), db.today(conn))
     if body.last != (UUID(f["printed"][0]["id"]) if f["printed"] else None):      # another desk, or another window of this one
-        raise HTTPException(409, "A page for this patient was printed a moment ago. Look at it before you print another one.")
+        raise HTTPException(409, NEWER)
     if not s["page"] or s["page"]["version"] != body.version:
         raise HTTPException(409, "What this patient owes has changed. Look at the page again before you print it.")
     return _store(conn, s, statement_id=body.statement_id)
