@@ -27,7 +27,7 @@ export type Sheet = { show: NonNullable<Answer["show"]>; eye: "OD" | "OS" | null
 export type Assist = { on: () => boolean; take: (text: string, waits: boolean, fresh: boolean) => string; early: (text: string) => void; hushed: (words: string) => boolean; playing: () => Playing | null; echoed: () => void; begin: () => void; hush: () => void; free: { current: () => boolean } };
 
 /** What "and the left eye?" may mean, and how that is written when the question becomes a label ("20 today." came behind it). */
-const SIDED: Partial<Record<Ask["what"], string>> = { pressure: "last pressure", highest: "highest pressure", target: "target pressure", vision: "last vision", injection: "last injection", thickness: "corneal thickness", oct: "last OCT", photo: "last photo", field: "last visual field" };
+const SIDED: Partial<Record<Ask["what"], string>> = { pressure: "last pressure", highest: "highest pressure", target: "target pressure", vision: "last vision", injection: "last injection", before: "injection check", thickness: "corneal thickness", oct: "last OCT", photo: "last photo", field: "last visual field" };
 const LOOKING = "Looking for it…";
 const EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes", NA: "eye not recorded" };
 export const takenOn = (s: Scan["s"]) => when(s.study_at) ?? deviceTime(s.study_local) ?? "date not recorded";
@@ -120,5 +120,5 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const shut = useRef(close); shut.current = close;
   /** "That was no question": its words go back, to the end of the text, where they can be seen and moved. */
   const putBack = (id: number) => { const q = asked.find((x) => x.id === id); if (!q || q.back) return; voice.current?.hush(); w.setText((w.transcript.trimEnd() + " " + q.words).trim()); setAsked((a) => a.map((x) => (x.id === id ? { ...x, back: true } : x))); setSheet(null); };
-  return { can, mode, setMode, asked, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, current, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && isInjection(t)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
+  return { can, mode, setMode, asked, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, current, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
 }

@@ -17,7 +17,6 @@ const LEAD = /^(?:(?:please|what is|what s|whats|what was|what were|what are|wha
 const OWN = /\b(?:the|a|an|his|her|their|this|that|patient s|patients|my|any|please|for me|again please|now|currently|current|today s|is (?:she|he) (?:on|using|taking)|(?:she|he) (?:on|using|taking)|it been since) ?\b/g;
 const LAST = "(?:last |previous |prior |latest |most recent |earlier )?", TAIL = "(?: last time| last visit| at the last visit| from last time| from last visit| on file| list| results?)?";
 const WORDINGS: [What, string][] = [
-  ["before", "(?:(?:pre|before) )?(?:injections?|shots?) (?:safety )?check(?: ?list)?|(?:pre|before)(?: (?:the|an?|this|today s|we do the))? ?(?:injections?|shots?)|time ?out"],
   ["pressure", "(?:eye )?(?:pressures?|iops?|i o p|intraocular pressures?)(?: today)?"], ["highest", "(?:highest|maximum|max|peak) (?:eye )?(?:pressures?|iops?|i o p)|t ?max"],
   ["target", "(?:target|goal)(?: pressures?| iops?| i o p)?|(?:pressure|iop) (?:target|goal)"], ["vision", "(?:visions?|visual acuity|visual acuities|acuity|v ?a)(?: today)?"],
   ["injection", "(?:intravitreal )?(?:injections?|shots?)|(?:eylea|avastin|vabysmo|lucentis|anti vegf)(?: injections?| shots?)?"], ["thickness", "(?:central )?(?:corneal? )?thickness(?:es)?|pachymetry|pachy|c ?c ?t|how thick is the cornea"], ["allergies", "(?:drug |medication )?allerg(?:y|ies)|(?:patient |he |she |they )?allergic(?: to)?(?: anything| what)?"],
@@ -31,6 +30,8 @@ const ALONE: What[] = ["missing", "repeat", "close", "allergies", "medicines", "
 const FORMS = WORDINGS.map(([what, w]) => [what, new RegExp(`^${LAST}(?:${w})${TAIL}$`)] as const);
 
 const flat = (s: string) => s.toLowerCase().replace(/[’']/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+// "injection check" and nothing looser: "Chart open. Time out.", "Chart and pre-injection checklist." are dictated on every injection day
+const CHECK = /^(?:(?:please )?(?:run|start|show|show me) )?(?:an? |the )?(?:pre ?)?(?:injection|shot) (?:safety )?checks?(?: please)?$/;
 /** The words behind "chart" as a question, or null: one word that is not in the wordings, or two eyes, and it is none. */
 export function read(words: string): Ask | null {
   let t = ` ${flat(words)} `.replace(/\bo s c t\b|\bo\.c\.t\b/g, "oct"), eye: Eye = null;
@@ -42,6 +43,7 @@ export function read(words: string): Ask | null {
   for (const [what, form] of FORMS) if (form.test(t)) return { what, eye };      // before an eye is looked for: "what is left"
   for (const [re, e] of EYES) { const m = re.exec(t); if (!m) continue; if (eye) return null; eye = e; t = (t.slice(0, m.index) + " " + t.slice(m.index + m[0].length)).replace(/\s+/g, " ").trim(); }
   if (eye && /^(?:and|(?:and )?(?:what|how) about)$/.test(t)) return { what: "same", eye };
+  if (CHECK.test(t)) return { what: "before", eye: eye === "OU" ? null : eye };
   t = t.replace(LEAD, "").replace(OWN, "").replace(/\s+/g, " ").trim();
   const hit = FORMS.find(([, form]) => form.test(t));
   return !hit || (eye && ALONE.includes(hit[0])) ? null : { what: hit[0], eye };
@@ -51,7 +53,7 @@ const START = new RegExp(`(^|[.?!\\n]\\s*)(${WAKE})\\b|([,;]\\s*)(${HEY}chart)\\
 // In the middle of a sentence "chart" is mostly a thing ("reviewed old records, chart, medications"): there it takes words that ask, and no talk of papers before it
 const ASKS = /\b(?:last|latest|previous|what|whats|when|show|open|pull|tell|highest|target|any|repeat|close)\b/i, PAPERS = /\b(?:review\w*|records?|notes?|request\w*|obtain\w*|copy|copies|per|from|images?|labs?|see|with|compared)\b[^.?!]*$/i;
 // "charge" is how the engine writes "chart", and it is billing ("Charge OCT both eyes."): it takes words that ask, and for what can be billed the ones that cannot be an order
-const charged = (what: What, words: string) => ASKS.test(words) && (!["oct", "photo", "field", "exam", "injection", "treatments", "thickness", "visit"].includes(what) || /\b(?:when|what|show|open|pull|tell)\b/i.test(words));
+const charged = (what: What, words: string) => ASKS.test(words) && (!["oct", "photo", "field", "exam", "before", "injection", "treatments", "thickness", "visit"].includes(what) || /\b(?:when|what|show|open|pull|tell)\b/i.test(words));
 /** Everything in a passage that reads as a question, in order. `end` is behind its full stop or question mark. */
 function readable(text: string): Found[] {
   const out: Found[] = [];

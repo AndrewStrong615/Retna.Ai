@@ -21,8 +21,8 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, qu
   const [all, setAll] = useState<Fact[]>([]), [seen, setSeen] = useState<Set<string>>(new Set());
   const said = useRef(new Set<string>()), busy = useRef(false), failed = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined), done = useRef(""), stands = useRef<Fact[]>([]), away = useRef(seen), known = useRef<Fact[]>([]), anew = useRef(false), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const { findings, billing, orders, medications, follow_up } = w.note ?? {}, id = w.enc?.encounter_id;
-  const body = on && id && (w.note || w.transcript.trim()) ? JSON.stringify({ transcript: w.transcript, ...(w.note && { findings, billing, orders, medications, follow_up }) }) : "";
+  const { findings, billing, orders, medications, follow_up, treatments } = w.note ?? {}, id = w.enc?.encounter_id;
+  const body = on && id && (w.note || w.transcript.trim()) ? JSON.stringify({ transcript: w.transcript, ...(w.note && { findings, billing, orders, medications, follow_up, treatments: treatments?.map(({ code, eye, drug }) => ({ code, eye, drug })) }) }) : "";
   const now = useRef(body); now.current = body;
   const compare = useCallback(async () => {
     const mine = now.current;
