@@ -5,7 +5,7 @@
 // The sign dialog asks what only the physician can answer (which drug was injected, what leaves the medication list), one line and one press each, and
 // takes the reads of today's scans with one press (ScanHint), and says what signing will DO: diagnoses and every code billed, treatments done, prescriptions, orders, follow-up. The assessment and plan are
 // the physician's own words on the page behind it: one press away, not repeated.
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { dialogOpen, noRepeat, setBusy } from "@/lib/keys";
 import { OtherChart } from "../JoinCharts";
@@ -18,7 +18,7 @@ import { chosenReads, readsSaving, scansHere, unknownScans } from "@/components/
 import { dateWords, dueWords } from "@/lib/time";
 import "./signing.css";
 import { medList, type Fact, type MedList } from "@/lib/encounter/adapter";
-import { FactLine } from "./Assistant";
+import { FactLine, LEAVING } from "./Assistant";
 import { GlassesQuestion, REFRACTION, RefractionCode } from "./Glasses";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
@@ -89,7 +89,7 @@ function dueNow(w: E): Due[] {
   return [...out.values()];
 }
 
-export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms: number) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
+export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
   const [dlg, setDlgState] = useState(false);
   // Injections without a drug when the dialog opened: they stay in the questions after the answer, so a wrong press can be put right there.
   const [drugAsks, setDrugAsks] = useState<number[]>([]), [answered, setAnswered] = useState(false), [words, setWords] = useState(false);
@@ -107,9 +107,9 @@ export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms:
     const slow = setTimeout(() => { if (on) { on = false; setMlErr(true); } }, 5000);
     // The scans come at the same moment: a window opened right after the note was made said "Nothing was said about this scan", because the words were still on their way.
     // Asked when the list is here, not at opening: opening reads the chart again, which can fetch the words anew.
-    const id = w.enc.encounter_id, until = performance.now() + 4000, off = facts(1500);
+    const id = w.enc.encounter_id, until = performance.now() + 4000, list = medList(id, w.note, w.enc.provider_id), off = facts(1500, list);
     const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now()))]).then(([d]) => { clearTimeout(slow); if (on) { setDiffers(d); then(); } });
-    medList(id, w.note, w.enc.provider_id).then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setMl(x); }), () => at(() => setMlErr(true)));
+    list.then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   const signNow = () => {
@@ -122,7 +122,7 @@ export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms:
   // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length + (ml.not_prescribed?.length ?? 0)) && !ml.glasses && !ml.cannotBe?.length && !differs.length && !ml.letters?.some((l) => l.off || l.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, is seen first
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length + (ml.not_prescribed?.length ?? 0)) && !ml.glasses && !ml.cannotBe?.length && !differs.some((f) => f.kind !== "leaving") && !ml.letters?.some((l) => l.off || l.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, is seen first
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
@@ -222,7 +222,7 @@ export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms:
           </section>}
           {(ml || mlErr) && <ScanHint encounterId={w.enc.encounter_id} onGo={() => setDlg(false)} />}
           <dl className="signsum">
-            {differs.length > 0 && <><dt>Differs from the chart</dt><dd data-testid="sum-facts">{differs.map((f) => <div key={f.id}><FactLine f={f} /></div>)}</dd></>}
+            {([["Differs from the chart", "sum-facts", differs.filter((f) => f.kind !== "leaving")], [LEAVING, "sum-leaving", differs.filter((f) => f.kind === "leaving")]] as const).map(([title, id, all]) => all.length > 0 && <Fragment key={id}><dt>{title}</dt><dd data-testid={id}>{all.map((f) => <div key={f.id}><FactLine f={f} /></div>)}</dd></Fragment>)}
             <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
             {rows.length > (asks ? drugs.length : 0) && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !(asks && drugs.includes(i)) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}
             {(n.medications.length > 0 || mlErr || ml && ml.changes.length + ml.same.length + (ml.not_prescribed?.length ?? 0) > 0) && <><dt>Medications</dt><dd data-testid="sum-meds">

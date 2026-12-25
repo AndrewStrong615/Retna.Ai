@@ -24,7 +24,8 @@ type Service = { code: string; description: string };
 export type BillingCodes = { visit: Service[]; procedures: Service[]; tests: Service[] };
 export const billingCodes = () => api<BillingCodes>("/billing-codes");
 // What was said against the chart, while dictating (backend/app/listen.py; lib/assistant/useListening.ts is the only caller). about: the eye and the thing; said: today's words, "" for a drug.
-export type Fact = { id: string; about: string; said: string; file: string; on: string | null };
+// kind "leaving": nothing that differs, but still open while the patient is here (backend/app/before_leaving.py)
+export type Fact = { id: string; about: string; said: string; file: string; on: string | null; kind?: "leaving" };
 export const listen = (id: string, body: string) => api<{ facts: Fact[] }>(`/encounters/${id}/listen`, { body: JSON.parse(body), background: true, once: true });
 // What is different since the last visit, before the doctor walks in (backend/app/recap.py; components/encounter/Recap.tsx). quote: what was said in a call.
 export type RecapLine = { kind: "pressure" | "call" | "missed" | "added"; eye: "OD" | "OS" | null; text: string; quote: string | null };

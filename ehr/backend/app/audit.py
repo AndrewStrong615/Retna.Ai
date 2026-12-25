@@ -96,6 +96,20 @@ def again(conn):
         request.again = False
 
 
+@contextlib.contextmanager
+def apart(conn):
+    """A part of an answer that may fail by itself: its queries are undone, and what it logged as read was never stored, so the next look at it is logged again."""
+    request = getattr(conn, "_audit_request", None)
+    logged = dict(request.logged) if request else None
+    try:
+        with conn.transaction():
+            yield
+    except BaseException:
+        if request:
+            request.logged = logged
+        raise
+
+
 def read(conn, table, rows, key):
     """Log one READ per returned record with the route that showed it, in the same transaction, then return the rows."""
     if rows:
