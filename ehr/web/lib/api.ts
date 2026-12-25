@@ -160,7 +160,7 @@ type Opts = { method?: string; body?: unknown; auth?: string; background?: boole
 // Weak wireless. A READ that got no answer, or a server fault (5xx), is asked again by itself, twice within a few seconds; one that stays silent
 // is given up instead of hanging. 401, 403, 404, 409 ... are answers: asked once. Everything that is not surely a read is a save: see save() below.
 // These POST routes only look something up; backend/tests/test_asked_again.py proves for each that it changes nothing but the access log.
-const LOOKS_UP = /^\/(patients\/search|diagnosis-codes|imaging\/instances\/[^/]+\/links|patients\/[^/]+\/calls\/check|encounters\/[^/]+\/(check-meds|medication-list|urgent-check|listen))$/;
+const LOOKS_UP = /^\/(patients\/search|diagnosis-codes|imaging\/instances\/[^/]+\/links|patients\/[^/]+\/calls\/check|encounters\/[^/]+\/(check-meds|medication-list|urgent-check|listen|look-up))$/;
 const AGAIN_MS = [600, 1800];     // the waits before the second and the third try
 const SILENCE_MS = [8000, 16000]; // nothing heard for so long, also in the middle of an answer: this try is over. The first is short (the request itself may have been
                                   // lost), any other long: a busy server may need its time, and must not be asked over and over

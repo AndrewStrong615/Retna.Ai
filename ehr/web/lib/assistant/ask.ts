@@ -3,7 +3,7 @@
 // to one of the wordings below, and NOTHING is said behind it, because who asks waits for the answer ("Chart, last pressure right eye. 18." is dictated). Anything
 // else stays in the text, word for word: a finding must never disappear, nor lose its heading or its eye, because it sounded like a question.
 export type What = "pressure" | "highest" | "target" | "vision" | "injection" | "thickness" | "allergies" | "medicines" | "visit" | "missing" | "repeat" | "close"
-  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same";      // before: what is looked at before an injection; same: "what about the left eye?"
+  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free";      // before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
 export type Eye = "OD" | "OS" | "OU" | null;                       // null: none was named, so both are answered, each by its name
 export type Ask = { what: What; eye: Eye };
 export type Found = Ask & { start: number; end: number; words: string };
@@ -105,7 +105,17 @@ export function valueFirst(text: string, asked: What = "pressure", before = "", 
 /** An eye and nothing else, right after a question that named none: whose it is, nobody can tell. It stays in the text and the page says so. */
 export const eyeAlone = (text: string): string | null => new RegExp(`^\\s*(?:(?:in|of|for) )?${EYE}\\s*[.?!]*\\s*$`, "i").test(text) ? text.trim() : null;
 /** Does this passage end with a question (then it is answered at once), and with nothing dictated behind it? */
-export const endsAsking = (text: string): boolean => { const q = questions(text).at(-1); return !!q && !text.slice(q.end).trim(); };
+export const endsAsking = (text: string): boolean => { const q = questions(text).at(-1) ?? freely(text); return !!q && !text.slice(q.end).trim(); };
+// "Chart, why did she stop timolol?": no wording of ours, but nothing else than a question: "chart" at the start of a sentence, a word that asks right behind it, a question mark, no number (a value
+// would be lost with it), and the passage ends there. It is looked up in the whole record; whatever is less plain stays in the text.
+const FREE = new RegExp(`(?:^|[.?!\\n]\\s*)(${HEY}chart[,.:]?\\s+(?:and |so |please )?(?:why|when|who|which|what|how|where|did|does|do|has|have|is|was|were|are|any|tell me|look up|find out) [^.?!\\n\\d]{6,160}\\?)\\s*$`, "i");
+export function freely(text: string): Found | null {
+  const m = FREE.exec(text); if (!m || questions(text).length) return null;
+  const start = m.index + m[0].indexOf(m[1]);
+  return { what: "free", eye: null, start, end: start + m[1].length, words: m[1].trim() };
+}
+/** What is looked for: the question without its "chart". */
+export const bare = (words: string) => words.replace(new RegExp(`^\\s*${WAKE}\\b[,.:]?\\s*`, "i"), "").trim() || words.trim();
 /** The passage without its questions. */
 export const without = (text: string, qs: Found[]): string =>
   qs.reduceRight((t, q) => t.slice(0, q.start).replace(/[,\s]+$/, (s) => (s.includes("\n") ? "\n" : " ")) + t.slice(q.end).trimStart(), text).replace(/ +/g, " ").trim();

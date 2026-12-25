@@ -19,6 +19,8 @@ SAYS = ["", "Glaucoma follow-up. No known allergies. Last pressure was 22 right 
         "NKDA. Last pressure was 16 left eye. Lens OD 3+ cortical cataract. Never had an injection. Last injection was 4 weeks ago. Plan: amoxicillin 500 mg twice a day for a week. Start brimonidine left eye three times a day.",
         "New floaters right eye. Assessment: wet AMD left eye, dry AMD right eye. Eylea injection left eye today. Plan: return in 4 weeks."]
 
+ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye"]
+
 
 class Charts:
     """Rows as the demo keeps them, put into the demo's store and into Postgres."""
@@ -96,6 +98,9 @@ def test_the_demos_own_patients(charts):
         assert plain(body) == plain(notes_of(charts.demo, e["encounter_id"], SAYS[1])), who
         facts.append(charts.same(f"{who}: with a note", "POST", f"{at}/listen", body)["facts"])
         charts.same(f"{who}: recap with a note", "GET", f"{at}/recap")
+        found = {q: charts.same(f"{who}: {q}", "POST", f"{at}/look-up", {"question": q}) for q in ASKS}
+        if who == "Nora":
+            assert "burning" in found[ASKS[0]]["chart"][0]["text"] and found[ASKS[1]]["chart"][0]["text"].startswith("prednisolone") and found[ASKS[7]]["chart"][0]["title"].startswith("Missed"), found
         told[who] = [x["text"] for x in lines], [[f["about"] for f in x] for x in facts]
     lines, facts = told["Nora"]      # the patient made for it: what a visitor is told to try has to work
     assert lines[0].startswith("Pressure 28, was 16 on ") and "prednisolone acetate 1% (steroid) added to the list" in lines[0] and lines[1].startswith("Appointment missed")
@@ -261,6 +266,8 @@ def test_random_charts(charts):
         kinds |= {x["kind"] for x in charts.same(name, "GET", f"/encounters/{e}/recap")["lines"]}
         for say in SAYS:
             kinds |= {f["about"].split(",")[-1] for f in charts.same(f"{name}: {say[:30]}", "POST", f"/encounters/{e}/listen", {"transcript": say})["facts"]}
+        for q in ASKS:
+            charts.same(f"{name}: {q}", "POST", f"/encounters/{e}/look-up", {"question": q})
         # once there is a note, it is what counts (both have one, the same)
         body, _ = (notes_of(a, e, SAYS[1 + n % 3]) for a in (charts.real, charts.demo))
         kinds |= {f"note: {f.get('kind') or f['about']}" for f in charts.same(f"{name}: with a note", "POST", f"/encounters/{e}/listen", body)["facts"]}

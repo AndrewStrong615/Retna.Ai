@@ -93,6 +93,7 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
     ("GET", "/encounters/{encounter_id}/recap"): {"provider"},           # tested in test_recap
     ("POST", "/encounters/{encounter_id}/listen"): {"provider"},           # tested in test_listen
+    ("POST", "/encounters/{encounter_id}/look-up"): {"provider"},          # tested in test_look_up
     ("GET", "/encounters/{encounter_id}/physician-draft"): {"provider"},   # tested in test_physician_drafts
     ("PUT", "/encounters/{encounter_id}/physician-draft"): {"provider"},
     ("GET", "/encounters/{encounter_id}/spoken-words"): {"provider"},   # tested in test_spoken_words
@@ -334,6 +335,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("PUT", "/encounters/{encounter_id}/spoken-words"): {"words": "x"},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/medication-list"): {"medications": []},
+        ("POST", "/encounters/{encounter_id}/look-up"): {"question": "timolol?"},
         ("PUT", "/encounters/{encounter_id}/physician-draft"): {
             "source_draft_version": 1, "expected_revision": 0, "request_id": "00000000-0000-4000-8000-000000000001",
             "content": {"findings": {"assessment_text": "x"}, "billing": {

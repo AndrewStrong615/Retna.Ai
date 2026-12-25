@@ -2,7 +2,7 @@
 // the doctor's. node --experimental-transform-types e2e/assistant_unit.mjs
 import { readFileSync } from 'node:fs';
 import { acuity, agoClips, answer, dateClips, heardSoFar } from '../lib/assistant/answer.ts';
-import { endsAsking, eyeAlone, hangs, passed, questions, read, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
+import { bare, endsAsking, eyeAlone, freely, hangs, passed, questions, read, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
 import { judge, norm, own } from '../lib/assistant/own.ts';
 import { scansFor } from '../lib/assistant/records.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
@@ -34,6 +34,13 @@ for (const t of ['Chart reviewed.', 'Chart, pressure 18 right eye.', 'Chart show
   'Reviewed old records, chart, medications.', 'Reviewed old records, chart, images.', 'Reviewed old records, chart, last visit.', 'Old records requested, chart missing.', 'Chart open.', 'Lid burn right eye, charred left.', 'A/C deep, chart, quiet.', 'Chart, last pressure right eye? Sorry, left eye.', 'Chart, last pressure right eye? Left eye?',
   'Compared to, chart, last OCT.', 'Chart, left?', 'Chart, right.', 'Shark bite left eye.', 'Chart, last pressure O.D. O.S.?', 'Chart, is that the right OCT?', 'Chart, are there injections left?', 'Chart, any drops left?'])
   { eq(questions(t).length, 0, 'no question: ' + t); }
+// any other question ("free"): only what can be nothing else. The rest stays in the text
+for (const [t, q] of [['Chart, why did she stop timolol?', 'why did she stop timolol?'], ['Cornea clear both eyes. Hey chart, when did the flashes start?', 'when did the flashes start?'], ['Chart. Has she ever had a retinal tear?', 'Has she ever had a retinal tear?'], ['Chart, and did she tolerate brimonidine?', 'and did she tolerate brimonidine?'],
+  ['Chart, how many injections did she have in the left eye?', 'how many injections did she have in the left eye?'], ['Chart, tell me about her surgery?', 'tell me about her surgery?']]) {
+  const f = freely(t); eq([f?.what, bare(f?.words ?? '')], ['free', q], t); eq(without(t, f ? [f] : []), t.startsWith('Cornea') ? 'Cornea clear both eyes.' : '', 'only the question is taken out: ' + t); eq(endsAsking(t), true, 'answered at the pause: ' + t); }
+for (const t of ['Chart, why did she stop timolol.', 'Chart, timolol?', 'Chart, no change?', 'Chart, was the pressure 28?', 'Chart, why did she stop timolol? Cornea clear.', 'The chart, why did she stop timolol?', 'Eye chart, how far can she read?', 'Reviewed the chart, is the cornea clear?', 'Chart, cornea clear?', 'Charge, why did she stop timolol?',
+  'Chart, stop timolol?', 'Chart, last pressure right eye?', 'Chart, right eye is red?', 'Chart, patient asks why?', 'Chart, she wonders when to stop?', 'Why did she stop timolol?', 'Chart, is it?', 'Chart, why? Left eye.'])
+  eq(freely(t), null, 'stays in the text: ' + t);
 { const t = 'Cornea clear OD. Chart, last pressure right eye?', q = questions(t); eq(without(t, q), 'Cornea clear OD.', 'the question is taken out, nothing else'); }
 eq(endsAsking('Cornea clear OD. Chart, last pressure right eye? Lens 2+ NS OD.'), false, 'words follow'); eq(passed('Cornea clear OD. Chart, last pressure right eye? Lens 2+ NS OD.')?.words, 'Chart, last pressure right eye?', 'and it can still be answered by a press'); eq(passed('Lens clear. Chart, last pressure right eye?'), null, 'a question');
 eq(without('Cornea clear OD, chart, last pressure right eye?', questions('Cornea clear OD, chart, last pressure right eye?')), 'Cornea clear OD', 'no comma is left behind');

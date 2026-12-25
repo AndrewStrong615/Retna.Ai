@@ -160,7 +160,7 @@ def since(conn, e, now):
         used += named
         read.append(was)
         k = "iop_" + eye.lower()
-        eyes.append({"eye": eye, "now": now[k], "was": was[k], "target": target, "on": day, "amended": was["amended"], "facts": sorted(facts, key=lambda f: f["on"]), "meds": {m["med_id"] for m in named}})
+        eyes.append({"eye": eye, "now": now[k], "was": was[k], "target": target, "on": day, "amended": was["amended"], "facts": sorted(facts, key=lambda f: (f["on"], f["text"])), "meds": {m["med_id"] for m in named}})
     audit.read(conn, "medications", list({m["med_id"]: m for m in used}.values()), "med_id")
     audit.read(conn, "treatments", list({t["treatment_id"]: t for t in given}.values()), "treatment_id")
     audit.read(conn, "encounters", list({v["encounter_id"]: v for v in read}.values()), "encounter_id")

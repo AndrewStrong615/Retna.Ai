@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, main, med_list, physician_drafts, problem_list, recap, said_risks, scribe, signing, unchanged  # noqa: E402
+from app import additions, audit, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, physician_drafts, problem_list, recap, said_risks, scribe, signing, unchanged  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -383,6 +383,7 @@ CALLS = {
     "alerts": (dict, _alerts),
     "listen": (listen.Heard, lambda conn, e, b, u: listen.listen(e, b, u, conn)),      # the visit assistant: today's words against the chart, and what is new since the last visit
     "recap": (dict, lambda conn, e, b, u: recap.recap(e, u, conn)),
+    "look-up": (look_up.Ask, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"]}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
     "stop-med": (dict, _stop),
     "filled": (dict, _filled),
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
