@@ -1,16 +1,17 @@
 // "Ask by voice": the doctor presses, asks and pauses. No "chart" is needed, and nothing between the press and the pause is dictated (lib/useDictation.ts cuts it out).
 // Two decisions, both pure (e2e/assistant_unit.mjs): when is the question over, and what in it was asked.
 import { FPS, spoken } from "../speech/cut.ts";
-import { bare, questions, type Found } from "./ask.ts";
+import { EYE as TERMS } from "../speech/eyewords.ts";
+import { bare, questions, type Eye, type Found } from "./ask.ts";
 
-/** `lv` = loudness since the press. Over = something was said and then nothing for a moment; after a word or two ("Um", "The") the wait is longer. Nobody speaks at all, or it never gets quiet: over, too. */
+/** The longest question. Then it is cut in the quietest moment of the last seconds, never in the middle of a word. */
+export const LONGEST = 25;
+/** `lv` = loudness since the press. Over = something was said and then nothing for a moment (people stop to think: "What was the pressure ... before the laser?"); after a word or two the wait is longer. */
 export function ended(lv: number[], faint: number): boolean {
   const said = spoken(lv, faint), quiet = (secs: number) => lv.length >= secs * FPS && spoken(lv, faint, Math.floor(lv.length - secs * FPS)) < 0.06;
-  return said < 0.25 ? lv.length >= 7 * FPS : quiet(said < 0.8 ? 1.7 : 0.9) || lv.length >= 15 * FPS;
+  return said < 0.25 ? lv.length >= 7 * FPS : quiet(said < 0.8 ? 1.8 : 1.2) || lv.length >= LONGEST * FPS;
 }
 
-const PUT = /\?\s*$|^\s*(?:and |so |also )?(?:what|when|why|who|which|how|where|was|were|did|does|do|has|have|had|is|are|show|open|any|list|tell me|find|close|repeat)\b/i, FILLER = /^(?:[\s.,!?]|\b(?:um+|uh+|hm+|mm+|er|erm|so|okay|ok|and|the|you)\b)*$/i;
-const free = (words: string): Found => ({ what: "free", eye: null, words, start: 0, end: 0 });
 // Ordinary ways to ask for what the assistant has an answer of its own for. Only here: nothing asked by press can be a dictated sentence, so these need no "chart" and no exact wording of theirs.
 const SHE = "(?:she|he|they|the patient|this patient)", LAST = "(?: last time| last visit| at the last visit)";
 const SAME: [RegExp, string][] = [
@@ -20,31 +21,106 @@ const SAME: [RegExp, string][] = [
   [new RegExp(`^(?:any (?:eye )?(?:surger(?:y|ies)|operations?|procedures?|lasers?)|what (?:surgeries|operations|procedures|treatments) (?:has|have) ${SHE} had|(?:has|have) ${SHE} had (?:any )?(?:eye )?(?:surger(?:y|ies)|operations?|procedures?))$`, "i"), "show treatments"],
   [/^(?:what (?:is|was) the )?highest pressure ever$/i, "highest pressure"],
 ];
-const plainly = (s: string) => { const t = bare(s).replace(/[\s.?!]+$/, ""); return SAME.find(([re]) => re.test(t))?.[1] ?? bare(s).replace(/\b(?:the )?right(?: eye)? and (?:the )?left eye\b|\b(?:the )?left(?: eye)? and (?:the )?right eye\b/i, "both eyes"); };
-/** One of our wordings, whole? */
-const known = (s: string): Found | null => { const q = questions(`Chart, ${plainly(s)}`); return q.length === 1 && q[0].start === 0 ? { ...q[0], words: s, start: 0, end: 0 } : null; };
-// How a dictated sentence begins. The engine often writes only a comma between a question and the finding that is dictated right behind it: "Last pressure, right eye, cornea clear in the left eye."
-const FINDING = /^(?:(?:the |a )?(?:(?:right|left|both) eyes?,? )?(?:lids?|lashes|lacrimal|conjunctivae?|sclerae?|corneas?|anterior chambers?|chambers?|iris|irides|lens(?:es)?|cataracts?|vitreous|discs?|optic|nerves?|cups?|macula[er]?|fovea|vessels|periphery|retinas?|pupils?|angles?|slit lamp|exam|fundus|dilated|pressure is|vision is|assessment|impression|plan|return|follow|start|stop|continue|refer)\b)/i;
-/** The known question at the beginning of a sentence whose rest is plainly dictated. */
-function before(s: string): { q: Found; rest: string } | null {
-  for (const m of [...s.matchAll(/,\s+/g)].reverse()) { const rest = s.slice(m.index + m[0].length), q = FINDING.test(rest) && /\S\s+\S/.test(rest) && !/\?\s*$/.test(rest) ? known(s.slice(0, m.index).trim()) : null; if (q) return { q, rest }; }
+const HELLO = /^(?:(?:ok(?:ay)?|so|hey|hi|well|um+|uh+|let(?:'|\u2019)?s see|please|and|now|(?:can|could) you(?: please)? (?=show|tell|open|give|read|pull|find)|i(?:(?:'|\u2019)d| would) like to (?:see|know)|i (?:want|need) to (?:see|know)|i need|let me see|remind me(?: of)?|do you know)[ ,]+)+/i;
+/** "Wait. Last pressure left eye?" A "no" is not one of these: it may be the last word dictated before the press. */
+const WAIT = /^(?:(?:oh|oops|wait|sorry|actually|hold on|one (?:moment|second))\b[.,!\s]+)+/i;
+const plainly = (s: string) => { const t = bare(s).replace(WAIT, "").replace(HELLO, "").replace(/[,\s]+(?:please|thanks|thank you)(?: very much| so much| a lot)?(?=[\s.?!]*$)/i, "").replace(/[\s.?!]+$/, ""), same = SAME.find(([re]) => re.test(t)); return same ? same[1] : t.replace(/\b(?:the )?right(?: eye)? and (?:the )?left eye\b|\b(?:the )?left(?: eye)? and (?:the )?right eye\b/i, "both eyes"); };
+/** One of our wordings, whole? "Thank you" is politeness here (and what the engine likes to hear in silence): it closes nothing. */
+const known = (s: string): Found | null => { if (POLITE.test(s)) return null; const q = questions(`Chart, ${plainly(s)}`); return q.length === 1 && q[0].start === 0 ? { ...q[0], words: s, start: 0, end: 0 } : null; };
+
+const FILLER = /^(?:[\s.,!?]|\b(?:um+|uh+|hm+|mm+|er|erm|so|okay|ok|and|the|you|thanks?|thank you|very much|please|bye)\b)*$/i, POLITE = /^[\s.,!?]*(?:please|(?:ok(?:ay)?,? )?(?:thanks|thank you)(?: a lot| very much| so much)?)[\s.,!?]*$/i, OFF = /^(?:never ?mind|cancel(?: that)?|stop)[.!]*$/i;
+const ASK = /^(?:what|when|why|who|which|how|where|was|were|did|does|do|has|have|had|is|are|any|show|open (?:the|her|his|up)|find|tell me|give me|pull|bring|compare|list|look|search|check|latest|last|lowest|previous|can you|could you)\b/i, MARK = /\?\s*$/;
+const asking = (s: string) => ASK.test(s.replace(HELLO, "").trim()), marked = (s: string) => MARK.test(s) && /[a-z]/i.test(s);
+const terms = new Set([...TERMS.map((w) => w.toLowerCase()), ..."lids lid lashes conj lens lenses iris iol pciol pseudophakia pseudophakic phakic cell cells flare ulcer ulcers clear flat normal quiet trace drusen fluid edema hemorrhage hemorrhages guttata guttae scar plus tear tears attached detached cup disc discs pink sharp stable worse better assessment impression plan return start stop continue refer pvd ns rapd pupil pupils abrasion blepharitis visual repeat chalazion membrane floaters injected follow".split(" ")]);
+const STATE = /\b(?:clear|flat|normal|quiet|deep|round|reactive|intact|pink|sharp|healthy|unremarkable|plus|trace|injected|attached|detached|ulcers?|edema|drusen|hemorrhages?|scars?|abrasion|infiltrate|tears?|fluid|cells?|flare)\b/i;
+const STRUCTURE = /^(?:(?:the |a |no )?(?:(?:right|left|both) eyes?,? )?(?:lids?|lashes|conj\w*|scler\w*|corneas?|corneal|anterior chambers?|chambers?|iris|irides|lens(?:es)?|vitreous|discs?|optic nerves?|nerves?|macula[er]?|fovea|vessels|periphery|retinas?|pupils?|angles?)|assessment|impression|plan)\b/i;
+/** A sentence that is dictated, whatever button was pressed. */
+const dictated = (s: string) => !MARK.test(s) && !asking(s) && STRUCTURE.test(s.trim()) && (STATE.test(s) || /^(?:assessment|impression|plan)\b/i.test(s.trim()));
+/** Two words or more, one of them of an exam or a plan. */
+const exam = (s: string) => !MARK.test(s) && /\S\s+\S/.test(s) && (s.toLowerCase().match(/[a-z]+/g) ?? []).some((w) => terms.has(w));
+/** Behind a comma of a free question: a value, an eye beside other words, or what the patient says is dictated too ("Why was timolol stopped, vision 20/40 right eye"). */
+const beside = (s: string) => dictated(s) || exam(s) || (!MARK.test(s) && !PART.test(s) && !SORRY.test(s) && /\S\s+\S/.test(s) && (/\d/.test(s) || (/\b(?:right|left|both) eyes?\b/i.test(s) && !eyeOf(s)) || /^(?:she|he|they|(?:the )?patient|no|denies|reports)\b/i.test(s)));
+/** What may follow a question behind a comma and still be part of it. Everything else there is dictated ("Last pressure right eye, PCIOL centered"). */
+const PART = /^(?:(?:with(?:out)?|before|after|since|during|in|at|from|on|by|under|and|or|but|not|the|last|this|ever|please|today|now|then|her|his|for|of)\b)/i, SEP = /\s*[,;:]\s+|\s+[-\u2013\u2014]\s+/g;
+
+const EYES: [RegExp, Exclude<Eye, null>][] = [[/^(?:both(?: eyes)?|o\.?\s?u\.?)$/i, "OU"], [/^(?:right(?: eye)?|o\.?\s?d\.?)$/i, "OD"], [/^(?:left(?: eye)?|o\.?\s?s\.?)$/i, "OS"]];
+const eyeOf = (s: string): Exclude<Eye, null> | null => { const t = s.replace(/^[\s,.]*(?:(?:in|of|for|on) )?(?:the )?/i, "").replace(/[\s,.?!]+$/, ""); return EYES.find(([re]) => re.test(t))?.[1] ?? null; };
+const names = /\b(?:right|left|both) eyes?\b|\bO\.?\s?[DSU]\b/;
+const SORRY = /^[\s,]*(?:(?:no|oh|oops|sorry|wait|actually|correction|i mean|i meant|excuse me|scratch that|make that|rather|not that)\b[\s,.]*)+/i, SORRY_END = /[\s,]+(?:sorry|i mean|i meant|rather|actually|correction)[\s.,!?]*$/i;
+/** "Sorry, left eye." / "No, last vision." / "Left eye." behind a question: part of it. `more` = something is dictated behind it, and then an eye by itself may be the heading of that. */
+function corrected(q: Found, s: string, more: boolean): Found | null {
+  const t = s.replace(SORRY, "").replace(SORRY_END, ""), again = t !== s, words = `${q.words} ${s}`.trim(), eye = eyeOf(t.replace(/^and\s+/i, "")), and = /^\s*and\b/i.test(t);
+  if (eye && (again || and || !more)) return { ...q, words, eye: again && !and ? eye : q.eye && q.eye !== eye ? null : eye };
+  const other = again ? known(t) : null; return other && other.what !== "same" ? { ...other, words } : null;
+}
+/** The part of the raw sentence that belongs to `end`, the end of its words: a place where words are missing travels with what stands beside it. */
+const tail = (raw: string, end: string) => { let i = raw.length, n = end.replace(/\s/g, "").length; while (i > 0 && n > 0) { i--; if (/\S/.test(raw[i]) && !GAP.test(raw[i])) n--; } while (i > 0 && (GAP.test(raw[i - 1]) || (raw[i - 1] === " " && i > 1 && GAP.test(raw[i - 2])))) i--; return raw.slice(i); };
+/** A question, and behind a comma something that corrects it or is dictated. `rest` = how much of the end that is. */
+function before(s: string): { q: Found; rest: number } | null {
+  let eyed: { q: Found; rest: number } | null = null, all = [...s.matchAll(SEP)];
+  for (const m of [...all].reverse()) {
+    const front = s.slice(0, m.index).trim(), rest = s.slice(m.index + m[0].length), q = known(front); if (!q) continue;
+    const fix = corrected(q, rest, false); if (fix && SORRY.test(rest)) return { q: { ...fix, words: s.trim() }, rest: 0 };
+    if (MARK.test(rest) || (PART.test(rest) && !exam(rest))) continue;
+    // "Last pressure, left eye, corneal ulcer.": whose is the eye? It stays with the finding, and the question is answered for both
+    if (all.length > 1 && eyeOf(front.split(/[,;:]/).at(-1)!) && !names.test(rest.split(/[,.]/)[0])) { eyed = { q, rest: rest.length }; continue; }
+    return { q, rest: rest.length };
+  }
+  if (eyed) return eyed;
+  if (asking(s)) for (const m of all) { const rest = s.slice(m.index + m[0].length); if (beside(rest)) { const words = s.slice(0, m.index).trim(), a = words.split(SEP), eye = a.length > 1 && eyeOf(a.at(-1)!) && !names.test(rest.split(/[,.]/)[0]); return { q: free(eye ? words.slice(0, words.lastIndexOf(a.at(-1)!)).replace(/[\s,;:]+$/, "") : words), rest: rest.length + (eye ? s.slice(words.lastIndexOf(a.at(-1)!), m.index + m[0].length).length : 0) }; } }
   return null;
 }
-/** The questions in it. While somebody dictates (`live`), a sentence behind a question that is none itself is the doctor going on without a pause: it goes into the text (`rest`). */
+const free = (words: string): Found => ({ what: "free", eye: null, words, start: 0, end: 0 });
+/** One character for a place where somebody spoke and no words came (useDictation.ts `lost`): it goes where the words beside it go, and never out of the text because a question stood near it. */
+export const gap = (i: number) => String.fromCharCode(0xe000 + i);
+const GAP = /[\ue000-\uf8ff]/, GAPS = /[\ue000-\uf8ff]/g;
+const SHORT = /(?:^|[\s(])(?:dr|mr|mrs|ms|st|vs|approx|[a-z](?:\.[a-z])+)$/i;
+/** Sentences. "Dr. Kim", "b.i.d. stopped" and "30.5" do not end one, a gap at the edge of one stands by itself. */
+function sentences(text: string): { s: string; raw: string }[] {
+  const out: string[] = []; let from = 0;
+  for (const m of text.matchAll(/[.?!]+(?=[\s\ue000-\uf8ff]|$)/g)) { const next = text.slice(m.index + m[0].length).replace(GAPS, "").trimStart()[0] ?? ""; if (m[0] === "." && SHORT.test(text.slice(from, m.index)) && (/[a-z]/.test(next) || !/\.[a-z]$/i.test(text.slice(0, m.index))) && next) continue; out.push(text.slice(from, m.index + m[0].length)); from = m.index + m[0].length; }
+  out.push(text.slice(from));
+  return out.flatMap((x) => { const m = /^([\s\ue000-\uf8ff]*)([^]*?)([\s\ue000-\uf8ff]*)$/.exec(x)!, lone = (g: string) => (g.match(GAPS) ?? []).map((raw) => ({ s: "", raw })); return [...lone(m[1]), ...(m[2] ? [{ s: m[2].replace(GAPS, " ").replace(/\s+/g, " ").trim(), raw: m[2] }] : []), ...lone(m[3])]; });
+}
+/** What was asked, and `rest` = what was dictated in the same breath: while somebody dictates (`live`) it goes into the text, and the page says so. No word is in neither, except "um".
+ *  While dictating a question is ONE sentence (with its correction, and "She had a laser. When was that?"): everything else is dictated, whatever it sounds like. */
 export function heard(text: string, live: boolean): { asks: Found[]; rest: string } {
-  const parts = (text.replace(/\b(dr|mr|mrs|ms)\.(?=\s)/gi, "$1").match(/[^.?!]*(?:[.?!](?!\s|$)[^.?!]*)*[.?!]*\s*/g) ?? []).filter((s) => s.trim()), asks: Found[] = [];
-  if (FILLER.test(text)) return { asks, rest: "" };
-  let i = 0;
-  while (i < parts.length) {
-    let n = Math.min(4, parts.length - i), q: Found | null = null;
-    for (; n > 0 && !q; n--) q = known(parts.slice(i, i + n).join("").trim());          // the longest first: "Last pressure. Right eye."
-    if (q) { asks.push(q); i += n + 1; continue; }
-    const split = before(parts[i]); if (split) { asks.push(split.q); parts[i] = split.rest; break; }
-    if (asks.length && !PUT.test(parts[i])) break;
-    const mark = parts.slice(i).findIndex((s) => /\?\s*$/.test(s)), end = asks.length || mark >= 0 ? i + Math.max(0, mark) + 1 : parts.length;      // "She had a laser. When was that?"
-    asks.push(free(parts.slice(i, end).join("").trim())); i = end;
+  const parts: { s: string; raw: string }[] = [], asks: Found[] = [], rest: string[] = [];
+  for (const x of sentences(text)) { const p = parts.at(-1); if (p?.s && x.s && (!`${p.s} `.replace(WAIT, "").trim() || (parts.length > 1 && !p.s.replace(SORRY, "").replace(/[\s.,!?]/g, ""))) && (eyeOf(x.s) || known(x.s))) { p.s += ` ${x.s}`; p.raw += ` ${x.raw}`; } else parts.push(x); }      // "Sorry. Left eye."
+  if (FILLER.test(text.replace(GAPS, ""))) return { asks, rest: live ? parts.filter((p) => !p.s).map((p) => p.raw).join(" ") : "" };
+  const from = (i: number, n: number) => parts.slice(i, i + n).map((p) => p.s).join(" "), whole = (i: number, n: number) => parts.slice(i, i + n).every((p) => p.s), question = (p: string) => !!known(p) || (marked(p) && asking(p));
+  const told = (i: number) => parts.slice(i).some(({ s }) => s && !POLITE.test(s) && !FILLER.test(s) && !question(s)), later = (i: number) => parts.slice(i).some(({ s }) => s && (known(s) || marked(s)));
+  const put = (i: number) => { rest.push(parts[i].raw); };
+  for (let i = 0; i < parts.length;) {
+    const { s, raw } = parts[i], q = asks.at(-1);
+    if (!s) { if (live) put(i); i++; continue; }
+    if (POLITE.test(s) || FILLER.test(s) || (OFF.test(s) && q && !told(i + 1))) { if (q) q.words += ` ${s}`; i++; continue; }
+    const fix = q && !rest.length ? corrected(q, s, live && told(i + 1)) : null; if (fix) { asks[asks.length - 1] = fix; i++; continue; }
+    if (live && !q && eyeOf(s) && later(i + 1)) { put(i); i++; continue; }      // "Left eye. Last pressure?": the eye of the finding before the press, or of the question? It stays in the text, and the page shows it
+    let n = Math.min(4, parts.length - i), hit: Found | null = null;
+    for (; n > 0; n--) { const w = from(i, n); hit = whole(i, n) ? known(w) : null; if (hit && q && !marked(w) && !asking(w)) hit = null; if (hit && n > 1 && live && eyeOf(parts[i + n - 1].s) && told(i + n)) hit = null; if (hit) break; }      // the longest first: "Last pressure. Right eye."
+    if (hit && !(q && hit.what === "close")) { asks.push(hit); i += n; continue; }
+    if (live) {
+      const split = !q ? before(s) : null; if (split) { asks.push(split.q); if (split.rest) rest.push(tail(raw, s.slice(s.length - split.rest))); i++; continue; }
+      if (asking(s) && (marked(s) || !(q || rest.length))) { asks.push(free(s)); i++; continue; }
+      const next = parts[i + 1]?.s ?? "", told2 = /^(?:she|he|they|the patient|there)\b/i.test(s) && marked(next) && /\b(?:that|it|this|then|those)\b/i.test(next) && !known(next) && !exam(s);      // "She had a laser in March. When was that?"
+      if (!q && told2) { asks.push(free(`${s} ${next}`)); i += 2; continue; }
+      if (q || rest.length || later(i + 1) || dictated(s)) { put(i); i++; continue; }
+      asks.push(free(s)); i++; continue;
+    }
+    const split = !q ? before(s) : null; if (split && exam(s.slice(s.length - split.rest))) { asks.push(split.q); if (split.rest) rest.push(s.slice(s.length - split.rest)); i++; continue; }
+    if (asking(s) && (!q || marked(s))) { asks.push(free(s)); i++; continue; }
+    if (q) { rest.push(s); i++; continue; }
+    const mark = parts.slice(i).findIndex((x) => marked(x.s)), end = mark >= 0 ? i + mark + 1 : parts.length; asks.push(free(from(i, end - i))); i = end;
   }
-  const rest = parts.slice(i).join("").trim();
-  if (rest && !live) { const q = asks.at(-1)!; q.words = `${q.words} ${rest}`; }         // nothing is being dictated: it is shown with the question
-  return { asks, rest: live ? rest : "" };
+  const said = rest.join(" ").replace(/ +/g, " ").trim();
+  if (!live && said) { if (asks.length) asks[asks.length - 1].words += ` ${said}`; else asks.push(free(said)); }         // nothing is being dictated: it is shown with the question
+  return { asks, rest: live ? said : "" };
+}
+/** Said soon after an answered question by press, and by the sound of it still a part of that question: "before the laser?", "sorry, left eye". It stays in the text; the page offers to answer the whole question instead. */
+export function joined(before: string, said: string): Found | null {
+  const s = said.trim(), t = s.replace(SORRY, ""), and = s.replace(/^and\s+/i, ""), ask = (x: string) => heard(x, false).asks.at(-1) ?? null; if (!s) return null;
+  if (/\b(?:the|before|after|in|of|on|since|an?|her|his|for|to|and|with|under|at)[\s.?\u2026]*$/i.test(before) && s.split(/\s+/).length <= 6 && !exam(s)) return ask(`${before.replace(/[\s.?\u2026]+$/, "")} ${s}`);
+  if (eyeOf(s) || eyeOf(and) || (t !== s && (eyeOf(t) || known(t))) || (and !== s && known(and))) return ask(`${before.replace(/[\s.?]+$/, "")}. ${s}`);
+  return /^[^.!?]{1,80}\?$/.test(s) ? known(s) ?? ask(`${before.replace(/[\s.?]+$/, "")} ${s}`) : null;
 }

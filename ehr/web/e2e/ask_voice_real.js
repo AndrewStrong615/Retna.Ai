@@ -10,7 +10,7 @@ const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
-const CLIPS = Object.fromEntries(['press', 'press_eye', 'press_on', 'cornea', 'after'].map((n) => [n, fs.readFileSync(`${__dirname}/speech/ask_${n}.ogg`).toString('base64')]));
+const CLIPS = Object.fromEntries(['press', 'press_eye', 'press_on', 'press_heading', 'press_sorry', 'press_thanks', 'cornea', 'after'].map((n) => [n, fs.readFileSync(`${__dirname}/speech/ask_${n}.ogg`).toString('base64')]));
 // The room: one microphone; `__say(name)` = the doctor speaks. Everything the PAGE plays is noted, and heard by the microphone as loud as `__echo` says.
 const ROOM = (clips) => {
   window.__echo = 0; window.__played = [];
@@ -88,14 +88,21 @@ async function apiLogin(seeded) {
     check(/timolol/i.test(await box.inputValue()) && await text() === '', 'the box has the new words'); await box.focus(); await page.keyboard.type('any allergies'); check(await box.inputValue() === 'any allergies', 'typing replaces them'); await box.fill('');
     await page.getByTestId('not-asked').first().click(); check(/why was/i.test(await text()), 'what was no question goes into the text'); await page.fill('#tx', ''); await page.keyboard.press('Escape');
 
+    await button.click(); await state('hearing'); await wait(300); await say('press_thanks'); await answered('^Left eye'); await wait(400); check(await text() === '' && await page.getByTestId('answer').count() > 0, '“thank you” closes nothing: ' + await box.inputValue()); await page.keyboard.press('Escape');
+
     // 2. in the middle of a dictation
     await mic.click(); await page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 }); await wait(1200);
     await say('cornea'); await wait(150); await button.click(); await wait(500); check(await phase() === 'recording' && /not dictated/.test(await page.getByTestId('assistant').innerText()), 'the page says that this is not dictated');
     end = await say('press_eye'); await answered('Right eye: 17 today, 18 on'); console.log(`    during a dictation after ${((await page.evaluate((e) => performance.now() - e, end)) / 1000).toFixed(1)} s`);
     await wait(6000); await say('after'); await has('cornea[^]*macula'); check(!/pressure|17|18|november|december|october/i.test(await text()), 'before the press and after the answer: dictated, the question not: ' + await text());
     check(await phase() === 'recording', 'the dictation went on');
-    await wait(1500); await page.fill('#tx', ''); await button.click(); await wait(400); await say('press_on'); await has('cornea clear'); check(!/pressure/i.test(await text()), 'a finding said behind the question without a pause is dictated: ' + await text()); await wait(6000);
+    await wait(1500); await page.fill('#tx', ''); await button.click(); await wait(400); await say('press_on'); await has('cornea clear'); check(!/pressure/i.test(await text()) && /in your text: .*clear/i.test(await page.getByTestId('assistant-note').innerText()), 'a finding said behind the question without a pause is dictated: ' + await text()); await wait(6000);
     await page.fill('#tx', ''); await button.click(); await wait(400); await say('after'); await page.keyboard.press('Escape'); await has('macula'); check(!(await button.getAttribute('data-asking')), 'never mind: what was said is dictated');
+    // what belongs to the question, and what does not
+    await wait(1500); await page.fill('#tx', ''); await page.focus('#tx'); await page.keyboard.press('F9'); await state('hearing'); await wait(400); await say('press_sorry'); await answered('^Left eye: 16 today'); check(await text() === '', 'F9 asks from inside the text box, and a correction belongs to the question: ' + await box.inputValue());
+    await wait(6000); await button.click(); await wait(500); await say('press_heading'); await has('ulcer'); check(/^\W*left eye\W+corneal? ulcer/i.test(await text()), 'the eye of a finding stays with the finding: ' + await text()); await wait(6000);
+    const were = async () => +/\d+/.exec(await page.locator('.asst details summary').filter({ hasText: 'Asked before' }).innerText())[0], n0 = await were(); await page.fill('#tx', ''); await wait(500); await button.click(); await wait(100); await button.click(); await wait(400); await say('press_eye'); await wait(1400); await button.click(); await state('hearing'); await wait(300); await say('press_sorry'); await answered('^Left eye: 16 today'); await wait(3000); check(await text() === '' && await were() === n0 + 2, 'a press twice in a moment is one, and the next question does not wait for the answer: ' + await text());
+    await page.getByTestId('over-open').click(); await page.getByTestId('record-sheet').waitFor(); await wait(5000); await button.click(); await state('hearing'); await page.keyboard.press('Escape'); await state(''); check(await page.getByTestId('record-sheet').count() === 1, 'Escape ends the question, the record stays'); await page.keyboard.press('Escape'); check(await page.getByTestId('record-sheet').count() === 0, 'and the next one closes it');
     // Stop, while a question is being said: it is the question that ends, no word of it is dictated
     await wait(1500); await page.fill('#tx', ''); await button.click(); await wait(400); await say('press_eye'); await mic.click(); await state(''); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
     check(await text() === '' && await open() === 0, 'Stop ends both, and the question is not dictated: ' + await text());

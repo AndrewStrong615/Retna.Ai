@@ -15,7 +15,7 @@ import { Found } from "./Found";
 import { OverTime } from "./OverTime";
 import { LastExam } from "./Unchanged";
 import { useEffect, useRef, useState } from "react";
-import { shortcutBlocked } from "@/lib/keys";
+import { dialogOpen, shortcutBlocked } from "@/lib/keys";
 import type { useDictation } from "@/lib/useDictation";
 
 export type Helper = ReturnType<typeof useAssistant>;
@@ -35,11 +35,11 @@ type Mic = Pick<ReturnType<typeof useDictation>, "asking" | "question" | "unask"
 export function Assistant({ a, live, off, mic }: { a: Helper; live: boolean; off: boolean; mic: Mic }) {
   const [q, setQ] = useState(""), shown = useRef(""), now = useRef({ mic, on: false }); now.current = { mic, on: a.mode !== "off" && !off };
   // what was asked by voice stands in the box, where a misheard word can be corrected; what somebody is typing there stays
-  useEffect(() => { if (a.said) { setQ((old) => (!old || old === shown.current ? a.said : old)); shown.current = a.said; } }, [a.said]);
-  // A = ask by voice (also a foot pedal set to that key: at the slit lamp both hands are busy); Escape = never mind
+  useEffect(() => { const was = shown.current; if (a.said) { setQ((old) => (!old || old === was ? a.said : old)); shown.current = a.said; } }, [a.said]);
+  // A = ask by voice; F9 = the same, also while the cursor is in a text box (a foot pedal set to it: at the slit lamp both hands are busy). Escape = never mind, and then it closes nothing
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) now.current.mic.unask(); else if (e.key.toLowerCase() === "a" && !e.shiftKey && now.current.on && !shortcutBlocked(e)) { e.preventDefault(); now.current.mic.question(); } };
-    addEventListener("keydown", k); return () => removeEventListener("keydown", k);
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") { if (!e.defaultPrevented && !dialogOpen() && now.current.mic.unask()) e.preventDefault(); } else if (((e.key.toLowerCase() === "a" && !shortcutBlocked(e)) || (e.key === "F9" && !shortcutBlocked(e, { allowTyping: true }))) && !e.shiftKey && now.current.on) { e.preventDefault(); now.current.mic.question(); } };
+    addEventListener("keydown", k, true); return () => removeEventListener("keydown", k, true);
   }, []);
   const hears = mic.asking === "hearing";
   const last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
@@ -52,7 +52,7 @@ export function Assistant({ a, live, off, mic }: { a: Helper; live: boolean; off
         {!last && <p className="small muted">{live ? "Say" : "While you dictate, say"} “Chart, last pressure, right eye?”, or press Ask by voice and just ask.{a.mode === "aloud" && " The patient hears the answer."}</p>}
         <form className="askbox" onSubmit={(e) => { e.preventDefault(); if (q.trim()) { a.type(q); setQ(""); } }}>
           <input value={q} onChange={(e) => setQ(e.target.value)} onFocus={(e) => { if (q && q === shown.current) e.target.select(); }} maxLength={300} aria-label="Ask about this patient" title="Ask about this patient" placeholder="Why was timolol stopped?" data-testid="ask-box" /><button disabled={!q.trim()} data-testid="ask-go">Ask</button></form>
-        <p className="byvoice"><button className={hears ? "rec" : ""} aria-pressed={hears} onClick={(e) => { if (e.detail < 2) mic.question(); }} disabled={off || mic.asking === "opening" || mic.asking === "reading"} data-testid="ask-voice" data-asking={mic.asking}>{hears ? "Listening: ask now" : mic.asking === "opening" ? "Opening the microphone…" : mic.asking === "reading" ? "Reading your question…" : <>Ask by voice <kbd>A</kbd></>}</button>
+        <p className="byvoice"><button className={hears ? "rec" : ""} aria-pressed={hears} onClick={(e) => { if (e.detail < 2) mic.question(); }} disabled={off || mic.asking === "opening"} title="Key A. F9 works while you type, too: set a foot pedal to it." data-testid="ask-voice" data-asking={mic.asking}>{hears ? "Listening: ask now" : mic.asking === "opening" ? "Opening the microphone…" : mic.asking === "reading" ? "Reading your question…" : <>Ask by voice <kbd>A</kbd></>}</button>
           {hears && <button className="mini" onClick={mic.unask} data-testid="ask-never">Never mind</button>} <span className="small muted" role="status">{hears ? (live ? "This is not dictated. Pause, and the dictation goes on." : "Then pause.") : ""}</span></p>
         {DEMO && <AskByPress a={a} live={live} />}
         {last && <div aria-live={a.mode === "screen" ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className="ans" data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>}
@@ -60,7 +60,7 @@ export function Assistant({ a, live, off, mic }: { a: Helper; live: boolean; off
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}
         {a.years && <button className="mini" onClick={() => a.type("pressure history")} data-testid="over-open">Over the years</button>} {a.injected && <button className="mini" onClick={() => a.open("before")} data-testid="injection-check">Injection check</button>}
         {before.length > 0 && <details><summary>Asked before ({before.length})</summary><ul>{before.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>}
-        <details><summary>What it understands</summary><p>Any question about this patient, typed above, asked after a press on “Ask by voice”, or said in the dictation as “Chart, why was timolol stopped?”: it shows the entries of the record that hold those words. Answered aloud:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
+        <details><summary>What it understands</summary><p>Any question about this patient, typed above, asked after a press on “Ask by voice” (A, or F9 while the cursor is in a text box: a foot pedal can be set to F9), or said in the dictation as “Chart, why was timolol stopped?”: it shows the entries of the record that hold those words. Answered aloud:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
     </div>);
 }
 

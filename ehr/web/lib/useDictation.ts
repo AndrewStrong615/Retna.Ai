@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { cutNow, faintLevel, FPS, FRAME, lastPause, levels, nobody, pauseAt, quietest, RATE, speechLevel, spoken } from "./speech/cut.ts";
 import { endsAsking } from "./assistant/ask.ts";
 import { judge } from "./assistant/own.ts";
-import { ended } from "./assistant/press.ts";
+import { ended, gap, heard } from "./assistant/press.ts";
 import type { Assist } from "./assistant/useAssistant";
 import type { Playing } from "./assistant/voice";
 import { fill, mark, MISSING, placeKey, questions, type Wrote } from "./speech/open.ts";
@@ -71,7 +71,7 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
   const ready = useRef(false);
 
   const [asking, setAsking] = useState<"" | "opening" | "hearing" | "reading">("");      // a question by press
-  const press = useRef<{ at: number; cut: boolean } | null>(null), alone = useRef(false);   // cut = its piece has begun; alone = the microphone is on for this question only
+  const press = useRef<{ at: number; frame: number; cut: boolean } | null>(null), alone = useRef(false), bounce = useRef(0);   // frame = where in the segment; cut = its piece has begun; alone = the microphone is on for this question only; bounce = the last press of all
   const helper = useRef(assist); helper.current = assist;  // a ref: the worker and the clock below live longer than one render
   const over = useRef<Playing | null>(null);              // the assistant's voice is (or was) in the growing segment
   const met = useRef<Playing | null>(null);               // the last one the dictation knows of: one answer is one piece
@@ -80,7 +80,11 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
   const see = (t: string) => { shown.current = t; setPartial(t); };
   // One finished piece goes into the dictation: its form tidied, names from this patient's chart and misheard eye words written, passages without words marked.
   const write = ({ audio: sound, text, lost, said: began, own, question }: Piece) => {
-    if (question) { text = answered(text ?? "", question, lost.length > 0); lost = []; }      // what is left of it was said behind the question: dictated
+    if (question && (question === "alone" || text?.trim() || !lost.length)) {      // what is left of it was said behind the question: dictated, and what was not heard there is marked like everywhere else
+      const whole = text ?? "", at = lost.map((l) => Math.min(l.at, whole.length)), marks = lost; let put = "", o = 0; at.forEach((a, k) => { put += whole.slice(o, a) + ` ${gap(k)} `; o = a; });
+      const rest = answered(put + whole.slice(o), question, lost.length > 0); text = ""; lost = [];
+      for (const c of rest) { const k = c.charCodeAt(0) - 0xe000; if (k >= 0 && k < marks.length) lost.push({ ...marks[k], at: text.length }); else text += c; }
+    } else if (question) { quit(); helper.current?.sorry("The question was not heard. Its sound is marked in your text."); }
     let words = text ?? "", mine = own == null; const sounds: Record<string, Float32Array> = {};   // mine: these are the doctor's words, and may be a question
     if (own != null) {   // somebody else's words in it are never guessed at: the physician hears the sound and decides
       const what = judge(own.text, words, lost.length > 0, levels(sound), room.current, own.until); if (what === "mute") helper.current?.echoed(); if (what === "drop" || (what === "keep" && !lost.length && helper.current?.hushed(words))) return;
@@ -102,8 +106,9 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
     if (Object.keys(sounds).length) setClips((c) => ({ ...c, ...sounds }));
     onCommit(named.text);
   };
-  const answered = (words: string, how: "live" | "alone", part: boolean) => { setAsking((a) => (a === "reading" ? "" : a)); return helper.current ? helper.current.heard(words, how === "live", part) : how === "live" ? words : ""; };
-  const owed = () => [...due.current.values()].filter((p) => !p.question).length;            // dictated pieces without their words
+  const quit = () => setAsking((a) => (a === "reading" && ![...due.current.values()].some((p) => p.question) ? "" : a));      // another question may still be read
+  const answered = (words: string, how: "live" | "alone", part: boolean) => { quit(); return helper.current ? helper.current.heard(words, how === "live", part) : heard(words, how === "live").rest; };
+  const owed = () => [...due.current.values()].filter((p) => p.question !== "alone").length;            // pieces without their words that may hold dictated ones: also a question asked while dictating
   const settle = () => {
     for (const [id, p] of due.current) {   // in the order they were spoken
       if (p.text === null) break;
@@ -124,7 +129,7 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
     press.current = null; alone.current = false;
     const first = all.find((p) => p.text === null);   // the grey words belong to the oldest piece without an answer
     all.forEach((p) => { if (p.text === null) { p.text = p === first ? grey : ""; p.lost = [{ at: p.text.length, from: 0, to: p.audio.length / RATE }]; } write(p); });
-    const lost = all.some((p) => !p.question); setAsking("");
+    const lost = all.some((p) => p.question !== "alone"); setAsking("");
     run.current++; busy.current = false; ready.current = false; segment.current = [];
     stopAudio(); learn();
     worker.current?.terminate(); worker.current = null; setFetching(false);
@@ -187,9 +192,9 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
     const cut = Math.min(all.length, frames * FRAME), end = Math.min(lv.length, frames);
     const samples = all.slice(0, cut), id = ++seq.current;
     if (commit) {
-      const rest = all.slice(cut), v = over.current, own = v ? { text: v.text, until: Math.max(0, Math.min(end, lv.length - Math.floor(((Date.now() - v.until) / 1000) * FPS) + 2)) } : undefined; over.current = null;
-      segment.current = rest.length ? [rest] : []; loud.current = levels(rest); look.current = null;
       const question = press.current?.cut ? (alone.current ? "alone" as const : "live" as const) : undefined;
+      const rest = all.slice(cut), v = over.current, own = v && !question ? { text: v.text, until: Math.max(0, Math.min(end, lv.length - Math.floor(((Date.now() - v.until) / 1000) * FPS) + 2)) } : undefined; over.current = null;
+      segment.current = rest.length ? [rest] : []; loud.current = levels(rest); look.current = null;
       if (question) { press.current = null; setAsking("reading"); if (alone.current) { alone.current = false; stopAudio(); } }
       // silence is not sent: the model invents words for it. A last short word is speech.
       if (nobody(levels(samples), limit, faint) && !(samples.length < RATE / 2 && samples.some((x) => Math.abs(x) > 0.02))) { if (question) answered("", question, false); if (!due.current.size) see(""); return; }
@@ -211,10 +216,14 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
     const fresh = levels(tail(have - done)); loud.current.push(...fresh); if (!talking()) room.current.push(...fresh); if (room.current.length > 60 * FPS) room.current.splice(0, room.current.length - 60 * FPS);
     if (press.current && !press.current.cut) part();
   };
-  // What was said before the press is dictated, to the end of its last word.
+  // What was said before the press is dictated, to the end of its last word. When it was quiet before the press, or the first word of the question had just begun behind a pause, everything from there on is the question: people press and speak at the same moment.
   const part = () => {
-    const lv = loud.current; if (pauseAt(lv, faintLevel(room.current), lv.length - 1) < 0.12 && Date.now() - press.current!.at < 800) return;
-    talking(); send(true); if (press.current) press.current.cut = true;
+    const lv = loud.current, faint = faintLevel(room.current), at = Math.min(press.current!.frame, lv.length);
+    let on = at; for (let i = at - 1; i >= 0 && on - i <= 0.12 * FPS; i--) if (lv[i] > faint) on = i;      // where the word began that was being said at the press ...
+    let calm = 0; while (calm < on && lv[on - 1 - calm] <= faint) calm++;                                  // ... and how long it was quiet before that
+    const begins = at - on <= 0.5 * FPS && (calm === on || calm >= (on === at ? 0.12 : 0.25) * FPS), pause = pauseAt(lv, faint, lv.length - 1) >= 0.12;
+    if (!begins && !pause && Date.now() - press.current!.at < 800) return;
+    talking(); const end = begins ? Math.max(0, on - 5) : pause ? Infinity : quietest(lv, at, lv.length); if (end > 0) send(true, end); if (press.current) press.current.cut = true;
   };
   // Its voice has begun: from here on the segment belongs to it, with everything since the last cut (nobody had spoken in that, else it would not have begun).
   const talking = () => {
@@ -237,7 +246,7 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
     return out;
   };
   const tick = () => {
-    if (press.current) { if (press.current.cut) send(ended(loud.current, faintLevel(room.current))); return; }      // it is read at the first short pause already, and answered when nothing follows
+    if (press.current) { const lv = loud.current; if (press.current.cut) { const end = ended(lv, faintLevel(room.current)); send(end, end && lv.length >= LONGEST * FPS ? quietest(lv, lv.length - 3 * FPS, lv.length) : undefined); } return; }      // it is read at the first short pause already, and answered when nothing follows
     if (talking()) return after();
     const lv = loud.current, limit = speechLevel(room.current), faint = faintLevel(room.current), l = look.current;
     // a question, and then silence: answered now, not at the next pause of a second
@@ -265,7 +274,7 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
       if (mine !== run.current) { stream.getTracks().forEach((t) => t.stop()); return; }   // Stop was pressed (or it failed) while the browser was asking
       // An answer that had ended before the microphone opened is not in the recording. Counted as if it were, the first sentence came back as "words missing", not as words.
-      over.current = null; const last = helper.current?.playing() ?? null; met.current = last && last.until + SETTLE <= Date.now() ? last : null;
+      over.current = null; const last = helper.current?.playing() ?? null; met.current = last && (question || last.until + SETTLE <= Date.now()) ? last : null;      // and one that this press has stopped
       const ctx = new AudioContext(); // the device's own rate; resampled to 16 kHz below
       const node = ctx.createScriptProcessor(4096, 1, 1);
       node.onaudioprocess = (e) => hearing(e.inputBuffer.getChannelData(0), ctx.sampleRate);
@@ -273,7 +282,7 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
       node.connect(ctx.destination);
       audio.current = { ctx, stream, node };
       segment.current = []; loud.current = []; look.current = null;
-      if (question) { press.current = { at: Date.now(), cut: true }; setAsking("hearing"); }
+      if (question) { press.current = { at: Date.now(), frame: 0, cut: true }; setAsking("hearing"); }
       timer.current = window.setInterval(tick, 300);
     } catch (err: any) {
       if (mine !== run.current) return;
@@ -306,17 +315,19 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
 
   /** "Ask by voice". Pressed again: the question is said, no need to wait for the pause. */
   const question = () => {
+    const again = Date.now() - bounce.current < 400; bounce.current = Date.now(); if (again) return;      // a foot pedal bounces
     if (press.current) { if (press.current.cut) send(true); return; }
-    if (!assist || alone.current || asking) return;
+    if (!assist || alone.current) return;
     assist.begin(); assist.hush();
-    if (status === "listening" || status === "loading") { press.current = { at: Date.now(), cut: !audio.current }; setAsking("hearing"); return; }
+    if (status === "listening" || status === "loading") { press.current = { at: Date.now(), frame: loud.current.length, cut: !audio.current }; setAsking("hearing"); return; }
     alone.current = true; setAsking("opening"); setStatus("idle"); setError(""); void start(true);
   };
   /** Never mind: while dictating what was said since the press is dictated like everything else, otherwise it is forgotten. */
   const unask = () => {
-    if (!press.current && !alone.current) return;
+    if (!press.current && !alone.current) return false;
+    if (!alone.current && press.current?.cut && spoken(loud.current, faintLevel(room.current)) > 0.2) helper.current?.sorry("What you said since the press is dictated: it comes into your text.");
     if (alone.current) { run.current++; stopAudio(); segment.current = []; loud.current = []; }
-    press.current = null; alone.current = false; setAsking("");
+    press.current = null; bounce.current = 0; alone.current = false; setAsking([...due.current.values()].some((p) => p.question) ? "reading" : ""); return true;
   };
   useEffect(() => { if (!assist) unask(); }, [!assist]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (assist) assist.free.current = () => !!audio.current && !press.current && spoken(loud.current, faintLevel(room.current)) < 0.06;
