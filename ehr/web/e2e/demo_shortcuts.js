@@ -110,7 +110,7 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   await t.tap('[data-testid=review-sign]'); await t.waitForSelector('[data-testid=sign-dialog]');
   await t.tap('[data-testid=sign-dialog] button:has-text("Back to note")');
   ok(await t.locator('[data-testid=sign-dialog]').count() === 0 && t.url() === turl, 'tap "Back to note" closes the dialog, same patient');
-  await t.tap('[data-testid=review-sign]'); await t.tap('[data-testid=confirm-sign]');
+  await t.tap('[data-testid=review-sign]'); await t.waitForSelector('[data-testid=confirm-sign]:not([disabled])'); await t.waitForTimeout(1000); await t.tap('[data-testid=confirm-sign]');
   await t.waitForSelector('[data-testid=signed-banner]');
   ok(t.url() === turl, 'tap Sign signs the visit on screen');
   await tctx.close();

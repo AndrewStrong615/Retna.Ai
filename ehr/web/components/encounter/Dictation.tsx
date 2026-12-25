@@ -70,7 +70,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       <textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
         placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
       <WordsKept words={w.words} off={busy || signing} />
-      {DEMO && !w.note && !words && !live && <ReadyDictations onPick={w.setText} />}
+      {DEMO && !w.note && !words && !live && <ReadyDictations onPick={w.setText} patient={w.enc?.patient_id} />}
       {dict.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
       {dict.silent && <p role="status" data-testid="speech-silent">Nothing heard yet. If you are speaking, check that the microphone is not muted and that the browser uses the right one.</p>}
       {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}
