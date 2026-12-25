@@ -100,6 +100,8 @@ async function apiLogin(email) {
     await page.screenshot({ path: `${SHOTS}/statements_6_account.png`, fullPage: true });
     let slip = await paper('7_receipt');
     check(slip.length === 1 && ['Receipt', 'Paid $40.00', 'Ada Synthpaper', 'Check', 'Receipt number'].every((x) => slip[0].includes(x)) && !/does not count|Record payment/.test(slip[0]), 'the receipt says who, what, when and how');
+    const other = await page.context().newPage(); await other.goto(WEB + `/statement?id=${ada.patient_id}`); await other.getByTestId('nothing').waitFor();
+    check(await other.getByRole('button', { name: /^Print/ }).count() === 0, 'paid: there is nothing to print again'); await other.close();
     await acc.getByRole('button', { name: 'Entered by mistake' }).click(); await acc.getByLabel('What was wrong').fill('The check came back'); await acc.getByRole('button', { name: 'Void it' }).click();
     await acc.getByText('owes $40.00').waitFor();
     await acc.getByRole('button', { name: 'Receipt', exact: true }).click(); await pressed(2);
@@ -112,7 +114,11 @@ async function apiLogin(email) {
     await page.goto(WEB + `/statement?id=${ben.patient_id}`); await page.getByTestId('too-much').waitFor();
     await page.getByTestId('earlier').getByRole('button', { name: 'Show' }).click(); check(await page.getByTestId('statement-paper').count() === 2, 'the earlier page can be looked at');
     await page.screenshot({ path: `${SHOTS}/statements_10_letter.png`, fullPage: true });
+    // the same page stands open at another desk, which prints first
+    const desk2 = await page.context().newPage(); await desk2.goto(WEB + `/statement?id=${ben.patient_id}`); await desk2.getByRole('button', { name: 'Print', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Print', exact: true }).click(); await pressed(1);
+    await desk2.getByRole('button', { name: 'Print', exact: true }).click(); await desk2.getByText('was printed a moment ago').waitFor(); await desk2.getByRole('button', { name: 'Print it again' }).waitFor();
+    check(onFile(ben) === 2, 'two desks: one letter, and the second desk is told'); await desk2.close();
     const letter = await paper('11_letter');
     check(letter.length === 1 && /Please do not pay our earlier statement of/.test(letter[0]) && /You do not owe us anything now/.test(letter[0]) && !/How to pay|Please pay/.test(letter[0]), 'the letter takes the old page back');
     await page.getByTestId('nothing').getByText('Nothing left to pay').waitFor();

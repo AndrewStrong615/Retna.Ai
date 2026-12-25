@@ -36,8 +36,12 @@ def page(env, h, pid):
     return r.json()
 
 
-def one(env, h, pid, version=None, number=None):
-    return env["client"].post(f"/patients/{pid}/statement", headers=h[DESK], json={"statement_id": number or str(uuid.uuid4()), "version": version or page(env, h, pid)["page"]["version"]})
+def one(env, h, pid, version=None, number=None, seen=None):
+    """The Print button of the patient's page; `seen` = what stood on that screen (as it is now, unless it is older)."""
+    r = env["client"].get(f"/patients/{pid}/statement", headers=h[DESK])
+    seen = seen or (r.json() if r.status_code == 200 else {"printed": []})
+    return env["client"].post(f"/patients/{pid}/statement", headers=h[DESK], json={"statement_id": number or str(uuid.uuid4()), "version": version or seen["page"]["version"],
+                                                                                  "last": seen["printed"][0]["statement_id"] if seen["printed"] else None})
 
 
 def printed(env, h, pid):
@@ -127,7 +131,7 @@ def test_the_same_press_again_gives_the_same_pages(env, h, owing):
     number = str(uuid.uuid4())
     first = batch(env, h, number)
     assert batch(env, h, number) == first
-    last = env["client"].get("/statements", headers=h[DESK]).json()["last_batch"]
+    last = env["client"].get("/statements", headers=h[DESK]).json()["batches"][0]
     assert last["batch"] == number and last["pages"] == len(first["pages"]) and last["printed_by"]
     assert len(owner_rows(env, "SELECT 1 FROM patient_statements WHERE patient_id = %s", pid)) == 1
     # some of it was paid meanwhile: a new page, not the old number
@@ -375,9 +379,106 @@ def test_an_old_press_is_neither_offered_nor_printed_again(env, h, owing):
     old = str(uuid.uuid4())
     batch(env, h, old)
     force(env, "UPDATE patient_statements SET printed_at = printed_at - interval '4 days' WHERE batch = %s", old)
-    last = env["client"].get("/statements", headers=h[DESK]).json()["last_batch"]
-    assert not last or last["batch"] != old
+    assert old not in [b["batch"] for b in env["client"].get("/statements", headers=h[DESK]).json()["batches"]]
     assert env["client"].post("/statements", headers=h[DESK], json={"batch": old}).status_code == 409
+
+
+def twenty_days_ago(env, pid, claim):
+    """The visit and its page; the page went out ten days later."""
+    force(env, "UPDATE encounters SET date_of_service = date_of_service - 20 WHERE encounter_id = %s", claim["encounter_id"])
+    force(env, "UPDATE patient_statements SET printed_at = printed_at - interval '10 days', content = jsonb_set(content, '{visits,0,day}', to_jsonb((current_date - 20)::text)) WHERE patient_id = %s", pid)
+
+
+def test_todays_copay_does_not_pay_the_page_of_another_visit(env, h, owing, tmp_path):
+    """The page asks $40 for visit A. The copay of visit B comes in, then A is corrected to $10 and B decided with $30: who pays the page now pays $30 too much."""
+    pid, _, claim = owing
+    printed(env, h, pid)
+    twenty_days_ago(env, pid, claim)
+    assert pay(env, h, pid, 30, note="copay").status_code == 201
+    second_visit(env, h, tmp_path, pid, 30)
+    assert due(env, h, pid)["last"]["too_much"] is False and page(env, h, pid)["page"]["ask"] == "40.00"      # 40 + 30 - 30: the old page is still right
+    new = correct(env, h, claim["claim_id"], **body_of(claim)).json()
+    assert due(env, h, pid)["last"]["too_much"]
+    send(env, h, new, tmp_path)
+    assert remit(env, h, new["claim_id"]).status_code == 200
+    put(env, new["claim_id"], "patient_responsibility = 10")
+    s = page(env, h, pid)
+    assert s["due"] and s["last"]["too_much"] and s["page"]["ask"] == "10.00" and [x["amount"] for x in s["page"]["replaces"]] == ["40.00"]
+    assert pay(env, h, pid, 10).status_code == 201                       # nothing is left, and they still hold the page: also then somebody hears of it
+    assert due(env, h, pid)["takes_back"]
+
+
+def test_a_page_that_was_paid_is_paid_whatever_comes_later(env, h, owing, tmp_path):
+    pid, _, claim = owing
+    printed(env, h, pid)
+    assert pay(env, h, pid, 40).status_code == 201
+    twenty_days_ago(env, pid, claim)
+    second_visit(env, h, tmp_path, pid, 25)
+    s = page(env, h, pid)
+    assert s["page"]["ask"] == "25.00" and not s["last"]["too_much"] and not s["page"]["replaces"]
+
+
+def test_two_desks_on_one_patients_page_print_it_once(env, h, owing):
+    pid, _, claim = owing
+    printed(env, h, pid)
+    put(env, claim["claim_id"], "patient_responsibility = 30")
+    seen, out = page(env, h, pid), []
+    ts = [threading.Thread(target=lambda: out.append(one(env, h, pid, seen=seen))) for _ in range(3)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    assert sorted(r.status_code for r in out) == [200, 409, 409] and "a moment ago" in next(r for r in out if r.status_code == 409).text
+    assert next(r for r in out if r.status_code == 200).json()["replaces"] and len(page(env, h, pid)["printed"]) == 2
+    seen = page(env, h, pid)
+    batch(env, h)                                                        # nobody is due: nothing changes
+    assert page(env, h, pid)["printed"][0]["statement_id"] == seen["printed"][0]["statement_id"]
+
+
+def test_the_paper_jam_of_yesterday(env, h, owing):
+    """From the patient's page a page or a letter can be printed again for three days, word for word; a changed one still says what the jammed one said."""
+    pid, _, claim = owing
+    yesterday = lambda: force(env, "UPDATE patient_statements SET printed_at = printed_at - interval '1 day' WHERE patient_id = %s", pid)      # noqa: E731
+    printed(env, h, pid)
+    put(env, claim["claim_id"], "patient_responsibility = 30")
+    p = printed(env, h, pid)
+    yesterday()
+    s = page(env, h, pid)
+    assert s["again"] == p["statement_id"] and one(env, h, pid, number=s["again"]).json() == p and [x["amount"] for x in p["replaces"]] == ["40.00"]
+    put(env, claim["claim_id"], "patient_responsibility = 20")
+    s = page(env, h, pid)
+    assert s["again"] is None and [x["amount"] for x in s["page"]["replaces"]] == ["40.00", "30.00"]
+    put(env, claim["claim_id"], "patient_responsibility = 40")           # as the first page said: "please pay $40, do not pay $40" helps nobody
+    assert page(env, h, pid)["page"]["replaces"] == []
+    correct(env, h, claim["claim_id"], **body_of(claim))
+    letter = printed(env, h, pid)
+    yesterday()
+    s = page(env, h, pid)
+    assert letter["ask"] == "0.00" and s["page"] is None and s["again"] == letter["statement_id"] and one(env, h, pid, "x", s["again"]).json() == letter
+    for _ in range(3):
+        yesterday()
+    assert page(env, h, pid)["again"] is None
+
+
+def test_nothing_to_print_again_once_it_is_paid(env, h, owing):
+    pid, _, _ = owing
+    printed(env, h, pid)
+    assert page(env, h, pid)["again"]
+    assert pay(env, h, pid, 40).status_code == 201
+    s = page(env, h, pid)
+    assert s["page"] is None and s["again"] is None
+
+
+def test_every_press_of_the_last_days_can_be_printed_again(env, h, owing, tmp_path):
+    pid, _, _ = owing
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    batch(env, h, first)
+    b = another_chart(env, h, pid)
+    second_visit(env, h, tmp_path, b, 20)
+    batch(env, h, second)
+    assert [x["batch"] for x in env["client"].get("/statements", headers=h[DESK]).json()["batches"]][:2] == [second, first]
+    # who was handed a newer page at the desk since is not in the old press any more
+    assert pay(env, h, pid, 10).status_code == 201
+    printed(env, h, pid)
+    got = batch(env, h, first)
+    assert mine(env, h, pid, got) == [] and got["left_out"] == 1 and len(page(env, h, pid)["printed"]) == 2
 
 
 # ---------- to whom ----------
@@ -391,11 +492,11 @@ def test_the_address_a_child_and_what_is_missing(env, h, owing):
     force(env, "UPDATE patients SET zip = NULL WHERE patient_id = %s", pid)
     assert page(env, h, pid)["no_address"]                               # without a ZIP code it does not arrive
     force(env, "UPDATE patients SET zip = '78701' WHERE patient_id = %s", pid)
-    assert not s["no_address"] and s["page"]["to"][1:] == ["4 Elm St", "Austin, TX 78701"] and not s["page"]["to"][0].startswith("To the")
+    assert not s["no_address"] and s["page"]["to"][1:] == ["4 Elm St", "Austin, TX 78701"] and s["page"]["to"][0] == s["page"]["patient"]
     today = dt.date.fromisoformat(db_today(env))
     for born, child in ((today.replace(year=today.year - 18, day=min(today.day, 28)), today.day > 28), (dt.date(today.year - 9, 5, 5), True)):
         force(env, "UPDATE patients SET dob = %s WHERE patient_id = %s", born, pid)
-        assert page(env, h, pid)["page"]["to"][0].startswith("To the parent or guardian of ") == child, born
+        assert page(env, h, pid)["page"]["to"][0].startswith("Parent or guardian of ") == child, born
 
 
 # ---------- receipts ----------
@@ -499,13 +600,14 @@ def test_any_order_of_steps_never_asks_for_too_much(env, h, owing, tmp_path):
     rng, c = random.Random(int(os.environ.get("SEED", 57))), env["client"]
     for share in (60, 25):
         second_visit(env, h, tmp_path, pid, share)
-    hand = None                                                          # (what the last page asks for, the payments that were on file when it was printed)
+    force(env, "UPDATE encounters e SET date_of_service = current_date - 40 * (SELECT count(*)::int FROM encounters x WHERE x.patient_id = e.patient_id AND x.created_at > e.created_at) WHERE patient_id = %s", pid)
+    hand = None                                                          # (what the last page asks for, the payments that were on file when it was printed, the visits it asks for)
     said = {"pages": 0, "letters": 0, "too much": 0}
 
     def account_again():
-        """Per visit: the newest version the insurer has decided, unless a newer one is open; less write-offs of that version; less the money."""
-        certain = D(0)
-        for e in owner_rows(env, "SELECT encounter_id FROM encounters WHERE patient_id = %s ORDER BY created_at, encounter_id", pid):
+        """Per visit, oldest first: the newest version the insurer has decided, unless a newer one is open; less write-offs of that version. And the money."""
+        certain = []
+        for e in owner_rows(env, "SELECT encounter_id FROM encounters WHERE patient_id = %s ORDER BY date_of_service, encounter_id", pid):
             versions = owner_rows(env, "SELECT * FROM billing_claims WHERE encounter_id = %s ORDER BY created_at DESC", e["encounter_id"])
             if versions[0]["clearinghouse_status"] != "paid" and not versions[0]["closed_at"]:
                 continue
@@ -513,11 +615,21 @@ def test_any_order_of_steps_never_asks_for_too_much(env, h, owing, tmp_path):
             v = next((v for v in versions if v["clearinghouse_status"] == "paid" and v["frequency_code"] != "8" and v["payer_claim_number"] not in taken_back), None)
             if v:
                 off = owner_rows(env, "SELECT coalesce(sum(amount), 0) AS x FROM patient_payments WHERE for_claim = %s", v["claim_id"])[0]["x"]
-                certain += max(v["patient_responsibility"] - off, D(0))
+                certain.append((e["encounter_id"], max(v["patient_responsibility"] - off, D(0))))
         money = owner_rows(env, "SELECT coalesce(sum(amount), 0) AS x FROM patient_payments WHERE patient_id = %s AND method <> 'writeoff'", pid)[0]["x"]
         return certain, money
 
-    for step in range(110):
+    def spread(certain, money):
+        """What of the money each visit gets."""
+        got = {}
+        for e, share in certain:
+            got[e] = max(min(money, share), D(0))
+            money -= got[e]
+        return got
+
+    step = 0
+    while step < 110 or said["pages"] < 5 and step < 400:
+        step += 1
         live = rng.choice(owner_rows(env, "SELECT b.* FROM billing_claims b JOIN encounters e USING (encounter_id) WHERE e.patient_id = %s AND b.superseded_at IS NULL ORDER BY e.created_at, e.encounter_id", pid))
         do = rng.choice(["pay", "pay", "refund", "void", "void", "write off", "correct", "decide", "decide", "decide", "close", "print", "print", "batch", "month"])
         cid = live["claim_id"]
@@ -544,24 +656,27 @@ def test_any_order_of_steps_never_asks_for_too_much(env, h, owing, tmp_path):
             days_ago(env, pid, 31)
         s = page(env, h, pid)
         certain, money = account_again()
-        want = max(certain - money, D(0))
+        want = max(sum(x for _, x in certain) - money, D(0))
         assert D(s["ask"]) == want, (step, do, s["ask"], want)
         assert D(s["ask"]) <= max(D(account(env, h, pid)["balance"]), D(0)), (step, do)
         if s["page"]:
             p = s["page"]
             assert sum(D(v["left"]) for v in p["visits"]) == D(p["ask"]) and all(D(v["part"]) - D(v["not_charged"]) - D(v["paid"]) == D(v["left"]) >= 0 for v in p["visits"])
         if hand:
-            came = owner_rows(env, "SELECT coalesce(sum(amount), 0) AS x FROM patient_payments y WHERE patient_id = %s AND kind = 'payment' AND NOT payment_id = ANY (%s) AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)", pid, hand[1])[0]["x"]
-            would_pay = max(hand[0] - came, D(0))                        # following the page they hold, with what they paid since; money given back does not reopen it
+            came = owner_rows(env, "SELECT coalesce(sum(amount), 0) AS x FROM patient_payments y WHERE patient_id = %s AND kind = 'payment' AND NOT payment_id = ANY (%s) AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)", pid, list(hand[1]))[0]["x"]
+            then, now = spread(certain, sum(hand[1].values(), D(0))), spread(certain, money)
+            came -= sum(max(now[e] - then[e], D(0)) for e in now if e not in hand[2])       # what went to other visits did not pay this page
+            would_pay = max(hand[0] - max(came, D(0)), D(0))             # following the page they hold, with what they paid since; money given back does not reopen it
             assert (hand[0] > 0 and would_pay > want) == bool(s["last"]["too_much"]), (step, do, hand, money, want)
             said["too much"] += s["last"]["too_much"]
         if do == "print" and s["page"] or do == "batch" and s["due"]:
             got = [printed(env, h, pid)] if do == "print" else mine(env, h, pid, batch(env, h))
             assert len(got) == 1 and D(got[0]["ask"]) == want
-            hand = (want, [y["payment_id"] for y in owner_rows(env, "SELECT payment_id FROM patient_payments WHERE patient_id = %s", pid)])
+            now = spread(certain, money)
+            hand = (want, {y["payment_id"]: y["amount"] if y["method"] != "writeoff" else D(0) for y in owner_rows(env, "SELECT payment_id, amount, method FROM patient_payments WHERE patient_id = %s", pid)}, {e for e, x in certain if x > now[e]})
             said["pages" if want else "letters"] += 1
             assert not page(env, h, pid)["due"]
         elif do == "batch":
             assert mine(env, h, pid, batch(env, h)) == []
     print(said)
-    assert said["pages"] >= 5 if "SEED" not in os.environ else True
+    assert said["pages"] >= 5

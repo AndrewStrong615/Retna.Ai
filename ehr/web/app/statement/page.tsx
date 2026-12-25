@@ -23,13 +23,13 @@ export default function StatementPage() {
   const go = async (again?: string) => {      // again: the one printed today once more (a paper jam), so that it is on file once
     if (busy) return;
     setBusy(true); setMsg(null); number.current ||= again ?? crypto.randomUUID();      // the same number until it is printed: pressing again after a lost answer is not a second statement
-    try { const x = await api(`/patients/${id.current}/statement`, { body: { statement_id: number.current, version: s.page?.version ?? "" } }); number.current = ""; setMsg({ text: "Ready for the printer.", cls: "ok" }); print(<Statement s={x} />); await load(); }
+    try { const x = await api(`/patients/${id.current}/statement`, { body: { statement_id: number.current, version: s.page?.version ?? "", last: s.printed[0]?.statement_id ?? null } }); number.current = ""; setMsg({ text: "Ready for the printer.", cls: "ok" }); print(<Statement s={x} />); await load(); }
     catch (x: any) { setMsg({ text: notPrinted(x), cls: "bad" }); if (x?.status === 409) { number.current = ""; await load(); } }
     setBusy(false);
   };
   const again = <TryAgain what={s ? "This page could not be refreshed." : "The statement could not be loaded."} err={lost} again={load} />;
   if (!s) return <Shell crumb={<b>Statement</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
-  const last = s.printed[0], again1 = last?.day === s.today && (!s.page || last.content.version === s.page.version) ? last.statement_id : undefined;      // what was printed today is still right
+  const last = s.printed[0], again1 = s.again ?? undefined;      // printed in the last days and still right, word for word: the same page once more, not a second one
   return (
     <Shell crumb={<><a href={link("/balances")}>Balances</a><span aria-hidden="true">›</span><a href={link(`/patient?id=${s.patient_id}`)}>{s.first_name} {s.last_name}</a><span aria-hidden="true">›</span><b>Statement</b></>}>
       <div className="preview">
@@ -42,7 +42,7 @@ export default function StatementPage() {
         {!s.page && <p data-testid="nothing">{s.unknown.length ? "Nothing to ask for yet: no bill of this patient is certain." : "Nothing left to pay."}</p>}
         {(s.page || again1) && <div className="row" style={{ margin: "14px 0 6px", gap: 12, alignItems: "center" }}><button className={again1 ? "" : "primary"} disabled={busy} onClick={() => void go(again1)}>{again1 ? "Print it again" : "Print"}</button>
           <span className="muted" data-testid="printed">{last ? `Last printed on ${longDay(last.day)}, ${clock(last.printed_at)}, by ${last.printed_by}.` : "Not printed yet."} Nothing is sent from here.</span></div>}
-        {s.page && <Statement s={s.page} />}
+        {(s.page || again1) && <Statement s={again1 ? last.content : s.page} />}
         {s.printed.length > 0 && <div className="box" style={{ maxWidth: 760 }} data-testid="earlier"><h2>Printed before</h2>
           {s.printed.map((t: any) => <div key={t.statement_id}><div className="kv2"><span>{longDay(t.day)}, {clock(t.printed_at)}</span><span>{usd(t.amount)} · {t.printed_by} <button className="mini" onClick={() => setOld(old === t.statement_id ? "" : t.statement_id)}>{old === t.statement_id ? "Hide" : "Show"}</button></span></div>
             {old === t.statement_id && <Statement s={t.content} />}</div>)}</div>}

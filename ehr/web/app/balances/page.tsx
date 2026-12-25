@@ -62,14 +62,14 @@ function Statements({ st, setSt }: { st: any; setSt: (x: any) => void }) {
     try {
       const x = await api("/statements", { body: { batch: number } }), n = x.pages.length;
       setBatch(""); setToHand(x.pages.filter((p: any) => p.no_address).map((p: any) => p.patient));
-      setM({ cls: "ok", text: [n ? `${n} ${n === 1 ? "statement is" : "statements are"} ready for the printer.` : x.left_out ? "" : "Nothing to print: another desk may just have printed them.", x.left_out && `${x.left_out} left out: nothing to ask for any more.`].filter(Boolean).join(" ") });
+      setM({ cls: "ok", text: [n ? `${n} ${n === 1 ? "statement is" : "statements are"} ready for the printer.` : x.left_out ? "" : "Nothing to print: another desk may just have printed them.", x.left_out && `${x.left_out} left out: nothing to ask for any more, or a newer page was printed.`].filter(Boolean).join(" ") });
       if (n) print(<>{x.pages.map((p: any) => <Statement key={p.statement_id} s={p} />)}</>);
       await load();
     } catch (x: any) { setM({ text: notPrinted(x), cls: "bad" }); setBatch(x?.status && x.status < 500 ? "" : number); }
     setBusy(false);
   };
-  const back = st?.patients.filter((p: any) => p.takes_back) ?? [], b = st?.last_batch;
-  if (st && !st.patients.length && !b && !lost && !m && !batch) return null;      // nobody owes, nobody had one
+  const back = st?.patients.filter((p: any) => p.takes_back) ?? [], presses = st?.batches ?? [];
+  if (st && !st.patients.length && !presses.length && !lost && !m && !batch) return null;      // nobody owes, nobody had one
   return <div className="box" style={{ marginBottom: 18 }} data-testid="statements">
     <TryAgain what="The statements could not be loaded." err={lost} again={load} />
     {st && <><div className="row" style={{ gap: 12, alignItems: "center" }}>
@@ -77,7 +77,7 @@ function Statements({ st, setSt }: { st: any; setSt: (x: any) => void }) {
       <span className="muted sm">{st.due > 0 || batch ? <>For everybody who owes and had none for 30 days. Nothing is sent from here.{(st.due > 1 || batch) && <b> Set the printer to one-sided, or two patients share a sheet.</b>}</> : "No statement is due. Each patient who owes gets one every 30 days."}</span></div>
       {back.length > 0 && <p className="warn sm" data-testid="takes-back">Among them a letter that takes back an earlier statement: {back.map((p: any, i: number) => <span key={p.patient_id}>{i > 0 && ", "}<a href={link(`/statement?id=${p.patient_id}`)}>{p.first_name} {p.last_name}</a></span>)}.</p>}
       {st.due > 0 && st.missing.length > 0 && <Missing keys={st.missing} />}
-      {b && !batch && <p className="muted sm" data-testid="last-batch">Last printed {dateWords(b.printed_at)}, {clock(b.printed_at)}: {b.pages} {b.pages === 1 ? "page" : "pages"} by {b.printed_by}. <button className="mini" disabled={busy} onClick={() => void go(b.batch)}>Print them again</button></p>}</>}
+      {!batch && presses.map((b: any) => <p key={b.batch} className="muted sm" data-testid="last-batch">Printed {dateWords(b.printed_at)}, {clock(b.printed_at)}: {b.pages} {b.pages === 1 ? "page" : "pages"} by {b.printed_by}. <button className="mini" disabled={busy} onClick={() => void go(b.batch)}>Print them again</button></p>)}</>}
     <Msg m={m} />{toHand.length > 0 && <p className="warn" data-testid="to-hand">No complete address: {toHand.join(", ")}. Hand these over, or enter the address and print again.</p>}{paper}
   </div>;
 }

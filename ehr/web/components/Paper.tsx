@@ -42,7 +42,7 @@ export function Statement({ s }: { s: any }) {
   const c = s.clinic, some = Number(s.ask) > 0, before = s.replaces.map((x: any) => longDay(x.day)).join(" and ");
   const place = [c.address_line, c.city, [c.state, c.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   return (
-    <Sheet data-testid="statement-paper" what={`Statement of ${longDay(s.day)}`} who={s.patient}>
+    <Sheet data-testid="statement-paper" what={`${some ? "Statement" : "Letter"} of ${longDay(s.day)}`} who={s.patient}>
       <Head c={c} />
       <address>{s.to.map((x: string, i: number) => <div key={i}>{x}</div>)}</address>
       <h1>{some ? "Your bill" : `Please do not pay our earlier statement of ${before}`}</h1>

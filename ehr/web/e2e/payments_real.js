@@ -69,7 +69,7 @@ async function apiLogin(email) {
     await page.goto(WEB + '/balances');
     await row.locator('text=owes $40.00').waitFor();
     await page.screenshot({ path: `${SHOTS}/payments_2_balances.png`, fullPage: true });
-    await row.locator('a').click();
+    await row.locator('a.nmlink').click();
 
     const box = page.locator('[data-testid=account]'), form = page.locator('[data-testid=payment-form]'), balance = page.locator('[data-testid=balance]');
     await box.locator("text=patient's share $40.00").waitFor();
@@ -157,7 +157,7 @@ async function apiLogin(email) {
     await bp.locator('[data-testid=billing-rules] input').first().waitFor();
     check(await bp.locator('[data-testid=billing-rules] input').first().isDisabled(), 'a biller sees the billing rules but cannot change them');
     await bp.screenshot({ path: `${SHOTS}/payments_6_rules.png`, fullPage: true });
-    await bp.locator('tr', { hasText: last2 }).locator('a').click();
+    await bp.locator('tr', { hasText: last2 }).locator('a.nmlink').click();
     const bbox = bp.locator('[data-testid=account]'), bf = bp.locator('[data-testid=payment-form]'), bbal = bp.locator('[data-testid=balance]');
     await bbox.locator('button:has-text("Write off")').click();
     await bf.getByLabel('Amount the patient no longer owes').fill('60');
