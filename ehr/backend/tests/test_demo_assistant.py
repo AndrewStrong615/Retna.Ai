@@ -19,7 +19,7 @@ SAYS = ["", "Glaucoma follow-up. No known allergies. Last pressure was 22 right 
         "NKDA. Last pressure was 16 left eye. Lens OD 3+ cortical cataract. Never had an injection. Last injection was 4 weeks ago. Plan: amoxicillin 500 mg twice a day for a week. Start brimonidine left eye three times a day.",
         "New floaters right eye. Assessment: wet AMD left eye, dry AMD right eye. Eylea injection left eye today. Plan: return in 4 weeks."]
 
-ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye", "what is she taking for glaucoma", "right pressure last 3 visits", "how many injections in the last year", "is she booked in January", "is she on timolol for her glaucoma", "what was the pressure before the last injection", "vision since the first injection", "was the pressure ever above 20", "can she take Diamox?", "is timolol ok for her left eye?", "can she have Iluvien?", "which pressure drops are left?", "how far apart were the injections", "highest pressure since the laser"]
+ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye", "what is she taking for glaucoma", "right pressure last 3 visits", "how many injections in the last year", "is she booked in January", "is she on timolol for her glaucoma", "what was the pressure before the last injection", "vision since the first injection", "was the pressure ever above 20", "can she take Diamox?", "is timolol ok for her left eye?", "can she have Iluvien?", "which pressure drops are left?", "how far apart were the injections", "highest pressure since the laser", "catch me up", "what is still open?"]
 
 
 class Charts:
@@ -104,6 +104,8 @@ def test_the_demos_own_patients(charts):
         found = {q: charts.same(f"{who}: {q}", "POST", f"{at}/look-up", {"question": q}) for q in ASKS}
         if who == "Nora":
             assert "burning" in found[ASKS[0]]["chart"][0]["text"] and found[ASKS[1]]["chart"][0]["text"].startswith("prednisolone") and found[ASKS[7]]["chart"][0]["title"].startswith("Missed"), found
+            story = found["catch me up"]["story"]
+            assert any("timolol" in e["text"] and "burning" in e["text"] for e in story["eyes"][0]["events"]) and any("missed" in x for x in story["visits"]) and story["eyes"][0]["measured"], story
         told[who] = [x["text"] for x in lines], [[f["about"] for f in x] for x in facts]
     lines, facts = told["Nora"]      # the patient made for it: what a visitor is told to try has to work
     assert lines[0].startswith("Pressure 28, was 16 on ") and "prednisolone acetate 1% (steroid) added to the list" in lines[0] and lines[1].startswith("Appointment missed")

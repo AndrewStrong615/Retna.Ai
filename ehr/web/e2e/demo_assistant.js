@@ -59,6 +59,9 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     await page.getByTestId('ask-box').fill('pressure history'); await page.keyboard.press('Enter'); await page.getByTestId('over-drop').first().waitFor(); ok(/prednisolone acetate 1% \(steroid\).*then 28/s.test(await page.getByTestId('over-OD').innerText()), 'her pressures over the years, with the drops beside them'); await page.keyboard.press('Escape');
     await press('Can she take Diamox?'); await page.getByTestId('may-row').waitFor({ timeout: 30000 }); { const t = await page.getByTestId('may').innerText(); ok(/^Diamox \(acetazolamide\)/m.test(t) && /penicillin/.test(t) && !/\b(yes|safe)\b/i.test(t), 'before a prescription: what was compared, and no "yes": ' + t.replace(/\n+/g, ' | ').slice(0, 260)); }
     if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/demo_may.png` }); await page.getByTestId('record-close').click();
+    await press('Catch me up'); await page.getByTestId('story').waitFor(); { const t = await page.getByTestId('story').innerText(); ok(/timolol 0\.5%.*Came off: burning/s.test(t) && /penicillin/.test(t) && /hydroxychloroquine/.test(t) && /missed/.test(t), 'her whole record on one page: ' + t.replace(/\n+/g, ' | ').slice(0, 400)); }
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/demo_story.png` }); await page.getByTestId('record-close').click();
+    await press('What is still open?'); await page.getByTestId('story-open').waitFor(); ok(!await page.getByTestId('story-OD').count(), 'what is still open: ' + (await page.getByTestId('story-open').innerText()).replace(/\n+/g, ' | ').slice(0, 200)); await page.getByTestId('record-close').click();
     await press('Why was timolol stopped?'); await page.waitForFunction(() => /Stopped on .*: /.test(document.querySelector('[data-testid=record-sheet]')?.textContent ?? '')); ok(true, 'why a drop was stopped, by a press'); await page.getByTestId('record-close').click();
     await press('Last visit?'); await page.getByTestId('record-sheet').waitFor(); ok(/continue latanoprost/.test(await page.getByTestId('record-sheet').innerText()), 'the last visit opens'); await page.getByTestId('record-close').click();
 
@@ -112,7 +115,7 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     const slow = await (await browser.newContext({ permissions: ['microphone'], serviceWorkers: 'block' })).newPage(); slow.setDefaultTimeout(60000); await slow.addInitScript(ROOM, fs.readFileSync(__dirname + '/speech/ask_pressure.ogg').toString('base64'));
     let asked = 0; await slow.route('**/voice.mp3', async (r) => { asked++; await new Promise((f) => setTimeout(f, 3000)); await r.continue(); });
     await signIn(slow); await slow.locator('button:has-text("Examplewood")').first().click(); await slow.locator('#tx').waitFor();
-    const ask = () => slow.getByTestId('ask-by-press').locator('button').first().click(), spoken = () => slow.evaluate(() => window.__played.length), t0 = Date.now();
+    const ask = () => slow.getByTestId('ask-by-press').locator('button:has-text("Last pressure")').click(), spoken = () => slow.evaluate(() => window.__played.length), t0 = Date.now();
     await ask(); await slow.getByTestId('answer').first().waitFor(); ok(Date.now() - t0 < 2000 && asked === 1 && !await spoken(), 'a slow line: the answer stands there before its voice is loaded');
     await slow.waitForFunction(() => window.__played.length > 0); ok(true, 'and is said when the voice comes');
     await slow.reload(); await slow.locator('#tx').waitFor(); await ask(); await slow.getByTestId('answer').first().waitFor(); await slow.getByTestId('dict-toggle').click(); await slow.waitForTimeout(5000);

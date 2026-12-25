@@ -425,7 +425,7 @@ def _of_chart(chart: dict, today: dt.date) -> list[Entry]:
             continue
         on = _day(s.get("study_local") or s.get("study_at")) or of(s) or _day(s["created_at"])
         read = s.get("interpretation")
-        words = "Not read yet" if not read else f"Read before its pictures changed: {read}" if s.get("read_outdated_at") else f"Read: {read}"
+        words = "No picture stored" if not read and s.get("has_images") is False else "Not read yet" if not read else f"Read before its pictures changed: {read}" if s.get("read_outdated_at") else f"Read: {read}"
         out.append(Entry(KINDS.get(s["kind"], s["kind"].replace("_", " ")), ". ".join(x for x in (s.get("description"), words) if x), on, eye=s.get("eye")))
     for c in chart["calls"]:
         said = [a["words"] for a in c["answers"] if a["words"]]
@@ -515,12 +515,14 @@ def _out(q: Question, e: Entry) -> dict:
 def search(question: str, chart: dict, today: dt.date) -> dict:
     """`chart`: the rows of main._chart, already read. Pure. `worked`: what could be worked out of this patient's measurements (worked_out.py), above the entries."""
     out = _entries(question, chart, today)
+    from . import may_have, story, worked_out          # they read over_time, and that one reads this module
+    if told := story.answer(question, chart, today):
+        return out | {"story": told, "read_as": [], "looked_for": [], "dropped": [], "missing": [], "period": None, "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
     text = question
     for r in out["read_as"]:
         text = re.sub(rf"\b{re.escape(r['said'])}\b", r["as"], text)
     q = Question(re.sub(r"\s+", " ", re.sub(r"[’‘]", "'", text)).strip())
     text, eyes = _period(q, today), set()
-    from . import may_have, worked_out                 # they read over_time, and that one reads this module
     if q.since is None and q.until is None and (may := may_have.answer(text, chart, today)):      # "could she have Eylea in 2019?" is another question
         # below it every entry that names the drug or its kind; several rows have a button each
         group = may.pop("group")

@@ -2,7 +2,7 @@
 // the doctor's. node --experimental-transform-types e2e/assistant_unit.mjs
 import { readFileSync } from 'node:fs';
 import { acuity, agoClips, answer, dateClips, heardSoFar } from '../lib/assistant/answer.ts';
-import { bare, endsAsking, eyeAlone, freely, hangs, passed, questions, read, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
+import { allPassed, bare, endsAsking, eyeAlone, freely, hangs, passed, questions, read, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
 import { judge, norm, own } from '../lib/assistant/own.ts';
 import { ended, gap, heard, joined } from '../lib/assistant/press.ts';
 import { scansFor } from '../lib/assistant/records.ts';
@@ -372,4 +372,17 @@ for (const [t, q, rest] of [['Can she take timolol, allergic to sulfa.', 'Can sh
   const lv = (...parts) => parts.flatMap(([secs, x]) => Array(Math.round(secs * 50)).fill(x)), Q = 0.001, V = 0.1, L = 0.01;
   for (const [p, want, why] of [[[[3, Q]], false, 'nobody has spoken yet'], [[[7.1, Q]], true, 'nobody speaks'], [[[1, Q], [1.5, V], [0.5, Q]], false, 'a breath'], [[[1, Q], [1.5, V], [0.95, Q]], false, 'thinking'], [[[1, Q], [1.5, V], [1.25, Q]], true, 'asked'], [[[1, Q], [0.4, V], [1, Q]], false, 'one word, and thinking'],
     [[[1, Q], [0.4, V], [1.85, Q]], true, 'one word was the question'], [[[1, Q], [0.4, V], [1, Q], [1, V], [0.3, Q]], false, 'and goes on'], [[[1, Q], [1.5, V], [0.5, Q], [0.02, V], [0.75, Q]], true, 'a click is no voice'], [[[25.1, V]], true, 'it never gets quiet']]) eq(ended(lv(...p), L), want, 'is the question over: ' + why); }
+// ---- "catch me up", "what is still open?": the same wordings the server knows (backend/tests/story_wordings.json)
+{ const W = JSON.parse(readFileSync(new URL('../../backend/tests/story_wordings.json', import.meta.url)));
+  for (const q of [...W.story, ...W.open]) for (const live of [true, false]) {
+    eq(((x) => [x.asks.map((a) => a.what), x.rest])(heard(q, live)), [['free'], ''], `one question by press: ${q}`);
+    if (live) eq(((x) => [x.asks.map((a) => a.what), x.rest])(heard(`${q.replace(/[^?.]$/, '$&.')} Cornea clear left eye.`, live)), [['free'], 'Cornea clear left eye.'], `and a finding behind it: ${q}`); }
+  for (const q of W.taken) { const f = questions(q); eq([f.length, f[0]?.what, without(q, f)], [1, 'free', q.startsWith('Lens') ? 'Lens clear both eyes.' : ''], `taken out of the dictation: ${q}`); }
+  // however it was said, the server gets the one wording that it surely knows, and the page shows what was said
+  for (const [q, ask] of [['Catch me up. Thank you.', 'catch me up'], ['Um, catch me up', 'catch me up'], ['Wait, catch me up', 'catch me up'], ["I'd like to see the summary", 'catch me up'], ['Catch me up. Left eye.', 'catch me up'], ['Any open items?', 'what is still open'], ['Actually, what is still open?', 'what is still open'], ['What is pending for the patient?', 'what is still open'], ['Last pressure?', undefined]]) for (const live of [true, false]) eq(heard(q, live).asks.map((x) => x.ask), [ask], `asked as: ${q}`);
+  for (const q of [...W.story, ...W.open]) eq(!!heard(q, true).asks[0].ask, true, `a wording the server knows: ${q}`);
+  for (const q of ['Chart catch me up.', 'Hey chart catch me up.', 'Chart, please catch me up quickly.', 'Chart - catch me up.', 'Chart? Catch me up.', 'Chart, fill me in quickly.', 'Chart, summarize her history.', 'Chart, anything open.', 'Chart, is anything outstanding, no.', 'Chart what is pending.']) eq([questions(q).length, !!unclear(q)], [0, true], `it stays in the text, and the page says so: ${q}`);
+  eq(allPassed('Chart, catch me up. Lens clear. Chart, last pressure? Cornea clear. Chart, what is still open?').map((x) => x.words), ['Chart, catch me up.', 'Chart, last pressure?'], 'every question that was passed over is named');
+  for (const [q, first] of [['Chart, last pressure? Chart, why did she stop timolol?', 'Chart, last pressure?'], ['Chart, catch me up. Chart, why did she stop timolol?', 'Chart, catch me up.']]) eq([freely(q)?.words, passed(q)?.words], ['Chart, why did she stop timolol?', first], `the first question is not forgotten: ${q}`);
+  for (const q of W.dictated) eq([questions(q).filter((x) => x.what === 'free').length, freely(q)], [0, null], `stays in the text: ${q}`); }
 console.log(bad ? `${bad} of ${n} FAILED` : `ok: ${n} checks of the assistant's questions, answers and voice`); process.exit(bad ? 1 : 0);
