@@ -199,6 +199,11 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
       await add(); await page.getByText(/arrived when you saved it the first time/).waitFor();
       check(n() === '0', 'an allergy saved without an answer, taken off, and entered again: the page does not say "saved" for the first one');
       await a.getByRole('button', { name: 'Save', exact: true }).click(); await item.waitFor(); check(n() === '1', 'and one more press puts it on the list');
+      // the same when the answer of taking it off is lost, too
+      page.lose(/^POST .*\/(allergies|remove)$/, 'arrived'); await a.getByRole('button', { name: 'Add', exact: true }).click(); await a.getByPlaceholder('Substance').fill('latex'); await a.getByRole('button', { name: 'Save', exact: true }).click(); await page.getByText(UNKNOWN).waitFor();
+      const latex = a.locator('.item', { hasText: 'latex' }); await latex.waitFor(); page.sent.length = 0; await latex.getByRole('button', { name: 'Entered by mistake' }).click(); await tries(page, 4); page.found();
+      await a.getByRole('button', { name: 'Save', exact: true }).click(); await page.getByText(/arrived when you saved it the first time/).waitFor();
+      await a.getByRole('button', { name: 'Save', exact: true }).click(); await a.getByPlaceholder('Substance').waitFor({ state: 'detached' }); check(n() === '2', 'taken off without an answer and saved again at once: it is on the list in the end, not silently missing');
       await page.context().close();
     },
     async counter() {      // the same at the front desk, and leaving the page while nobody knows
@@ -219,17 +224,26 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
     async order() {      // an older save, on its way for a long time, must not put its value over the correction
       const page = await signIn('admin', own('admin')), code = '76514', st = () => psql(`SELECT price FROM clinic_prices WHERE code = '${code}' ORDER BY price_id DESC LIMIT 1`);
       await page.goto(`${WEB}/claims/prices?code=${code}`); const line = page.locator('tr.sel');
+      const open = async (c) => { await page.getByRole('button', { name: new RegExp('for ' + c) }).click(); };
       const set = async (v) => { await line.getByLabel('Price ($)').first().fill(v); await line.getByRole('button', { name: /Save/ }).click(); };
       await line.waitFor(); page.lose(/^PUT .*\/prices$/, 'late', 1); await set('6500'); await sleep(800);
-      await line.getByRole('button', { name: /Cancel|Close/ }).click(); await page.getByRole('button', { name: new RegExp('for ' + code) }).click(); await set('65'); await line.waitFor({ state: 'detached' });
+      await line.getByRole('button', { name: /Cancel|Close/ }).click(); await open(code); await set('65'); await line.waitFor({ state: 'detached' });
       check(Number(st()) === 65, 'a price typed wrong, its save silent, and corrected: the correction is saved'); await sleep(11000);
-      check(Number(st()) === 65 && psql(`SELECT count(*) FROM clinic_prices WHERE code = '${code}' AND price = 6500`) === '0', 'and it stands, although the first one arrives long after it');
+      check(Number(st()) === 65, 'and it stands, although the first one arrives long after it');
+      // two codes one after the other: two separate things, both are kept
+      const both = ['65222', '65855']; await page.getByLabel('Find a code').fill(''); page.lose(/^PUT .*\/prices$/, 'late', 1); await open(both[0]); await set('111'); await sleep(500); await open(both[1]); await set('222');
+      const prices = () => psql(`SELECT string_agg(code || ' ' || price::numeric::int, ', ' ORDER BY code) FROM clinic_prices WHERE code IN ('${both.join("', '")}')`);
+      for (let i = 0; i < 100 && prices() !== '65222 111, 65855 222'; i++) await sleep(250); check(prices() === '65222 111, 65855 222', 'two prices, the first one slow: both are saved', prices());
       await page.context().close();
     },
     async first() {      // the very first note of a visit, its answer lost
       const page = await signIn('provider', own('provider')), E = await visitOf(page, 'Fay'); await page.goto(`${WEB}/visit?id=${E}`);
       page.lose(/^POST .*\/process$/, 'arrived'); await make(page, said1); await tries(page, 4); page.found();
       await page.getByTestId('review-title').waitFor(); check(psql(`SELECT count(*) FROM notes WHERE encounter_id = '${E}'`) === '1', 'the first note of a visit, its answer lost: it stands there without a press');
+      const F = await visitOf(page, 'Wanda'); await page.goto(`${WEB}/visit?id=${F}`);
+      page.lose(/^POST .*\/process$/, 'never'); await make(page, said1); await page.getByTestId('gen-failed').waitFor(); page.found();
+      await api(`/encounters/${F}/process`, { token: page.token, body: { transcript: 'Lens OD 2+ NS. Assessment: cataract OD. Plan: return in 1 year.' } });
+      await page.getByText('A note was already made in another window; it is shown here.').waitFor(); check(psql(`SELECT count(*) FROM notes WHERE encounter_id = '${F}'`) === '1' && /cataract OD/.test(await page.locator('#f-assessment_text').inputValue()), 'the first note got lost and another window made one: that one is shown, not replaced');
       await page.context().close();
     },
     async late() {      // the note made again got lost, the physician writes on, and then it arrives after all

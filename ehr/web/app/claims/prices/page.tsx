@@ -1,6 +1,6 @@
 "use client";
 // The clinic's price list (backend/app/charges.py): one price per code, or per unit for a drug. A claim with a code that has no price waits here.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
 import { usd } from "@/components/Account";
 import { Msg, Shell } from "@/components/Shell";
@@ -22,10 +22,11 @@ export default function Prices() {
   const code = q.trim().toUpperCase();
   const fresh = admin && rows && /^(\d{4}[\dA-Z]|[A-Z]\d{4})$/.test(code) && code !== "99024" && !rows.some((r) => r.code === code);   // a code nobody has used yet
   const missing = (rows ?? []).filter((r) => r.waiting);
+  const now = useRef(open); now.current = open;
   const save = async (body: any, further = false) => {
-    const x = await api("/clinic/prices", { method: "PUT", body });
+    const x = await api("/clinic/prices", { method: "PUT", body }).catch((e) => { if (now.current !== body.code) setMsg({ text: `${body.code}: ${errText(e)}`, cls: "bad" }); throw e; });      // its form may be closed by now
     const text = `${body.code}: ${Number(body.price) ? usd(body.price) : "never charged for"}${x.from ? ` from ${x.from}` : ""}.${x.claims ? ` ${x.claims} waiting claim${x.claims === 1 ? "" : "s"} updated.` : ""}`;
-    await load(); setOpen(""); setMsg({ text, cls: "ok" }); const left = further ? x.kept ?? x.later : x.kept;   // after "use it for those too": is there one that a later price still holds?
+    await load(); setOpen((o) => (o === body.code ? "" : o)); setMsg({ text, cls: "ok" }); const left = further ? x.kept ?? x.later : x.kept;   // after "use it for those too": is there one that a later price still holds?
     setKept(left ? { ...body, effective_from: left.from, n: left.n } : null);
   };
   return (

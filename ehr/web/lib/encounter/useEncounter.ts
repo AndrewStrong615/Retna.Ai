@@ -66,7 +66,7 @@ export function useEncounter(id: string) {
   const [external, setExternal] = useState<Req[]>([]);   // ambient blockers (identity hold, live recording), fed by the workspace
   const alive = useRef(true), genSeq = useRef(0), signing = useRef(false);
   const ownSaves = useRef(new Set<string>());   // the request ids of this window's own saves: what stands on the server under one of them is no other window's change
-  const lostMade = useRef<{ text: string; seq: number } | null>(null), makeRef = useRef<(text: string) => Promise<void>>(async () => {});     // the text whose note was asked for without an answer
+  const lostMade = useRef<{ text: string; seq: number } | null>(null), makeRef = useRef<(text?: string, producer?: undefined, first?: boolean) => Promise<void>>(async () => {});     // the text whose note was asked for without an answer
   const lostAdd = useRef(0), loadRef = useRef<() => Promise<void>>(async () => {});      // the draft whose added words were sent without an answer
   const making = useRef(false); making.current = gen.status === "processing";
   const noteRef = useRef(note); noteRef.current = note;
@@ -278,7 +278,8 @@ export function useEncounter(id: string) {
         else if (lostMade.current && b.latest_source_draft_version != null && b.latest_source_draft_version > (noteRef.current?.draft_version ?? 0) && seqRef.current === lostMade.current.seq) {
           const lost = lostMade.current, ours = await noteArrived(id);
           if (!alive.current || making.current || lostMade.current !== lost) return;
-          if (ours && seqRef.current === lost.seq) await makeRef.current(lost.text); else lostMade.current = null;   // the next look treats it like any other newer note: nothing written since is replaced unasked
+          if (ours && seqRef.current === lost.seq) await makeRef.current(lost.text);
+          else { lostMade.current = null; if (!noteRef.current) await makeRef.current(lost.text, undefined, true); }   // another window's: shown when there is no note here yet, else the next look asks. Nothing written since is replaced unasked
         }
         else if (lostAdd.current && b.working && b.latest_source_draft_version === lostAdd.current + 1 && noteRef.current?.draft_version === lostAdd.current && seqRef.current === savedSeqRef.current && b.working.source_draft_version === b.latest_source_draft_version) {
           making.current = true; setGen({ status: "processing" }); setAdding(true);       // nothing can be typed into the note that is about to be replaced
