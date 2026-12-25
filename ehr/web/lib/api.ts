@@ -216,11 +216,10 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms * (0.75 + Math
 const stillSaving = (x: any) => x?.detail?.code === "still_saving";
 /** Was this save carried out? If not, it never will be, however late it arrives. Throws when nobody knows. */
 async function settle(u: Save): Promise<boolean> {
-  const was = await Promise.all([u.number, moved(u.number)].map(async (n) => {
-    for (let k = 0; ; k++) try { return await ask<{ saved: boolean }>(`/saves/${n}/settle`, { method: "POST" }, { silence: SILENCE_MS[0] }); }
+  for (const n of [moved(u.number), u.number])      // in this order: while nobody knows about the one on the kept chart, the first stays good for asking again
+    for (let k = 0; ; k++) try { if ((await ask<{ saved: boolean }>(`/saves/${n}/settle`, { method: "POST" }, { silence: SILENCE_MS[0] })).saved) return true; break; }
     catch (x) { if (!stillSaving(x) || k > 6) throw x; await pause(1500); }
-  }));
-  return was.some((x) => x.saved);
+  return false;
 }
 /** A note whose answer got lost: is it there? true: send the same request again, it brings that note. false: it was never made, and never will be. Throws when nobody knows. */
 export async function noteArrived(id: string): Promise<boolean> {
@@ -239,10 +238,10 @@ async function save<T>(path: string, opts: Opts): Promise<T> {
     catch (x: any) { throw x?.status || x?.name === "AbortError" || plain.startsWith("/auth/") ? x : new Error(LOOK_FIRST); }
   }
   const route = `${methodOf(opts)} ${plain}`, key = `${methodOf(opts)} ${path}\n${JSON.stringify(body ?? null)}`;
-  // some routes carry separate things: another patient's booking, another code's price, the other eye's target. These neither wait for nor replace each other
-  const about = JSON.stringify([route, body?.patient_id, methodOf(opts) === "PUT" && body?.code, body?.targets && Object.keys(body.targets)]);
-  // a new entry; a change (PUT, PATCH) or a note made anew simply takes the place of the last one, and every payment form has an id of its own that the server knows
-  const adds = methodOf(opts) === "POST" && !plain.endsWith("/process") && !body?.payment_id;
+  // some routes carry separate things: another patient's booking, the other list gone through, another code's price, the other eye's target. These neither wait for nor replace each other
+  const about = JSON.stringify([route, body?.patient_id, body?.list, methodOf(opts) === "PUT" && body?.code, body?.targets && Object.keys(body.targets)]);
+  // a new entry; a change (PUT, PATCH) or a note made anew simply takes the place of the last one, as a target pressure does; every payment form has an id of its own that the server knows
+  const adds = methodOf(opts) === "POST" && !plain.endsWith("/process") && !body?.payment_id && !body?.targets;
   const last = [...kept].filter((u) => u.about === about && u.run).pop();
   if (last?.key === key) return last.run;        // pressed twice: one save
   const mine: Save = { number: hex(16), route, about, key, lost: false, at: 0, nth: 0 };
@@ -272,7 +271,7 @@ async function save<T>(path: string, opts: Opts): Promise<T> {
 async function carry<T>(path: string, opts: Opts, mine: Save, say: () => void): Promise<T> {
   const note = path.split("?")[0].endsWith("/process"), start = Date.now();
   mine.nth = ++sent;
-  for (let n = 0, renewed = false; ;) {
+  for (let n = 0, renewed = false, silent = false; ;) {      // silent: one try got no answer at all, so whatever a later one says about the server, this may be saved
     try {
       const r = await ask<T>(path, opts, { save: mine.number, silence: note ? 45000 : n ? 15000 : SILENCE_MS[0] });
       mine.lost = false; return r;
@@ -281,12 +280,13 @@ async function carry<T>(path: string, opts: Opts, mine: Save, say: () => void): 
       // an answer (refused, or an AI service that failed: nothing was saved), or a sign-in that could not be renewed (never sent on)
       // after a lost try an earlier copy may still be on its way: nth -1 = the next save of the same thing settles this one first
       if (x?.status && x.status < 500 || x?.detail?.scribe_error) { mine.lost = n > 0; mine.nth = -1; throw x; }
-      if (x?.signIn) throw x;
+      if (x?.signIn) throw mine.lost ? Object.assign(new Error(NOT_KNOWN), { signIn: true }) : x;
       const still = stillSaving(x), gone = Date.now() - start;
+      silent ||= !x?.status;
       mine.lost = true; mine.at = Date.now();
       say();
       if (still ? gone > STILL_MS : n === SAVE_AGAIN_MS.length || n > 0 && gone > SAVE_START_MS)
-        throw x.status && x.detail && !still ? x : Object.assign(new Error(NOT_KNOWN), { status: x.status });   // detail: our own server said what is wrong
+        throw x.status && x.detail && !still && !silent ? x : Object.assign(new Error(NOT_KNOWN), { status: x.status });   // detail: our own server said what is wrong
       await pause(still ? STILL_WAIT_MS : SAVE_AGAIN_MS[n]);
       if (!still) n++;
     }

@@ -121,7 +121,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
       {!d.storage.production_ready && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
       <Msg m={msg} />{again}
       {unread > 0 && <p className="callout"><a className="btn" href={link(`/imaging?visit=${encounterId}`)} target="_blank" rel="noreferrer">Read {unread === 1 ? "today's scan" : `today's ${unread} scans`} beside the last one</a></p>}
-      {form && <Upload pid={pid} encounterId={encounterId} visitDay={visitDay} studies={d.studies} form={form} setForm={setForm}
+      {form && <Upload pid={pid} encounterId={encounterId} visitDay={visitDay} studies={d.studies} form={form} setForm={setForm} look={load}
         done={(text) => { setForm(null); setMsg({ text, cls: "ok" }); load(); }} />}
       {studies.length === 0 && <p className="muted">No imaging studies for this patient.</p>}
       {studies.map((s: any) => {
@@ -195,7 +195,7 @@ function ctypeOf(f: File) {
   return /\.(dcm|dicom)$/i.test(f.name) || !f.type ? "application/dicom" : f.type;   // the server checks the bytes
 }
 
-function Upload({ pid, encounterId, visitDay, studies, form, setForm, done }: { pid: string; encounterId?: string; visitDay?: string; studies: any[]; form: any; setForm: (f: any) => void; done: (t: string) => void }) {
+function Upload({ pid, encounterId, visitDay, studies, form, setForm, done, look }: { pid: string; encounterId?: string; visitDay?: string; studies: any[]; form: any; setForm: (f: any) => void; done: (t: string) => void; look: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
@@ -231,7 +231,7 @@ function Upload({ pid, encounterId, visitDay, studies, form, setForm, done }: { 
       await api(`/imaging/${sid}/instances?${q}`, { raw: file, type, headers: confirmation ? {
         "X-Identity-Confirmation": confirmation, "X-Identity-Confirmation-Reason": encodeURIComponent(reason.trim()) } : {} });
       done("Image stored. It is not read until a provider records a read.");
-    } catch (x: any) { setErr(Object.assign(x, { key: sentKey })); } finally { setBusy(false); }
+    } catch (x: any) { setErr(Object.assign(x, { key: sentKey })); look(); } finally { setBusy(false); }
   }
   const mismatch = err?.detail?.code === "identity_mismatch" && err.key === key;
   const ready = file && (form.study || (form.kind && form.eye)) && (!photo || form.imgEye);

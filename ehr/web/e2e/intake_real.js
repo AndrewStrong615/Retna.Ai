@@ -134,7 +134,8 @@ async function apiLogin(seeded) {
   await page.waitForSelector('.chip:has-text("latex")'); await sleep(500); await save(); await shown('on file Flashes OS, urgent');
   check(await cc() === 'Flashes OS, urgent', 'a reason changed by someone else is never overwritten unseen'); await page.click('button:has-text("Keep what is on file")'); await shown('Saved');
   await page.click('button:has-text("Not given")'); await save(); await shown('nothing (emptied)'); await page.click('button:has-text("Replace with my values")'); await shown('Saved');
-  check((await file()).dilation_time == null && await page.locator('button:has-text("Dilating drops given now")').count() === 1, 'drops marked by mistake can be taken back');
+  const drops = (await file()).dilation_time, givenNow = await page.locator('button:has-text("Dilating drops given now")').count();
+  check(drops == null && givenNow === 1, 'drops marked by mistake can be taken back' + (drops == null && givenNow === 1 ? '' : ` (on file: ${drops}; button: ${givenNow}; the page: ${(await page.innerText('main')).replace(/\s+/g, ' ').slice(0, 900)})`));
 
   // today's test, ordered last time, is filed on today's visit without leaving the page
   await shown('Orders still open from earlier visits'); check(await page.isVisible('.callout:has-text("isual field")'), 'an order still open from an earlier visit is shown while the patient is here');

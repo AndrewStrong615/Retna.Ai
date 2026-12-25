@@ -91,7 +91,7 @@ export function SignedTreatments({ list, rows, encounterId }: { list: { code: st
 export function TreatmentsBox({ pid, rows, onChange, provider }: { pid: string; rows: Given[]; onChange: () => void; provider: boolean }) {
   const drugs = useId(), names = useId();
   const [add, setAdd] = useState<Record<string, string> | null>(null), [fill, setFill] = useState<{ id: string; drug: string; lot: string } | null>(null), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
-  const send = async (path: string, body: object, then: () => void) => { setErr(""); setBusy(true); try { await api(path, { body }); then(); onChange(); } catch (x) { setErr(errText(x)); } setBusy(false); };
+  const send = async (path: string, body: object, then: () => void) => { setErr(""); setBusy(true); try { await api(path, { body }); then(); } catch (x) { setErr(errText(x)); } onChange(); setBusy(false); };
   const off = (t: Given) => { const reason = prompt(`Take "${what(t)}", ${EYE_WORDS[t.eye].toLowerCase()}, ${day(t.done_on)} off the list? It stays on file as a mistake. Why?`); if (reason) send(`/treatments/${t.treatment_id}/remove`, { reason }, () => {}); };
   return (
     <fieldset className="lists" data-testid="treatments" disabled={busy} aria-busy={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><datalist id={drugs}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist><datalist id={names}>{NAMES.map((d) => <option key={d} value={d} />)}</datalist>

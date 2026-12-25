@@ -402,8 +402,9 @@ export default function Visit() {
     setBusy("");
   }
   async function addAmendment() {
-    try { await api(`/encounters/${id}/amend`, { body: { text: amend } }); setAmend(""); load(); }
+    try { await api(`/encounters/${id}/amend`, { body: { text: amend } }); setAmend(""); }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    load();      // after a lost answer, too: it may be there
   }
 
   // Prescriptions or the drugs given today changed: re-run the allergy / drug-disease checks (same rules the server applies at Sign).

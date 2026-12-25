@@ -37,8 +37,8 @@ function world(R) {
   });
   const module = { exports: {} }, store = { getItem: () => null, setItem() {}, removeItem() {} };
   const need = (n) => (n === "./keys" ? { askLeave: () => true, leaveAnyway() {}, wouldLose: () => false } : n === "./tablock" ? { exclusive: (_, f) => f({ left: async () => 15000 }) } : {});
-  new Function("module", "exports", "require", "process", "setTimeout", "clearTimeout", "Date", "fetch", "window", "location", "sessionStorage", "localStorage", "dispatchEvent", "document", js)(
-    module, module.exports, need, { env: {} }, later, (id) => timers.delete(id), Clock, fetch, {}, { pathname: "/x" }, store, store, () => {}, { documentElement: { dataset: {} } });
+  new Function("module", "exports", "require", "process", "setTimeout", "clearTimeout", "Date", "fetch", "window", "location", "sessionStorage", "localStorage", "dispatchEvent", "document", "Math", js)(
+    module, module.exports, need, { env: {} }, later, (id) => timers.delete(id), Clock, fetch, {}, { pathname: "/x" }, store, store, () => {}, { documentElement: { dataset: {} } }, Object.assign(Object.create(Math), { random: R }));      // the same seed, the same story
   return { api: module.exports.api, stored, stands, now: () => now, line: (b) => { bad = b; },
     async run(ms) {
       const until = now + ms;

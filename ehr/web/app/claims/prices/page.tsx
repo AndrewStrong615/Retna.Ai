@@ -69,7 +69,7 @@ function Edit({ r, onSave, onClose }: { r: any; onSave: (body: any) => Promise<v
         <label style={{ flex: "1 1 240px" }}>What it is<input required minLength={2} maxLength={200} value={f.words} onChange={(e) => setF({ ...f, words: e.target.value })} /></label>
         <label>Price{r.unit ? ` for one unit (${r.unit})` : ""} ($)<input autoFocus inputMode="decimal" required pattern="\d{1,6}([.]\d{1,2})?|\d{1,3}(,\d{3})([.]\d{1,2})?" title="A number such as 64.50" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} /></label>
         {(r.source === "clinic" || r.next) && <label>From (empty: today)<input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></label>}
-        <button className="primary mini" disabled={busy}>Save</button><button type="button" className="mini" onClick={onClose}>Cancel</button></div>
+        <button className="primary mini" disabled={busy}>Save</button><button type="button" className="mini" disabled={busy} onClick={onClose}>Cancel</button></div>
       {/^6[5-8]\d{3}$/.test(r.code) && <div className="muted">For one eye. Both eyes on one line (modifier 50) are charged twice this.</div>}
       {r.dose && Number(f.price) > 0 && <div className="muted">{r.dose.words} is {r.dose.units} units: <b>{usd(r.dose.units * Number(f.price))}</b> for one eye.</div>}
       {zero && <label className="row"><input type="checkbox" required checked={f.free} onChange={(e) => setF({ ...f, free: e.target.checked })} /> $0 is right: this is never charged for.</label>}

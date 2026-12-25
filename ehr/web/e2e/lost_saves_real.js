@@ -174,7 +174,8 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
       await api(`/encounters/${S}/sign`, { token: token.provider, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
       await page.goto(`${WEB}/visit?id=${S}`); const amend = page.getByLabel('Amendment', { exact: true }); await amend.fill('The cataract is denser in the left eye.');
       page.lose(/^POST .*\/amend$/, 'arrived'); await page.getByRole('button', { name: 'Add amendment' }).click(); await page.getByText(UNKNOWN).waitFor(); page.found();
-      check(await amend.inputValue() === 'The cataract is denser in the left eye.', 'an amendment without an answer: the words stay'); await page.getByRole('button', { name: 'Add amendment' }).click(); await page.getByText('Amendment v').first().waitFor();
+      check(await amend.inputValue() === 'The cataract is denser in the left eye.', 'an amendment without an answer: the words stay'); await page.getByText('Amendment v').first().waitFor(); check(true, 'and the page shows that it did arrive'); await page.getByRole('button', { name: 'Add amendment' }).click(); for (let i = 0; i < 80 && await amend.inputValue(); i++) await sleep(250);
+      check(await amend.inputValue() === '', 'pressed again: saved');
       check(psql(`SELECT count(*) FROM notes WHERE encounter_id = '${S}' AND kind = 'amendment'`) === '1', 'pressed again: it is in the note once');
       await page.context().close();
     },
@@ -227,11 +228,11 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
       const open = async (c) => { await page.getByRole('button', { name: new RegExp('for ' + c) }).click(); };
       const set = async (v) => { await line.getByLabel('Price ($)').first().fill(v); await line.getByRole('button', { name: /Save/ }).click(); };
       await line.waitFor(); page.lose(/^PUT .*\/prices$/, 'late', 1); await set('6500'); await sleep(800);
-      await line.getByRole('button', { name: /Cancel|Close/ }).click(); await open(code); await set('65'); await line.waitFor({ state: 'detached' });
+      await page.getByLabel('Find a code').fill(''); await open(code); await set('65'); await line.waitFor({ state: 'detached' });
       check(Number(st()) === 65, 'a price typed wrong, its save silent, and corrected: the correction is saved'); await sleep(11000);
       check(Number(st()) === 65, 'and it stands, although the first one arrives long after it');
       // two codes one after the other: two separate things, both are kept
-      const both = ['65222', '65855']; await page.getByLabel('Find a code').fill(''); page.lose(/^PUT .*\/prices$/, 'late', 1); await open(both[0]); await set('111'); await sleep(500); await open(both[1]); await set('222');
+      const both = ['65222', '65855']; page.lose(/^PUT .*\/prices$/, 'late', 1); await open(both[0]); await set('111'); await sleep(500); await open(both[1]); await set('222');
       const prices = () => psql(`SELECT string_agg(code || ' ' || price::numeric::int, ', ' ORDER BY code) FROM clinic_prices WHERE code IN ('${both.join("', '")}')`);
       for (let i = 0; i < 100 && prices() !== '65222 111, 65855 222'; i++) await sleep(250); check(prices() === '65222 111, 65855 222', 'two prices, the first one slow: both are saved', prices());
       await page.context().close();
