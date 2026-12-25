@@ -178,8 +178,10 @@ def test_a_drug_taken_off_because_of_trouble_is_named_when_it_comes_back(env, h)
     note = {k: body[k] for k in ("findings", "billing", "orders")} | {"medications": []}
     note["findings"] = {**note["findings"], "plan_text": "start brimonidine twice a day both eyes"}
     assert [f["about"] for f in heard(env, h, eid, "", **note) if "burning" in f["file"]] == ["Stopped before"]
-    note["findings"]["plan_text"] = "No brimonidine, it burned."
-    assert not [f for f in heard(env, h, eid, "", **note) if "burning" in f["file"]]
+    for plan in ("No brimonidine, it burned.", "Start brimonidine twice a day both eyes. Never mind.", "Start brimonidine twice a day both eyes. Return in 3 months. She declined the drop.",
+                 "Start brimonidine twice a day both eyes. Schedule SLT. Do not start the drop.", "Backup plan: start brimonidine twice a day both eyes.", "Start brimonidine twice a day both eyes. Start latanoprost instead at bedtime."):
+        note["findings"]["plan_text"] = plan
+        assert not [f for f in heard(env, h, eid, "", **note) if "burning" in f["file"]], plan
 
 
 def test_only_the_visits_own_physician_and_only_while_it_is_open(env, h):  # noqa: F811

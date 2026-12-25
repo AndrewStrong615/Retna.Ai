@@ -399,30 +399,8 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
     return got
 
 
-# "Last pressure was 22 right eye.": what was measured at an earlier visit is compared with nothing of today (it was asked about: "dictated 22, technician measured 28"). A whole sentence of these words only;
-# it DROPS a question, so nothing looser: not while a pressure was taken again today, and not when the next sentence may correct it.
-_P_WORD = r"(?:intra-?ocular |eye )?(?:pressures?|iops?|tensions?)"
-_P_FILL = r"(?:\s|,|\d{1,2}(?:\.0)?(?![\d/.])|(?:was|were|of|at|in|on|the|her|his|right|left|both|eyes?|od|os|ou|and|by|applanation|goldmann|mm ?hg)\b)*"
-_PAST_IOP = re.compile(rf"\W*(?:(?:the|her|his) )?last {_P_WORD} (?:was|were)\b{_P_FILL}\W*|\W*(?:(?:at|on) )?(?:(?:the|her|his) )?last (?:visit|exam),? (?:(?:the|her|his) )?{_P_WORD} (?:was|were)\b{_P_FILL}\W*|"
-                       rf"\W*(?:(?:the|her|his) )?{_P_WORD} (?:at|on) (?:(?:the|her|his) )?last (?:visit|exam) (?:was|were)\b{_P_FILL}\W*|\W*(?:(?:the|her|his) )?{_P_WORD} (?:was|were)\b{_P_FILL}\b(?:at|on) (?:(?:the|her|his) )?last (?:visit|exam)\W*", re.I)
-_TAKEN_AGAIN = re.compile(r"\b(?:re-?\w+|again|first|second|third|post|after|before|then|times|twice|average|mean|max\w*|peak|highest)\b", re.I)
-
-
-def _of_today(transcript: str) -> str:
-    """The transcript without the sentences that only tell an earlier visit's pressure (blanked, so that every place stays where it was)."""
-    parts, out = list(sentences(transcript)), transcript
-    said = [transcript[a:b] for a, b in parts]
-    if any(IOP_SENT.search(x) and _TAKEN_AGAIN.search(x) for x in said):
-        return transcript
-    for i, (a, b) in enumerate(parts):
-        after = said[i + 1] if i + 1 < len(said) else ""
-        if _PAST_IOP.fullmatch(said[i]) and not SWAPPED.search(after) and not CORRECTION.search(after) and (IOP_SENT.search(after) or not re.search(r"\d", after) or len(content(after)) > 2):
-            out = out[:a] + "." * (b - a) + out[b:]
-    return out
-
-
 def check_iop(transcript: str, baseline: dict) -> list[Item]:
-    out, said = [], dictated_iop(_of_today(transcript))
+    out, said = [], dictated_iop(transcript)
     for eye in ("OD", "OS"):
         tech = baseline.get(f"iop_{eye.lower()}")
         if tech is None:

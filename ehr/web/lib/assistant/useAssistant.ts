@@ -121,7 +121,8 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const assist = useRef<Assist>({
     on: () => now.current.can && now.current.mode !== "off", take, early, hushed: (words) => { const q = questions(words); if (q.length !== 1 || q[0].what !== "close" || without(words, q)) return false; setSheet(null); return true; }, playing: () => voice.current?.playing ?? null, free,
     echoed: () => { muted.current = true; setNote("The microphone hears the assistant's voice, so it is silent for the rest of this visit. An earbud solves that. Answers stay on the screen."); },
-    begin: () => { if (aloud()) (voice.current ??= new Voice()).open(() => setNote("The voice could not be loaded. Answers stay on the screen.")); }, hush: () => voice.current?.hush(),
+    begin: () => { if (pressed.current) { pressed.current = false; voice.current?.hush(); }      // dictation starts: a pressed answer is not said into it, not even when its voice arrives late
+      if (aloud()) (voice.current ??= new Voice()).open(() => setNote("The voice could not be loaded. Answers stay on the screen.")); }, hush: () => voice.current?.hush(),
   }).current;
   useEffect(() => () => voice.current?.close(), []);
   useEffect(() => { if (!can) { voice.current?.close(); voice.current = null; setSheet(null); } }, [can]);

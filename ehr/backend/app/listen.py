@@ -293,6 +293,10 @@ def stopped_before(medications, chart: Chart, listed=()) -> list[dict]:
     return out
 
 
+# a plan that says anywhere that something is not to be done, or only another day: which drug that is about nobody can tell here
+_NOT_WANTED = re.compile(r"\b(?:declin\w*|refus\w*|not|don'?t|never|instead|back-?up|alternat\w*|hold)\b", I)
+
+
 def wanted(text: str) -> list[scribe.MedDraft]:
     """The drugs that are plainly prescribed: the lines one press could file (own_words.prescription knows every word around them). A drug that is asked about, explained or refused is none."""
     out = []
@@ -436,7 +440,8 @@ def _facts(e, body: Heard, text: str, lists: dict, tech: dict, chart: Chart, pas
         note, orders, meds, drugs = body.findings, body.orders, body.medications, []
         billing = body.billing and body.billing.model_copy(update={"icd10_codes": named(None, text, body.billing.icd10_codes)})
         said = ". ".join(x.strip(" .") for x in (note.assessment_text, note.plan_text) if x)
-        meds = [*meds, *wanted(note.plan_text or "")]       # "start timolol" in the plan and no prescription yet: asked about at this very moment, so what is known about it belongs beside it
+        if not _NOT_WANTED.search(note.plan_text or ""):
+            meds = [*meds, *wanted(". ".join(s for s in settled(note.plan_text or "") if s))]       # "start timolol" in the plan and no prescription yet: asked about at this very moment, so what is known about it belongs beside it
     else:
         said, text = text, ". ".join(s for s in settled(text, True) if s and not _IT_IS.fullmatch(s))
         heard = scribe.offline(text)

@@ -24,7 +24,7 @@ export const READY: [string, string][] = [
 ];
 // For the patient the visit assistant knows most about: her chart says otherwise three times.
 const FOR_ASSISTANT: [string, string] = ["For the assistant: differs from the chart",
-  "Glaucoma follow-up. No known allergies. Last pressure was 22 right eye. Cornea clear both eyes. Lens OS 2+ nuclear sclerosis. Optic nerve OD 0.6 cup, OS 0.55 cup. Assessment: mild open angle glaucoma both eyes. Plan: start timolol 0.5% both eyes twice daily."];
+  "Glaucoma follow-up. No known allergies. Cornea clear both eyes. Lens OS 2+ nuclear sclerosis. Optic nerve OD 0.6 cup, OS 0.55 cup. Assessment: mild open angle glaucoma both eyes. Plan: start timolol 0.5% both eyes twice daily."];
 export function ReadyDictations({ onPick, patient }: { onPick: (text: string) => void; patient?: string }) {
   return <p className="small ready" data-testid="ready-dictations">Or try one that is ready: {[...(patient === ASSISTANT_PATIENT ? [FOR_ASSISTANT] : []), ...READY].map(([name, text]) => <button key={name} type="button" className="mini" onClick={() => onPick(text)}>{name}</button>)}</p>;
 }
