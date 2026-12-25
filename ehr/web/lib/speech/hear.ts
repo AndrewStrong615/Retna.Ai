@@ -15,6 +15,9 @@ const FAINT = 2.2, EMPTY = 0.7;
 const TRIES = 8;
 // Seconds of speech that one written word, or one comma or full stop, may stand for. Measured on good pieces: at most 0.9 and 0.48; a dropped "Recheck in two days." left 0.8 on the full stop.
 const WORD = { doubt: 1.05, lost: 1.2 }, STOP = { doubt: 0.45, lost: 0.6 };   // in doubt it is heard again; lost = the physician is told
+// Two short words before a pause ("Left eye.", three seconds, "The macula is flat.") are too short for the numbers above, and in 19 of 408 recordings they were gone.
+// So speech that stands alone (0.3 s of it, with 0.8 s of silence on both sides) needs a word of its own.
+const ALONE = { speech: 0.3, quiet: 0.8, near: 0.3 };
 
 // What the model writes for a cough, a door or silence: never a finding.
 const NOISE = /^(?:you|bye|sighs?|coughs?|thanks?(?: you)?(?: very much| so much| for watching)?|(?:please )?subscribe|okay|oh|hmm*|uh|um)[.!]?$/i;
@@ -47,7 +50,23 @@ export function keepsWords(old: string, now: string): boolean {
   return pick(old).every((x) => { while (i < n.length && !fits(x, n[i])) i++; return i++ < n.length; });
 }
 
-type Take = { tokens: Token[]; holes: { from: number; to: number; after: number; sure: boolean }[]; missing: number };
+type Hole = { from: number; to: number; after: number; sure: boolean; alone?: boolean };
+type Take = { tokens: Token[]; holes: Hole[]; missing: number };
+/** Speech that stands alone and got no word. The model puts its first word at 0.00 whenever it was spoken, so that one is judged by where the next begins. */
+function orphans(tokens: Token[], lv: number[], limit: number): Hole[] {
+  const word = (t?: Token) => !!t && /\w/.test(t.text), out: Hole[] = [], said = tokens.map((t, i) => ({ t, i })).filter(({ t }) => t.text.trim());
+  if (!said.some(({ t }) => word(t))) return out;   // a piece without any word is judged as a whole
+  for (let i = 0, nth = 0; i < lv.length; i++) {
+    if (lv[i] <= limit) continue;
+    let end = i, n = 0; for (let k = i; k < lv.length && k - end < ALONE.quiet * FPS; k++) if (lv[k] > limit) { end = k; n++; }
+    const from = i / FPS, to = (end + 1) / FPS, near = (at: number) => at >= from - ALONE.near && at <= to + ALONE.near; i = end;
+    if (n < ALONE.speech * FPS) continue;
+    const opening = nth++ === 0 && said[0].t.at <= 0.05 ? said[0].t : null, next = said[1]?.t;   // the word at 0.00: of this speech, or of what comes after it?
+    if (said.some(({ t }) => word(t) && t.at > 0.05 && near(t.at)) || (word(opening ?? undefined) && (!word(next) || next.at <= to + ALONE.near))) continue;
+    out.push({ from, to, after: opening ? 0 : said.find(({ t }) => t.at > to)?.i ?? tokens.length, sure: false, alone: true });
+  }
+  return out;
+}
 const write = (t: Take) => t.tokens.map((k) => k.text).join("");
 function judge(tokens: Token[], lv: number[], limit: number, faint: number, bad: boolean): Take {
   const total = lv.length / FPS;
@@ -63,7 +82,8 @@ function judge(tokens: Token[], lv: number[], limit: number, faint: number, bad:
     const more = 0.35 * Math.max(0, digits(tokens[i - 1]?.text) + digits(tokens[i]?.text) - 1), sure = s > most.lost + more || low - s > FAINT || (!tokens.length && s > empty);
     if (sure || s > most.doubt + more || (bad && s > 0.06)) { holes.push({ from, to, after: i, sure }); missing += Math.max(s, low - s > FAINT ? low : 0); }
   }
-  return { tokens, holes, missing };
+  for (const o of orphans(tokens, lv, limit)) if (!holes.some((h) => h.from < o.to && o.from < h.to)) { holes.push(o); missing += spoken(lv, limit, Math.floor(o.from * FPS), Math.ceil(o.to * FPS)); }
+  return { tokens, holes: holes.sort((a, b) => a.from - b.from), missing };
 }
 
 export async function hear(decode: Decode, audio: Float32Array, prompt: string, limit: number, final = true, faint = limit): Promise<Heard> {
@@ -72,14 +92,17 @@ export async function hear(decode: Decode, audio: Float32Array, prompt: string, 
     const lv = levels(x), once = async (pr: string) => { left--; const r = await decode(x, pr), t = r.tokens.map((k) => k.text).join(""); return judge(r.tokens, lv, limit, faint, r.full || loops(t) || (!!pr && echoes(t, pr))); };
     let best = await once(p);
     if (!final || !best.holes.length || left < 1) return best;
-    if (p) { const again = await once(""); if (again.missing < best.missing && keepsWords(write(best), write(again))) best = again; }
+    // Only speech that stood alone is in question: the first hearing stays unless there are MORE words now. The same number is no gain ("Plan" came back as "planned"), and no
+    // proof either: once only the moments had moved, and "Left eye." was gone for good. Then the halves decide.
+    const alone = best.holes.length > 0 && best.holes.every((h) => h.alone), count = (...t: Take[]) => t.reduce((n, x) => n + plain(write(x)).filter(Boolean).length, 0);
+    if (p) { const again = await once(""); if ((alone ? count(again) > count(best) : again.missing < best.missing) && keepsWords(write(best), write(again))) best = again; }
     if (!best.holes.length || depth >= 2 || left < 2 || x.length < 4 * RATE) return best;
     // Halves, cut in a quiet place at the edge of the passage that got no words
     const h = best.holes.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a)), n = lv.length;
-    const mid = h.from > 2 && h.from < n / FPS - 2 ? h.from : h.to > 2 && h.to < n / FPS - 2 ? h.to : n / FPS / 2;
+    const mid = h.alone ? (h.from > 2.5 ? h.from - ALONE.quiet / 2 : h.to + ALONE.quiet / 2) : h.from > 2 && h.from < n / FPS - 2 ? h.from : h.to > 2 && h.to < n / FPS - 2 ? h.to : n / FPS / 2;
     const cut = quietest(lv, Math.max(FPS, Math.floor((mid - 1.5) * FPS)), Math.min(n - FPS, Math.ceil((mid + 1.5) * FPS))), s = cut / FPS;
     const a = await take(x.slice(0, cut * (RATE / FPS)), p, depth + 1), b = await take(x.slice(cut * (RATE / FPS)), p, depth + 1);
-    if (a.missing + b.missing >= best.missing || !keepsWords(write(best), `${write(a)} ${write(b)}`)) return best;
+    if ((alone && best.holes.every((h) => h.alone) ? count(a, b) <= count(best) && ![...a.holes, ...b.holes].some((k) => k.sure) : a.missing + b.missing >= best.missing) || !keepsWords(write(best), `${write(a)} ${write(b)}`)) return best;
     const tokens = [...a.tokens, ...b.tokens.map((t, i) => ({ text: i || !a.tokens.length ? t.text : " " + t.text.trimStart(), at: t.at + s }))];
     const holes = [...a.holes, ...b.holes.map((k) => ({ ...k, from: k.from + s, to: k.to + s, after: k.after + a.tokens.length }))];
     // the cut may have split one passage without words into two that are each too short to be told: look at the whole once more
