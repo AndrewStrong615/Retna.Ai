@@ -13,13 +13,14 @@ const SETTLE_MS = 1200;       // a sentence is not compared while its next words
 const PAUSE_MS = 2500;        // nobody has said anything for so long: then the voice may
 const SLOW_MS = 4000;         // no answer yet: lines about older words do not stay longer
 const AGAIN_MS = [3000, 6000, 12000, 30000];     // after no answer; then the next change asks
-const KNOWN_MS = 250;         // the signing window does not wait longer when what differs is known already
+const KNOWN_MS = 250;         // so much longer than for its other lists the signing window waits when what differs is known already
 const GIVE_UP_MS = 30000;     // no such pause: the line on the screen has to do
 
 /** `on`: chosen by this person. `quiet`: the microphone is on and nobody speaks. `look`: says "please look at the screen", where that is wanted. */
 export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, quiet: () => boolean, look: () => void) {
   const [all, setAll] = useState<Fact[]>([]), [seen, setSeen] = useState<Set<string>>(new Set());
-  const said = useRef(new Set<string>()), busy = useRef(false), failed = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined), done = useRef(""), stands = useRef<Fact[]>([]), away = useRef(seen), known = useRef<Fact[]>([]), anew = useRef(false);
+  const said = useRef(new Set<string>()), busy = useRef(false), failed = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined), done = useRef(""), stands = useRef<Fact[]>([]), away = useRef(seen), known = useRef<Fact[]>([]), anew = useRef(false), alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const { findings, billing, orders, medications, follow_up } = w.note ?? {}, id = w.enc?.encounter_id;
   const body = on && id && (w.note || w.transcript.trim()) ? JSON.stringify({ transcript: w.transcript, ...(w.note && { findings, billing, orders, medications, follow_up }) }) : "";
   const now = useRef(body); now.current = body;
@@ -29,7 +30,7 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, qu
     busy.current = true; anew.current = false;
     const drop = () => whenFree(() => { if (done.current !== now.current) { setAll([]); done.current = ""; } }), slow = setTimeout(drop, SLOW_MS);
     const facts = await listen(id, mine).then((x) => x.facts, () => null);
-    busy.current = false; clearTimeout(slow);
+    busy.current = false; clearTimeout(slow); if (!alive.current) return;
     if (now.current !== mine) { clearTimeout(timer.current); if (now.current) timer.current = setTimeout(compare, SETTLE_MS); return; }      // compared with words that have changed meanwhile
     if (!facts) {
       if (mine === done.current) { anew.current = true; whenFree(() => setAll((l) => l.filter((f) => f.kind !== "leaving"))); }      // the words are the ones compared before: what differs from the chart still does
@@ -64,11 +65,11 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, qu
     return () => clearInterval(t);
   }, [fresh]);   // eslint-disable-line react-hooks/exhaustive-deps
   // For the signing window: the lines of the words that stand there at this moment, or none when they are not known in time.
-  const current = useCallback(async (ms: number): Promise<Fact[]> => {
+  const current = useCallback(async (ms: number, others: Promise<unknown>): Promise<Fact[]> => {
     const mine = now.current;
     if (!mine || !id) return [];
     const same = mine === done.current, old = same ? known.current.filter((f) => f.kind !== "leaving") : [];      // these follow from the words alone; what is still open may be done by now
-    const got = await Promise.race([listen(id, mine).then((x) => x.facts, () => old), new Promise<Fact[]>((ok) => setTimeout(ok, same ? Math.min(ms, KNOWN_MS) : ms, old))]);
+    const got = await Promise.race([listen(id, mine).then((x) => x.facts, () => old), new Promise<Fact[]>((ok) => { setTimeout(ok, ms, old); if (same) others.catch(() => {}).then(() => setTimeout(ok, KNOWN_MS, old)); })]);
     return got.filter((f) => !away.current.has(f.id));
   }, [id]);
   return { facts, current, dismiss: (f: Fact) => setSeen((s) => new Set(s).add(f.id)) };

@@ -89,7 +89,7 @@ function dueNow(w: E): Due[] {
   return [...out.values()];
 }
 
-export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms: number) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
+export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
   const [dlg, setDlgState] = useState(false);
   // Injections without a drug when the dialog opened: they stay in the questions after the answer, so a wrong press can be put right there.
   const [drugAsks, setDrugAsks] = useState<number[]>([]), [answered, setAnswered] = useState(false), [words, setWords] = useState(false);
@@ -107,9 +107,9 @@ export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms:
     const slow = setTimeout(() => { if (on) { on = false; setMlErr(true); } }, 5000);
     // The scans come at the same moment: a window opened right after the note was made said "Nothing was said about this scan", because the words were still on their way.
     // Asked when the list is here, not at opening: opening reads the chart again, which can fetch the words anew.
-    const id = w.enc.encounter_id, until = performance.now() + 4000, off = facts(1500);
+    const id = w.enc.encounter_id, until = performance.now() + 4000, list = medList(id, w.note, w.enc.provider_id), off = facts(1500, list);
     const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now()))]).then(([d]) => { clearTimeout(slow); if (on) { setDiffers(d); then(); } });
-    medList(id, w.note, w.enc.provider_id).then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setMl(x); }), () => at(() => setMlErr(true)));
+    list.then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   const signNow = () => {

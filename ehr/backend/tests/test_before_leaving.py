@@ -23,7 +23,8 @@ NOTHING = dict.fromkeys(("vitreous_od", "macula_os", "lens_od"))
 
 
 @pytest.mark.parametrize("reason", ["new floaters left eye", "Flashes and floaters OD since Monday", "curtain over right eye", "seeing flashes of light", "cataract check, new floaters", "floaters OS x 4 days", "f/f OS x 1 week", "new floaters OS, no pain", "black dots left eye x 2 days",
-                                    "half my vision is gone, like a curtain", "flashes OS, 1 month post op cataract", "new floaters, headache resolved", "floaters worse, chronic dry eye", "new floaters since cataract surgery 2 weeks ago", "lightning streaks at the side of left eye", "Diabetic exam. New floaters."])
+                                    "half my vision is gone, like a curtain", "flashes OS, 1 month post op cataract", "new floaters, headache resolved", "floaters worse, chronic dry eye", "new floaters since cataract surgery 2 weeks ago", "lightning streaks at the side of left eye", "Diabetic exam. New floaters.", "Pt states new floaters since Sunday", "No pain, new floaters OD", "Diabetic, no vision change, new floaters", "walk-in: flashes and floaters OD", "Pt called: new flashes last night",
+                                    "Dilated exam for new floaters", "big new floater left eye", "Shower of floaters OD this am", "floaters getting worse since last visit", "Referred by OD for flashes and floaters", "new floaters since fall 2 days ago", "flashes of light when turning head OS", "black spots in vision left eye"])
 def test_new_floaters_and_no_word_in_the_boxes_behind(reason):
     got = b.unseen(reason, NOTHING, ["H25.13"])
     assert len(got) == 1 and got[0]["file"] == f"\u201c{reason}\u201d. In the exam the vitreous, macula, vessels and periphery are empty" and got[0]["kind"] == "leaving"
@@ -37,7 +38,8 @@ def test_a_filled_box_or_a_diagnosis_of_the_back_of_the_eye_is_enough():
 
 
 @pytest.mark.parametrize("reason", ["annual exam", "double vision", "eye pain", "blurry vision", "flash burn from welding last night", "reaction to eye shadow", "eye shadow", "Shadow under eyes, wants bleph", "floaters after eylea", "camera flash hurts eyes", "hot flashes", "flashes from oncoming headlights",
-                                    "denies flashes or floaters, diabetic exam", "denies flashes, floaters. IOP check", "no flashes/floaters; dry eye f/u", "cataract eval - neg flashes neg floaters", "(-) flashes (-) floaters", "flashes/floaters: none. annual", "ROS: flashes no, floaters no", "floaters, none", "mom had floaters and RD",
+                                    "denies flashes or floaters, diabetic exam", "denies flashes, floaters. IOP check", "no flashes/floaters; dry eye f/u", "cataract eval - neg flashes neg floaters", "(-) flashes (-) floaters", "flashes/floaters: none. annual", "ROS: flashes no, floaters no", "floaters, none", "mom had floaters and RD", "floaters since 2015", "floaters since cataract surgery 2010", "floaters OU, chronic", "floaters, long standing", "floaters, stable", "floaters, no change", "w/o flashes or floaters", "flashes 0, floaters 0",
+                                    "F/F -", "denies pain; flashes; floaters", "ROS negative. Flashes, floaters.", "no flashes, floaters", "dark spot on eye", "dark spots in left eye, iris nevus check", "YAG for floaters consult",
                                     "floaters unchanged for years", "long standing floaters", "known floaters OU", "occasional floaters for 10 years", "same floaters as always", "floaters better", "curtain gone after surgery post op week 1", "", None])
 def test_reasons_that_bring_no_line(reason):
     assert b.unseen(reason, NOTHING, []) == []
@@ -63,6 +65,11 @@ def test_words_that_sound_like_a_visit_are_none(plan):
 def test_a_visit_that_signing_books_or_that_is_elsewhere():
     for plan in ("Return in 3 months.", "See me in 4 weeks.", "Return tomorrow for a pressure check.", "RTO 4 mo.", "To the ER now.", "Admit to the hospital.", "Return as needed.", "Follow up PRN."):
         assert not back(plan=plan), plan
+    for goes in ("Cut back as needed on salt.", "Follow up as needed with her family doctor.", "Records sent to the hospital.", "Continue drops. If severe pain, go to the ER.", "Consent faxed to the hospital."):
+        assert back(plan=goes), goes
+    for ours in ("Return as needed.", "Come back PRN.", "Send to the ER now.", "Follow up as needed with me."):
+        assert not back(plan=ours), ours
+    assert not back(follow="PRN only")
     assert not back(follow="3 months") and not back(follow="PRN") and not b.comes_back(["H40.1132"], [], [], "Tube needed.", None, False, referred=True)
     for field in ("in the spring", "Friday", "RTC as scheduled"):      # nothing that signing could book: that return would be lost
         assert back(follow=field), field
@@ -96,7 +103,7 @@ def task(env, eid, title, kind="order", eye="OU", role="technician", **more):
     owner(env, f"INSERT INTO tasks (clinic_id, patient_id, encounter_id, {', '.join(cols)}) SELECT clinic_id, patient_id, encounter_id, {', '.join(['%s'] * len(cols))} FROM encounters WHERE encounter_id = %s", *cols.values(), eid)
 
 
-BACK = ("Return visit", "none can be booked from this note (it would need a time like \u201c3 months\u201d), and none is due or booked", None)
+BACK = ("Return visit", "none can be booked from this note (it would need a time like \u201c3 months\u201d), and no other is due or booked", None)
 UNREAD = "not read by a doctor yet"
 
 
@@ -134,6 +141,7 @@ def test_a_visit_with_everything_left_open_and_then_answered(env, h):
     f = {**body["findings"], "periphery_os": "flat, no breaks"}
     assert ask(env, h, eid, body, findings=f, follow_up="3 months") == [("Hospital letter", UNREAD, today)]
     assert ask(env, h, eid, body, findings=f, orders=[{"kind": "referral", "title": "Glaucoma specialist", "eye": "OU"}]) == [("Hospital letter", UNREAD, today)]
+    assert ("Return visit" in [a for a, *_ in ask(env, h, eid, body, findings=f, orders=[{"kind": "referral", "title": "Endocrinology", "eye": "NA"}])])
     read(env, h, s)
     assert ask(env, h, eid, body, findings=f, follow_up="3 months") == []
 
@@ -148,11 +156,20 @@ def test_a_read_that_is_out_of_date_is_not_called_unread(env, h):
     assert [x[:2] for x in ask(env, h, eid, body, follow_up="3 months")] == [("Hospital letter", "changed since a doctor read it")]
 
 
+def test_a_scan_carries_the_day_it_was_taken(env, h):
+    c = env["client"]
+    pid, old = visit(env, h, day=str(D(60)))
+    s = study(c, h, pid, kind="oct_macula", eye="OD", study_at="2024-03-05T12:00:00+00:00")["study_id"]
+    assert up(c, h, s, png(), "image/png", eye="OD").status_code == 201
+    eid, _, _, body = new_visit(c, h, text=EXAM, pid=pid)
+    assert ask(env, h, eid, body, follow_up="3 months") == [("OCT macula, right eye", UNREAD, "2024-03-05")]
+
+
 def test_many_unread_scans_are_counted():
     rows = [{"study_id": i, "title": None, "description": None, "kind": "oct_macula", "eye": "OD", "on": T, "outdated": False} for i in range(5)]
     assert len({x["id"] for x in b.unread(rows)}) == 3 and b.unread(rows)[2]["id"] == b.unread(rows[1:])[2]["id"]      # "Seen" puts away one, and the rest does not come back with another number
     got = [(x["about"], x["file"]) for x in b.unread(rows)]
-    assert got == [("OCT macula, right eye", "not read by a doctor yet")] * 2 + [("Also not read", "3 more of this patient")]
+    assert got == [("OCT macula, right eye", "not read by a doctor yet")] * 2 + [("Also not read", "3 more of this patient, or changed since")]
     assert len(b.unread(rows[:2])) == 2
 
 
@@ -169,6 +186,10 @@ def test_booked_or_due_is_a_way_back(env, h):
     owner(env, "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, status, encounter_id, recall_id) SELECT e.clinic_id, e.patient_id, e.provider_id, now(), 'x', 'checked-in', e.encounter_id, r.recall_id "
                "FROM encounters e JOIN recalls r USING (patient_id) WHERE e.encounter_id = %s", eid)
     owner(env, "UPDATE recalls SET due_on = current_date + 3 WHERE patient_id = %s", pid)      # booked from that follow-up, and here three days early: it is this visit
+    assert names() == ["Return visit"]
+    owner(env, "UPDATE appointments SET status = 'cancelled' WHERE encounter_id = %s", eid)      # the front desk pressed "Left": that follow-up is due again
+    assert names() == []
+    owner(env, "UPDATE recalls SET status = 'closed', closed_reason = 'x', done_at = now(), done_by = (SELECT user_id FROM users LIMIT 1) WHERE patient_id = %s", pid)
     assert names() == ["Return visit"]
     owner(env, "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) SELECT clinic_id, patient_id, provider_id, now() + interval '40 days', 'x' FROM encounters WHERE encounter_id = %s", old)
     assert names() == []
