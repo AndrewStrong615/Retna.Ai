@@ -5,17 +5,20 @@ appointment, what was added to the lists in between, and worrying calls. The rul
 - Facts with their day, in the chart's own words. Never a reason, never advice, and never "nothing has changed": no lines means only that none of these was found.
 - What the visit page says anyway ("+13 from 16", "was 20/20", the last plan, treatments, open orders, stopped medicines) is not repeated here.
 - It reads only. No AI.
+- What nobody notices from one visit to the next (a yearly test that is not on file) comes from watching.py.
 BEFORE REAL USE an eye doctor must confirm the limits in pressure_change.py.
 """
+import logging
 import re
 from uuid import UUID
 
 from fastapi import Depends
 
-from . import audit, auth, db, join_charts, pressure_change, urgent
+from . import audit, auth, db, join_charts, logsafe, pressure_change, urgent, watching
 from .call_words import strongest, worrying
 from .main import _own_open_encounter, app, conn_for
 
+log = logging.getLogger(__name__)
 NAMES = 4          # of what was added to a list
 CALLS = 2          # the worst ones; how many more there were is said
 
@@ -96,4 +99,11 @@ def recap(encounter_id: UUID, user=Depends(auth.require_role("provider")), conn=
         if rows:
             said = list(dict.fromkeys(f"{r['name']}{', ' + _EYES[r['eye']] if r['eye'] in _EYES else ''} ({_on(r['day'], today)})" for r in rows))
             lines.append(_line("added", f"Added to the {name}: {'; '.join(said[:NAMES])}" + (f"; and {len(said) - NAMES} more" if len(said) > NAMES else "")))
+    # a possible second chart may hold the test
+    try:
+        with audit.apart(conn):
+            if not join_charts.others(conn, e, "provider"):
+                lines += watching.of(conn, e, today)
+    except Exception as exc:
+        log.error("watching: %s", logsafe.error(exc))
     return {"since": str(last["date_of_service"]), "lines": lines}

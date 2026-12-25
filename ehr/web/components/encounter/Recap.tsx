@@ -22,13 +22,15 @@ export function Recap({ enc }: { enc: any }) {
     if (mine === seq.current) whenFree(() => { if (mine === seq.current) setGot({ id, basis, ...r }); });      // it pushes the page down: never under a finger
   };
   // the old lines go at once, but never under a finger; the new ones come with the answer
-  useEffect(() => { void load(); const mine = seq.current; whenFree(() => { if (mine === seq.current) setGot((g) => (g?.basis === basis ? g : null)); }); return () => { seq.current++; }; }, [basis]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(); const mine = seq.current; whenFree(() => { if (mine === seq.current) setGot((g) => (g?.basis === basis ? g : null)); }); return () => { seq.current++; }; }, [basis, enc]);   // eslint-disable-line react-hooks/exhaustive-deps
   const now = got?.id === id ? got : null;
   if (!now?.lines.length && !now?.err) return null;
+  const watch = now.lines.filter((x) => x.kind === "watch"), lines = now.lines.filter((x) => x.kind !== "watch");      // of years, not of the time since the last visit
   return (
-    <section aria-labelledby="ctx-recap" className="recap" data-testid="recap"><h3 id="ctx-recap">Since the last visit{now.since && <span className="when">{dateWords(now.since)}</span>}</h3>
+    <section aria-label="Before you begin" className="recap" data-testid="recap">{(lines.length > 0 || now.err) && <h3 id="ctx-recap">Since the last visit{now.since && <span className="when">{dateWords(now.since)}</span>}</h3>}
       <TryAgain what="What has changed since then could not be looked up." err={now.err} again={load} />
-      {now.lines.length > 0 && <ul>{now.lines.slice(0, SHOWN).map((x, i) => <Line key={i} x={x} />)}</ul>}
-      {now.lines.length > SHOWN && <details><summary>{now.lines.length - SHOWN} more</summary><ul>{now.lines.slice(SHOWN).map((x, i) => <Line key={i} x={x} />)}</ul></details>}
+      {lines.length > 0 && <ul>{lines.slice(0, SHOWN).map((x, i) => <Line key={i} x={x} />)}</ul>}
+      {lines.length > SHOWN && <details><summary>{lines.length - SHOWN} more</summary><ul>{lines.slice(SHOWN).map((x, i) => <Line key={i} x={x} />)}</ul></details>}
+      {watch.length > 0 && <><h3>Over the years</h3><ul>{watch.map((x, i) => <Line key={i} x={x} />)}</ul></>}
     </section>);
 }
