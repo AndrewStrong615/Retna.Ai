@@ -422,6 +422,7 @@
 .ws .ctx .rest { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 2px 20px; font-size: 13.5px; } .ws .ctx .rest > span { line-height: 30px; } .ws .ctx .rest a { margin-left: auto; } .ws .ctx .rest details { flex: 1; }
 .ws .ctx.wide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; align-items: start; }
 .ws .ctx.wide > section { background: #f6f7f9; border-radius: 12px; padding: 13px 16px; } .ws .ctx.wide > .rest { grid-column: 1 / -1; padding: 0 2px; }
+.ws .ctx.wide > section.recap { grid-column: 1 / -1; background: var(--teal-tint); } .ws .recap ul { list-style: none; margin: 0; padding: 0; } .ws .recap li { padding: 3px 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
 .ws .ctx.wide > section.last { height: 100%; } .ws .ctx.wide > section.last:not(:has(+ [data-testid=ctx-treatments])), .ws .ctx.wide > [data-testid=ctx-treatments]:first-child { grid-column: 1 / -1; }
 /* due, still open, stopped: a word in front and the lines beside it, no card of their own */
 .ws .ctx.wide > section.line { grid-column: 1 / -1; display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 0 16px; background: none; padding: 2px 2px 0; } .ws .ctx.wide > section.line h3 { grid-row: 1 / 99; margin: 0; font-weight: 400; color: var(--muted); padding-top: 2px; } .ws .ctx.wide > section.line .item { grid-column: 2; }
