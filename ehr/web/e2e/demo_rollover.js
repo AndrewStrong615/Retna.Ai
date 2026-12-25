@@ -3,7 +3,7 @@
 // worklist. Now lib/demo.ts adds a clinic day once per local date, keeps everything made earlier, never duplicates.
 // Uses Playwright's clock to move the browser's date. Run: node e2e/demo_rollover.js
 const { chromium } = require('playwright');
-const { pressSign } = require('./visit');
+const { noteSaved, pressSign } = require('./visit');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
@@ -38,7 +38,7 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   await page.fill('textarea', 'Lids OU normal. Cornea OU clear. Macula OU flat, no edema. Assessment: type 2 diabetes without retinopathy. Plan: return 12 months.');
   await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review-title]', { timeout: 30000 });
   for (let i = 0; i < 10 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it")').count(); i++) { await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it")').first().click().catch(() => {}); await page.waitForTimeout(300); }
-  await page.waitForSelector('[data-testid=ready]');
+  await noteSaved(page);
   await page.click('[data-testid=review-sign]'); await pressSign(page);
   await page.waitForSelector('[data-testid=signed-banner]');
   ok(true, 'day 1: a visit signed');

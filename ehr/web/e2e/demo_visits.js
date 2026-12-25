@@ -4,6 +4,7 @@
 const { chromium } = require('playwright');
 const { spawnSync } = require('child_process');
 const fs = require('fs'), path = require('path');
+const { noteSaved } = require('./visit');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai', SHOTS = process.env.E2E_SHOTS || '/tmp/shots', BACKEND = path.join(__dirname, '../../backend');
 fs.mkdirSync(SHOTS, { recursive: true });
 const V = JSON.parse(fs.readFileSync(path.join(BACKEND, 'tests/whole_visits.json'), 'utf8'));
@@ -60,7 +61,7 @@ const draft = (p, id) => p.evaluate((id) => JSON.parse(localStorage.getItem('aet
     const dry = await ready(0);
     ok(!dry.review.length && !dry.alerts.length && dry.medications.length === 1 && dry.billing.icd10_codes[0]?.code === 'H04.123', 'ready dictation 1: a complete note without a question');
     ok(!await p.locator('[data-testid=ready-dictations]').count(), 'the ready dictations are gone once there is a note');
-    await p.waitForSelector('[data-testid=ready]'); await p.click('[data-testid=review-sign]'); await p.waitForSelector('[data-testid=confirm-sign]:not([disabled])'); await p.waitForTimeout(1000); await p.click('[data-testid=confirm-sign]'); await p.waitForSelector('[data-testid=signed-banner]');
+    await noteSaved(p); await p.click('[data-testid=review-sign]'); await p.waitForSelector('[data-testid=confirm-sign]:not([disabled])'); await p.waitForTimeout(1000); await p.click('[data-testid=confirm-sign]'); await p.waitForSelector('[data-testid=signed-banner]');
     const after = await p.evaluate(() => { const d = JSON.parse(localStorage.getItem('aetheris-demo-v3')); return { meds: d.medications.filter((m) => m.patient_id === 'v100').length, rx: d.tasks.filter((t) => t.patient_id === 'v100' && t.kind === 'rx').length, back: d.recalls.filter((r) => r.patient_id === 'v100').length, claim: d.claims.find((c) => c.encounter_id === 'e100')?.clearinghouse_status }; });
     ok(JSON.stringify(after) === '{"meds":1,"rx":1,"back":1,"claim":"queued"}', 'and signing it makes the prescription, its task, the return visit and the claim ' + JSON.stringify(after));
     const shot = await ready(1);

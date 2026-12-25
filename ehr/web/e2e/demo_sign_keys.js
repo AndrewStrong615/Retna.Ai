@@ -5,6 +5,7 @@
 // (repeat: true), the same as a held key. After every attempt the encounter must still be unsigned in the demo's store.
 // Run: node e2e/demo_sign_keys.js   (E2E_SIZES="1536x864,834x1194" by default)
 const { chromium } = require('playwright');
+const { noteSaved } = require('./visit');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
 const SIZES = (process.env.E2E_SIZES || '1536x864,834x1194').split(',').map((s) => s.split('x').map(Number));
 let fails = 0;
@@ -30,7 +31,7 @@ async function run(browser, [W, H]) {
   for (let i = 0; i < 12 && await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').count(); i++) {
     await page.locator('button:has-text("Confirm as dictated"), button:has-text("Seen, keep it"), button:has-text("Confirm my correction")').first().click({ timeout: 3000 }).catch(() => {}); await sleep(400);
   }
-  await page.waitForSelector('[data-testid=ready]');
+  await noteSaved(page);
 
   // the demo's own store: encounter status and how many signed note versions exist
   const state = () => page.evaluate((id) => {
