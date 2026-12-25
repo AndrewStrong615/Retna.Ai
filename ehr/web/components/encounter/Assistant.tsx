@@ -1,0 +1,54 @@
+"use client";
+// The assistant beside the doctor (lib/assistant): what was asked and answered, in the dictation card, and the record it opened.
+// What was taken for a question is not in the dictated text, so every one stands here with its words and a way back.
+import { EyeTag, ImageTile, KINDS, useLinks } from "@/components/Imaging";
+import { TreatmentHistory } from "@/components/Treatments";
+import { saidNone } from "@/components/ChartLists";
+import { unsure } from "@/lib/assistant/answer";
+import { takenOn, type Mode, type useAssistant } from "@/lib/assistant/useAssistant";
+import { dateWords } from "@/lib/time";
+import { LastExam } from "./Unchanged";
+
+export type Helper = ReturnType<typeof useAssistant>;
+const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure? target pressure?", "last injection, left eye?", "corneal thickness?", "allergies? medications?", "show the last OCT, left eye", "show the last visual field, photo or report", "show the last visit, the last exam or the treatments", "what is still missing?", "repeat, close"];
+
+const WHY = { unknown: ["Not understood:", "It stays in your text."], "went on": ["Not answered:", "You went on speaking, so it stays in your text. Ask, then wait a moment."],
+  part: ["Not answered:", "It could be part of a sentence, so it stays in your text."], hand: ["Please take it out of the text by hand:", ""],
+  value: ["Put back into your text:", "A value came right behind it."], eye: ["Said after your question:", "It stays in your text."] } as const;
+
+export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boolean }) {
+  const last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
+  const back = (x: (typeof a.asked)[number]) => x.back ? <span className="muted"> put back at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words back</button>;
+  return (
+    <div className="asst" data-testid="assistant" data-mode={a.mode}>
+      <div className="top"><label htmlFor="asst">Assistant</label>
+        <select id="asst" value={a.mode} onChange={(e) => a.setMode(e.target.value as Mode)} data-testid="assistant-mode"><option value="off">Off</option><option value="screen">Answers on the screen</option><option value="aloud">Answers aloud</option></select></div>
+      {a.mode !== "off" && <>
+        {!last && <p className="small muted">{live ? "Say" : "While you dictate, say"} “Chart, last pressure, right eye?”{a.mode === "aloud" && " The patient hears the answer."}</p>}
+        {last && <div aria-live={a.mode === "screen" ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className="ans" data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>}
+        {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q ? "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}</p>}
+        {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}
+        {before.length > 0 && <details><summary>Asked before ({before.length})</summary><ul>{before.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>}
+        <details><summary>What it understands</summary><p>Begin with “Chart”, then:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
+    </div>);
+}
+
+const TITLE = { visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports" };
+/** The record that was asked for: over the page and beside the dictation, or (`flow`, one column) under the dictation, never on top of it. The dictation goes on. "Chart, close" or the button closes it. */
+export function RecordSheet({ a, enc, flow }: { a: Helper; enc: any; flow?: boolean }) {
+  const s = a.sheet!, { urls, get } = useLinks(), c = enc.context ?? {}, last = c.previous?.[0], doubt = unsure(enc);
+  return (
+    <section className={flow ? "asheet flow" : "asheet"} role="region" aria-label={TITLE[s.show]} data-testid="record-sheet" data-show={s.show} ref={(el) => { if (flow && el && el.dataset.seen !== s.show) { el.dataset.seen = s.show; el.scrollIntoView({ block: "nearest" }); } }}>
+      <div className="head"><h2>{TITLE[s.show]}{s.eye && ` · ${s.eye === "OD" ? "right eye" : "left eye"}`} <span className="muted small">{enc.last_name}, {enc.first_name} · {enc.dob}</span></h2><button onClick={a.close} data-testid="record-close">Close</button></div>
+      {doubt && <p className="bad">{doubt}</p>}
+      {s.err && <p className="bad" role="alert">The scans could not be loaded: {s.err}</p>}
+      {s.show === "visit" && last && <><p><b>{dateWords(last.date_of_service)}</b>{last.provider && ` · ${last.provider}`}</p><p><b>Assessment</b> {last.assessment_text || "none on file"}</p>{last.plan_text && <p><b>Plan</b> {last.plan_text}</p>}
+        {(last.amendments ?? []).map((x: any) => <p key={x.at} className="warn"><b>Corrected {dateWords(x.at)}:</b> {x.text}</p>)}</>}
+      {s.show === "exam" && <LastExam exam={c.last_exam} open />}
+      {s.show === "medicines" && <ul>{(c.medications ?? []).map((m: any) => <li key={m.med_id}><b>{m.name}</b>{m.eye ? ` ${m.eye}` : ""} {m.sig}</li>)}{!c.medications?.length && <li>{saidNone(c, "medications") ? "Takes none (asked)." : "None recorded."}</li>}</ul>}
+      {s.show === "treatments" && <TreatmentHistory rows={c.treatments} visit={enc} />}
+      {["oct", "photo", "field", "report"].includes(s.show) && !s.err && (!s.scans ? <p className="muted">Loading…</p> : <div className="pair">{s.scans.map((x) => <div key={x.s.study_id + x.eye}>
+        <p><EyeTag eye={x.eye} big /> <b>{KINDS[x.s.kind]}</b> · {takenOn(x.s)}{x.newest ? "" : " · the one before"}</p>{x.imgs.map((i) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} big lean />)}
+        {(x.s as any).read_status === "current" && (x.s as any).interpretation && <p>Read: {(x.s as any).interpretation}</p>}</div>)}</div>)}
+    </section>);
+}
