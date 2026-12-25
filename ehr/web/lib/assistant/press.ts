@@ -14,13 +14,15 @@ export function ended(lv: number[], faint: number): boolean {
 }
 
 // Ordinary ways to ask for what the assistant has an answer of its own for. Only here: nothing asked by press can be a dictated sentence, so these need no "chart" and no exact wording of theirs.
-const SHE = "(?:she|he|they|the patient|this patient)", LAST = "(?: last time| last visit| at the last visit)";
+const HER = "(?:her|him|them|this patient|the patient)", OPEN = "(?:open|outstanding|pending|overdue)", SHE = "(?:she|he|they|the patient|this patient)", LAST = "(?: last time| last visit| at the last visit)";
 const SAME: [RegExp, string][] = [
   [new RegExp(`^(?:what|which) (?:eye ?)?(?:drops?|medications?|medicines?|meds) (?:does ${SHE} (?:take|use)|(?:is|are) ${SHE} (?:taking|using))(?: now| currently| at the moment)?$`, "i"), "medications"],
   [new RegExp(`^(?:when was ${SHE} last (?:here|seen)|when did i last see ${SHE}|when did i last see (?:her|him|them)|what did (?:i|we) (?:do|decide|say|write|find)${LAST}|what happened${LAST})$`, "i"), "last visit"],
   [new RegExp(`^what did the (?:eye )?exam show${LAST}$`, "i"), "last exam"],
   [new RegExp(`^(?:any (?:eye )?(?:surger(?:y|ies)|operations?|procedures?|lasers?)|what (?:surgeries|operations|procedures|treatments) (?:has|have) ${SHE} had|(?:has|have) ${SHE} had (?:any )?(?:eye )?(?:surger(?:y|ies)|operations?|procedures?))$`, "i"), "show treatments"],
   [/^(?:what (?:is|was) the )?highest pressure ever$/i, "highest pressure"],
+  [new RegExp(`^(?:(?:get|bring) me up to (?:speed|date)|(?:(?:show|give) me )?(?:a |the )?(?:quick |short |brief )*(?:summary|overview|recap|timeline|run ?down)(?: (?:on|about|of|for) ${HER})?|(?:her|his|their) (?:whole |full |eye )*(?:story|timeline|summary|overview|background)|(?:what is |what(?:'|\u2019)s )?(?:her|his|their) (?:eye |ocular |whole )?(?:history|story)|(?:tell me )?about ${HER}|who is this(?: patient)?|what (?:do|should) i (?:need to )?know about ${HER}|what(?: is|(?:'|\u2019)s) going on with ${HER}|(?:catch|fill) me (?:up|in)|(?:remind me )?who ${HER} is|catch me up (?:on|for|with) (?:the |her |his )?(?:right|left|both) eyes?)$`, "i"), "catch me up"],
+  [new RegExp(`^(?:(?:(?:are|is) there |has ${SHE} )?(?:any |the |all |show )*${OPEN} (?:items|things|tasks|orders|referrals)|(?:is |are )?(?:there )?(?:anything|something) (?:is )?(?:still )?${OPEN}(?: (?:for|on|with) ${HER})?|(?:what|which) (?:orders|referrals|tasks|orders and referrals) are (?:still )?${OPEN}|are (?:all )?(?:the |her |his )?(?:orders|referrals|tasks) (?:done|finished|complete|still open|open)|what(?: is|(?:'|\u2019)s) left to (?:do|be done)|what (?:still )?(?:needs|has) to be done|what are we (?:still )?waiting for)(?: now| today)?$`, "i"), "what is still open"],
 ];
 const HELLO = /^(?:(?:ok(?:ay)?|so|hey|hi|well|um+|uh+|let(?:'|\u2019)?s see|please|and|now|(?:can|could) you(?: please)? (?=show|tell|open|give|read|pull|find)|i(?:(?:'|\u2019)d| would) like to (?:see|know)|i (?:want|need) to (?:see|know)|i need|let me see|remind me(?: of)?|do you know)[ ,]+)+/i;
 /** "Wait. Last pressure left eye?" A "no" is not one of these: it may be the last word dictated before the press. */

@@ -1,7 +1,8 @@
 // The answer to a question in the doctor's own words: the entries of this record that hold those words, each with its day and its place (backend/app/look_up.py).
 // It shows what is written and concludes nothing. A box of a note is shown whole, and a corrected note with its corrections.
-import type { Entry, Look, May } from "@/lib/encounter/adapter";
+import type { Entry, Look, May, Story as Told, StoryPart } from "@/lib/encounter/adapter";
 import { EyeTag } from "@/components/Imaging";
+import { findNames } from "@/lib/speech/names";
 import { dateWords } from "@/lib/time";
 
 type Marked = { text: string; marks: [number, number][] };
@@ -33,21 +34,45 @@ const MayHave = ({ m, ask }: { m: May; ask: (q: string) => void }) => {
     {m.unread.problems.length > 0 && <p className="small" data-testid="may-unused">Not used by the check: {m.unread.problems.join("; ")}.</p>}
     <p className="muted small" data-testid="may-limits">The same check as when you prescribe: the drug labels against this chart. Not checked: doses, kidney values, pregnancy and breast feeding, how soon after the last one, most effects of two drugs on each other, reasons why a drug was stopped, and what was only said today.{m.kinds && " The rows always stand in this order; it is no advice. No warning means only that the check found none."} On the list says nothing about use, and no entry says nothing about elsewhere.</p></section>;
 };
+const Lines = ({ title, of, id }: { title: string; of: string[]; id?: string }) => of.length > 0 && <div data-testid={id}><h3>{title}</h3><ul>{of.map((x, i) => <li key={i}>{x}</li>)}</ul></div>;
+const Part = ({ p, eye }: { p: StoryPart; eye?: boolean }) => <>
+  <Lines title="On the problem list" of={p.problems} />
+  <Lines title={eye ? "On the medication list now" : "On the medication list now, not for one eye or no eye recorded"} of={p.medicines} />
+  {p.events.length > 0 && <><h3>What happened, newest first</h3><ul data-testid="story-events">{p.events.map((e, i) => <li key={i}><span className="day">{e.until ? `${dateWords(e.on)} to ${dateWords(e.until)}` : dateWords(e.on)}</span> {e.text}</li>)}</ul></>}
+  {p.quiet && <p className="small">Also came off the list, no reason written: {p.quiet}.</p>}</>;
+/** The whole chart on one page, by eye and by day. Every line is an entry of the record or a count of entries; nothing is judged. */
+const Story = ({ s }: { s: Told }) => {
+  const open = <Lines title="Still open" of={s.open} id="story-open" />, r = s.rest;
+  if (s.only_open) return <section className="worked" data-testid="story">{s.open.length ? open : <p data-testid="story-open">No open care item is on file here: no unsigned earlier visit, no unanswered call, no unread scan, no order, referral or other task about the care, no return visit due or booked.</p>}
+    <p className="muted small">Only what stands open in this record. It does not say what the patient needs. Not looked at: billing, statements, and what a note only says in words.</p></section>;
+  return <section className="worked" data-testid="story">
+    <p data-testid="story-visits">{s.visits.join(" ")}</p><p data-testid="story-allergies"><b>Allergies:</b> {s.allergies.join(", ")}</p>
+    {s.open.length ? open : <p data-testid="story-open">No open care item on file: no unread scan, order, referral, call or return visit. Billing is not looked at.</p>}
+    <div className="sides">{s.eyes.map((e) => <div key={e.eye} data-testid={`story-${e.eye}`}><p><EyeTag eye={e.eye} big /></p>
+      {e.measured.length > 0 ? <ul>{[...e.measured, ...(e.target ? [e.target] : [])].map((x) => <li key={x}>{x}</li>)}</ul> : <p className="muted">No pressure and no vision in a signed visit.{e.target && ` ${e.target}`}</p>}
+      <Part p={e} eye />{!e.problems.length && !e.medicines.length && !e.events.length && !e.quiet && <p className="muted">Nothing on the lists for this eye.</p>}</div>)}</div>
+    {r && (r.problems.length > 0 || r.medicines.length > 0 || r.events.length > 0 || r.quiet) && <div data-testid="story-rest"><h3>The whole patient, or no eye named</h3><Part p={r} /></div>}
+    <Lines title="Scans" of={s.scans} />
+    <p className="muted small" data-testid="story-limits">Taken from the lists of this chart and the numbers of the signed visits. {s.star && "* the note of that day was corrected later. "}On the list says nothing about use. Not in it: what the notes say in words, today&rsquo;s numbers, answered calls, finished, cancelled and refused orders and referrals (only an answer that came back is shown), glasses prescriptions, letters and bills. Ask with a word to find those.</p></section>;
+};
 const list = (xs: string[]) => xs.map((x) => `“${x}”`).join(", ");
 
 /** `now` = this visit's numbers of an eye: in no signed note yet, so they are named and not counted. */
-export function Found({ asked, look: l, now, ask }: { asked: string; look?: Look; ask: (q: string) => void; now: (eye: "OD" | "OS", of: "iop" | "va") => string | null }) {
+export function Found({ asked, look: l, now, ask, chart }: { asked: string; look?: Look; chart: string[]; ask: (q: string) => void; now: (eye: "OD" | "OS", of: "iop" | "va") => string | null }) {
   if (!l) return <p className="muted">Looking for: {asked}</p>;
   const nothing = !l.chart.length && !l.visits.length, s = l.searched, [from, to] = l.period ?? [null, null];
+  const meant = l.story ? [] : findNames(asked, chart).filter((p) => !/^(?:summary|carriers?|compliance|compliant)$/i.test(p.heard) && !l.read_as.some((r) => p.heard.includes(r.said)));      // a drug the engine misheard: its name is offered, and only a press asks with it
   return (
     <div className="found" data-testid="found">
       <p>You asked: “{asked}”</p>
+      {meant.map((p) => <p key={p.start} className="warn" data-testid="meant">“{p.heard}” may be a misheard drug. Ask with {p.options.map((o) => <button key={o} type="button" className="mini" onClick={() => ask(asked.slice(0, p.start) + o + asked.slice(p.end))}>{o}</button>)}</p>)}
+      {l.story && <Story s={l.story} />}
       {l.read_as.map((r) => <p key={r.said} className="warn" data-testid="read-as">Read “{r.said}” as “{r.as}”.</p>)}
       {l.period && <p className="small">Only {from && to ? `from ${dateWords(from)} to ${dateWords(to)}` : from ? `since ${dateWords(from)}` : `until ${dateWords(to!)}`}.</p>}
       {l.worked && <section data-testid="worked" className="worked"><div className="sides">{l.worked.eyes.map((e) => <div key={e.eye}><p><EyeTag eye={e.eye} big /></p>{e.blocks.map((b, i) => <div key={i}><h3>{b.title}</h3><ul>{b.lines.map((x, k) => <li key={k}>{x}</li>)}</ul></div>)}{l.worked!.of && now(e.eye, l.worked!.of) && <p className="small">Today, not counted: {now(e.eye, l.worked!.of)}</p>}</div>)}</div>
         <p className="muted small">Counted from the signed visits of this record. {l.worked.star && "* the note of that day was corrected later. "}On the list says nothing about use.</p></section>}
       {l.may && <MayHave m={l.may} ask={ask} />}
-      {!l.worked && !l.may && !l.looked_for.length && !l.period && <p data-testid="found-none">Please ask with a word to look for: a drug, a disease, a test, a year.</p>}
+      {!l.worked && !l.may && !l.story && !l.looked_for.length && !l.period && <p data-testid="found-none">Please ask with a word to look for: a drug, a disease, a test, a year.</p>}
       {l.dropped.length > 0 && <p className="warn" data-testid="found-dropped">{list(l.dropped)} was not looked at: numbers are not compared. Shown is what holds the rest.</p>}
       {l.missing.length > 0 && <p className="warn" data-testid="found-missing">No entry{l.period ? " of that time" : ""} holds {list(l.missing)}{nothing ? ". That says nothing about the patient, only about these words." : ". Shown is what holds the rest."}</p>}
       {!l.worked && l.looked_for.length === 0 && l.period && nothing && <p data-testid="found-none">No entry of that time.</p>}
@@ -57,6 +82,6 @@ export function Found({ asked, look: l, now, ask }: { asked: string; look?: Look
       {l.visits.length > 0 && <><h3>In the signed notes</h3>{l.visits.map((v) => <section key={v.encounter_id} data-testid="found-visit"><h4>{dateWords(v.on)}</h4><ul>{v.lines.map((e, i) => <Row key={i} e={e} />)}</ul>
         {v.corrections.map((c, i) => <p key={i} className="warn"><b>Corrected {dateWords(c.on)}:</b> <Marks e={c} /></p>)}</section>)}{l.more.visits > 0 && <p className="muted small">and {l.more.visits} more visits</p>}</>}
       {!l.apart && !nothing && l.partly > 0 && <p className="muted small" data-testid="found-partly">{l.partly} other {l.partly === 1 ? "entry holds" : "entries hold"} only a part of these words. Ask for {list(l.looked_for)} one by one to see them.</p>}
-      <p className="muted small" data-testid="found-searched">Searched: the lists of this chart and {s.visits ? `${s.visits} signed visit${s.visits === 1 ? "" : "s"} since ${dateWords(s.since!)}` : "no signed visit, there is none"}. Not searched: pictures, letters, bills, today's note{s.unsigned.length > 0 && `, the unsigned visit${s.unsigned.length === 1 ? "" : "s"} of ${s.unsigned.map(dateWords).join(", ")}`}.</p>
+      {!l.story && <p className="muted small" data-testid="found-searched">Searched: the lists of this chart and {s.visits ? `${s.visits} signed visit${s.visits === 1 ? "" : "s"} since ${dateWords(s.since!)}` : "no signed visit, there is none"}. Not searched: pictures, letters, bills, today's note{s.unsigned.length > 0 && `, the unsigned visit${s.unsigned.length === 1 ? "" : "s"} of ${s.unsigned.map(dateWords).join(", ")}`}.</p>}
     </div>);
 }

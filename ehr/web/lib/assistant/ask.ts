@@ -6,7 +6,8 @@ import { PARTS } from "../speech/names.ts";
 export type What = "pressure" | "highest" | "target" | "vision" | "injection" | "thickness" | "allergies" | "medicines" | "visit" | "missing" | "repeat" | "close"
   | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions";      // before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
 export type Eye = "OD" | "OS" | "OU" | null;                       // null: none was named, so both are answered, each by its name
-export type Ask = { what: What; eye: Eye };
+/** `ask` = the wording the server is asked with, where the doctor may have said it in many ways. */
+export type Ask = { what: What; eye: Eye; ask?: string };
 export type Found = Ask & { start: number; end: number; words: string };
 
 const HEY = "(?:(?:hey|ok|okay|hi)[ ,]+)?", WAKE = `${HEY}(?:charts?|charte|char|charred|chard|chart's|charge|shark)`;
@@ -22,7 +23,7 @@ const WORDINGS: [What, string][] = [
   ["target", "(?:target|goal)(?: pressures?| iops?| i o p)?|(?:pressure|iop) (?:target|goal)"], ["vision", "(?:visions?|visual acuity|visual acuities|acuity|v ?a)(?: today)?"],
   ["injection", "(?:intravitreal )?(?:injections?|shots?)|(?:eylea|avastin|vabysmo|lucentis|anti vegf)(?: injections?| shots?)?"], ["thickness", "(?:central )?(?:corneal? )?thickness(?:es)?|pachymetry|pachy|c ?c ?t|how thick is the cornea"], ["allergies", "(?:drug |medication )?allerg(?:y|ies)|(?:patient |he |she |they )?allergic(?: to)?(?: anything| what)?"],
   ["medicines", "(?:eye |glaucoma )?(?:medications?|medicines?|meds?|drops)|what is (?:she|he) (?:taking|using)"], ["visit", "(?:visits?|visit notes?|notes?|plans?|visit plan|visit s plan|assessments?)|when was (?:she|he) last seen"],
-  ["missing", "(?:what |what is |what s |anything |something )(?:still |else )?(?:is )?(?:missing|left|open|forgotten)|what did i (?:forget|miss)|what am i (?:missing|forgetting)|am i missing (?:anything|something)|did i (?:forget|miss)(?: anything| something)?|(?:anything|what) else"],
+  ["missing", "(?:what |what is |what s |anything |something )(?:still |else )?(?:is )?(?:missing|left|forgotten)|what did i (?:forget|miss)|what am i (?:missing|forgetting)|am i missing (?:anything|something)|did i (?:forget|miss)(?: anything| something)?|(?:anything|what) else"],
   ["repeat", "repeat(?: it| that)?|say (?:it|that)|say (?:it |that )?again|again|once more|one more time|(?:please )?say that again please"], ["close", "close(?: it| that| this| the (?:oct|scans?|photos?|pictures?|fields?|chart|records?|window))?|hide(?: it| that| this)?|thank you(?: very much)?|thanks|stop(?: talking)?|quiet|be quiet|never ?mind|cancel"],
   ["oct", "(?:(?:macular?|optic nerve|nerve|rnfl) )?(?:o ?c ?t|optical coherence tomography)(?: scans?| macula| (?:optic )?nerve| rnfl)?|rnfl|nerve fiber layer|scans?"], ["photo", "(?:fundus |retinal? )?(?:photos?|pictures?|photographs?|images?)"],
   ["field", "(?:visual )?fields?(?: tests?)?"], ["exam", "(?:eye )?(?:exams?|examinations?|findings)"], ["treatments", "treatments?|(?:treatment|injection) history|lasers?"],
@@ -36,6 +37,10 @@ const FORMS = WORDINGS.map(([what, w]) => [what, new RegExp(`^${LAST}(?:${w})${T
 const flat = (s: string) => s.toLowerCase().replace(/[’']/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 // "injection check" and nothing looser: "Chart open. Time out.", "Chart and pre-injection checklist." are dictated on every injection day
 const CHECK = /^(?:(?:please )?(?:run|start|show|show me) )?(?:an? |the )?(?:pre ?)?(?:injection|shot) (?:safety )?checks?(?: please)?$/;
+// "Chart, catch me up.", "Chart, what is still open?": the whole record on one page (backend/app/story.py). Whole forms only: "Chart. Summary: ..." and "Chart, history of ..." are dictated
+const HERS = "(?: (?:on|about|of|for) (?:her|him|them|this patient|the patient))?", OPEN = "(?:open|outstanding|pending|overdue)";
+const STORY = new RegExp(`^(?:please )?(?:(?:can|could) you )?(?:(?:catch me up|bring me up to (?:speed|date)|fill me in|refresh my memory|(?:give|show) me (?:an? |the )?(?:quick |short |brief )?(?:summary|overview|run ?down|recap))${HERS}|summari[sz]e (?:her|him|this patient|the patient|(?:her|his|their|this|the) chart))(?: please)?$`);
+const STANDS = new RegExp(`^(?:please )?(?:(?:what is|what s|is anything|is there anything|is something) (?:still )?${OPEN}${HERS}|(?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for (?:anything|something)|what (?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for)(?: please)?$`);
 /** The words behind "chart" as a question, or null: one word that is not in the wordings, or two eyes, and it is none. */
 export function read(words: string): Ask | null {
   let t = ` ${flat(words)} `.replace(/\bo s c t\b|\bo\.c\.t\b/g, "oct"), eye: Eye = null;
@@ -43,6 +48,8 @@ export function read(words: string): Ask | null {
   t = t.replace(/ (?:uh|um|er) /g, " ");
   if (/^ (?:(?:she|he|they|patient|the patient) |had |do )/.test(t)) return null;                                          // somebody tells, and does not ask
   if (/^ (?:get|check|find) |\b(?:eylea|avastin|vabysmo|lucentis|anti vegf)\b/.test(t) && !/\b(?:last|latest|previous|prior|most recent|when|how long|earlier)\b/.test(t)) return null;      // "get OCT left eye" is an order
+  if (STORY.test(t.trim())) return { what: "free", eye: null, ask: "catch me up" };
+  if (STANDS.test(t.trim())) return { what: "free", eye: null, ask: "what is still open" };
   t = t.trim().replace(/\b((?:pressures?|iops?|i o p|visions?|v ?a|acuity)(?: today)?) (right|left)$/, "$1 $2 eye");      // only there can it be nothing but an eye
   for (const [what, form] of FORMS) if (form.test(t)) return { what, eye };      // before an eye is looked for: "what is left"
   for (const [re, e] of EYES) { const m = re.exec(t); if (!m) continue; if (eye) return null; eye = e; t = (t.slice(0, m.index) + " " + t.slice(m.index + m[0].length)).replace(/\s+/g, " ").trim(); }
@@ -58,7 +65,7 @@ const START = new RegExp(`(^|[.?!\\n]\\s*)(${WAKE})\\b|([,;]\\s*)(${HEY}chart)\\
 const ASKS = /\b(?:last|latest|previous|what|whats|when|show|open|pull|tell|highest|target|any|repeat|close)\b/i, PAPERS = /\b(?:review\w*|records?|notes?|request\w*|obtain\w*|copy|copies|per|from|images?|labs?|see|with|compared)\b[^.?!]*$/i;
 const SHOWN = /\b(?:show|whats?|what is|how|open|pull|bring|display|plot|graph|draw|tell|give|see|can|could)\b/i;
 // "charge" is how the engine writes "chart", and it is billing ("Charge OCT both eyes."): it takes words that ask, and for what can be billed the ones that cannot be an order
-const charged = (what: What, words: string) => ASKS.test(words) && (!["oct", "photo", "field", "exam", "before", "injection", "treatments", "thickness", "visit"].includes(what) || /\b(?:when|what|show|open|pull|tell)\b/i.test(words));
+const charged = (what: What, words: string) => what === "free" ? STORY.test(flat(words)) : ASKS.test(words) && (!["oct", "photo", "field", "exam", "before", "injection", "treatments", "thickness", "visit"].includes(what) || /\b(?:when|what|show|open|pull|tell)\b/i.test(words));
 /** Everything in a passage that reads as a question, in order. `end` is behind its full stop or question mark. */
 function readable(text: string): Found[] {
   const out: Found[] = [];
@@ -72,6 +79,8 @@ function readable(text: string): Found[] {
       if (!ask || (text.slice(end).trim() && /[.?!]\s*(?:the )?(?:right eye|left eye|both eyes|o\.?\s?[dsu])[.?!]*$/i.test(text.slice(from, end)))) continue;
       // "Chart the pressures over time.", "Chart all pressures.": without a pause behind it or a word that asks, chart is what somebody is told to do; "history of" and "curve" always need the word
       if ((ask.what === "pressures" || ask.what === "visions") && !SHOWN.test(text.slice(from, end)) && (/\b(?:curve|history of)\b/i.test(text.slice(from, end)) || !/^[,.:]/.test(text.slice(from).trimStart()) || PAPERS.test(text.slice(0, start).replace(/[.?!\s]+$/, "")))) break;
+      // "Chart what is pending." is an order, "outside records, chart, what is still open" a list: these take a pause behind "chart" and the start of a sentence
+      if (ask.ask && (m[3] !== undefined || !/^[,.:]/.test(text.slice(from).trimStart()))) break;
       if (/charge|shark/i.test(m[2] ?? "") && !charged(ask.what, text.slice(from, end))) break;
       if (m[3] !== undefined && (!ASKS.test(text.slice(from, end)) || PAPERS.test(text.slice(0, start)))) break;
       out.push({ ...ask, start, end, words: text.slice(start, end).trim() }); break;
@@ -86,7 +95,9 @@ export function questions(text: string): Found[] {
   return out;
 }
 /** The last question with something said behind it: it stays in the text, and the page offers to answer it. */
-export const passed = (text: string): Found | null => readable(text).filter((q) => text.slice(q.end).trim() && !questions(text).some((x) => x.start === q.start)).at(-1) ?? null;
+export const passed = (text: string): Found | null => allPassed(text).at(-1) ?? null;
+/** All of them: the page offers the last one, and names the others. */
+export const allPassed = (text: string): Found[] => { const last = questions(text); return readable(text).filter((q) => text.slice(q.end).trim() && !last.some((x) => x.start === q.start)); };
 // "I reviewed the patient's" / "chart, medications.": the sentence began in the passage before. The engine likes to end a passage with a full stop, so these words hang even with one
 const HANGS = /(?:\b(?:the|a|an|his|her|their|this|that|of|with|and|or|per|from|to|by|in|on|old|outside|paper|eye)|['’]s)\s*$|(?:\b(?:the|an?|his|her|their|of|with|and|or|per|from|by|old|outside)|['’]s)[,.]\s*$|\b(?:review\w*|see|records?|notes?|images?)[ ,]*$/i;
 export const hangs = (before: string, text: string, q: Found) => !text.slice(0, q.start).trim() && HANGS.test(before) && !/\b(?:right|left|both|each|dry|red) eye\s*$/i.test(before);
@@ -142,8 +153,8 @@ export const without = (text: string, qs: Found[]): string =>
 /** Somebody spoke to the assistant and it did not understand: the words stay in the text, and the page says so. */
 export function unclear(text: string): string | null {
   const known = readable(text);
-  for (const m of titles(text).matchAll(new RegExp(`(^|[.?!\\n]\\s*)${WAKE}[,.:]?\\s+([^.?!\\n]*[.?!]?)`, "gi"))) {
-    const start = m.index + m[1].length, asks = (!/charge|shark/i.test(m[0]) && /^(?:get|find|check|do) /i.test(m[2])) || /^(?:what|when|show|open|pull|which|tell|is there|are there|did|do we|how|why|who|last|bring|read)\b|\?$/i.test(m[2]);
+  for (const m of titles(text).matchAll(new RegExp(`(^|[.?!\\n]\\s*)${WAKE}(?:[,.:?]|\\s+[-\u2013])?\\s+([^.?!\\n]*[.?!]?)`, "gi"))) {
+    const start = m.index + m[1].length, asks = (!/charge|shark/i.test(m[0]) && /^(?:get|find|check|do) /i.test(m[2])) || /^(?:please )?(?:what|when|show|open|pull|which|tell|is there|is any(?:thing)?|are there|did|do we|how|why|who|last|bring|read|catch me|fill me|give me|refresh my|summari[sz]e|anything)\b|\?$/i.test(m[2]);
     if (asks && !known.some((q) => q.start === start)) return text.slice(start, m.index + m[0].length).trim();
   }
   const bare = new RegExp(`(?:^|[.?!\\n]\\s*)(${HEY}chart)[,.?]*\\s*$`, "i").exec(text); if (bare) return bare[1];                 // "Chart," and a long breath
