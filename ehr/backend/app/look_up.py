@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, cds, db, diagnoses, letters, own_words, redness, test_results
 from . import main
-from .look_up_names import SAME
+from .look_up_names import SAME, THEMSELVES
 from .main import _own_open_encounter, app, conn_for
 
 I = re.I
@@ -122,6 +122,12 @@ def _drug_rx(ingredients: frozenset, wide: bool = False) -> re.Pattern | None:
         return re.compile(r"\b(?:" + "|".join(r"\W+".join(map(re.escape, n.split())) for n in names) + r")\b", I) if names else None
     both = [r"\W+(?:and )?".join(p) for p in permutations(map(re.escape, sorted(ingredients)))] if len(ingredients) == 2 else []      # "brimonidine-timolol"
     return re.compile(r"\b(?:" + "|".join([*both, *(r"\W+".join(map(re.escape, n.split())) for n in names)]) + r")\b", I)
+
+
+def _any_name(ingredients: frozenset) -> re.Pattern:
+    """Every name under which any of these drugs may stand."""
+    names = sorted((n for n, holds in cds.NAMES.items() if ingredients & holds and len(n) > 3), key=len, reverse=True)
+    return re.compile(r"\b(?:" + "|".join(r"\W+".join(map(re.escape, n.split())) for n in names) + r")\b", I)
 
 
 def _family_rx(families: tuple) -> re.Pattern:
@@ -249,7 +255,7 @@ def _spelled(t: str, words: set[str], q: Question) -> str:
 
     def read(m):
         w = m[0].lower()
-        if w in words or w in SMALL or w in known or cds.NAMES.get(w) or own_words._is_word(w, own_words._common()) or own_words._is_word(w, known) or _medical(w) or any(x.startswith(_stem(w)) for x in words):
+        if w in words or w in SMALL or w in known or w in THEMSELVES or cds.NAMES.get(w) or own_words._is_word(w, own_words._common()) or own_words._is_word(w, known) or _medical(w) or any(x.startswith(_stem(w)) for x in words):
             return m[0]
         for among in (words, cds.NAMES, known):
             for x in difflib.get_close_matches(w, [x for x in among if x[0] == w[0] and len(x) > 4], 3, 0.78):
@@ -514,11 +520,17 @@ def search(question: str, chart: dict, today: dt.date) -> dict:
         text = re.sub(rf"\b{re.escape(r['said'])}\b", r["as"], text)
     q = Question(re.sub(r"\s+", " ", re.sub(r"[’‘]", "'", text)).strip())
     text, eyes = _period(q, today), set()
+    from . import may_have, worked_out                 # they read over_time, and that one reads this module
+    if q.since is None and q.until is None and (may := may_have.answer(text, chart, today)):      # "could she have Eylea in 2019?" is another question
+        # below it every entry that names the drug or its kind; several rows have a button each
+        group = may.pop("group")
+        entries = _entries("", chart, today, group) if group else out | {"looked_for": [], "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
+        entries.pop("all", None)
+        return entries | {"may": may, "read_as": out["read_as"], "dropped": [], "missing": [], "period": None}
     for eye, rx in _EYE:
         if rx.search(text):
             q.eye, text = eye if q.eye is None else "OU", rx.sub(" ", text)
             eyes.add(eye)
-    from . import worked_out                 # it reads over_time, and that one reads this module
     asked = worked_out.understand(text)
     if len(eyes) > 1 and asked and asked.form == "around":
         return out                            # the pressure of one eye after a laser in the other: only the entries
@@ -527,7 +539,8 @@ def search(question: str, chart: dict, today: dt.date) -> dict:
     return out
 
 
-def _entries(question: str, chart: dict, today: dt.date) -> dict:
+def _entries(question: str, chart: dict, today: dt.date, group: Group | None = None) -> dict:
+    """group: look for this and for nothing else (may_have.py)."""
     seen = {v["encounter_id"]: v for v in chart["encounters"]}
     by: dict = {}
     for n in chart["notes"]:
@@ -537,16 +550,18 @@ def _entries(question: str, chart: dict, today: dt.date) -> dict:
     lists = _of_chart(chart, today)
     everything = [*lists, *(e for _, es, _ in visits for e in es)]
     vocabulary = {w for e in everything for w in re.findall(r"[a-z]{4,}", f"{e.title} {e.text}".lower())} | {w for _, _, fixes in visits for x in fixes for w in re.findall(r"[a-z]{4,}", x["text"].lower())}
-    q = understand(question, today, vocabulary, signed[0]["date_of_service"] if signed else None)
+    q = Question(question, [group]) if group else understand(question, today, vocabulary, signed[0]["date_of_service"] if signed else None)
     dated = q.since is not None or q.until is not None
     out = {"read_as": q.read_as, "looked_for": [g.said for g in q.groups], "period": [str(q.since) if q.since else None, str(q.until) if q.until else None] if dated else None, "missing": [], "chart": [], "visits": [], "more": {"chart": 0, "visits": 0}, "partly": 0, "dropped": q.dropped,
            "count": None, "worked": None, "searched": {"visits": len(signed), "since": str(signed[-1]["date_of_service"]) if signed else None, "unsigned": sorted(str(v["date_of_service"]) for v in seen.values() if v["status"] in ("queued", "in-progress") and v["date_of_service"] < today)}}
+    if group:
+        out["all"] = []
     if q.many and re.search(r"\bvisits?\b|\btimes\b.*\b(?:seen|see|here|come|came|been)\b", question, I) and not any(not g.title for g in q.groups):
         n = [v["date_of_service"] for v in signed if (q.since is None or v["date_of_service"] >= q.since) and (q.until is None or v["date_of_service"] <= q.until)]
         out["count"] = f"{len(n)} signed visit{'' if len(n) == 1 else 's'}{f': the first on {_on(min(n))}, the last on {_on(max(n))}' if len(n) > 1 else f', on {_on(n[0])}' if n else ''}."
     if not q.groups and not dated:
         return out
-    if not re.search(r"cancel", question, I):
+    if not group and not re.search(r"cancel", question, I):
         lists = [e for e in lists if not e.title.startswith("Cancelled")]
     listed = [(e, _hits(q, e)) for e in lists if _in_period(q, e) and (q.groups or _began_or_ended(q, e))]
     noted = []
@@ -580,7 +595,7 @@ def _entries(question: str, chart: dict, today: dt.date) -> dict:
     soft = lambda e: any(b.search(f"{e.title} {e.text}") for b in q.soft)      # noqa: E731
     # what is still to come: the nearest day first when it is asked for, else below everything that has been
     order = lambda d: ((0, d.toordinal()) if d and d >= today else (1, -(d or dt.date.min).toordinal())) if q.ahead else (1 if d and d > today else 0, (d or dt.date.min).toordinal() * (1 if q.first else -1))      # noqa: E731
-    rows = sorted((e for e, _ in whole), key=lambda e: (_far(q, e), q.groups[0].title and e.until is not None if q.groups else False, not soft(e), order(e.until or e.on), e.title, e.text, e.eye or ""))
+    rows = sorted((e for e, _ in whole), key=lambda e: (bool(group) and e.title == "Treatment", _far(q, e), q.groups[0].title and e.until is not None if q.groups else False, not soft(e), order(e.until or e.on), e.title, e.text, e.eye or ""))
     pages = [(v, sorted(es, key=lambda e: _far(q, e)), fx) for v, es, fx in pages]
     pages.sort(key=lambda p: (all(_other(q, e) for e in p[1]) if p[1] else False, order(p[0]["date_of_service"])))
     if q.many and q.groups and not q.dropped and not out["count"] and not out["missing"] and not out.get("apart") and not q.event:
@@ -592,6 +607,8 @@ def _entries(question: str, chart: dict, today: dt.date) -> dict:
             out["count"] = f"{len(given)} on the list of treatments: right eye {n['OD']}, left eye {n['OS']}{f', no eye recorded {rest}' if rest else ''}. The first on {_on(min(e.on for e in given))}, the last on {_on(max(e.on for e in given))}."
     most = 60 if _WORST.search(question) else MOST["visits"]      # "was it ever above 40": the one that counts may be the oldest
     out["chart"] = [_out(q, e) for e in rows[:MOST["chart"]]]
+    if group:
+        out["all"] = [e.title for e in rows]      # for may_have._named: the page shows the first of them, and 30 injections must not hide a call
     out["visits"] = [{"on": str(v["date_of_service"]), "encounter_id": str(v["encounter_id"]), "lines": [_out(q, e) for e in es], "corrections": [{"on": str(e.on), "text": e.text, "marks": e.marks} for e in fx]} for v, es, fx in pages[:most]]
     shown = {id(e) for e, _ in whole} | {id(v) for v, _, _ in pages}
     out["partly"] = 0 if len(goal) < 2 else sum(1 for e, h in listed if h and id(e) not in shown) + sum(1 for v, es, _ in noted if any(h for _, h in es) and id(v) not in shown)
@@ -604,7 +621,7 @@ class Ask(BaseModel):
     question: str = Field(min_length=1, max_length=300)
 
 
-SECTIONS = ("encounters", "notes", "medications", "problems", "allergies", "treatments", "imaging", "calls", "tasks", "appointments", "recalls", "prescriptions")
+SECTIONS = ("encounters", "asked", "notes", "medications", "problems", "allergies", "treatments", "imaging", "calls", "tasks", "appointments", "recalls", "prescriptions")
 
 
 @app.post("/encounters/{encounter_id}/look-up")
@@ -613,4 +630,4 @@ def look_up(encounter_id: UUID, body: Ask, user=Depends(auth.require_role("provi
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     sections = main._chart(conn, e["patient_id"])
     targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (e["patient_id"],)).fetchall(), "target_id")
-    return search(body.question, {**{k: sections[k]() for k in SECTIONS}, "targets": targets}, db.today(conn))
+    return search(body.question, {**{k: sections[k]() for k in SECTIONS}, "targets": targets, "born": e["dob"]}, db.today(conn))

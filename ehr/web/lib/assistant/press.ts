@@ -3,6 +3,7 @@
 import { FPS, spoken } from "../speech/cut.ts";
 import { EYE as TERMS } from "../speech/eyewords.ts";
 import { bare, questions, type Eye, type Found } from "./ask.ts";
+import { PARTS } from "../speech/names.ts";
 
 /** The longest question. Then it is cut in the quietest moment of the last seconds, never in the middle of a word. */
 export const LONGEST = 25;
@@ -29,7 +30,7 @@ const plainly = (s: string) => { const t = bare(s).replace(WAIT, "").replace(HEL
 const known = (s: string): Found | null => { if (POLITE.test(s)) return null; const q = questions(`Chart, ${plainly(s)}`); return q.length === 1 && q[0].start === 0 ? { ...q[0], words: s, start: 0, end: 0 } : null; };
 
 const FILLER = /^(?:[\s.,!?]|\b(?:um+|uh+|hm+|mm+|er|erm|so|okay|ok|and|the|you|thanks?|thank you|very much|please|bye)\b)*$/i, POLITE = /^[\s.,!?]*(?:please|(?:ok(?:ay)?,? )?(?:thanks|thank you)(?: a lot| very much| so much)?)[\s.,!?]*$/i, OFF = /^(?:never ?mind|cancel(?: that)?|stop)[.!]*$/i;
-const ASK = /^(?:what|when|why|who|which|how|where|was|were|did|does|do|has|have|had|is|are|any|show|open (?:the|her|his|up)|find|tell me|give me|pull|bring|compare|list|look|search|check|latest|last|lowest|previous|can you|could you)\b/i, MARK = /\?\s*$/;
+const ASK = /^(?:what|when|why|who|which|how|where|was|were|did|does|do|has|have|had|is|are|any|show|open (?:the|her|his|up)|find|tell me|give me|pull|bring|compare|list|look|search|check|latest|last|lowest|previous|can you|could you|(?:can|could|may) (?:she|he|they|the patient|this patient) (?:still )?(?:take|use|tolerate))\b/i, MARK = /\?\s*$/;
 const asking = (s: string) => ASK.test(s.replace(HELLO, "").trim()), marked = (s: string) => MARK.test(s) && /[a-z]/i.test(s);
 const terms = new Set([...TERMS.map((w) => w.toLowerCase()), ..."lids lid lashes conj lens lenses iris iol pciol pseudophakia pseudophakic phakic cell cells flare ulcer ulcers clear flat normal quiet trace drusen fluid edema hemorrhage hemorrhages guttata guttae scar plus tear tears attached detached cup disc discs pink sharp stable worse better assessment impression plan return start stop continue refer pvd ns rapd pupil pupils abrasion blepharitis visual repeat chalazion membrane floaters injected follow".split(" ")]);
 const STATE = /\b(?:clear|flat|normal|quiet|deep|round|reactive|intact|pink|sharp|healthy|unremarkable|plus|trace|injected|attached|detached|ulcers?|edema|drusen|hemorrhages?|scars?|abrasion|infiltrate|tears?|fluid|cells?|flare)\b/i;
@@ -40,6 +41,9 @@ const dictated = (s: string) => !MARK.test(s) && !asking(s) && STRUCTURE.test(s.
 const exam = (s: string) => !MARK.test(s) && /\S\s+\S/.test(s) && (s.toLowerCase().match(/[a-z]+/g) ?? []).some((w) => terms.has(w));
 /** Behind a comma of a free question: a value, an eye beside other words, or what the patient says is dictated too ("Why was timolol stopped, vision 20/40 right eye"). */
 const beside = (s: string) => dictated(s) || exam(s) || (!MARK.test(s) && !PART.test(s) && !SORRY.test(s) && /\S\s+\S/.test(s) && (/\d/.test(s) || (/\b(?:right|left|both) eyes?\b/i.test(s) && !eyeOf(s)) || /^(?:she|he|they|(?:the )?patient|no|denies|reports)\b/i.test(s)));
+/** "Can she take timolol" and "Which pressure drops are left" are whole: behind the comma stands another drug, an eye, a remark to the question, or something dictated ("allergic to sulfa", "wheezes at night"). */
+const WHOLE = /^(?:(?:can|could|may) (?:she|he|they|the patient|this patient) (?:still )?(?:take|use|tolerate) (.+)|(?:what|which) (?:eye )?(?:pressure|glaucoma) (?:drops|medications|medicines|options) (?:are left|has (?:she|he) (?:not |already )?(?:tried|had|used|failed)))$/i;
+const closed = (front: string, s: string) => { const m = WHOLE.exec(front.replace(HELLO, "").replace(/[\s.?!]+$/, "")), t = s.replace(SORRY, ""), w = t.toLowerCase().match(/[a-z]+/g) ?? []; return !!m && (!m[1] || m[1].toLowerCase().split(/[\s,]+/).every((x) => PARTS.has(x))) && !MARK.test(s) && !PART.test(t) && !POLITE.test(s) && !eyeOf(t) && !w.every((x) => PARTS.has(x) || /^(?:right|yes|or|no|not)$/.test(x)); };
 /** What may follow a question behind a comma and still be part of it. Everything else there is dictated ("Last pressure right eye, PCIOL centered"). */
 const PART = /^(?:(?:with(?:out)?|before|after|since|during|in|at|from|on|by|under|and|or|but|not|the|last|this|ever|please|today|now|then|her|his|for|of)\b)/i, SEP = /\s*[,;:]\s+|\s+[-\u2013\u2014]\s+/g;
 
@@ -67,7 +71,7 @@ function before(s: string): { q: Found; rest: number } | null {
     return { q, rest: rest.length };
   }
   if (eyed) return eyed;
-  if (asking(s)) for (const m of all) { const rest = s.slice(m.index + m[0].length); if (beside(rest)) { const words = s.slice(0, m.index).trim(), a = words.split(SEP), eye = a.length > 1 && eyeOf(a.at(-1)!) && !names.test(rest.split(/[,.]/)[0]); return { q: free(eye ? words.slice(0, words.lastIndexOf(a.at(-1)!)).replace(/[\s,;:]+$/, "") : words), rest: rest.length + (eye ? s.slice(words.lastIndexOf(a.at(-1)!), m.index + m[0].length).length : 0) }; } }
+  if (asking(s)) for (const m of all) { const rest = s.slice(m.index + m[0].length); if (beside(rest) || closed(s.slice(0, m.index).trim(), rest)) { const words = s.slice(0, m.index).trim(), a = words.split(SEP), eye = a.length > 1 && eyeOf(a.at(-1)!) && !names.test(rest.split(/[,.]/)[0]); return { q: free(eye ? words.slice(0, words.lastIndexOf(a.at(-1)!)).replace(/[\s,;:]+$/, "") : words), rest: rest.length + (eye ? s.slice(words.lastIndexOf(a.at(-1)!), m.index + m[0].length).length : 0) }; } }
   return null;
 }
 const free = (words: string): Found => ({ what: "free", eye: null, words, start: 0, end: 0 });

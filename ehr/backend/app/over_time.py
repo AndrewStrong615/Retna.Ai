@@ -48,15 +48,15 @@ def _visits(chart, eye) -> list[dict]:
     return sorted(out, key=lambda r: (r["on"], r["at"], r["visit"]))
 
 
-def _runs(chart, eye, today) -> list[dict]:
+def _runs(chart, eye, today, any_drug=False) -> list[dict]:
     """Each drop of this eye that lowers the pressure, and each steroid, from the day it was put on the list to the day it came off. Lines of one name that
     follow each other without a gap (another frequency, one eye of two) are one, with every line in `lines`. A line that names no eye is one of its own: nobody knows
-    that it was this eye's."""
+    that it was this eye's. any_drug: every other line of the list, too (may_have.py)."""
     days = {v["encounter_id"]: v["date_of_service"] for v in chart["encounters"]}
     rows = []
     for m in chart["medications"]:
         kind = "pressure" if pressure_change.lowers(m["name"]) else "steroid" if pressure_change.steroid(m["name"]) else None
-        if m.get("mistake") or not kind or m["eye"] not in (eye, "OU", "NA", None):
+        if m.get("mistake") or not (kind or any_drug) or m["eye"] not in (eye, "OU", "NA", None):
             continue
         tablet = pressure_change.tablet({**m, "eye": m["eye"] or "NA"})
         since = days.get(m.get("encounter_id")) or _day(m["recorded_at"])

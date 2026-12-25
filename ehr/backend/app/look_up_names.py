@@ -70,3 +70,7 @@ ALIKE = (
     r"pcn|penicillin\w*", r"dilantin|phenytoin", r"keppra|levetiracetam", r"depakote|valpro\w+", r"lantus|toujeo|basaglar|glargine", r"humalog|lispro|admelog", r"novolog|aspart|fiasp", r"tresiba|degludec", r"levemir|detemir", r"tylenol|acetaminophen", r"motrin|advil|ibuprofen", r"aleve|naproxen", r"areds\s?2?|preservision|eye vitamins?|ocuvite",
     r"hydroxychloroquine|plaquenil|hcq", r"chloroquine|aralen", r"prednisone|deltasone", r"methotrexate|mtx|trexall", r"humira|adalimumab|hadlima|hyrimoz", r"tamoxifen|nolvadex", r"elmiron|pentosan\w*", r"maxitrol|neomycin\W+polymyxin\W+dexamethasone", r"hct|hctz|hydrochlorothiazide", r"cellcept|mycophenolate", r"imuran|azathioprine")
 SAME += [(re.compile(rf"\b(?:{a})(?!\w)", I), re.compile(rf"\b(?:{a})(?!\w)", I)) for a in ALIKE]
+
+# Medicines of their own that are spelled almost like an eye drug or a word of eye care: never read as that one ("Maxzide" is a blood pressure tablet, "Maxidex" a steroid drop).
+# Found by running the 1,835 names of web/lib/speech/other.ts through look_up._spelled.
+THEMSELVES = {"propine", "sulfites", "vevizye", "maxzide", "demadex", "lopid", "gemifloxacin", "focalin", "novolin", "akarpine", "terramycin", "tobrasol", "bepadin", "carmine", "protamine", "cycloserine"}

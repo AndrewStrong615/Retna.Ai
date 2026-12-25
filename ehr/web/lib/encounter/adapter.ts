@@ -31,7 +31,10 @@ export type Fact = { id: string; about: string; said: string; file: string; on: 
 export type Entry = { on: string | null; title: string; text: string; marks: [number, number][]; other: boolean };
 /** Worked out of this patient's own measurements (backend/app/worked_out.py): numbers with their days, above the entries. star: one stands in a note that was corrected later. */
 export type Worked = { eyes: { eye: "OD" | "OS"; blocks: { title: string; lines: string[] }[] }[]; of: "iop" | "va" | null; star: boolean };
-export type Look = { worked?: Worked | null; read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; partly: number; dropped: string[]; count: string | null; chart: Entry[];
+/** "Can she take Diamox?", "Which pressure drops are left?" (backend/app/may_have.py): the label check of a prescription and what the chart says about earlier use. Never "yes", never "safe". */
+export type May = { kinds: boolean; eye: "OD" | "OS" | "OU" | null; rows: { title: string; members: string; ask: string | null; warnings: { level: "stop" | "info"; text: string }[]; had: string[]; kin: string[]; named: string | null; allergies_only?: boolean }[];
+  empty: string[]; compared: { allergies: string[]; problems: string[] }; unread: { allergies: string[]; problems: string[]; medications: string[] } };
+export type Look = { worked?: Worked | null; may?: May | null; read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; partly: number; dropped: string[]; count: string | null; chart: Entry[];
   visits: { on: string; encounter_id: string; lines: Entry[]; corrections: { on: string; text: string; marks: [number, number][] }[] }[]; more: { chart: number; visits: number }; searched: { visits: number; since: string | null; unsigned: string[] } };
 export const lookUp = (id: string, question: string) => api<Look>(`/encounters/${id}/look-up`, { body: { question } });
 // One eye over the years (backend/app/over_time.py; lib/encounter/overTime.ts arranges it)

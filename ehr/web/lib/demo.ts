@@ -246,7 +246,7 @@ function visitOf(db: Db, e: Row, user: string) {
 }
 
 // Everything that ever stood on this patient's chart, for the visit assistant alone (bridge.py: Db._chart). A moment comes with its day as this browser's calendar has it.
-function chartOf(db: Db, e: Row) {
+function chartOf(db: Db, e: Row, asked: Row) {
   const mine = (rows: Row[] | undefined, blank: string[] = []) => (rows ?? []).filter((x) => x.patient_id === e.patient_id).map((x) => {
     const row: Row = { ...Object.fromEntries(blank.map((k) => [k, null])), ...x };
     for (const k of ["recorded_at", "stopped_at", "done_at", "created_at", "starts_at"]) if (k in row) row[k.replace(/_at$/, "_day")] = row[k] ? ymd(new Date(row[k])) : null;
@@ -255,7 +255,8 @@ function chartOf(db: Db, e: Row) {
   const encounters = mine(db.encounters, ["signed_at", "chief_complaint"]), ids = new Set(encounters.map((x) => x.encounter_id));
   return { encounters, findings: Object.fromEntries([...ids].map((id) => [id, db.findings[id] ?? null])), notes: mine(db.notes.filter((n) => ids.has(n.encounter_id)).map((n) => ({ ...n, patient_id: e.patient_id })), ["transcript"]).sort((a, b) => a.version - b.version),
     claims: db.claims.filter((c) => ids.has(c.encounter_id)), treatments: mine(db.treatments, ["removed_at", "note", "drug", "code", "encounter_id"]), allergies: mine(db.allergies), medications: mine(db.medications, ["encounter_id", "stopped_at", "stopped_reason", "stopped_encounter", "replaced_by", "mistake"]),
-    problems: mine(db.problems, ["encounter_id", "replaced_by", "code"]), recalls: mine(db.recalls), appointments: mine(db.appointments, ["encounter_id", "reason"]), tasks: mine(db.tasks, ["detail", "resolution", "done_at"]) };
+    problems: mine(db.problems, ["encounter_id", "replaced_by", "code"]), recalls: mine(db.recalls), appointments: mine(db.appointments, ["encounter_id", "reason"]), tasks: mine(db.tasks, ["detail", "resolution", "done_at"]),
+    asked, born: db.patients.find((p) => p.patient_id === e.patient_id)?.dob ?? null };
 }
 
 // ---- workflow helpers ----
@@ -355,7 +356,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   // The server's own code answers; what it stores is stored here. It takes a moment, so everything is read again afterwards.
   const ask = async (name: string, data: unknown, eid?: string, about: Row = {}) => {
     const visit = eid ? visitOf(db, enc(eid), me.sub) : null;
-    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap", "look-up", "over-time"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, enc(eid!)) }) } : { today: today(), user: me.sub, ...about }, data);
+    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap", "look-up", "over-time"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, enc(eid!), lists(enc(eid!).patient_id).asked) }) } : { today: today(), user: me.sub, ...about }, data);
     db = load();
     const at_once = now();   // one answer, one time: rows a moment apart would change places in a list
     if (r.status) fail(detailText(r.detail), r.status, r.detail);
