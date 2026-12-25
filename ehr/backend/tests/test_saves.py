@@ -1,13 +1,14 @@
 """A save whose answer got lost is sent again with the same number (app/saves.py, migration 055): it is stored once, and answered as the first time."""
 import re
 import threading
+import time
 import uuid
 from pathlib import Path
 
 import psycopg
 import pytest
 
-from app import config, main, saves, worker
+from app import config, db, main, saves, worker
 from tests.review_util import sign_confirming
 from tests.test_chart_access import heads, owner, patient, visit
 from tests.test_integrity import TEXT
@@ -159,7 +160,7 @@ def test_the_answers_are_erased(env, h):  # noqa: F811
     worker.purge_saves(config.WORKER_DATABASE_URL)
     answer = lambda: owner(env, "SELECT answer FROM saves WHERE number = %s", (n,))      # noqa: E731
     assert "bacitracin" in answer()[0][0]                      # not yet
-    owner(env, "UPDATE saves SET saved_at = now() - interval '61 minutes' WHERE number = %s", (n,))
+    owner(env, "UPDATE saves SET saved_at = now() - interval '11 minutes' WHERE number = %s", (n,))
     worker.purge_saves(config.WORKER_DATABASE_URL)
     assert answer() == [(None,)]
     r = save(env, h["technician"], f"/patients/{pid}/allergies", body, n)      # still not twice
@@ -201,3 +202,52 @@ def test_every_save_of_the_page_can_carry_a_number(env, h):  # noqa: F811
     for path in ("/users", "/auth/logout-all", f"/imaging/instances/{uuid.uuid4()}/remove"):      # one-time codes, sessions, transactions of their own
         assert save(env, h["admin"], path, {}).status_code == 400
     assert save(env, h["technician"], f"/patients/{patient(env, 'Ada')}/allergies", {"substance": "x"}, "Ada Synthetic").status_code == 400
+
+
+def test_a_refusal_that_was_written_down_is_no_save(env, h, monkeypatch):  # noqa: F811
+    """Some refusals are stored (a claim put back to "review" with its reason). Asked afterwards whether it arrived, the page must not say "saved"."""
+    from app import charges
+    from tests.test_clean_claims import PRICES, price
+    from tests.test_clean_claims import visit as injection
+    monkeypatch.setattr(charges, "_new_here", lambda *a: False)
+    for code, amount in PRICES.items():
+        price(env, h, code, amount)
+    claim = injection(env["client"], h, "Vabysmo 6 mg")[2]["claim"]["claim_id"]
+    owner(env, "UPDATE billing_claims SET clearinghouse_status = 'review' WHERE claim_id = %s", (claim,))
+    owner(env, "UPDATE clinic_prices SET price = price + 11")
+    n = new()
+    a, b = (save(env, h["biller"], f"/claims/{claim}/approve", None, n) for _ in range(2))
+    assert a.status_code == b.status_code == 409 and a.json() == b.json()
+    assert owner(env, "SELECT status FROM saves WHERE number = %s", (n,)) == [(409,)]
+    assert env["client"].post(f"/saves/{n}/settle", headers=h["biller"]).json() == {"saved": False}
+
+
+def test_a_repeated_answer_leaves_nothing_on_the_connection(env, h):  # noqa: F811
+    """The access log's helper for one request must not stay on a pooled connection for the next one, however the request ends."""
+    pid, n = patient(env, "Ada"), new()
+    uid, clinic = owner(env, "SELECT user_id, clinic_id FROM users WHERE email = 'provider@demo.example'")[0]
+    for _ in range(8):      # more often than the pool has connections in use here
+        assert save(env, h["technician"], f"/patients/{pid}/allergies", {"substance": "dust"}, n).status_code in (200, 201)
+        with db.scoped(clinic, uid) as conn:
+            assert getattr(conn, "_audit_request", None) is None
+
+
+def test_a_repeat_does_not_hold_a_connection_while_the_first_is_at_work(env, h, monkeypatch):  # noqa: F811
+    real, at_work, go_on = main.run_scribe, threading.Event(), threading.Event()
+
+    def slow(*a, **k):
+        at_work.set()
+        assert go_on.wait(30)
+        return real(*a, **k)
+    monkeypatch.setattr(main, "run_scribe", slow)
+    eid, n, first = visit(env, patient(env, "Cleo")), new(), []
+    t = threading.Thread(target=lambda: first.append(save(env, h["provider"], f"/encounters/{eid}/process", {"transcript": TEXT}, n)))
+    t.start()
+    assert at_work.wait(30)
+    t0 = time.monotonic()
+    again = save(env, h["provider"], f"/encounters/{eid}/process", {"transcript": TEXT}, n)
+    took = time.monotonic() - t0
+    go_on.set()
+    t.join()
+    assert (again.status_code, again.json()["detail"]["code"]) == (503, "still_saving") and took < 4
+    assert first[0].status_code == 200 and save(env, h["provider"], f"/encounters/{eid}/process", {"transcript": TEXT}, n).json() == first[0].json()

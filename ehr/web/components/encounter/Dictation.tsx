@@ -42,6 +42,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
   // Words that are in no note yet and still need a decision (a passage without words, a name that may be a drug): first answered, then the note is made.
   const from = w.note && w.transcript.startsWith(w.made) ? w.made.length : 0, unclear = !w.fromRecording && dict.asks(w.transcript, from).length > 0;
   const run = () => { if (unclear && !dict.pending) { setConfirm(false); return; } if (w.note && w.corrections > 0 && !confirm) { setConfirm(true); return; } setConfirm(false); if (dict.pending) onFinish(); else w.structure(); };
+  const lost = !!w.gen.unknown;
   const words = w.transcript.trim() ? w.transcript.trim().split(/\s+/).length : 0;
   return (
     <section className={"dict" + (compact ? " compact" : "")} aria-label="Dictation" data-testid="dictation" data-phase={phase}>
@@ -57,7 +58,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       </div>
       {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.corrections} correction{w.corrections > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
         <button className="primary" onClick={run} disabled={unclear && !dict.pending} data-testid="confirm-restructure">Replace draft</button><button onClick={() => setConfirm(false)}>Keep my draft</button></div>}
-      {w.gen.status === "failed" && <div className="banner2 bad" role="alert" data-testid="gen-failed"><span><b>The draft could not be made.</b> {w.gen.error} Your dictation is kept; nothing was saved.</span>
+      {w.gen.status === "failed" && <div className="banner2 bad" role="alert" data-testid="gen-failed"><span><b>{lost ? "The note has not come back." : "The draft could not be made."}</b> {w.gen.error} Your dictation is kept{lost ? "" : "; nothing was saved"}.</span>
         {w.gen.retryable !== false && <button className="primary" onClick={run} disabled={unclear}>Try again</button>}</div>}
       {w.fromRecording && <p className="muted small" data-testid="from-recording">This note was made from the conversation. Correct it and add to it in the note itself; what you dictate now is kept here until it is in the note.</p>}
       {onSkip && <p className="small">Waiting for your last words. <button className="link" onClick={onSkip} data-testid="no-wait">Keep this note for now</button></p>}

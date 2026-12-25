@@ -18,7 +18,7 @@ HEADER = "x-aetheris-save"
 # These saves carry no number (the page has the same list; tests/test_saves.py compares them): answers with one-time codes or keys, and recorded
 # conversations, must not be kept a second time; files are too big; and the routes under /imaging/ have transactions of their own.
 NO_NUMBER = r"^/(auth|users|ambient|saves|imaging/(instances|storage))/|^/users$|/(instances|report|record-copies)$"
-WAIT = "10s"      # for the first request with this number, when it is still at work
+WAIT = "1s"       # for the first request with this number, when it is still at work; the page asks again, a waiting one would only hold a connection
 GIVEN_UP = "This was given up before it arrived, so it was not saved. Press again."
 ALREADY = "This was saved already. Reload the page to see it."
 
@@ -69,6 +69,8 @@ def begin(conn, request, user):
         request.state.save_conn = conn
         return
     was = conn.execute("SELECT * FROM saves WHERE number = %s", (number,)).fetchone()
+    if was is None:      # under another clinic of the same person
+        raise HTTPException(409, {"code": "save_number_reused", "message": "this save number was used for something else"})
     if was["what"] == "":
         raise HTTPException(409, {"code": "save_given_up", "message": GIVEN_UP})
     if was["what"] != what:
@@ -79,9 +81,9 @@ def begin(conn, request, user):
 
 
 def settle(conn, number):
-    """Was the save with this number carried out? If not, it never will be, however late it arrives."""
+    """Was the save with this number carried out? If not, it never will be, however late it arrives. One that was refused was not (some refusals are stored)."""
     if not re.fullmatch("[0-9a-f]{32}", number):
         raise HTTPException(422, "not a save number")
     if _take(conn, number, ""):
         return {"saved": False}
-    return {"saved": conn.execute("SELECT what <> '' AS yes FROM saves WHERE number = %s", (number,)).fetchone()["yes"]}
+    return {"saved": conn.execute("SELECT what <> '' AND coalesce(status, 200) < 400 AS yes FROM saves WHERE number = %s", (number,)).fetchone()["yes"]}

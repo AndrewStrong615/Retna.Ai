@@ -207,7 +207,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   // L. autosave failure + retry
   await page.route(/\/api\/encounters\/[^/]+\/physician-draft$/, (route) => route.request().method() === 'PUT' ? route.abort() : route.continue());
   await page.fill('#f-plan_text', 'text while the network is down'); await page.waitForSelector('[data-s=failed]', { timeout: 30000 });
-  check(/Not saved/.test(await page.innerText('[data-testid=save-state]')) && (await page.inputValue('#f-plan_text')) === 'text while the network is down' && await page.isDisabled('[data-testid=review-sign]'), 'L. save failure: "Not saved", text kept, signing blocked');
+  check(/not confirmed your last changes/.test(await page.innerText('[data-testid=save-state]')) && (await page.inputValue('#f-plan_text')) === 'text while the network is down' && await page.isDisabled('[data-testid=review-sign]'), 'L. save failure: said, text kept, signing blocked');
   await SHOT(page, '7_autosave_failure');
   await page.unroute(/\/api\/encounters\/[^/]+\/physician-draft$/);
   await page.click('[data-testid=retry-save]').catch(async () => { await page.fill('#f-plan_text', 'text while the network is down!'); }); await saved(page);

@@ -86,9 +86,12 @@ async function apiLogin(email) {
     check(payments().length === 2 && payments()[1].voids === payments()[0].payment_id, 'the wrong payment is voided, and both rows stay on file');
 
     // answers get lost. First the whole connection: pressing Save again must not take the money twice
-    let offline = true, lost = 0;
+    // (the page sends a save again by itself: here every try is lost until `cut` is over)
+    let offline = true, cut = true, lost = 0;
     await page.route('**/api/patients/*/payments', async (route) => {
-      if (lost++ === 1) return route.continue();   // the 2nd save is answered; the 1st and 3rd reach the server, their answers do not come back
+      lost++;
+      if (!cut) return route.continue();
+      // it reaches the server, the answer does not come back
       await route.fetch(); await route.abort();
     });
     await page.route('**/api/patients/*/account', (route) => (offline && lost ? route.abort() : route.continue()));
@@ -96,23 +99,25 @@ async function apiLogin(email) {
     await form.getByLabel('Amount received').fill('15');
     await form.locator('button:has-text("Save")').click();
     await box.locator('.alert[role=alert]').waitFor();
-    offline = false;
+    check(payments().length === 3 && lost > 1, 'sent several times by the page itself: on file once');
+    offline = false; cut = false;
     await form.locator('button:has-text("Save")').click();
     await balance.locator('text=owes $25.00').waitFor();
     check(payments().length === 3, 'saving again after a lost answer records one payment, not two');
     // then only the answer: the screen looks again, finds the payment on file and does not ask for it a second time
+    cut = true;
     await box.locator('button:has-text("Record payment")').click();
     await form.locator('button:has-text("Save")').click();
     await balance.locator('text=nothing owed').waitFor();
-    check(await form.count() === 0 && payments().length === 4 && lost === 3, 'a payment whose answer was lost is found on file');
+    check(await form.count() === 0 && payments().length === 4, 'a payment whose answer was lost is found on file');
     // a form changed after its first save went through must say so, not look saved
-    offline = true; lost = 2;
+    offline = true;
     await box.locator('button:has-text("Record payment")').click();
     await form.getByLabel('Amount received').fill('5');
     await form.locator('button:has-text("Save")').click();
     await box.locator('.alert[role=alert]').waitFor();
     check(await box.locator('button:has-text("Entered by mistake")').first().isDisabled(), 'nothing else can be started while a save is unanswered');
-    offline = false; lost = 1;
+    offline = false; cut = false;
     await form.getByLabel('Amount received').fill('7');
     await form.locator('button:has-text("Save")').click();
     await box.locator('text=already saved earlier, with other details').waitFor();

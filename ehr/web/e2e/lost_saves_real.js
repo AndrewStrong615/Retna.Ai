@@ -1,7 +1,7 @@
 // Real-stack check of saves whose answer gets lost on weak wireless, on the real pages: the page finds out by itself whether it was saved and says so in plain
 // words, pressing again never stores anything twice, a changed entry is not put beside the one that did arrive, and the doctor's own autosave is never
 // mistaken for another window, while a real change from another window is still shown. Synthetic patients only.
-// Run: E2E_REBUILD=1 E2E_SCRIPTS=lost_saves_real.js bash e2e/real_stack.sh        ONLY=tech,desk,doctor,amendment: these parts alone
+// Run: E2E_REBUILD=1 E2E_SCRIPTS=lost_saves_real.js bash e2e/real_stack.sh        ONLY=tech,desk,...: these parts alone (`parts` below; they run side by side)
 const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
@@ -33,13 +33,15 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
   const person = async (first) => (await api('/patients?confirm_new=true', { token: token.frontdesk, body: { first_name: first, last_name: last, dob: '1950-01-02' } })).patient_id;
   const doctor = psql(`SELECT user_id FROM users WHERE email = ${lit(mails.provider)}`);
   const browser = await chromium.launch();
-  const signIn = async (role) => {
+  const signIn = async (role, mail = mails[role]) => {
     const page = await (await browser.newContext({ viewport: { width: 1366, height: 1000 }, timezoneId: 'UTC' })).newPage(); page.setDefaultTimeout(40000);
     page.on('pageerror', (x) => { throw x; }); await page.goto(WEB + '/');
-    await page.fill('input[autocomplete=username]', mails[role]); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
-    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[mails[role]])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => u.pathname !== '/');
-    // what happens to a save on its way. arrived: the server has it, only the answer is lost. never: it does not get there. silent: it arrives, and nothing ever comes back
-    const how = { arrived: async (r) => { await r.fetch(); await r.abort('connectionfailed'); }, never: (r) => r.abort('connectionfailed'), silent: async (r) => { await r.fetch(); } };
+    await page.fill('input[autocomplete=username]', mail); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
+    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[mail])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => u.pathname !== '/');
+    page.token = await page.evaluate(() => sessionStorage.getItem('token')); page.asked = []; page.on('dialog', (d) => { page.asked.push(d.message()); return d.accept('typed on the wrong chart'); });
+    // what happens to a save on its way. arrived: the server has it, only the answer is lost. never: it does not get there. silent: it arrives, and nothing ever comes back (the browser waits)
+    const how = { arrived: async (r) => { await r.fetch(); await r.abort('connectionfailed'); }, never: (r) => r.abort('connectionfailed'), silent: async (r) => { await r.fetch(); },
+      late: async (r) => { await sleep(9500); await r.fetch().catch(() => {}); } };      // late: on its way for a long time, and then it does arrive
     let rule = null; const seen = [];
     await page.route('**/api/**', async (r) => {
       const q = r.request(), what = `${q.method()} ${new URL(q.url()).pathname.slice(4)}`;
@@ -63,7 +65,7 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
 
       let s = await fill('Allergies', 'Substance', 'sulfa');
       page.lose(/^POST .*\/allergies$/, 'arrived', 1); await save(s).click();
-      await note.filter({ hasText: CHECKING }).waitFor(); check(await box('Problems / diagnoses').getByRole('button', { name: 'Add', exact: true }).isEnabled(), 'an allergy whose answer got lost: the page says that it is checking, and only its own form is locked');
+      await note.filter({ hasText: CHECKING }).waitFor(); check(await box('Medications').getByRole('button', { name: /Checked with the patient|Patient says/ }).isEnabled() && await box('Medications').getByRole('button', { name: 'Add', exact: true }).isDisabled(), 'an allergy whose answer got lost: the page says that it is checking, and the other lists can be used');
       await note.filter({ hasText: 'Saved.' }).waitFor(); await s.locator('.item', { hasText: 'sulfa' }).waitFor();
       check(n('allergies') === 1 && new Set(page.sent).size === 1 && page.sent.length === 2, 'then "Saved.", without a press, and the allergy stands there once');
       await note.waitFor({ state: 'detached' });
@@ -177,6 +179,73 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
       await page.context().close();
     },
   };
+  const visitOf = async (page, first) => (await api('/encounters', { token: page.token, body: { patient_id: await person(first) } })).encounter_id;
+  const said1 = 'Cornea clear both eyes. Assessment: cataract both eyes. Plan: return in 4 months.', said2 = said1.replace('cataract', 'cataract and dry eye');
+  const tries = async (page, n) => { for (let i = 0; i < 160 && page.sent.length < n; i++) await sleep(250); await sleep(1200); };
+  const make = async (page, text) => { await page.fill('#tx', text); await page.getByTestId('structure').click(); };
+  const again = async (page) => { const yes = page.getByRole('button', { name: /Replace|Make it again|Make the note again|Yes/ }); if (await yes.count()) await yes.first().click(); };
+  const row = (page, first) => page.locator('tr, .appt, li').filter({ hasText: last }).filter({ hasText: first }).last();
+  const book = async (pid, time) => (await api('/appointments', { token: token.frontdesk, body: { patient_id: pid, provider_id: doctor, starts_at: `${new Date().toISOString().slice(0, 10)}T${time}:00Z`, reason: 'pressure check' } })).appointment_id;
+
+  // What the first review of these rules broke, each as it happened there.
+  Object.assign(parts, {
+    async old() {      // an old number must not swallow a real, later save of the same thing
+      const pid = await person('Olga'), visit = (await api('/encounters', { token: token.provider, body: { patient_id: pid } })).encounter_id, page = await signIn('technician', own('technician'));
+      await page.goto(`${WEB}/intake?id=${visit}`); const a = page.locator('.lists section').filter({ has: page.getByRole('heading', { name: 'Allergies', exact: true }) }), item = a.locator('.item', { hasText: 'penicillin' });
+      const add = async () => { await a.getByRole('button', { name: 'Add', exact: true }).click(); await a.getByPlaceholder('Substance').fill('penicillin'); await a.getByRole('button', { name: 'Save', exact: true }).click(); };
+      page.lose(/^POST .*\/allergies$/, 'arrived'); await add(); await page.getByText(UNKNOWN).waitFor(); page.found(); await item.waitFor(); await a.getByRole('button', { name: 'Cancel' }).click();
+      await a.getByRole('button', { name: 'Entered by mistake' }).click(); await item.waitFor({ state: 'detached' });
+      const n = () => psql(`SELECT count(*) FROM allergies WHERE patient_id = '${pid}' AND removed_at IS NULL`);
+      await add(); await page.getByText(/arrived when you saved it the first time/).waitFor();
+      check(n() === '0', 'an allergy saved without an answer, taken off, and entered again: the page does not say "saved" for the first one');
+      await a.getByRole('button', { name: 'Save', exact: true }).click(); await item.waitFor(); check(n() === '1', 'and one more press puts it on the list');
+      await page.context().close();
+    },
+    async counter() {      // the same at the front desk, and leaving the page while nobody knows
+      const pid = await person('Carl'), at = await book(pid, '23:30'), page = await signIn('frontdesk', own('frontdesk')), st = () => psql(`SELECT status FROM appointments WHERE appointment_id = '${at}'`);
+      await page.goto(WEB + '/schedule'); const btn = row(page, 'Carl').getByRole('button', { name: /Check in/ });
+      page.lose(/^POST .*\/check-in$/, 'never'); await btn.click(); await page.getByTestId('save-notice').waitFor();
+      await page.getByRole('link', { name: 'Patients' }).first().click(); await page.waitForURL(/patients/);
+      check(page.asked.length === 1 && /no answer yet/.test(page.asked[0]) && st() === 'scheduled', 'leaving while the page still checks whether a save arrived: it asks first');
+      page.found(); await page.goto(WEB + '/schedule');
+      page.lose(/^POST .*\/check-in$/, 'arrived'); await btn.click(); await page.getByText(UNKNOWN).waitFor(); page.found(); await btn.waitFor({ state: 'detached' });
+      const e = psql(`SELECT encounter_id FROM encounters WHERE patient_id = '${pid}'`);
+      await api(`/encounters/${e}/cancel`, { token: token.provider, body: { reason: 'opened for the wrong patient', seen: [] } });
+      await page.evaluate(() => { const d = Date.now; Date.now = () => d() + 120000; });      // two minutes later
+      await btn.waitFor({ timeout: 60000 }); await btn.click(); await page.getByText(/arrived when you saved it the first time/).waitFor(); check(st() === 'scheduled', 'checked in, taken back, checked in again: not called done because of the first time');
+      await btn.click(); await btn.waitFor({ state: 'detached' }); check(st() === 'checked-in', 'and one more press checks in');
+      await page.context().close();
+    },
+    async order() {      // an older save, on its way for a long time, must not put its value over the correction
+      const page = await signIn('admin', own('admin')), code = '76514', st = () => psql(`SELECT price FROM clinic_prices WHERE code = '${code}' ORDER BY price_id DESC LIMIT 1`);
+      await page.goto(`${WEB}/claims/prices?code=${code}`); const line = page.locator('tr.sel');
+      const set = async (v) => { await line.getByLabel('Price ($)').first().fill(v); await line.getByRole('button', { name: /Save/ }).click(); };
+      await line.waitFor(); page.lose(/^PUT .*\/prices$/, 'late', 1); await set('6500'); await sleep(800);
+      await line.getByRole('button', { name: /Cancel|Close/ }).click(); await page.getByRole('button', { name: new RegExp('for ' + code) }).click(); await set('65'); await line.waitFor({ state: 'detached' });
+      check(Number(st()) === 65, 'a price typed wrong, its save silent, and corrected: the correction is saved'); await sleep(11000);
+      check(Number(st()) === 65 && psql(`SELECT count(*) FROM clinic_prices WHERE code = '${code}' AND price = 6500`) === '0', 'and it stands, although the first one arrives long after it');
+      await page.context().close();
+    },
+    async first() {      // the very first note of a visit, its answer lost
+      const page = await signIn('provider', own('provider')), E = await visitOf(page, 'Fay'); await page.goto(`${WEB}/visit?id=${E}`);
+      page.lose(/^POST .*\/process$/, 'arrived'); await make(page, said1); await tries(page, 4); page.found();
+      await page.getByTestId('review-title').waitFor(); check(psql(`SELECT count(*) FROM notes WHERE encounter_id = '${E}'`) === '1', 'the first note of a visit, its answer lost: it stands there without a press');
+      await page.context().close();
+    },
+    async late() {      // the note made again got lost, the physician writes on, and then it arrives after all
+      const page = await signIn('provider', own('provider')), E = await visitOf(page, 'Lena'), t = (x) => page.getByTestId(x); await page.goto(`${WEB}/visit?id=${E}`);
+      await make(page, said1); await t('review-title').waitFor(); await page.locator('[data-testid=save-state][data-s=saved]').waitFor();
+      let req; page.on('request', (r) => { if (/\/process$/.test(r.url()) && r.method() === 'POST') req = r; });
+      page.lose(/^POST .*\/process$/, 'never'); await make(page, said2); await again(page); await tries(page, 4);
+      const cornea = page.locator('#f-cornea_od'), mine = 'dendrite with corneal edema, seen by me'; await cornea.fill(mine); await cornea.blur();
+      const copy = () => psql(`SELECT content->'findings'->>'cornea_od' FROM physician_drafts WHERE encounter_id = '${E}' ORDER BY revision DESC LIMIT 1`);
+      for (let i = 0; i < 60 && copy() !== mine; i++) await sleep(250);
+      const h = await req.allHeaders(), r = await fetch(req.url(), { method: 'POST', headers: { 'content-type': 'application/json', authorization: h.authorization, 'x-aetheris-save': h['x-aetheris-save'] }, body: req.postData() });
+      if (!r.ok) throw new Error('the slow request: ' + r.status); page.found(); await t('conflict').waitFor({ timeout: 40000 });
+      check(await cornea.inputValue() === mine && copy() === mine, 'words written after a lost note are not replaced when that note arrives after all: the page asks', `on file: ${copy()}\n${await page.says()}`);
+      await page.context().close();
+    },
+  });
   const only = process.env.ONLY?.split(',') ?? Object.keys(parts);
   const done = await Promise.allSettled(only.map((p) => parts[p]()));
   await browser.close();

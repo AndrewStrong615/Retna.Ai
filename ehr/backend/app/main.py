@@ -59,10 +59,10 @@ def _conn(request: Request, user=Depends(auth.current_user)):
     try:
         with db.scoped(user["clinic"], user["sub"]) as conn:
             audit.track(conn, tracked)
-            saves.begin(conn, request, user)   # first: a save that was carried out before a chart was joined is not done again on the other one
-            join_charts.leads_on(conn, request.path_params.get("patient_id"))   # a chart joined into another one answers with that one
             conn._after = None   # pooled connection: never carry the last request's callback
             try:
+                saves.begin(conn, request, user)   # first: a save that was carried out before a chart was joined is not done again on the other one
+                join_charts.leads_on(conn, request.path_params.get("patient_id"))   # a chart joined into another one answers with that one
                 yield conn
             finally:
                 audit.track(conn, None)

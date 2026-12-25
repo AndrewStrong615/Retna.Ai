@@ -21,7 +21,7 @@ import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req,
 import { givenToday, warnedAbout } from "./treatments";
 import { clock, useSpokenWords } from "./useSpokenWords";
 
-export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
+export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean; unknown?: boolean };      // unknown: no answer, the note may be there
 export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "unknown" | "signed"; problems?: string[]; message?: string; claim?: string; code?: string };
 export type Mode = "unknown" | "on" | "off";
 export type SyncStatus = "none" | "modified" | "saving" | "saved" | "failed" | "conflict";
@@ -66,7 +66,7 @@ export function useEncounter(id: string) {
   const [external, setExternal] = useState<Req[]>([]);   // ambient blockers (identity hold, live recording), fed by the workspace
   const alive = useRef(true), genSeq = useRef(0), signing = useRef(false);
   const ownSaves = useRef(new Set<string>());   // the request ids of this window's own saves: what stands on the server under one of them is no other window's change
-  const lostMade = useRef(""), makeRef = useRef<(text: string) => Promise<void>>(async () => {});     // the text whose note was asked for without an answer
+  const lostMade = useRef<{ text: string; seq: number } | null>(null), makeRef = useRef<(text: string) => Promise<void>>(async () => {});     // the text whose note was asked for without an answer
   const lostAdd = useRef(0), loadRef = useRef<() => Promise<void>>(async () => {});      // the draft whose added words were sent without an answer
   const making = useRef(false); making.current = gen.status === "processing";
   const noteRef = useRef(note); noteRef.current = note;
@@ -261,8 +261,9 @@ export function useEncounter(id: string) {
 
   // other windows: a light background poll tells this one early (the revision check at save/sign remains the guard)
   useEffect(() => {
-    if (mode !== "on" || !open) return;
+    if (mode === "off" || !open) return;
     const t = setInterval(async () => {
+      if (modeRef.current !== "on" && !lostMade.current) return;      // before the first note there is nothing to look for, except that note itself
       const g = genSeq.current;
       if (making.current || saving.current || signing.current || conflictRef.current || document.visibilityState !== "visible") return;
       // A save of this window has no answer yet: it is sent again (it is stored once), and that answer says how things stand. Without this, the page's own save looked like another window's.
@@ -274,10 +275,10 @@ export function useEncounter(id: string) {
         else if (["signed", "billed", "cancelled"].includes(b.encounter_status)) setConflict({ kind: "signed" });
         // the answer to this window's own words got lost, but they arrived: load that note, unless something was typed since (then it is a conflict like any other)
         // the same for a note this window asked for: the server says whether the newer one is that note
-        else if (lostMade.current && b.latest_source_draft_version != null && b.latest_source_draft_version > (noteRef.current?.draft_version ?? 0) && seqRef.current === savedSeqRef.current) {
-          const text = lostMade.current, ours = await noteArrived(id);
-          if (!alive.current || making.current || lostMade.current !== text) return;
-          if (ours && seqRef.current === savedSeqRef.current) await makeRef.current(text); else lostMade.current = "";   // "": the next look treats it like any other newer note
+        else if (lostMade.current && b.latest_source_draft_version != null && b.latest_source_draft_version > (noteRef.current?.draft_version ?? 0) && seqRef.current === lostMade.current.seq) {
+          const lost = lostMade.current, ours = await noteArrived(id);
+          if (!alive.current || making.current || lostMade.current !== lost) return;
+          if (ours && seqRef.current === lost.seq) await makeRef.current(lost.text); else lostMade.current = null;   // the next look treats it like any other newer note: nothing written since is replaced unasked
         }
         else if (lostAdd.current && b.working && b.latest_source_draft_version === lostAdd.current + 1 && noteRef.current?.draft_version === lostAdd.current && seqRef.current === savedSeqRef.current && b.working.source_draft_version === b.latest_source_draft_version) {
           making.current = true; setGen({ status: "processing" }); setAdding(true);       // nothing can be typed into the note that is about to be replaced
@@ -334,8 +335,9 @@ export function useEncounter(id: string) {
         setGen({ status: "idle" }); return setNotice("A note was already made in another window; it is shown here.");
       }
       if (!producer) await words.flush(3000);   // kept as they stand now: should this page end before the answer comes, no older wording comes back beside the note
-      const n = await (producer ? producer() : srv.structure(id, text).catch((x) => { lostMade.current = dr.unknown(x) ? text : ""; throw x; }));
-      lostMade.current = "";
+      const asked = seqRef.current;      // whatever is written into the note after this is not replaced without a question
+      const n = await (producer ? producer() : srv.structure(id, text).catch((x) => { lostMade.current = dr.unknown(x) ? { text, seq: asked } : null; throw x; }));
+      lostMade.current = null;
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
       if (producer) {
@@ -349,7 +351,7 @@ export function useEncounter(id: string) {
       seqRef.current++; setSeq(seqRef.current); if (modeRef.current !== "off") { if (modeRef.current === "unknown") { try { await dr.getDraft(id); setMode("on"); modeRef.current = "on"; } catch (x) { if (dr.toError(x).code === "unavailable") { setMode("off"); modeRef.current = "off"; } } } if (modeRef.current === "on") { setStatus("modified"); saveNow(); } }
     } catch (x: any) {
       if (!alive.current || mine !== genSeq.current) return;
-      setGen({ status: "failed", error: errText(x), retryable: x?.detail?.retryable ?? x?.retryable ?? true });
+      setGen({ status: "failed", error: errText(x), unknown: dr.unknown(x), retryable: x?.detail?.retryable ?? x?.retryable ?? true });
       if (producer) throw x;
     }
   }, [id, transcript, made, base, gen.status, sign.status, saveNow, load]);

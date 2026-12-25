@@ -33,7 +33,7 @@ export function SaveState({ w }: { w: E }) {
   if (w.status === "none") return <span data-testid="save-state" data-s="none" role="status">Not saved yet</span>;
   if (w.status === "saving") return <span className="muted" data-testid="save-state" data-s="saving" role="status">Saving…</span>;
   if (w.status === "modified") return <span className="warn" data-testid="save-state" data-s="modified" role="status">Unsaved changes</span>;
-  if (w.status === "failed") return <b className="bad" data-testid="save-state" data-s="failed" role="alert">Not saved. {w.syncError?.message} {w.syncError?.retryable && <button onClick={w.retrySave} data-testid="retry-save">Retry now</button>}</b>;
+  if (w.status === "failed") return <b className="bad" data-testid="save-state" data-s="failed" role="alert">{w.syncError?.retryable ? "The server has not confirmed your last changes yet. Trying again by itself." : `Not saved. ${w.syncError?.message ?? ""}`} {w.syncError?.retryable && <button onClick={w.retrySave} data-testid="retry-save">Retry now</button>}</b>;
   if (w.status === "conflict") return <b className="warn" data-testid="save-state" data-s="conflict">Not saved: a newer version exists</b>;
   if (w.dirty && w.words.trouble) return <b className="warn" data-testid="unsaved" role="status">The note is saved, your last dictated words are not.</b>;
   // one line for "saved": the time today, the date too when the working draft was saved on another day (a resumed draft)

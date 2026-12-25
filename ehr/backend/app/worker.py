@@ -25,6 +25,7 @@ from psycopg.types.json import Jsonb
 from . import clearinghouse, coding, config, db, imaging_cleanup, insured, logsafe, x12
 
 QUEUE = "claims"                                                 # Redis list used only as a wake-up signal
+SAVES_SECONDS = 300    # how often the worker erases the kept answers of saves (saves_purge)
 PURGE_SECONDS = 3600   # how often the worker deletes old ended sessions (session_purge)
 POLL_SECONDS = float(os.environ.get("CLAIM_POLL_SECONDS", "10"))   # longest a claim waits when Redis is down
 LEASE_SECONDS = int(os.environ.get("CLAIM_LEASE_SECONDS", "300"))  # a submit() must finish within this
@@ -336,7 +337,7 @@ def purge_spoken_words(url=None) -> int:
 
 
 def purge_saves(url=None) -> int:
-    """Erase the repeated answers of saves older than an hour (definer function, worker role only; migration 055)."""
+    """Erase the repeated answers of saves older than 10 minutes (definer function, worker role only; migration 055)."""
     with db.connect(url or _db()) as conn, conn.transaction():
         return conn.execute("SELECT saves_purge() AS n").fetchone()["n"]
 
@@ -345,7 +346,7 @@ def run():
     _db()   # refuse to start without the worker's own database role
     r = redis_client()
     print("billing worker: polling Postgres every", POLL_SECONDS, "s, woken early by Redis when available")
-    purged_at = 0.0
+    purged_at = saves_at = 0.0
     while True:
         if time.time() - purged_at > PURGE_SECONDS:   # session retention (migration 012); never blocks billing
             try:
@@ -363,8 +364,10 @@ def run():
                 print("spoken words purge: erased", purge_spoken_words(), "dictations that got into no note within a day")
             except Exception as exc:
                 print("spoken words purge failed, will retry:", type(exc).__name__)
+        if time.time() - saves_at > SAVES_SECONDS:
+            saves_at = time.time()
             try:
-                print("saves purge: erased", purge_saves(), "answers older than an hour")
+                purge_saves()
             except Exception as exc:
                 print("saves purge failed, will retry:", type(exc).__name__)
         try:

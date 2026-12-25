@@ -364,7 +364,7 @@ export default function Visit() {
         setBusy(""); return;
       }
       sent.current = screen();
-      const r = await api(`/encounters/${id}/sign`, { body: { draft_version: note.draft_version, ...(proto ?? { acknowledged: ticked }),
+      const r = await api(`/encounters/${id}/sign`, { own: 60000, body: { draft_version: note.draft_version, ...(proto ?? { acknowledged: ticked }),
         findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications, follow_up: note.follow_up, treatments: sent.current!.treatments,
         fulfilled_recalls: [...(fulfil ?? [])],
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle,

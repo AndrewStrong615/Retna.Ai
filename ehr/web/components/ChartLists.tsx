@@ -1,6 +1,6 @@
 "use client";
 // Allergies, medications and problems, with their source and date, and quick add (intake reconciliation).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { day, EYE } from "./Shell";
 
@@ -13,7 +13,6 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
   const [add, setAdd] = useState<"" | "allergies" | "medications" | "problems">("");
   const [v, setV] = useState<Record<string, string>>({});
   const [err, setErr] = useState(""), [busy, setBusy] = useState<string[]>([]);   // the saves under way: only the button that was pressed is grey
-  const now = useRef(v); now.current = v;
   const typing = !!add && !!(v.a?.trim() || v.b?.trim());
   useEffect(() => onTyping?.(typing), [typing]);
   async function send(path: string, body: object, then?: () => void) {
@@ -28,7 +27,7 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
     const body = add === "allergies" ? { substance: v.a, reaction: v.b || undefined }
       : add === "medications" ? { name: v.a, sig: v.b || undefined, eye: v.eye || "NA" }
       : { description: v.a, code: v.b ? v.b.toUpperCase() : undefined, eye: v.eye || "NA" };
-    void send(own(add), body, () => { if (now.current === v) { setAdd(""); setV({}); } });   // another form was opened meanwhile: that one stays
+    void send(own(add), body, () => { setAdd(""); setV({}); });   // until then no other form can be opened: what is typed here would be gone with it
   }
   function stop(m: any, mistake = false) {   // mistake: never this patient's, so a copy of the record leaves it out
     const what = `${m.name}${m.eye && m.eye !== "NA" ? ` ${m.eye}` : ""}`;
@@ -63,7 +62,7 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
     return [off.length && `Stopped: ${off.map((m) => m.name + (["OD", "OS", "OU"].includes(m.eye) ? ` ${m.eye}` : "")).join(", ")}`, n && `${n} changed`, slips && `${slips} entered by mistake`].filter(Boolean).join(" · "); };
   const src = (r: any) => edit && <span className="src">{r.source} · {day(r.recorded_at)}</span>;
   const head = (k: typeof add, label: string) => (
-    <div className="row between"><h3>{label}</h3>{edit && <button className="link" disabled={add === k && saving} onClick={() => (setAdd(add === k ? "" : k), setV({}))}>{add === k ? "Cancel" : "Add"}</button>}</div>
+    <div className="row between"><h3>{label}</h3>{edit && <button className="link" disabled={saving} onClick={() => (setAdd(add === k ? "" : k), setV({}))}>{add === k ? "Cancel" : "Add"}</button>}</div>
   );
   // while it is being saved nobody can type over it
   const form = (a: string, b: string, eye = false) => (

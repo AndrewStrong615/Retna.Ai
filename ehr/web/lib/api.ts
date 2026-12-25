@@ -192,28 +192,40 @@ const hex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(
 
 // A SAVE without an answer may have arrived. So every save has a number of its own, and is sent again with the same number: the server carries one number out
 // once, and answers a second time what it answered the first (backend/app/saves.py). That is how the page finds out by itself whether it was saved. When it
-// cannot find out it says so, and the number is kept: the same thing pressed again is the same save, however long that takes.
+// cannot find out it says so. The same thing pressed again within a minute is the same save. Later, or once something else was saved, an old answer may no longer
+// be true (a check-in that was taken back meanwhile): then the server is asked whether the first one arrived, and nothing is called saved that was not.
 // Not for the paths below (one-time codes, recorded conversations, files, transactions of their own: the server's list is the same) nor for `own` saves.
 const NO_NUMBER = /^\/(auth|users|ambient|saves|imaging\/(instances|storage))\/|^\/users$|\/(instances|report|record-copies)$/;
 const SAVE_AGAIN_MS = [800, 2500, 5000], SAVE_START_MS = 20000;   // the waits before the next try; no new one after about 20 s (but always a second)
-const STILL_MS = 120000;                                          // the server says that it is still at work on it (a note made by the AI): waited for
+const STILL_MS = 120000, STILL_WAIT_MS = 2500;                    // the server says that it is still at work on it (a note made by the AI): waited for
+const SAME_MS = 60000;                                            // for so long an answer nobody heard is taken for how things stand
+const SAY_MS = 3000;                                              // a save that has been silent for so long is spoken about
+const HURRY_MS = 1500;                                            // a silent save is waited for that long when something newer is saved in its place
 export const SAVING = "aetheris:saving";                          // "checking" | "saved" | "": shown in one place (components/SaveNotice.tsx)
 const NOT_KNOWN = "No answer from the server, so it is not known yet whether this was saved. Press again if it is not there: it is never saved twice.";
 const LOOK_FIRST = "No answer from the server, so it is not known whether this was saved. Look before you press again.";
 const ARRIVED = "What you saved just before did arrive after all; only its answer was lost. Look at what stands there now, then save your change if it is still needed.";
+const ARRIVED_SAME = "This arrived when you saved it the first time; only the answer was lost. Look at what stands there now, and press once more only if it is still needed.";
+const REPLACED = "Not saved: something newer was saved in its place.";
 const NOT_SENT = "No answer from the server, so nothing new was sent. Press again.";
-type Unsure = { number: string; route: string; lost: boolean };
-const unsure = new Map<string, Unsure>();    // by route and content: saves of this page that are under way, or that nobody knows the outcome of
+type Unsure = { number: string; route: string; lost: boolean; at: number; after: number; run?: Promise<any>; passed?: boolean; stop: AbortController };
+const unsure = new Map<string, Unsure>();    // by route and content: saves of this page that are under way (run), or that nobody knows the outcome of (lost)
+let through = 0;                             // how many saves of this page have come through
 const moved = (n: string) => n.slice(16) + n.slice(0, 16);   // the number of the same save once more, for the chart that stayed when two were joined (ask)
-/** Was this save carried out? If not, it never will be, however late it arrives. */
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms * (0.75 + Math.random() / 2)));
+const stillSaving = (x: any) => x?.detail?.code === "still_saving";
+/** Was this save carried out? If not, it never will be, however late it arrives. Throws when nobody knows. */
 async function settle(u: Unsure): Promise<boolean> {
-  const was = await Promise.all([u.number, moved(u.number)].map((n) => ask<{ saved: boolean }>(`/saves/${n}/settle`, { method: "POST" }, { silence: SILENCE_MS[1] })));
+  const was = await Promise.all([u.number, moved(u.number)].map(async (n) => {
+    for (let k = 0; ; k++) try { return await ask<{ saved: boolean }>(`/saves/${n}/settle`, { method: "POST" }, { silence: SILENCE_MS[0] }); }
+    catch (x) { if (!stillSaving(x) || k > 6) throw x; await pause(1500); }
+  }));
   return was.some((x) => x.saved);
 }
 /** A note whose answer got lost: is it there? true: send the same request again, it brings that note. false: it was never made, and never will be. Throws when nobody knows. */
 export async function noteArrived(id: string): Promise<boolean> {
   const route = `POST /encounters/${id}/process`;
-  for (const [key, u] of unsure) if (u.route === route && u.lost) { if (await settle(u)) return true; unsure.delete(key); }
+  for (const [key, u] of unsure) if (u.route === route && u.lost && !u.run) { if (await settle(u)) { u.at = Date.now(); u.after = through; return true; } unsure.delete(key); }
   return false;
 }
 let checking = 0;
@@ -226,38 +238,64 @@ async function save<T>(path: string, opts: Opts): Promise<T> {
     try { return await ask<T>(path, opts, opts.raw ? undefined : { silence: plain.startsWith("/ambient/") ? 120000 : 30000 }); }
     catch (x: any) { throw x?.status || x?.name === "AbortError" || plain.startsWith("/auth/") ? x : new Error(LOOK_FIRST); }
   }
-  const route = `${methodOf(opts)} ${plain}`, key = `${methodOf(opts)} ${path}\n${JSON.stringify(opts.body ?? null)}`;
-  if (!unsure.has(key)) for (const [old, u] of unsure) if (u.route === route && u.lost) {
-    // Something else is saved in place of one nobody heard about. First that one is settled: it was saved, or it never will be, however late it arrives.
-    const saved = await settle(u).catch((x) => { throw x?.status && x.status < 500 ? x : new Error(NOT_SENT); });
-    unsure.delete(old);
-    // A new entry beside it would be the same thing twice. A change (PUT, PATCH) or a note made anew simply takes its place.
-    if (saved && methodOf(opts) === "POST" && !plain.endsWith("/process")) throw Object.assign(new Error(ARRIVED), { status: 409 });
-  }
-  const mine = unsure.get(key) ?? { number: hex(16), route, lost: false }, start = Date.now(), over = () => { if (unsure.get(key) === mine) unsure.delete(key); };
+  const route = `${methodOf(opts)} ${plain}`, key = `${methodOf(opts)} ${path}\n${JSON.stringify(opts.body ?? null)}`, before = unsure.get(key);
+  if (before?.run) return before.run;        // pressed twice: one save
+  const under = [...unsure.values()].filter((u) => u.route === route && u.run);
+  const mine: Unsure = { number: hex(16), route, lost: false, at: 0, after: 0, stop: new AbortController() };
+  // a new entry; a change (PUT, PATCH) or a note made anew simply takes the place of the last one, and every payment form has an id of its own that the server knows
+  const adds = methodOf(opts) === "POST" && !plain.endsWith("/process") && !(opts.body as any)?.payment_id;
   unsure.set(key, mine);
+  mine.run = (async () => {
+    // Saves of one route go one after the other: an older one that is still silent must not arrive after this one and put its old value back.
+    for (const u of under) { u.passed = true; const t = setTimeout(() => u.stop.abort(), HURRY_MS); await u.run!.catch(() => {}); clearTimeout(t); }
+    if (before?.lost && Date.now() - before.at < SAME_MS && before.after === through) Object.assign(mine, { number: before.number, lost: true, at: before.at, after: before.after });    // the same save once more
+    else for (const [old, u] of [...unsure, [key, before] as const]) if (u && u !== mine && u.route === route && u.lost && !u.run) {
+      // Nobody heard about the last one. First that is settled: it was saved, or it never will be, however late it arrives.
+      let saved: boolean;
+      try { saved = await settle(u); } catch (x: any) { if (before?.lost) unsure.set(key, before); throw x?.status && x.status < 500 ? x : new Error(NOT_SENT); }
+      u.lost = false; if (u !== before) unsure.delete(old);
+      if (saved && adds && before?.lost) unsure.set(key, before);
+      if (saved && adds) throw Object.assign(new Error(u === before ? ARRIVED_SAME : ARRIVED), { status: 409 });       // beside it, it would be the same thing twice
+    }
+    return carry<T>(path, opts, mine);
+  })().finally(() => { mine.run = undefined; if (!mine.lost && unsure.get(key) === mine) unsure.delete(key); });
+  return mine.run;
+}
+
+/** Sends one save, as often as it takes to hear about it (within reason). mine.lost afterwards: nobody knows. */
+async function carry<T>(path: string, opts: Opts, mine: Unsure): Promise<T> {
+  const by = (silence: number) => ({ save: mine.number, silence }), note = path.split("?")[0].endsWith("/process"), start = Date.now();
+  const hurried = new Promise((r) => mine.stop.signal.addEventListener("abort", r));
   let said = false, ok = false;
+  const say = () => { if (!said) { said = true; checking++; tell("checking"); } };
+  const early = note ? undefined : setTimeout(say, SAY_MS);      // said at once, and leaving the page asks first (SaveNotice)
   try {
     for (let n = 0; ;) {
       try {
-        const r = await ask<T>(path, opts, { save: mine.number, silence: plain.endsWith("/process") ? 45000 : n ? 15000 : SILENCE_MS[0] });
-        over(); ok = true; return r;
+        const r = await ask<T>(path, { ...opts, signal: mine.stop.signal }, by(note ? 45000 : n ? 15000 : SILENCE_MS[0]));
+        ok = true; mine.lost = false; through++; return r;
       } catch (x: any) {
-        const still = x?.detail?.code === "still_saving";
         // an answer (refused, or an AI service that failed: nothing was saved), or a sign-in that could not be renewed (never sent on)
-        if (x?.status && x.status < 500 || x?.detail?.scribe_error) { over(); throw x; }
+        if (x?.status && x.status < 500 || x?.detail?.scribe_error) { mine.lost = false; throw x; }
         if (x?.signIn) throw x;
-        mine.lost = true;
-        if (opts.signal?.aborted) throw x;
-        if (!said) { said = true; checking++; tell("checking"); }
+        const still = stillSaving(x);
+        mine.lost = true; mine.at = Date.now(); mine.after = through;
+        say();
+        if (mine.passed) {      // something newer waits for this one: it is not sent again, only asked about
+          const saved = await settle(mine).catch(() => { throw new Error(NOT_KNOWN); });
+          mine.lost = false;
+          if (!saved) throw Object.assign(new Error(REPLACED), { status: 409 });
+          ok = true; through++;
+          return await ask<T>(path, opts, by(SILENCE_MS[1])).catch(() => { throw Object.assign(new Error(ARRIVED), { status: 409 }); });   // only its answer once more
+        }
         const gone = Date.now() - start;
         if (still ? gone > STILL_MS : n === SAVE_AGAIN_MS.length || n > 0 && gone > SAVE_START_MS)
           throw x.status && x.detail && !still ? x : Object.assign(new Error(NOT_KNOWN), { status: x.status });   // detail: our own server said what is wrong
-        await new Promise((r) => setTimeout(r, SAVE_AGAIN_MS[Math.min(n, SAVE_AGAIN_MS.length - 1)] * (0.75 + Math.random() / 2)));
+        await Promise.race([pause(still ? STILL_WAIT_MS : SAVE_AGAIN_MS[n]), hurried]);
         if (!still) n++;
       }
     }
-  } finally { if (said) { checking--; tell(checking ? "checking" : ok ? "saved" : ""); } }
+  } finally { clearTimeout(early); if (said) { checking--; tell(checking ? "checking" : ok ? "saved" : ""); } }
 }
 
 /** Fetches something and its whole answer, giving up after `silence` ms without a sign of life. */
