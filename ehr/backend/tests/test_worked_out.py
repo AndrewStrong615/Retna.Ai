@@ -1,0 +1,178 @@
+"""Answers worked out of the patient's own measurements (app/worked_out.py): it counts, names the day and the event it took, and concludes nothing."""
+import datetime as dt
+import random
+import re
+
+import pytest
+
+from app import look_up, over_time, worked_out
+from tests.test_look_up import CHART, D, T, V1, V2, V3, med, note
+
+TODAY = D(2026, 12, 25)
+
+
+def given(name, drug, on, eye="OD", **k):
+    return dict(name=name, drug=drug, note=None, done_on=on, eye=eye, removed_at=None, recorded_at=T(2025, 1, 1), **k)
+
+
+SLT = given("Laser trabeculoplasty (SLT)", None, D(2026, 3, 10))
+SHOT = "Intravitreal injection"
+
+
+def ask(q, **k):
+    return look_up.search(q, {**CHART, "treatments": [*CHART["treatments"], SLT], **k}, TODAY)
+
+
+def lines(q, eye="OD", block=0, **k):
+    w = ask(q, **k)["worked"]
+    side = next((e for e in (w or {"eyes": []})["eyes"] if e["eye"] == eye), None)
+    return side and [side["blocks"][block]["title"], *side["blocks"][block]["lines"]]
+
+
+BEFORE = ["What was the pressure before the laser?", "What was her IOP right before the SLT in the right eye?", "Did the pressure go down after the laser?", "pressure before and after the laser", "What happened to the pressure after the laser?",
+          "How has the pressure been since her laser?", "Did the laser lower the pressure?", "how did the pressure respond to the SLT", "What was the pressure on the day of the laser?", "Can you tell me what the pressure was before the laser, right eye?"]
+
+
+@pytest.mark.parametrize("q", BEFORE)
+def test_before_and_after_a_laser(q):
+    assert lines(q) == ["Laser trabeculoplasty (SLT), Mar 10, 2026", "Before: 21 (Sep 10, 2025)", "That day: 17 (Mar 10, 2026)", "After: 16* (Sep 12, 2026)",
+                        "Also since then: latanoprost 0.005% on the list Mar 10, 2026; timolol 0.5% off the list Mar 10, 2026; Intravitreal injection: aflibercept 2 mg (Eylea), 2 times from May 5, 2026 to Jun 5, 2026"]
+    assert ask(q)["worked"]["star"] and lines(q, "OS") is None      # that eye had no laser
+
+
+@pytest.mark.parametrize("q", ["What was the pressure when timolol was stopped?", "pressure after stopping timolol", "pressure since she came off timolol", "did the pressure go up after we stopped timolol", "pressure after Timoptic was stopped"])
+def test_after_a_drop_was_stopped(q):
+    assert lines(q)[:4] == ["timolol 0.5%: off the list Mar 10, 2026", "Before: 21 (Sep 10, 2025)", "That day: 17 (Mar 10, 2026)", "After: 16* (Sep 12, 2026)"]
+
+
+@pytest.mark.parametrize("q", ["What was the pressure on timolol?", "pressure while she was on timolol", "pressure while using timolol drops", "pressure during timolol"])
+def test_while_a_drop_was_listed(q):
+    assert lines(q) == ["timolol 0.5%: on the list since Sep 10, 2025, until Mar 10, 2026", "That day: 21 (Sep 10, 2025)", "While it was listed: 17 (Mar 10, 2026)", "Also in that time: Laser trabeculoplasty (SLT) Mar 10, 2026; latanoprost 0.005% on the list Mar 10, 2026"]
+
+
+def test_the_number_of_the_first_day_is_not_the_highest_on_it():
+    assert lines("highest pressure on timolol")[1] == "Highest while it was listed, after the first day: 17 (Mar 10, 2026), measured 1 time"      # 21 was the reason to begin it
+    assert lines("highest pressure since the laser")[1] == "Highest after that day: 16* (Sep 12, 2026), measured 1 time"
+    assert lines("highest pressure before the laser")[1] == "Highest before that day: 21 (Sep 10, 2025), measured 1 time"
+
+
+def test_a_drop_brought_over_has_no_beginning():
+    old = {**med("timolol 0.5%", "twice a day", since=T(2025, 9, 10)), "source": "old system"}
+    assert lines("pressure before timolol", medications=[old])[:3] == ["timolol 0.5%: brought from the old system Sep 10, 2025", "When it was begun is not known", "That day: 21 (Sep 10, 2025)"]
+    assert "timolol" not in (lines("pressure since the laser", medications=[{**old, "recorded_at": T(2026, 5, 1)}])[-1])      # the day it was brought over is no day on which something changed
+
+
+def test_which_one_was_meant_is_said():
+    more = {"treatments": [*CHART["treatments"], SLT, {**SLT, "done_on": D(2025, 10, 1)}]}
+    assert lines("pressure before the first laser", **more)[:2] == ["Laser trabeculoplasty (SLT), Oct 1, 2025, the first of 2", "Before: 21 (Sep 10, 2025)"]
+    assert lines("pressure before the laser", **more)[0] == lines("pressure before the last laser", **more)[0] == "Laser trabeculoplasty (SLT), Mar 10, 2026, the last of 2"
+    assert lines("pressure before the injections")[0] == "Intravitreal injection: aflibercept 2 mg (Eylea), May 5, 2026, the first of 2"
+    twice = [med("timolol 0.5%", status="stopped", since=T(2025, 9, 10), off=T(2025, 12, 1)), med("timolol 0.25%", since=T(2026, 3, 10))]
+    assert [lines("pressure on timolol", block=k, medications=twice)[0] for k in (0, 1)] == ["timolol 0.5%: on the list since Sep 10, 2025, until Dec 1, 2025, the first of 2", "timolol 0.25%: on the list since Mar 10, 2026, the last of 2"]
+
+
+def test_what_may_have_been_one_is_named_and_not_counted():
+    t = {"treatments": [given(SHOT, "bevacizumab 1.25 mg (Avastin)", D(2026, 1, 5)), given("Beovu", None, D(2026, 2, 5)), given(SHOT, "bevacizumab 1.25 mg (Avastin)", D(2026, 3, 9)), given("Injection", "Eylea", D(2026, 4, 9), "NA")]}
+    assert lines("how far apart were the injections", **t) == ["2 injections into this eye", "Not counted: Injection: Eylea, eye not recorded Apr 9, 2026",
+                                                              "Mar 9, 2026: Intravitreal injection: bevacizumab 1.25 mg (Avastin), 63 days after the one before (9 weeks); in between Beovu Feb 5, 2026", "Jan 5, 2026: Intravitreal injection: bevacizumab 1.25 mg (Avastin)"]
+    assert lines("pressure before the last injection", **t)[-1] == "Not counted: Beovu Feb 5, 2026, Injection: Eylea, eye not recorded Apr 9, 2026"
+    only = {"treatments": [given("Beovu", None, D(2026, 2, 5))]}
+    assert lines("pressure before the injection", **only) == ["No injection into the eye with this eye and a day on file", "Not counted: Beovu Feb 5, 2026"]
+    assert lines("days between her Avastin injections", treatments=[*t["treatments"][:1], given(SHOT, "aflibercept 2 mg (Eylea)", D(2026, 2, 1)), t["treatments"][2]])[1].endswith("63 days after the one before (9 weeks); in between Intravitreal injection: aflibercept 2 mg (Eylea) Feb 1, 2026")
+
+
+@pytest.mark.parametrize("q, said", [("Was the pressure ever above 18?", "1 of 3 pressures of signed visits: 21 (Sep 10, 2025)"), ("when was the IOP over 30", "0 of 3 pressures of signed visits"), ("How many times was the pressure below 17?", "1 of 3 pressures of signed visits: 16* (Sep 12, 2026)"),
+                                     ("has the pressure ever been higher than 16 since January", "1 of 2 pressures of signed visits: 17 (Mar 10, 2026)"), ("was the pressure at least 21", "1 of 3 pressures of signed visits: 21 (Sep 10, 2025)")])
+def test_above_a_number(q, said):
+    r = ask(q)
+    assert lines(q)[1] == said and not r["dropped"] and not r["missing"]
+
+
+def test_a_time():
+    assert lines("highest pressure since January") == ["Pressure of that time", "Highest: 17 (Mar 10, 2026)", "17 (Mar 10, 2026), 16* (Sep 12, 2026)"]
+    assert lines("pressures in 2025", "OS") == ["Pressure of that time", "20 (Sep 10, 2025)"] and lines("vision in 2025") == ["Pressure of that time".replace("Pressure", "Vision"), "Not measured at a signed visit of that time"]
+
+
+def test_both_kinds_of_vision_keep_their_names():
+    sees = [note(V1, {"va_cc_od": "20/40"}), note(V2, {"va_sc_od": "20/100"}), note(V3, {"va_cc_od": "20/25 -2", "va_sc_od": "HM"})]
+    x = lines("best vision since the laser", notes=sees)
+    assert x[1:6] == ["Best after that day: 20/25 -2 with correction (Sep 12, 2026), measured 1 time", "Best after that day: HM without correction (Sep 12, 2026), measured 1 time", "Before: 20/40 with correction (Sep 10, 2025)", "That day: 20/100 without correction (Mar 10, 2026)",
+                      "After: 20/25 -2 with correction, HM without correction (Sep 12, 2026)"]
+
+
+# one word that is none of ours, another meaning, or nothing on file: nothing is worked out, and the entries are shown as ever
+@pytest.mark.parametrize("q", ["pressure on no timolol", "pressure without timolol", "What was the blood pressure before the laser?", "pressure before Vabysmo", "vision before Restasis", "Was the laser before the pressure went up because of steroids?", "highest vision since the laser",
+                               "Why was the pressure high before the laser?", "What was the pressure before the laser in 2024?", "Was the vision ever above 20?", "What did we say about the pressure before the laser?", "pressure before breakfast", "Was the pressure not measured after the laser?", "pressure", "What is her pressure?"])
+def test_anything_else_is_left_to_the_entries(q):
+    assert ask(q)["worked"] is None
+
+
+def test_no_word_of_judgement():
+    said = " ".join(x for q in BEFORE for x in lines(q)).lower()
+    assert not re.search(r"\b(?:yes|no|worked|because|improved|better|worse|should|normal|controlled|responded)\b", said)
+
+
+def _chart(r):
+    day = lambda: TODAY - dt.timedelta(days=r.randrange(1, 900))      # noqa: E731
+    visits = sorted({day() for _ in range(r.randrange(0, 14))})
+    ids = [V1.__class__(int=100 + k) for k in range(len(visits))]
+    v = lambda: r.choice([str(r.randrange(6, 45)), str(r.randrange(6, 45)), None, "14.5", "soft"])      # noqa: E731
+    notes = [note(i, {"iop_od": v(), "iop_os": v(), "va_cc_od": r.choice([None, "20/20", "20/60 -1", "CF 3 FT"])}) for i in ids]
+    notes += [note(i, {"text": "x"}, "amendment", 2) for i in ids if r.random() < 0.15]
+    shots = [given(SHOT, r.choice(["aflibercept 2 mg (Eylea)", "bevacizumab 1.25 mg (Avastin)"]), day(), r.choice(["OD", "OS", "OU", "NA"])) for _ in range(r.randrange(0, 6))]
+    lasers = [given("Laser trabeculoplasty (SLT)", None, day(), r.choice(["OD", "OS", "OU"])) for _ in range(r.randrange(0, 3))]
+    meds = []
+    for _ in range(r.randrange(0, 4)):
+        a, b = sorted((day(), day()))
+        off = r.random() < 0.6
+        meds.append({**med(r.choice(["timolol 0.5%", "latanoprost 0.005%"]), "x", r.choice(["OD", "OS", "OU"]), "stopped" if off else "active", T(a.year, a.month, a.day), T(b.year, b.month, b.day) if off else None), "med_id": r.random()})
+    return {**CHART, "encounters": [dict(encounter_id=i, date_of_service=d, status="signed", chief_complaint="") for i, d in zip(ids, visits)], "notes": notes, "treatments": shots + lasers, "medications": meds}
+
+
+def _said(x):      # "17* (Sep 12, 2026)" -> [(day, "17*")]
+    return [(dt.datetime.strptime(d, "%b %d, %Y").date(), v) for v, d in re.findall(r"([\w.*/ -]+?) \((\w{3} \d+, \d{4})\)", x)]
+
+
+def test_random_charts_against_a_second_count():
+    """Every number that is given is counted once more straight from the notes: right eye, right side of the day, none left out."""
+    r, seen = random.Random(7), 0
+    for _ in range(600):
+        c, eye = _chart(r), r.choice(["OD", "OS"])
+        name = "right eye" if eye == "OD" else "left eye"
+        on = {e["encounter_id"]: e["date_of_service"] for e in c["encounters"]}
+        fixed = {n["encounter_id"] for n in c["notes"] if n["kind"] == "amendment"}
+        truth = sorted((on[n["encounter_id"]], n["content"]["findings"][f"iop_{eye.lower()}"] + ("*" if n["encounter_id"] in fixed else "")) for n in c["notes"] if n["kind"] == "signed" and n["content"]["findings"].get(f"iop_{eye.lower()}"))
+        lasers = sorted(t["done_on"] for t in c["treatments"] if "SLT" in t["name"] and t["eye"] in (eye, "OU"))
+        w = look_up.search(f"What was the pressure before the first laser, {name}?", c, TODAY)["worked"]
+        assert bool(w) == bool(lasers)
+        if w:
+            seen += 1
+            title, got = w["eyes"][0]["blocks"][0]["title"], w["eyes"][0]["blocks"][0]["lines"]
+            assert w["eyes"][0]["eye"] == eye and f"{lasers[0]:%b} {lasers[0].day}, {lasers[0].year}" in title
+            row = lambda k: next((_said(x) for x in got if x.startswith(k)), [])      # noqa: B023, E731
+            before, after = [t for t in truth if t[0] < lasers[0]], [t for t in truth if t[0] > lasers[0]]
+            strip = lambda rows: [(d, v.split(": ")[-1].strip()) for d, v in rows]      # noqa: E731
+            assert strip(row("Before")) == before[-1:] and strip(row("That day")) == [t for t in truth if t[0] == lasers[0]]
+            assert len(after) > worked_out.MOST or strip(row("After")) == after
+            if len(after) > worked_out.MOST:
+                ns = [float(v.strip("*")) for _, v in after if v[0].isdigit()]
+                long = " ".join(got)
+                assert f"{len(after)} times" in long and (not ns or f"Highest: {max(ns):g}" in long.replace(".0", "") and f"Lowest: {min(ns):g}" in long.replace(".0", ""))
+        n = r.randrange(8, 40)
+        numbers = [float(v.strip("*")) for _, v in truth if v[0].isdigit()]
+        x = look_up.search(f"Was the pressure ever above {n} in the {name}?", c, TODAY)["worked"]["eyes"][0]["blocks"][0]["lines"][0]
+        assert x.startswith(f"{sum(a > n for a in numbers)} of {len(numbers)} ") if numbers else x == "Not measured at a signed visit"
+        shots = sorted(t["done_on"] for t in c["treatments"] if t["name"] == SHOT and t["eye"] in (eye, "OU"))
+        w = look_up.search(f"injection intervals {name}", c, TODAY)["worked"]
+        if shots:
+            got = [int(m) for m in re.findall(r"(\d+) days after", " ".join(reversed([x for x in w["eyes"][0]["blocks"][0]["lines"]])))]
+            assert got == [(b - a).days for a, b in zip(shots, shots[1:])][-9:]
+    assert seen > 150
+
+
+def test_words_thrown_together_are_quick_and_harmless():
+    r, bag = random.Random(3), "pressure vision before after the laser injection first last timolol went down up since on stopped above 20 highest when was how far apart between and not left eye shots started".split()
+    begun = dt.datetime.now()
+    for _ in range(4000):
+        worked_out.work_out(" ".join(r.choice(bag) for _ in range(r.randrange(1, 14))), None, None, None, CHART, TODAY)
+    assert (dt.datetime.now() - begun).total_seconds() < 20

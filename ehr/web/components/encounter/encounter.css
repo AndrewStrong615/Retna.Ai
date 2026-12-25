@@ -535,4 +535,5 @@
 @container (max-width: 460px) { .ws .over td.did { grid-column: 2 / -1; } .ws .over td.did:empty, .ws .over th:last-child { display: none; } }
 .ws .askbox { display: flex; gap: 8px; margin: 10px 0 0; } .ws .askbox input { flex: 1; min-width: 0; min-height: 40px; background: #fff; }
 .ws .found h3 { margin: 16px 0 4px; font-size: 14px; } .ws .found h4 { margin: 12px 0 2px; font-size: 14px; } .ws .found ul { list-style: none; margin: 0; padding: 0; } .ws .found li { padding: 7px 0; border-top: 1px solid var(--line2); overflow-wrap: anywhere; } .ws .found li.other { color: var(--ink2, #5b6472); }
+.ws .found .worked { margin: 8px 0 14px; padding: 4px 0 8px; border-bottom: 1px solid var(--line); } .ws .found .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 0 28px; } .ws .found .worked p { margin: 6px 0 0; } .ws .found .worked h3 { text-transform: none; letter-spacing: 0; }
 .ws .found .day { display: inline-block; min-width: 92px; font-weight: 600; } .ws .found mark { background: #fff1b8; color: inherit; border-radius: 3px; padding: 0 1px; }

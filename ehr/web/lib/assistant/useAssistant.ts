@@ -34,6 +34,7 @@ const EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both
 /** What the look-up found, in one line. "Nothing" is said of the words, never of the patient. */
 export const foundLine = (l: Look) => {
   const c = l.chart.length + l.more.chart, v = l.visits.length + l.more.visits, n = (k: number, one: string, more: string) => (k ? `${k} ${k === 1 ? one : more}` : "");
+  if (l.worked) return "On the screen: worked out of the signed visits.";
   return c || v ? `On the screen: ${[n(c, "entry on the chart", "entries on the chart"), n(v, "visit", "visits")].filter(Boolean).join(", ")}.` : "No entry holds these words.";
 };
 export const takenOn = (s: Scan["s"]) => when(s.study_at) ?? deviceTime(s.study_local) ?? "date not recorded";
@@ -64,7 +65,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
       setSheet({ show: "found", eye: null, asked });
       lookUp(w.enc.encounter_id, asked).then((look) => {
         if (seq.current !== mine) return;
-        setSheet({ show: "found", eye: null, asked, look }); change(id, [foundLine(look)]); speak(look.chart.length || look.visits.length ? ["on_screen"] : ["look"], fresh);
+        setSheet({ show: "found", eye: null, asked, look }); change(id, [foundLine(look)]); speak(look.worked || look.chart.length || look.visits.length ? ["on_screen"] : ["look"], fresh);
       }).catch((x) => { if (seq.current === mine) { setSheet({ show: "found", eye: null, asked, err: errText(x) }); change(id, ["Could not be looked up."]); speak(["look"], fresh); } });
       return [LOOKING];
     }

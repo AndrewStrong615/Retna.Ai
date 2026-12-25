@@ -1,6 +1,7 @@
 // The answer to a question in the doctor's own words: the entries of this record that hold those words, each with its day and its place (backend/app/look_up.py).
 // It shows what is written and concludes nothing. A box of a note is shown whole, and a corrected note with its corrections.
 import type { Entry, Look } from "@/lib/encounter/adapter";
+import { EyeTag } from "@/components/Imaging";
 import { dateWords } from "@/lib/time";
 
 type Marked = { text: string; marks: [number, number][] };
@@ -12,7 +13,8 @@ function Marks({ e }: { e: Marked }) {
 const Row = ({ e, day }: { e: Entry; day?: boolean }) => <li data-testid="found-row" className={e.other ? "other" : undefined}>{day && e.on && <span className="day">{dateWords(e.on)}</span>} <b>{e.title}</b>{e.other && <span className="muted"> (the other eye)</span>}<br /><Marks e={e} /></li>;
 const list = (xs: string[]) => xs.map((x) => `“${x}”`).join(", ");
 
-export function Found({ asked, look: l }: { asked: string; look?: Look }) {
+/** `now` = this visit's numbers of an eye: in no signed note yet, so they are named and not counted. */
+export function Found({ asked, look: l, now }: { asked: string; look?: Look; now: (eye: "OD" | "OS") => string | null }) {
   if (!l) return <p className="muted">Looking for: {asked}</p>;
   const nothing = !l.chart.length && !l.visits.length, s = l.searched, [from, to] = l.period ?? [null, null];
   return (
@@ -20,10 +22,12 @@ export function Found({ asked, look: l }: { asked: string; look?: Look }) {
       <p>You asked: “{asked}”</p>
       {l.read_as.map((r) => <p key={r.said} className="warn" data-testid="read-as">Read “{r.said}” as “{r.as}”.</p>)}
       {l.period && <p className="small">Only {from && to ? `from ${dateWords(from)} to ${dateWords(to)}` : from ? `since ${dateWords(from)}` : `until ${dateWords(to!)}`}.</p>}
-      {!l.looked_for.length && !l.period && <p data-testid="found-none">Please ask with a word to look for: a drug, a disease, a test, a year.</p>}
+      {l.worked && <section data-testid="worked" className="worked"><div className="sides">{l.worked.eyes.map((e) => <div key={e.eye}><p><EyeTag eye={e.eye} big /></p>{e.blocks.map((b, i) => <div key={i}><h3>{b.title}</h3><ul>{b.lines.map((x, k) => <li key={k}>{x}</li>)}</ul></div>)}{now(e.eye) && <p className="small">Today, not counted: {now(e.eye)}</p>}</div>)}</div>
+        <p className="muted small">Counted from the signed visits of this record. {l.worked.star && "* the note of that day was corrected later. "}On the list says nothing about use.</p></section>}
+      {!l.worked && !l.looked_for.length && !l.period && <p data-testid="found-none">Please ask with a word to look for: a drug, a disease, a test, a year.</p>}
       {l.dropped.length > 0 && <p className="warn" data-testid="found-dropped">{list(l.dropped)} was not looked at: numbers are not compared. Shown is what holds the rest.</p>}
       {l.missing.length > 0 && <p className="warn" data-testid="found-missing">No entry{l.period ? " of that time" : ""} holds {list(l.missing)}{nothing ? ". That says nothing about the patient, only about these words." : ". Shown is what holds the rest."}</p>}
-      {l.looked_for.length === 0 && l.period && nothing && <p data-testid="found-none">No entry of that time.</p>}
+      {!l.worked && l.looked_for.length === 0 && l.period && nothing && <p data-testid="found-none">No entry of that time.</p>}
       {l.apart && !nothing && <p className="warn">Not all of it stands in one entry or one visit: {list(l.looked_for)} one by one.</p>}
       {l.count && <p data-testid="found-count"><b>{l.count}</b></p>}
       {l.chart.length > 0 && <><h3>On the chart</h3><ul>{l.chart.map((e, i) => <Row key={i} e={e} day />)}</ul>{l.more.chart > 0 && <p className="muted small">and {l.more.chart} more</p>}</>}

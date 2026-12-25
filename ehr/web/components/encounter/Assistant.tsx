@@ -9,6 +9,7 @@ import { takenOn, type Mode, type useAssistant } from "@/lib/assistant/useAssist
 import type { Fact } from "@/lib/encounter/adapter";
 import { AskByPress } from "@/components/Demo";
 import { DEMO } from "@/lib/api";
+import { todays } from "@/lib/encounter/overTime";
 import { dateWords } from "@/lib/time";
 import { Found } from "./Found";
 import { OverTime } from "./OverTime";
@@ -16,7 +17,7 @@ import { LastExam } from "./Unchanged";
 import { useState } from "react";
 
 export type Helper = ReturnType<typeof useAssistant>;
-const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure? target pressure?", "pressure history, right eye (all years, with the drops and treatments)", "vision history", "last injection, left eye?", "corneal thickness?", "allergies? medications?", "injection check, left eye", "show the last OCT, left eye", "show the last visual field, photo or report", "show the last visit, the last exam or the treatments", "what is still missing?", "repeat, close"];
+const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure? target pressure?", "pressure history, right eye (all years, with the drops and treatments)", "vision history", "what was the pressure before the laser? was it ever above 30? how far apart were the injections?", "last injection, left eye?", "corneal thickness?", "allergies? medications?", "injection check, left eye", "show the last OCT, left eye", "show the last visual field, photo or report", "show the last visit, the last exam or the treatments", "what is still missing?", "repeat, close"];
 
 const WHY = { unknown: ["Not answered:", "It stays in your text."], "went on": ["Not answered:", "You went on speaking, so it stays in your text. Ask, then wait a moment."],
   part: ["Not answered:", "It could be part of a sentence, so it stays in your text."], hand: ["Please take it out of the text by hand:", ""],
@@ -69,7 +70,7 @@ export function RecordSheet({ a, enc, flow }: { a: Helper; enc: any; flow?: bool
       <div className="head"><h2>{TITLE[s.show]}{s.eye && ` · ${s.eye === "OD" ? "right eye" : "left eye"}`} <span className="muted small">{enc.last_name}, {enc.first_name} · {enc.dob}</span></h2><button onClick={a.close} data-testid="record-close">Close</button></div>
       {doubt && <p className="bad">{doubt}</p>}
       {s.err && <p className="bad" role="alert">{s.show === "found" ? "The question could not be looked up" : s.show === "pressures" || s.show === "visions" ? "The earlier visits could not be loaded" : "The scans could not be loaded"}: {s.err}</p>}
-      {s.show === "found" && !s.err && <Found asked={s.asked!} look={s.look} />}
+      {s.show === "found" && !s.err && <Found asked={s.asked!} look={s.look} now={(eye) => { const v = todays(enc.findings, a.noted, eye, enc.date_of_service, enc.encounter_id); return v && [v.iop && `pressure ${v.iop}`, v.va_cc && `vision with correction ${v.va_cc}`, v.va_sc && `without correction ${v.va_sc}`].filter(Boolean).join(", "); }} />}
       {(s.show === "pressures" || s.show === "visions") && !s.err && (s.over ? <OverTime key={s.show} over={s.over} eye={s.eye} first={s.show === "visions" ? "va" : "iop"} enc={enc} noted={a.noted} /> : <p className="muted">Loading…</p>)}
       {s.show === "visit" && last && <><p><b>{dateWords(last.date_of_service)}</b>{last.provider && ` · ${last.provider}`}</p><p><b>Assessment</b> {last.assessment_text || "none on file"}</p>{last.plan_text && <p><b>Plan</b> {last.plan_text}</p>}
         {(last.amendments ?? []).map((x: any) => <p key={x.at} className="warn"><b>Corrected {dateWords(x.at)}:</b> {x.text}</p>)}</>}
