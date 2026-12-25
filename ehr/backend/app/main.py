@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, pressure_change, problem_list, refraction, said_risks, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -809,7 +809,7 @@ def _va(v: str) -> str:
 VA = Annotated[str, AfterValidator(_va)]
 GLASSES = Annotated[str, AfterValidator(refraction.tidy)]
 VITALS = {"va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time",
-          "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os", "refraction_od", "refraction_os"}
+          "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os", "refraction_od", "refraction_os", "drops_last_used"}
 
 
 class FindingsIn(BaseModel):
@@ -835,6 +835,7 @@ class FindingsIn(BaseModel):
     iop_od: int | None = Field(None, ge=0, le=99)
     iop_os: int | None = Field(None, ge=0, le=99)
     dilation_time: dt.datetime | None = None
+    drops_last_used: required_text(1, 200) | None = None   # as the patient said it; the technician asks when the pressure is up (pressure_change.py)
     lids_od: str | None = None
     lids_os: str | None = None
     conjunctiva_od: str | None = None
@@ -959,13 +960,13 @@ def get_encounter(encounter_id: UUID, user=Depends(auth.current_user), conn=conn
             "imaging": audit.read(conn, "imaging_studies", im, "study_id"),
             "notes": audit.read(conn, "notes", notes, "note_id"), "letters": letters.of_visit(conn, encounter_id),
             "glasses": e["signed_at"] and {**(glasses_mod.standing(conn, e, rx_now, db.today(conn)) if (rx_now := glasses_mod.of_visit(conn, encounter_id)) else {"state": "none", "on": None, "visit": None}),
-                                           "mine": str(e["provider_id"]) == user["sub"]}, "context": context(conn, e)}
+                                           "mine": str(e["provider_id"]) == user["sub"]}, "context": context(conn, e, f or {})}
 
 
 MEASURED = ("iop_od", "iop_os", "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os")
 
 
-def context(conn, e) -> dict:
+def context(conn, e, f) -> dict:
     """The prepared encounter: what the physician needs, assembled from the chart with source and date.
     Deterministic (no AI), so it cannot invent anything; the original records stay as they are."""
     pid = e["patient_id"]
@@ -989,6 +990,7 @@ def context(conn, e) -> dict:
     trend = [{k: p[k] for k in ("encounter_id", "date_of_service", *MEASURED)} | {"amended": any(not a["glasses"] for a in p["amendments"])} for p in prev]
     audit.read(conn, "encounters", prev, "encounter_id")
     goals = pressure.goals(conn, pid, e, shown={p["encounter_id"] for p in prev})
+    changed = pressure_change.since(conn, e, f, shown={p["encounter_id"] for p in prev})
     exam = unchanged.last_exam(conn, prev)
     prev = prev[:3]
     # Open follow-ups (due, or booked). The one this visit was booked from is marked, so the screen can suggest it (also when
@@ -1015,7 +1017,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
+    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals, "pressure_change": changed,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -1033,11 +1035,11 @@ def put_findings(encounter_id: UUID, body: FindingsPut, confirm: bool = False,
         raise HTTPException(403, "technicians enter vitals only: " + ", ".join(sorted(VITALS)))
     # first, because it also locks the visit: two saves at once are compared one after the other
     e = conn.execute("UPDATE encounters SET status = 'in-progress' WHERE encounter_id = %s "
-                     "AND status IN ('queued', 'in-progress') RETURNING chief_complaint",
+                     "AND status IN ('queued', 'in-progress') RETURNING *",
                      (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(409, "encounter not found, already signed or cancelled")
-    old = {**(conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}), **e}
+    old = {**(conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}), "chief_complaint": e["chief_complaint"]}
     clash = {k: {"on_file": old[k], "new": v} for k, v in data.items()
              if k in VITALS | {"chief_complaint"} and old.get(k) is not None and old[k] != v and str(old[k]) != str(v)   # != first: one moment in two time zones is the same
              and replaces.get(k) != str(old[k])}
@@ -1055,7 +1057,8 @@ def put_findings(encounter_id: UUID, body: FindingsPut, confirm: bool = False,
         cols=sql.SQL(", ").join(cols),
         vals=sql.SQL(", ").join(sql.Placeholder(k) for k in data),
         sets=sql.SQL(", ").join(sql.SQL("{c} = EXCLUDED.{c}").format(c=c) for c in cols))
-    return {**conn.execute(q, {**data, "eid": encounter_id}).fetchone(), "urgent": urgent.saved(conn, encounter_id)}
+    f = conn.execute(q, {**data, "eid": encounter_id}).fetchone()
+    return {**f, "urgent": urgent.saved(conn, encounter_id), "ask_drops": pressure_change.ask(conn, e, f)}
 
 
 class Measured(BaseModel):   # as typed
@@ -1070,7 +1073,7 @@ class Measured(BaseModel):   # as typed
 
 @app.post("/encounters/{encounter_id}/urgent-check", dependencies=[Depends(auth.require_role("provider", "technician"))])
 def urgent_check(encounter_id: UUID, body: Measured, conn=conn_for):
-    """Is what was just typed urgent? Saves nothing: the technician hears it while the patient still sits at the machine. A box that cannot be
+    """Is what was just typed urgent, and is the pressure up, so that the patient is asked about their drops (`ask_drops`)? Saves nothing: the technician hears it while the patient still sits at the machine. A box that cannot be
     read counts as empty (saving names it), so that it never silences the others."""
     _open_encounter(conn, encounter_id)
     values = {}
@@ -1079,7 +1082,9 @@ def urgent_check(encounter_id: UUID, body: Measured, conn=conn_for):
             values[k] = getattr(FindingsIn.model_validate({k: v}), k)
         except ValidationError:
             values[k] = None
-    return {"urgent": urgent.typed(conn, encounter_id, values)}
+    f = conn.execute("SELECT iop_od, iop_os FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
+    e = conn.execute("SELECT * FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()
+    return {"urgent": urgent.typed(conn, encounter_id, values), "ask_drops": pressure_change.ask(conn, e, {k: values.get(k, f.get(k)) for k in ("iop_od", "iop_os")})}
 
 
 def _their_patient(conn, encounter_id, user) -> str | None:

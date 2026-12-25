@@ -37,7 +37,7 @@ EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 KINDS = {"fundus_photo": "Photo of the retina", "oct_macula": "OCT scan of the macula", "oct_nerve": "OCT scan of the optic nerve", "visual_field": "Visual field test", "outside_report": "Report from elsewhere"}
 FILES = {"dicom": "dcm", "jpeg": "jpg", "png": "png", "pdf": "pdf"}
 PAIRS = [("va_sc", "Vision without correction"), ("va_cc", "Vision with correction"), ("iop", "Eye pressure (mmHg)"), ("refraction", "Glasses measurement")]      # and the exam, as in letters
-WHOLE = {"eom": "Eye movements", "test_results": "Tests", "dilation_time": "Dilating drops given", "assessment_text": "Assessment", "plan_text": "Plan"}
+WHOLE = {"eom": "Eye movements", "test_results": "Tests", "dilation_time": "Dilating drops given", "drops_last_used": "Pressure drops last used, as the patient said", "assessment_text": "Assessment", "plan_text": "Plan"}
 ANSWERS = {"today": "The doctor asked the patient to come in the same day.", "week": "The doctor asked the patient to come in that week.", "refill": "The doctor ordered a refill.",
            "callback": "The doctor was going to call the patient.", "spoke": "The doctor spoke with the patient.", "booked": "The booked visit was right as it was."}
 CLAIMS = {"paid": "decided by the insurer", "denied": "refused by the insurer", "submitted": "sent to the insurer, no decision yet", "accepted": "sent to the insurer, no decision yet",

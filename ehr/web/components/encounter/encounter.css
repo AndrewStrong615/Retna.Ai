@@ -498,6 +498,7 @@
 .ws .eyecard .goal button { font-size: 12.5px; padding: 4px 10px; min-height: 32px; } .ws .eyecard .goal button.link { padding: 2px 9px; min-height: 26px; font-size: 12px; }
 @media (pointer: coarse) { .ws .eyecard .goal button { min-height: 44px; } .ws .eyecard .goal button.link { min-height: 40px; } }
 .ws .goalwords p { margin: 8px 2px 0; font-size: 12.5px; color: var(--ink2); overflow-wrap: anywhere; } .ws .goal .err { color: #b3261a; }
+.ws .since .eyeb { margin-right: 5px; } .ws .since b { font-weight: 600; color: var(--ink); }
 .ws .imaging .sechead a.btn { margin-left: 6px; } @media (pointer: coarse) { .ws .imaging .sechead { margin-bottom: 8px; } }
 .ws .paper .ctx .src + button.link { margin-left: 8px; } .ws [data-testid=history-open] { margin-top: 8px; }
 @media (pointer: coarse) { .ws :is(.margin, .paper) .rv .acts button { min-height: 40px; } }

@@ -26,10 +26,10 @@ const MEASURED = KEYS.filter((k) => k.startsWith("va_") || k.startsWith("iop"));
 const asTyped = (k: string, val: string) => (k.startsWith("iop") ? val.replace(/mm\s*hg/i, "") : val).trim() || null;
 const about = (field: string, k: string) => field.slice(0, 2) === k.slice(0, 2) && field.slice(-2) === k.slice(-2);   // the same measurement of the same eye
 const UNKNOWN = "\0";   // never equal to what a box holds
-const EXTRA = ["eom", "chief_complaint", "dilation_time"];
+const EXTRA = ["eom", "chief_complaint", "dilation_time", "drops_last_used"];
 const clock = (s: string) => new Date(s.replace(" ", "T")).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const shown = (k: string, x: string) => (x && k === "dilation_time" ? clock(x) : x);
-const labelOf = (k: string) => { if (k === "chief_complaint") return "Reason for visit"; if (k === "dilation_time") return "Dilating drops"; const f = FIELDS.find(([n]) => k.startsWith(n)); return f ? `${f[1]} ${k.slice(-2).toUpperCase()}` : k.toUpperCase(); };
+const labelOf = (k: string) => { if (k === "chief_complaint") return "Reason for visit"; if (k === "dilation_time") return "Dilating drops"; if (k === "drops_last_used") return "Pressure drops last used"; const f = FIELDS.find(([n]) => k.startsWith(n)); return f ? `${f[1]} ${k.slice(-2).toUpperCase()}` : k.toUpperCase(); };
 
 export default function Intake() {
   const [id, setId] = useState("");
@@ -54,7 +54,7 @@ export default function Intake() {
     saved.current = Object.fromEntries(Object.entries(now).map(([k, x]) => [k, was[k] === UNKNOWN ? UNKNOWN : x]));   // only a save settles those
     if ((vNow.current.chief_complaint ?? "") === (was.chief_complaint ?? "")) reasonSeen.current = now.chief_complaint;   // the box takes it below
     const nums = measured(e.urgent); setEnc(e); setFiled(say({ reasons: nums }));
-    if (MEASURED.every((k) => (vNow.current[k] ?? "") === (was[k] ?? ""))) heard(nums);   // nothing typed and unsaved: what is on file
+    if (MEASURED.every((k) => (vNow.current[k] ?? "") === (was[k] ?? ""))) { heard(nums); setDrops(e.context.pressure_change?.ask ?? []); }   // nothing typed and unsaved: what is on file
     else { askedFor.current = ""; setTimeout(() => askNow.current(), 0); }   // some boxes are typed, others may have changed on file: judged together
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
   }).catch((x) => { if (n === sent.current) setLost(errText(x)); });
@@ -63,6 +63,7 @@ export default function Intake() {
 
   // Urgent measurements (the server decides, app/urgent.py), told while the patient still sits here: asked when a box is left, before anything is saved.
   const [hot, setHot] = useState<{ reasons: any[]; at: number }>({ reasons: [], at: 0 });
+  const [drops, setDrops] = useState<string[]>([]);   // the pressure is clearly up (app/pressure_change.py) and these drops against it are on the list: one question
   const asked = useRef(0), askedFor = useRef("{}");
   const [filed, setFiled] = useState("");   // the urgent reasons of what is on file, as the server last said them
   const heard = (reasons: any[] = []) => setHot((h) => (say(h) === say({ reasons }) ? h : { reasons, at: Date.now() }));
@@ -72,7 +73,7 @@ export default function Intake() {
     askedFor.current = JSON.stringify(body);
     const n = ++asked.current, then = { ...vNow.current };   // a late answer still counts for every number that was not typed over meanwhile
     const current = (r: any) => !MEASURED.some((k) => about(r.field, k) && (vNow.current[k] ?? "") !== (then[k] ?? ""));
-    api(`/encounters/${id}/urgent-check`, { body }).then((r) => whenFree(() => { if (n === asked.current) heard(r.urgent.filter(current)); })).catch(() => { askedFor.current = ""; });   // no answer: saving says it
+    api(`/encounters/${id}/urgent-check`, { body }).then((r) => whenFree(() => { if (n === asked.current) { heard(r.urgent.filter(current)); setDrops(r.ask_drops); } })).catch(() => { askedFor.current = ""; });   // no answer: saving says it
   };
   askNow.current = ask;
   const [busy, setBusy] = useState(false);
@@ -100,7 +101,7 @@ export default function Intake() {
       const was = reasonSeen.current;
       const r = await api(`/encounters/${id}/findings`, { method: "PUT", body: "chief_complaint" in body && was ? { ...body, replaces: { chief_complaint: was } } : body });
       for (const k in body) saved.current[k] = v0[k];   // these boxes are saved; one typed into meanwhile is not
-      if (r?.urgent) { asked.current++; heard(r.urgent); setFiled(say({ reasons: r.urgent })); askedFor.current = "{}"; onFile.current = r.urgent; }
+      if (r?.urgent) { asked.current++; heard(r.urgent); setDrops(r.ask_drops); setFiled(say({ reasons: r.urgent })); askedFor.current = "{}"; onFile.current = r.urgent; }
       setMsg({ text: "Saved", cls: "ok" }); await load();
       return true;
     } catch (x: any) {
@@ -202,6 +203,12 @@ export default function Intake() {
           <div>{!onFileNow ? <>Not sure? Measure again. If it is right, tell the doctor now.<span className="more"> Once saved, this patient stands on top of the doctor's list.</span></>
             : enc.urgent?.noted_by && say({ reasons: measured(enc.urgent) }) === filed ? `${enc.urgent.noted_by} has seen this.` : <>Tell the doctor now.<span className="more"> This patient stands on top of the doctor's list.</span></>}</div>
           {!onFileNow && <div className="row" style={{ marginTop: 8 }}><button className="primary mini" onClick={() => lock(() => save())}>Save now</button></div>}
+        </div>)}
+      {(drops.length > 0 || v.drops_last_used || saved.current.drops_last_used) && (
+        <div style={{ marginTop: 14 }} data-testid="ask-drops">
+          <label className="fld">{drops.length > 0 ? `The pressure is up. Ask the patient: when did you last use ${drops.join(" and ")}?` : "Pressure drops last used"}
+            <input value={v.drops_last_used ?? ""} maxLength={200} placeholder="In the patient's words, e.g. ran out 2 weeks ago" disabled={locked} aria-label="Pressure drops last used" onChange={(ev) => type("drops_last_used", ev.target.value)} /></label>
+          {!locked && !v.drops_last_used && <div className="row" style={{ marginTop: 6, gap: 8 }}>{["This morning", "Last night"].map((x) => <button key={x} className="mini" onClick={() => type("drops_last_used", x)}>{x}</button>)}</div>}
         </div>)}
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes
         <input value={v.eom ?? ""} placeholder="e.g. full OU" disabled={locked} aria-label="EOM" onChange={(ev) => type("eom", ev.target.value)} /></label>

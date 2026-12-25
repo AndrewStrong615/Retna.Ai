@@ -11,6 +11,7 @@ import { byEye, what } from "@/lib/encounter/treatments";
 import { otherKind, trends, under } from "@/lib/encounter/trend";
 import { UrgentLine } from "@/components/UrgentLine";
 import { above, PressureGoal, TargetWords, type Pressure } from "./PressureGoal";
+import { SinceThen } from "./SinceThen";
 import { Trend } from "./Trend";
 
 export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
@@ -104,6 +105,7 @@ export function Measurements({ enc, chart, edit }: { enc: any; chart?: boolean; 
               treatments={given(key).filter((t) => t.done_on >= line.first.date).reverse().map((t) => `${what(t)} (${dateWords(t.done_on)})`)} />; })}</div>
         {goals && <PressureGoal goals={goals} v={f["iop_" + eye.toLowerCase()]} eye={eye as "OD" | "OS"} before={!chart && ["signed", "billed"].includes(enc.status)} edit={edit} />}</div>)}
     </section>
+    {!chart && <SinceThen change={enc.context.pressure_change} drops={f.drops_last_used} />}
     {goals && <TargetWords goals={goals} />}
     <p className="facts" data-testid="facts">
       {chart && <b data-testid="as-of">Measured {dateWords(enc.date_of_service)}{enc.notes.length > 0 && ", note amended later"}</b>}
