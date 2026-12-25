@@ -3,6 +3,7 @@
 The expected policy is written out here by hand (not read from the code), so a route whose roles change, or a new
 route nobody added to POLICY, fails this file.
 """
+import base64
 import datetime as dt
 import uuid
 
@@ -63,6 +64,10 @@ POLICY = {
     ("POST", "/calls/{call_id}/answer"): {"provider"},
     ("POST", "/calls/{call_id}/refills/{med_id}/take-back"): {"provider"},
     ("POST", "/calls/{call_id}/mistake"): FRONT,
+    ("POST", "/bring-over/look"): {"admin"},                         # patients of an old system: test_bring_over
+    ("POST", "/bring-over"): {"admin"},
+    ("GET", "/bring-over"): {"admin"},
+    ("POST", "/bring-over/{bring_id}/take-back"): {"admin"},
     ("GET", "/clinic/details"): FRONT | {"biller"},
     ("PATCH", "/clinic/details"): {"admin"},
     ("GET", "/clinic/hours"): FRONT,                                # opening hours, closed days: test_hours
@@ -186,7 +191,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "number")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "number")})
 
 
 @pytest.fixture(scope="module")
@@ -258,7 +263,9 @@ def other(env, heads):
     with psycopg.connect(env["owner"]) as conn:
         second = str(conn.execute("INSERT INTO second_claims (clinic_id, encounter_id, claim_id, payer_id, status) SELECT clinic_id, encounter_id, claim_id, 'PLAN-B', 'review' FROM billing_claims WHERE claim_id = %s RETURNING second_id",
                                   (s.json()["claim"]["claim_id"],)).fetchone()[0])
-    return {"second_id": second, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
+    brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
+    return {"bring_id": brought["bring_id"], "second_id": second, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -313,6 +320,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/letters/{letter_id}/sent"): {"how": "mailed", "to_name": "Dr. Lee", "to_contact": "1 Main St", "version": "x"},
         ("POST", "/encounters/{encounter_id}/summary/printed"): {"version": "x"},
         ("POST", "/patients/{patient_id}/record-copies"): {"form": "paper"},
+        ("POST", "/bring-over/{bring_id}/take-back"): {"reason": "the wrong file"},
         ("POST", "/record-copies/{copy_id}/given"): {"to": "Rosa Marchetti"},
         ("POST", "/patients/{patient_id}/statement"): {"statement_id": str(uuid.uuid4()), "version": "x", "last": None},
         ("POST", "/encounters/{encounter_id}/glasses"): {"withdrawn": True, "reason": "x x x", "was": None, "note_version": 1},

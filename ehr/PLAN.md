@@ -31,7 +31,8 @@ interface + stub + tests, no real network; **missing**.
 | CI (hardening) | done | `.github/workflows/ehr-ci.yml`: three jobs (EHR backend on Postgres 16, EHR web build, EHR browser e2e), skipped when `ehr/` is untouched. Required status checks on the default branch (see the PR 65 review). No linter configured yet. |
 | PR 65 review (2026-12-10) | done | migration 006 (everything of a signed visit locked, claim codes fixed, failed requests audited, audit rows in own name, clinics RLS, users: MFA columns only), billing worker row lock, code format checks, production second locks; `test_authz.py`, `test_integrity.py`. |
 | Patient portal (14) | missing | phase 8. |
-| Interoperability: FHIR, HL7, C-CDA, DICOM, migration (15) | missing | phase 8-9. |
+| Bringing patients from an old system (15) | partly | `app/bring_over.py`, page `/bring`: patients, insurers, future bookings, allergies, medicines and diagnoses from CSV files, looked at before they are stored, taken back with one press. Missing: old notes, scans, C-CDA. |
+| Interoperability: FHIR, HL7, C-CDA, DICOM (15) | missing | phase 8-9. |
 | Production hardening (9) | missing | phase 9: hosting, KMS, backups, monitoring, BAAs, policies. |
 
 ## Phases (each one PR, merged only after Andrew says so)

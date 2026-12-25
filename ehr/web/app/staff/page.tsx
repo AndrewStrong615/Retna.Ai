@@ -5,7 +5,7 @@
 // over 15 minutes old (the server answers 428), and then carries on where it was.
 import { useEffect, useState } from "react";
 import { askBeforeLeaving } from "@/lib/keys";
-import { api, claim, errText, type Role } from "@/lib/api";
+import { api, claim, errText, link, type Role } from "@/lib/api";
 import { Msg, ROLE_NAME, Shell } from "@/components/Shell";
 import { Modal } from "@/components/encounter/Modal";
 import "@/components/encounter/encounter.css";
@@ -60,7 +60,7 @@ export default function Staff() {
     <Shell crumb={<b>Staff</b>}>
       <div style={{ maxWidth: 860 }}>
         <div className="ph"><div><h1>Staff</h1><div className="sub">Everyone who can sign in at this clinic.</div></div>
-          <div className="r"><button className="primary" onClick={() => { setMsg(null); setOpen("new"); }}>Add a person</button></div></div>
+          <div className="r"><a className="btn" href={link("/bring")}>Bring patients from an old system</a><button className="primary" onClick={() => { setMsg(null); setOpen("new"); }}>Add a person</button></div></div>
         <Msg m={msg} />
         <TryAgain what="Could not load the accounts." err={lost} again={load} />
         {rows && admins.filter((u) => u.has_password).length === 1 && <div className="callout" style={{ marginBottom: 14 }} data-testid="one-admin">You are the only administrator. If you lose your phone or password, nobody here can let you back in: {admins.length > 1 ? "the second administrator has not used their one-time code yet." : "add a second administrator. A person has one role, so a doctor who becomes Admin can no longer sign visits."}</div>}
