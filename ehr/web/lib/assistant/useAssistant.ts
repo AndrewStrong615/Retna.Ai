@@ -3,7 +3,7 @@
 // It reads what the page has already, writes nothing and signs nothing. The dictation hands every finished passage to `take` before it is written down.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceTime, KINDS, when } from "@/components/Imaging";
-import { claim, errText } from "@/lib/api";
+import { claim, DEMO, errText } from "@/lib/api";
 import { dialogOpen } from "@/lib/keys";
 import { getImaging } from "@/lib/encounter/adapter";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
@@ -19,7 +19,7 @@ import { Voice, type Playing } from "./voice";
 export type Mode = "off" | "screen" | "aloud";
 // per person: the patient hears an answer, so the next doctor at a shared tablet chooses for themselves
 const key = () => `aetheris.assistant.${claim("sub") ?? ""}`;
-export type Asked = { id: number; words: string; what: Ask["what"]; lines: string[]; back?: boolean };
+export type Asked = { id: number; words: string; what: Ask["what"]; lines: string[]; back?: boolean; pressed?: boolean };
 /** What stays in the text, and why the page speaks of it. q: it can still be answered, and then comes out of the text. */
 export type Left = { words: string; why: "unknown" | "went on" | "part" | "value" | "eye" | "hand"; q?: Found } | null;
 export type Sheet = { show: NonNullable<Answer["show"]>; eye: "OD" | "OS" | null; scans?: Scan[]; err?: string } | null;
@@ -36,14 +36,19 @@ export const titleOf = (x: Scan) => `${KINDS[x.s.kind] ?? x.s.kind}, ${EYE[x.eye
 export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const can = ASSISTANT_ENABLED && w.open && w.provider && !w.fromRecording;
   const [mode, setModeState] = useState<Mode>("off");
-  useEffect(() => { try { const m = localStorage.getItem(key()); if (m === "screen" || m === "aloud") setModeState(m); } catch { /* no storage: off */ } }, []);
+  useEffect(() => { try { const m = localStorage.getItem(key()) ?? (DEMO ? "aloud" : null); if (m === "screen" || m === "aloud") setModeState(m); } catch { /* no storage: off */ } }, []);
   const [asked, setAsked] = useState<Asked[]>([]), [left, setLeft] = useState<Left>(null), [sheet, setSheet] = useState<Sheet>(null), [note, setNote] = useState("");
-  const voice = useRef<Voice | null>(null), muted = useRef(false), seq = useRef(0), at = useRef(0), last = useRef<(Found & { id: number; back?: boolean }) | null>(null), sided = useRef<Ask["what"] | null>(null), told = useRef<{ id: number; q: Found } | null>(null), free = useRef(() => false);
+  const voice = useRef<Voice | null>(null), muted = useRef(false), seq = useRef(0), at = useRef(0), last = useRef<(Found & { id: number; back?: boolean }) | null>(null), sided = useRef<Ask["what"] | null>(null), told = useRef<{ id: number; q: Found } | null>(null), free = useRef(() => false), pressed = useRef(false);
   const now = useRef({ w, mode, can }); now.current = { w, mode, can };
   const aloud = () => now.current.can && now.current.mode === "aloud" && !muted.current;
 
   const change = (id: number, lines: string[]) => setAsked((a) => a.map((x) => (x.id === id ? { ...x, lines } : x)));
-  const speak = (say: Clip[], fresh: boolean) => { if (fresh && aloud() && free.current()) voice.current?.say(say); };
+  const speak = (say: Clip[], fresh: boolean) => {
+    if (!fresh || !aloud()) return;
+    if (!pressed.current) { if (free.current()) voice.current?.say(say); return; }
+    // the very first press also loads the voice: the answer stands on the screen meanwhile, and is said if that takes seconds only and nothing else was asked or begun
+    const mine = seq.current, at = Date.now(); void voice.current?.loaded.then(() => { if (seq.current === mine && pressed.current && aloud() && Date.now() - at < 5000) voice.current?.say(say); });
+  };
   // One question: its lines at once; a scan is looked up first, and "on the screen" is said only when it is there.
   const reply = (q: Found, fresh: boolean, id: number, before: string): string[] => {
     const { w } = now.current;
@@ -68,6 +73,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const take = useCallback((text: string, waits: boolean, fresh: boolean): string => {
     const { can, mode, w } = now.current;
     if (!can || mode === "off" || !w.enc) return text;
+    pressed.current = false;
     const l = last.current, soon = !!l && Date.now() - at.current < 10000, before = told.current; told.current = null;
     let qs = questions(text); const same = before ? qs.find((q) => q.what === before.q.what && q.eye === before.q.eye) : undefined;       // answered already, while the passage was being heard again
     if (before && !same) setAsked((a) => a.map((x) => (x.id === before.id ? { ...x, lines: [...x.lines, "Heard again, the words were different."], back: true } : x)));
@@ -86,6 +92,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   /** The doctor says that it was a question (or an eye that belonged to one): out of the text it goes, if it still stands there once. */
   const answerLeft = () => {
     if (!left) return;
+    pressed.current = false;
     // an eye only while it is the last thing in the text: with a finding behind it, or after somebody edited the text, it may be another heading
     const t = w.transcript, at = t.lastIndexOf(left.words), clean = at >= 0 && (left.q ? t.indexOf(left.words) === at : !t.slice(at + left.words.length).trim());
     if (clean) w.setText((t.slice(0, at).trimEnd() + " " + t.slice(at + left.words.length).trimStart()).trim());
@@ -103,12 +110,19 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     const ask = q.what === "repeat" ? { ...q, what: was!.what, eye: was!.eye } : q;
     return { id, words: q.words, what: ask.what, lines: reply(ask, fresh, id, before) };
   };
+  /** Public demo: a question that is pressed, for visitors without a microphone. While somebody dictates it is answered like a spoken one: aloud only when nobody speaks. */
+  const press = (words: string, live: boolean) => {
+    const q = questions(words)[0]; if (!DEMO || !q || !now.current.can || mode === "off") return;
+    assist.begin();
+    pressed.current = !live; const x = row(q, true, now.current.w.transcript); setAsked((a) => [...a, { ...x, pressed: true }]);
+  };
   /** The question is plain, but something else in its passage is not and is being heard again: the answer does not wait for that. */
-  const early = (text: string) => { const qs = questions(text); if (qs.length !== 1 || !free.current() || hangs(now.current.w.transcript, text, qs[0])) return; const x = row(qs[0], true, without(text, qs)); told.current = { id: x.id, q: qs[0] }; setAsked((a) => [...a, x]); };
+  const early = (text: string) => { const qs = questions(text); if (qs.length !== 1 || !free.current() || hangs(now.current.w.transcript, text, qs[0])) return; pressed.current = false; const x = row(qs[0], true, without(text, qs)); told.current = { id: x.id, q: qs[0] }; setAsked((a) => [...a, x]); };
   const assist = useRef<Assist>({
     on: () => now.current.can && now.current.mode !== "off", take, early, hushed: (words) => { const q = questions(words); if (q.length !== 1 || q[0].what !== "close" || without(words, q)) return false; setSheet(null); return true; }, playing: () => voice.current?.playing ?? null, free,
     echoed: () => { muted.current = true; setNote("The microphone hears the assistant's voice, so it is silent for the rest of this visit. An earbud solves that. Answers stay on the screen."); },
-    begin: () => { if (aloud()) (voice.current ??= new Voice()).open(() => setNote("The voice could not be loaded. Answers stay on the screen.")); }, hush: () => voice.current?.hush(),
+    begin: () => { if (pressed.current) { pressed.current = false; voice.current?.hush(); }      // dictation starts: a pressed answer is not said into it, not even when its voice arrives late
+      if (aloud()) (voice.current ??= new Voice()).open(() => setNote("The voice could not be loaded. Answers stay on the screen.")); }, hush: () => voice.current?.hush(),
   }).current;
   useEffect(() => () => voice.current?.close(), []);
   useEffect(() => { if (!can) { voice.current?.close(); voice.current = null; setSheet(null); } }, [can]);
@@ -120,5 +134,5 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const shut = useRef(close); shut.current = close;
   /** "That was no question": its words go back, to the end of the text, where they can be seen and moved. */
   const putBack = (id: number) => { const q = asked.find((x) => x.id === id); if (!q || q.back) return; voice.current?.hush(); w.setText((w.transcript.trimEnd() + " " + q.words).trim()); setAsked((a) => a.map((x) => (x.id === id ? { ...x, back: true } : x))); setSheet(null); };
-  return { can, mode, setMode, asked, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, current, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
+  return { can, mode, setMode, asked, press, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, current, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
 }

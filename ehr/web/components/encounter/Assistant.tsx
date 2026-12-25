@@ -7,6 +7,8 @@ import { saidNone } from "@/components/ChartLists";
 import { unsure } from "@/lib/assistant/answer";
 import { takenOn, type Mode, type useAssistant } from "@/lib/assistant/useAssistant";
 import type { Fact } from "@/lib/encounter/adapter";
+import { AskByPress } from "@/components/Demo";
+import { DEMO } from "@/lib/api";
 import { dateWords } from "@/lib/time";
 import { LastExam } from "./Unchanged";
 
@@ -25,13 +27,14 @@ export function FactLine({ f }: { f: Fact }) {
 
 export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boolean }) {
   const last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
-  const back = (x: (typeof a.asked)[number]) => x.back ? <span className="muted"> put back at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words back</button>;
+  const back = (x: (typeof a.asked)[number]) => x.pressed ? null : x.back ? <span className="muted"> put back at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words back</button>;
   return (
     <div className="asst" data-testid="assistant" data-mode={a.mode}>
       <div className="top"><label htmlFor="asst">Assistant</label>
         <select id="asst" value={a.mode} onChange={(e) => a.setMode(e.target.value as Mode)} data-testid="assistant-mode"><option value="off">Off</option><option value="screen">Answers on the screen</option><option value="aloud">Answers aloud</option></select></div>
       {a.mode !== "off" && <>
         {!last && <p className="small muted">{live ? "Say" : "While you dictate, say"} “Chart, last pressure, right eye?”{a.mode === "aloud" && " The patient hears the answer."}</p>}
+        {DEMO && <AskByPress a={a} live={live} />}
         {last && <div aria-live={a.mode === "screen" ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className="ans" data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>}
         {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q ? "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}</p>}
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}

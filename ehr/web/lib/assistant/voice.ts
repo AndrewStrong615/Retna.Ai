@@ -11,12 +11,12 @@ const GAP = 0.1;                                              // between two cli
 export type Playing = { text: string; until: number };      // until: Date.now() of its last sound
 export class Voice {
   private ctx: AudioContext | null = null; private sound: AudioBuffer | null = null; private shift = 0; private nodes: AudioBufferSourceNode[] = [];
-  playing: Playing | null = null;
+  playing: Playing | null = null; loaded: Promise<void> = Promise.resolve();      // done: it can speak, or it said that it cannot
   /** Inside a press (Start dictation): browsers let a page make sound only then. */
   open(failed: () => void) {
     if (this.ctx) { void this.ctx.resume(); return; }
     const ctx = this.ctx = new AudioContext();
-    fetch(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/assistant/voice.mp3`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b)).then((s) => {
+    this.loaded = fetch(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/assistant/voice.mp3`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b)).then((s) => {
       const x = s.getChannelData(0); let i = 0; while (i < x.length && Math.abs(x[i]) < 0.004) i++;       // an mp3 decoder may leave its own silence in front
       this.shift = Math.max(0, i / s.sampleRate - LEAD); this.sound = s;
     }).catch(() => { if (this.ctx === ctx) { void ctx.close(); this.ctx = null; failed(); } });                    // no voice then: the answer still stands on the screen

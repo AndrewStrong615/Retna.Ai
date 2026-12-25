@@ -90,7 +90,7 @@ jobs:
     if: needs.changes.outputs.ehr == 'true'
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: ehr/web } }
-    env: { NEXT_PUBLIC_DEMO: '1', NEXT_PUBLIC_BASE_PATH: /Retna.Ai }
+    env: { NEXT_PUBLIC_DEMO: '1', NEXT_PUBLIC_BASE_PATH: /Retna.Ai, NEXT_PUBLIC_ASSISTANT: '1' }   # as pages.yml: the assistant is on in the demo
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -143,6 +143,8 @@ jobs:
             E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node "e2e/$s"; done
       - name: Speaking into the demo on a slow line (the real speech model)
         run: E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_voice.js
+      - name: The visit assistant in the demo (pressed and spoken questions)
+        run: E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_assistant.js
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: e2e-screenshots, path: /tmp/shots }

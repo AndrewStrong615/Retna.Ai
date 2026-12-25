@@ -4,6 +4,7 @@
 // dialog is open, while typing, during signing, or (J / K / N) with unsaved edits. The dialog names the patient on screen.
 // Run: node e2e/demo_shortcuts.js
 const { chromium } = require('playwright');
+const { noteSaved } = require('./visit');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
@@ -106,11 +107,11 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   const clash = await t.evaluate(() => { const a = document.querySelector('#f-assessment_text').getBoundingClientRect(), b = document.querySelector('[data-testid=actions]').getBoundingClientRect(); return a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right; });
   ok(!clash, 'focused assessment box is clear of the floating sign bar');
   await t.locator('.paper').first().tap({ position: { x: 4, y: 4 } }).catch(() => {});
-  await t.waitForSelector('[data-testid=ready]');
+  await noteSaved(t);
   await t.tap('[data-testid=review-sign]'); await t.waitForSelector('[data-testid=sign-dialog]');
   await t.tap('[data-testid=sign-dialog] button:has-text("Back to note")');
   ok(await t.locator('[data-testid=sign-dialog]').count() === 0 && t.url() === turl, 'tap "Back to note" closes the dialog, same patient');
-  await t.tap('[data-testid=review-sign]'); await t.tap('[data-testid=confirm-sign]');
+  await t.tap('[data-testid=review-sign]'); await t.waitForSelector('[data-testid=confirm-sign]:not([disabled])'); await t.waitForTimeout(1000); await t.tap('[data-testid=confirm-sign]');
   await t.waitForSelector('[data-testid=signed-banner]');
   ok(t.url() === turl, 'tap Sign signs the visit on screen');
   await tctx.close();

@@ -5,6 +5,7 @@ Nothing of them is written a second time here. The real routes of backend/app ar
 - a database that knows ONE visit: lib/demo.ts (which keeps the made-up clinic in localStorage) sends that visit's rows along with every call, and gets
   back the answer and the rows to store. A question it does not know is an error, never a guess: then the server asks something new, and it belongs in Db.
 """
+import contextlib
 import datetime as dt
 import importlib.abc
 import importlib.machinery
@@ -95,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, main, med_list, physician_drafts, problem_list, said_risks, scribe, signing, unchanged  # noqa: E402
+from app import additions, audit, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, main, med_list, physician_drafts, problem_list, recap, said_risks, scribe, signing, unchanged  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -112,9 +113,12 @@ class Signable(Exception):
     """/sign reached its first write: nothing it checks is left."""
 
 
+COLUMNS = dict.fromkeys((*scribe.Exam.model_fields, "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time"))      # of clinical_findings: a box nobody has filled in is there, and empty
+
+
 class Db:
     def __init__(self, visit: dict):
-        self.v, self.writes = visit, []
+        self.v, self.writes, self.unknown = visit, [], None
         if "medications" in visit:      # a line typed in on the chart belongs to no visit
             visit["medications"] = [{"encounter_id": None, **m} for m in visit["medications"]]
 
@@ -153,7 +157,75 @@ class Db:
                 (r"SELECT .* FROM clinic_prices ", list)):                   # nor prices of its own
             if m := re.match(pattern, q):
                 return _Rows(rows())
-        raise LookupError(f"the demo's database does not know: {q[:160]}")
+        if "chart" in v and (rows := self._chart(q, args)) is not None:
+            return _Rows(rows)
+        self.unknown = LookupError(f"the demo's database does not know: {q[:160]}")      # the assistant answers "nothing" to a fault of its own: call() still hears of this one
+        raise self.unknown
+
+    def transaction(self):
+        return contextlib.nullcontext()
+
+    def _chart(self, q, args):
+        """What the visit assistant asks (listen.py, recap.py): the earlier visits and everything that ever stood on this patient's chart. A row's `recorded_day` is the clinic's day of `recorded_at`."""
+        c, visit, today = self.v["chart"], self.v["encounter"], self.v["today"]
+        now, seen = visit["encounter_id"], {x["encounter_id"]: x for x in c["encounters"]}
+        of = lambda eid: {**COLUMNS, **(c["findings"].get(eid) or {})}      # noqa: E731
+        notes = lambda eid, *kinds: [n for n in c["notes"] if n["encounter_id"] == eid and n["kind"] in kinds]      # noqa: E731
+        before = sorted((x for x in c["encounters"] if x["encounter_id"] != now and x["status"] in ("signed", "billed") and x["date_of_service"] <= visit["date_of_service"]), key=lambda x: (x["date_of_service"], x["signed_at"]), reverse=True)
+        given = [t for t in c["treatments"] if not t["removed_at"]]
+
+        def added(rows, name):                     # recap._ADDED: put on a list since the last visit, and not by it
+            return sorted(({**x, "name": x[name], "eye": x.get("eye"), "day": x["recorded_day"]} for x in rows if x["recorded_at"] > args["signed"] or x["recorded_day"] > args["day"]), key=lambda x: x["recorded_at"], reverse=True)
+
+        def since(rows, key):                      # watching.of: a line that replaced another one goes on from it
+            def first(x):
+                return min([x["recorded_day"], *(first(y) for y in rows if y["replaced_by"] and str(y["replaced_by"]) == str(x[key]))])
+            return [{**x, "since": first(x)} for x in rows if x["status"] == "active"]
+
+        def listed():                              # pressure_change._MEDS, for a visit that is still open
+            day = lambda eid, other: seen[eid]["date_of_service"] if eid in seen else other      # noqa: E731
+            rows = [{**m, "since": day(m["encounter_id"], m["recorded_day"]), "until": day(m["stopped_encounter"], m["stopped_day"]) if m["status"] == "stopped" and m["stopped_encounter"] != now else None}
+                    for m in c["medications"] if not m["mistake"] and m["encounter_id"] != now]
+            return sorted(({**m, "until": m["until"] if m["until"] and m["until"] <= args["day"] else None} for m in rows if m["since"] <= args["day"]), key=lambda m: (m["since"], m["recorded_at"]))
+
+        def ahead():                               # before_leaving.lines: a return that is due or booked, except the one this visit came from
+            here = {str(a.get("recall_id")) for a in c["appointments"] if a["encounter_id"] == now and a["status"] == "checked-in"}
+            return any(r["status"] in ("due", "scheduled") and str(r["recall_id"]) not in here for r in c["recalls"]) or any(a["status"] == "scheduled" and a["starts_day"] >= visit["date_of_service"] for a in c["appointments"])
+
+        for pattern, rows in (
+                (r"SELECT 1 FROM encounters WHERE patient_id = %s AND encounter_id <> %s AND status IN", lambda: [x for x in c["encounters"] if x["encounter_id"] != now and x["status"] in ("queued", "in-progress") and args[3] <= x["date_of_service"] <= args[2]]),
+                (r"SELECT encounter_id, date_of_service, created_at, signed_at FROM encounters", lambda: before[:1]),
+                (r"SELECT e\.encounter_id, e\.date_of_service, f\.lids_od", lambda: [{**of(x["encounter_id"]), **x} for x in before][:args[-1]]),
+                (r"SELECT e\.encounter_id, e\.date_of_service, f\.iop_od, f\.iop_os, EXISTS", lambda: [{**of(x["encounter_id"]), **x, "amended": any("glasses" not in n["content"] for n in notes(x["encounter_id"], "amendment"))} for x in before][:30]),
+                (r"SELECT iop_od, iop_os FROM clinical_findings", lambda: [of(now)]),
+                (r"SELECT f\.\*, v\.encounter_id, v\.date_of_service AS on", lambda: [{**of(x["encounter_id"]), **x, "on": x["date_of_service"], "words": "\n".join(n["transcript"] or "" for n in notes(x["encounter_id"], "ai_draft")) if x["status"] not in ("signed", "billed") else None}
+                                                                                     for x in sorted(c["encounters"], key=lambda x: x["date_of_service"], reverse=True) if x["status"] != "cancelled"]),
+                (r"SELECT e\.encounter_id, e\.chief_complaint, EXISTS .* patient_calls", lambda: [] if notes(now, "ai_draft") else [      # urgent._WORDS without calls: the demo takes none
+                    {"encounter_id": now, "chief_complaint": visit["chief_complaint"], "call_id": None, "treated": any(0 <= (visit["date_of_service"] - t["done_on"]).days <= args["lately"] for t in given)}]),
+                (r"SELECT .* FROM patient_calls ", list),
+                (r"SELECT .* FROM imaging_studies ", list),      # no scans
+                (r"SELECT .* FROM iop_targets ", list),          # and no target pressures in the demo
+                (r"SELECT note_id, encounter_id, kind, content FROM notes", lambda: [n for n in c["notes"] if n["encounter_id"] in args[0] and n["kind"] != "ai_draft"]),
+                (r"SELECT n\.note_id, n\.encounter_id, n\.kind, n\.content, n\.transcript", lambda: [{**n, "written": n["created_day"], "on": x["date_of_service"]} for x in before for n in notes(x["encounter_id"], "signed", "amendment")]),
+                (r"SELECT c\.claim_id, c\.encounter_id, c\.cpt_codes FROM billing_claims", lambda: [x for x in c["claims"] if not x.get("superseded_at")]),
+                (r"SELECT treatment_id, code, name, eye, drug, done_on FROM treatments", lambda: sorted(given, key=lambda t: (t["done_on"], str(t["treatment_id"])))),
+                (r"SELECT treatment_id, name, note, coalesce\(done_on", lambda: [{**t, "on": t["done_on"] or t["recorded_day"]} for t in given]),
+                (r"SELECT \* FROM treatments ", lambda: sorted((t for t in given if t["eye"] in (args[1], "NA") and t["encounter_id"] != now and min(args[2], args[3] - dt.timedelta(days=args[4])) <= t["done_on"] <= args[5]), key=lambda t: t["done_on"])),
+                (r"SELECT problem_id, code, description, eye, recorded_at::date AS on FROM problems", lambda: sorted(({**p, "on": p["recorded_day"]} for p in sorted(c["problems"], key=lambda p: str(p["problem_id"])) if p["status"] != "mistake"), key=lambda p: p["recorded_at"], reverse=True)),
+                (r"SELECT code FROM problems", lambda: [p for p in c["problems"] if p["status"] == "active" and p["code"]]),
+                (r"WITH RECURSIVE c AS .* FROM medications ", lambda: since(c["medications"], "med_id")),
+                (r"WITH RECURSIVE c AS .* FROM problems ", lambda: since(c["problems"], "problem_id")),
+                (r"SELECT x\.allergy_id", lambda: added(c["allergies"], "substance")),
+                (r"SELECT x\.problem_id", lambda: added([p for p in c["problems"] if p["status"] == "active" and not p["encounter_id"]], "description")),
+                (r"SELECT x\.med_id", lambda: added([m for m in c["medications"] if m["status"] == "active" and not m["encounter_id"]], "name")),
+                (r"SELECT med_id, name, eye, stopped_reason, stopped_at::date AS on FROM medications", lambda: sorted(({**m, "on": m["stopped_day"]} for m in c["medications"] if m["status"] == "stopped" and not m["mistake"] and m["stopped_reason"] and m["stopped_encounter"] != now), key=lambda m: m["stopped_at"], reverse=True)),
+                (r"SELECT m\.\*, coalesce\(v\.date_of_service", listed),
+                (r"SELECT appointment_id, starts_at::date AS day, status FROM appointments", lambda: sorted(({**a, "day": a["starts_day"]} for a in c["appointments"] if a["status"] in ("no-show", "left") and args[1] < a["starts_day"] < args[2]), key=lambda a: a["starts_at"])),
+                (r"SELECT appointment_id, reason, starts_at::date AS on FROM appointments", lambda: [{**a, "on": a["starts_day"]} for a in c["appointments"] if a["reason"] and a["status"] in ("scheduled", "checked-in")]),
+                (r"SELECT EXISTS \(SELECT 1 FROM recalls", lambda: [{"yes": ahead()}]),
+                (r"SELECT task_id, title, detail, resolution, status", lambda: [{**t, "done": t["done_day"], "made": t["created_day"]} for t in c["tasks"]])):
+            if re.match(pattern, q):
+                return rows()
 
     def _insert(self, q, args):
         table, cols, values = re.match(r"INSERT INTO (\w+) \((.*?)\) VALUES \((.*)\)(?: RETURNING .*)?$", q).groups()
@@ -203,7 +275,7 @@ def _typed(x, key=""):
     if isinstance(x, str):
         if key.endswith("_at"):
             return dt.datetime.fromisoformat(x)
-        if key in ("today", "dob", "date_of_service") or key.endswith("_on"):
+        if key in ("today", "dob", "date_of_service") or key.endswith(("_on", "_day")):
             return dt.date.fromisoformat(x)
         if key in ("med_id", "recall_id"):
             return uuid.UUID(x)
@@ -217,6 +289,7 @@ letters.wanted = lambda *a: []
 main._glasses = lambda *a: None
 unchanged.history = lambda conn, e, audit: (conn.v["exams"], conn.v["given"], {str(x["on"]) for x in conn.v["exams"]})      # the earlier signed visits, as lib/demo.ts keeps them
 join_charts.mixed_up = lambda *a: None                    # one patient, one chart
+join_charts.others = lambda *a: []
 db.today = lambda conn: conn.v["today"]
 
 # ---------- what lib/demo.ts may ask ----------
@@ -308,6 +381,8 @@ CALLS = {
     "add-words": (additions.AddWords, lambda conn, e, b, u: additions.add_words(e, b, u, conn)),
     "sign": (main.SignIn, _sign),
     "alerts": (dict, _alerts),
+    "listen": (listen.Heard, lambda conn, e, b, u: listen.listen(e, b, u, conn)),      # the visit assistant: today's words against the chart, and what is new since the last visit
+    "recap": (dict, lambda conn, e, b, u: recap.recap(e, u, conn)),
     "stop-med": (dict, _stop),
     "filled": (dict, _filled),
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
@@ -328,4 +403,6 @@ def call(name: str, visit: str, body: str) -> str:
         return json.dumps(_plain({"status": no.status_code, "detail": no.detail}))
     except ValidationError as no:              # what FastAPI answers to a body that does not fit
         return json.dumps(_plain({"status": 422, "detail": [{"loc": ["body", *e["loc"]], "msg": e["msg"], "type": e["type"]} for e in no.errors()]}))
+    if conn.unknown:
+        raise conn.unknown
     return json.dumps(_plain({"answer": answer, "rows": conn.writes}))

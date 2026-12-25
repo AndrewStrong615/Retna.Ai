@@ -2,6 +2,7 @@
 # the browser, no server) to GitHub Pages: https://andrewstrong615.github.io/Retna.Ai/
 # Its note maker and checks are ehr/backend/app itself (ehr/web/demo_files.mjs), so a change there publishes it again.
 # The speech model comes along (public/speech, 94 MB): dictation in the demo needs no other website.
+# The visit assistant is switched on HERE only (invented patients); in the real EHR it stays off (NEXT_PUBLIC_ASSISTANT).
 # The physician encounter workspace is the visit screen here, as in every normal build (NEXT_PUBLIC_ENCOUNTER_WORKSPACE).
 # One-time setup (done 2026-12-09): repo Settings -> Pages -> Source: "GitHub Actions".
 name: Publish EHR demo
@@ -21,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
     defaults: { run: { working-directory: ehr/web } }
-    env: { NEXT_PUBLIC_DEMO: '1', NEXT_PUBLIC_BASE_PATH: /Retna.Ai, NEXT_PUBLIC_ENCOUNTER_WORKSPACE: '1' }
+    env: { NEXT_PUBLIC_DEMO: '1', NEXT_PUBLIC_BASE_PATH: /Retna.Ai, NEXT_PUBLIC_ENCOUNTER_WORKSPACE: '1', NEXT_PUBLIC_ASSISTANT: '1' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

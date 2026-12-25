@@ -152,7 +152,7 @@ def test_stale_revision_changed_source_and_unknown_fields(env, h):
 def test_no_ai_draft_missing_encounter_and_other_roles(env, h):
     c = env["client"]
     p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={
-        "first_name": "Test", "last_name": "Synth" + uuid.uuid4().hex[:6], "dob": "1960-01-01",
+        "first_name": "Test", "last_name": "Synth" + uuid.uuid4().hex, "dob": "1960-01-01",
         "insurance_payer_id": "DEMO1", "insurance_member_id": "M123"}).json()
     eid = c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"]}).json()["encounter_id"]
     _, _, _, body = new_visit(c, h)

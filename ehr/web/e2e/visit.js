@@ -17,10 +17,16 @@ async function windowReady(page) {
   await page.waitForTimeout(800);
 }
 
+// A new note is saved a moment after it stands there, and for that tenth of a second "Review & sign" is off: a script that presses it in between presses nothing.
+async function noteSaved(page) {
+  await page.waitForSelector('[data-testid=save-state][data-s=saved]');
+  await page.waitForSelector('[data-testid=ready]');
+}
+
 // Press Sign in it the way a person does.
 async function pressSign(page) {
   await windowReady(page);
   await page.click('[data-testid=confirm-sign]');
 }
 
-module.exports = { visitScreen, windowReady, pressSign };
+module.exports = { visitScreen, windowReady, noteSaved, pressSign };

@@ -737,7 +737,7 @@ def test_a_scribe_that_fails_leaves_everything_as_it_was(env, h, monkeypatch):
 
 def test_not_before_a_note_after_signing_or_from_a_recording(env, h):
     c = env["client"]
-    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Test", "last_name": "Synth" + uuid.uuid4().hex[:6], "dob": "1960-01-01"}).json()
+    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Test", "last_name": "Synth" + uuid.uuid4().hex, "dob": "1960-01-01"}).json()
     fresh = c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"]}).json()["encounter_id"]
     assert post(c, h, fresh, {"draft_version": 1}, "Order visual field OU.").status_code == 404
     eid, _, body, rev = visit(c, h)

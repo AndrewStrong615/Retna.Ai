@@ -5,6 +5,8 @@ import { byEye, daysBetween, isInjection, span, type Given } from "../encounter/
 import { under, type Past } from "../encounter/trend.ts";
 import type { Ask, What } from "./ask.ts";
 
+const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";      // the public demo has neither
+
 export type Clip = string;
 export type Show = "visit" | "exam" | "medicines" | "treatments" | "oct" | "photo" | "field" | "report" | "before" | null;
 export type Answer = { say: Clip[]; lines: string[]; show: Show; eye?: "OD" | "OS" | null };
@@ -87,7 +89,7 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
   if (ask.what === "vision") { const m = measured(enc, { va_cc: "cc", va_sc: "sc" }, acuity, eyes, dates, heard.noted); return { ...m, say: ["vision", ...m.say], show: null }; }
   if (ask.what === "target" || ask.what === "highest") {
     const say: Clip[] = [ask.what], lines: string[] = [], p = ctx.pressure;
-    if (!p && ask.what === "target") return { say: ["none"], lines: ["No target on file. Targets are kept for patients with glaucoma."], show: null };
+    if (!p && ask.what === "target") return { say: ["none"], lines: [DEMO ? "Target pressures are not in this demo." : "No target on file. Targets are kept for patients with glaucoma."], show: null };
     if (!p) {                          // the highest of all visits is worked out for glaucoma only; here it is that of the visits on this page
       for (const e of eyes) {
         const key = `iop_${e.toLowerCase()}`, all = [{ v: enc.findings?.[key], when: "today" }, { v: heard.noted?.[key], when: "in today's note" }, ...(ctx.trend ?? []).map((x: any) => ({ v: x[key], when: `on ${dates(x.date_of_service)}${x.amended ? " (that note was corrected later)" : ""}` }))].filter((x) => !blank(x.v) && Number.isFinite(Number(x.v)));
@@ -109,7 +111,7 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
     return { say, lines, show: null };
   }
   if (ask.what === "thickness") {
-    if (!ctx.pressure) return { say: ["look"], lines: ["Corneal thickness is at hand here for patients with glaucoma only. Look in the earlier notes."], show: null };
+    if (!ctx.pressure) return { say: ["look"], lines: [DEMO ? "Corneal thickness is not in this demo." : "Corneal thickness is at hand here for patients with glaucoma only. Look in the earlier notes."], show: null };
     const words = (ctx.pressure?.tests ?? []).filter((w: any) => /thick|pachy|\bcct\b|micron/i.test(w.said));      // the note's own words: which number is which eye's is for the doctor to read
     return words.length ? { say: ["look"], lines: words.map((w: any) => `Note of ${dates(w.on)}${w.amended ? " (corrected later)" : ""}: “${w.said}”`), show: null } : { say: ["none"], lines: ["No corneal thickness in the signed notes."], show: null };
   }

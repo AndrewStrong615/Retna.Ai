@@ -10,7 +10,7 @@
 // Above it, for a physician only: their own visits from earlier days that were never signed, and those of a physician who no longer can (GET /encounters/unsigned).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
-import { LEFT_OUT } from "@/components/Demo";
+import { AssistantHint, LEFT_OUT } from "@/components/Demo";
 import { DemoReset, Shell } from "@/components/Shell";
 import { saidNone } from "@/components/ChartLists";
 import { LanguageChip } from "@/components/Language";
@@ -114,6 +114,7 @@ export default function Worklist() {
           {me === "provider" && <button onClick={() => setWalkIn(!walkIn)} aria-expanded={walkIn}>{walkIn ? "Close" : "+ Walk-in"}</button>}
         </div></div>
       {walkIn && <div className="card"><PatientPicker action="Start visit" onPick={(p) => startWalkIn(p.patient_id)} /></div>}
+      {DEMO && me === "provider" && <AssistantHint />}
       {err && <p className="bad" role="alert">{err}</p>}
       <TryAgain what={rows ? "Today's list may be out of date." : "Today's visits could not be loaded."} err={lost} again={() => now.current()} />
       <TryAgain what="Could not check for unsigned visits from earlier days." err={lateErr ? "Trying again." : ""} again={() => now.current()} />

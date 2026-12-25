@@ -321,8 +321,8 @@ def history(conn, e) -> Past:
             (pid, e["encounter_id"], day, day, e["signed_at"], VISITS)).fetchall(), "encounter_id")
         notes = audit.read(conn, "notes", conn.execute("SELECT note_id, encounter_id, kind, content FROM notes WHERE encounter_id = ANY(%s) AND kind IN ('signed', 'amendment') ORDER BY version",
                                                        ([r["encounter_id"] for r in rows],)).fetchall(), "note_id") if rows else []
-        given = audit.read(conn, "treatments", conn.execute("SELECT treatment_id, code, name, eye, drug, done_on FROM treatments WHERE patient_id = %s AND removed_at IS NULL", (pid,)).fetchall(), "treatment_id")
-        known = audit.read(conn, "problems", conn.execute("SELECT problem_id, code, description, eye, recorded_at::date AS on FROM problems WHERE patient_id = %s AND status <> 'mistake'", (pid,)).fetchall(), "problem_id")
+        given = audit.read(conn, "treatments", conn.execute("SELECT treatment_id, code, name, eye, drug, done_on FROM treatments WHERE patient_id = %s AND removed_at IS NULL ORDER BY done_on, treatment_id", (pid,)).fetchall(), "treatment_id")
+        known = audit.read(conn, "problems", conn.execute("SELECT problem_id, code, description, eye, recorded_at::date AS on FROM problems WHERE patient_id = %s AND status <> 'mistake' ORDER BY recorded_at DESC, problem_id", (pid,)).fetchall(), "problem_id")
     of = lambda r, kind: [n["content"] for n in notes if n["encounter_id"] == r["encounter_id"] and n["kind"] == kind]      # noqa: E731
     return Past(day, [visit(r["date_of_service"], r, next(iter(of(r, "signed")), None), of(r, "amendment")) for r in rows], [{"code": g["code"], "name": g["name"], "eye": g["eye"], "drug": g["drug"], "on": g["done_on"]} for g in given], known)
 

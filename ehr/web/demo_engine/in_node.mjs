@@ -27,13 +27,14 @@ for line in sys.stdin:
   postMessage(m) { this.py.stdin.write(JSON.stringify(m) + "\n"); }
   terminate() { this.py.kill(); }
 };
-const { demoApi } = await import("../lib/demo.ts");
+const { demoApi, KEY } = await import("../lib/demo.ts");
 for await (const line of createInterface({ input: process.stdin })) {
   const asked = JSON.parse(line), out = await Promise.all((Array.isArray(asked[0]) ? asked : [asked]).map(answer));   // a list of calls: all at the same moment
   console.log(JSON.stringify(Array.isArray(asked[0]) ? out : out[0]));
 }
 process.exit(0);
 async function answer([role, method, path, body]) {
+  if (role === "store") { if (body) kept[KEY] = JSON.stringify(body); return { status: 200, json: JSON.parse(kept[KEY] ?? "null") }; }      // what this browser keeps, read or put there: a chart with a past
   const auth = `Bearer e30.${btoa(JSON.stringify({ sub: "u-" + role, role })).replace(/=+$/, "")}.demo`;
   try { return { status: 200, json: (await demoApi(path, method, body, auth)) ?? null }; } catch (e) { return { status: e.status ?? 599, json: { detail: e.detail ?? e.stack } }; }
 }

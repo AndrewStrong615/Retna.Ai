@@ -1,6 +1,8 @@
 "use client";
 // What only the public demo shows (NEXT_PUBLIC_DEMO=1).
 import { useEffect, useState } from "react";
+import { ASSISTANT_PATIENT } from "@/lib/demo";
+import { ASSISTANT_ENABLED, WORKSPACE_ENABLED } from "@/lib/encounter/flag";
 import { engineState, kept, NOT_HERE, NOT_KEPT } from "@/lib/demo_engine";
 
 // Everything a visitor could look for and not find. A part that is added to the demo leaves this sentence.
@@ -20,6 +22,18 @@ export const READY: [string, string][] = [
   ["Eye injection", "Macula OD subretinal fluid. Macula OS few drusen. OCT macula done today. Eylea injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks."],
   ["With two mistakes to catch", "Patient reports a sulfa allergy. Cornea clear both eyes. Optic nerve OD 0.7 cup, OS 0.6 cup. Assessment: open angle glaucoma OU, corneal abrasion OS. Plan: start dorzolamide 2% OS three times daily. Return in 6 weeks."],
 ];
-export function ReadyDictations({ onPick }: { onPick: (text: string) => void }) {
-  return <p className="small ready" data-testid="ready-dictations">Or try one that is ready: {READY.map(([name, text]) => <button key={name} type="button" className="mini" onClick={() => onPick(text)}>{name}</button>)}</p>;
+// For the patient the visit assistant knows most about: her chart says otherwise three times.
+const FOR_ASSISTANT: [string, string] = ["For the assistant: differs from the chart",
+  "Glaucoma follow-up. No known allergies. Cornea clear both eyes. Lens OS 2+ nuclear sclerosis. Optic nerve OD 0.6 cup, OS 0.55 cup. Assessment: mild open angle glaucoma both eyes. Plan: start timolol 0.5% both eyes twice daily."];
+export function ReadyDictations({ onPick, patient }: { onPick: (text: string) => void; patient?: string }) {
+  return <p className="small ready" data-testid="ready-dictations">Or try one that is ready: {[...(patient === ASSISTANT_PATIENT ? [FOR_ASSISTANT] : []), ...READY].map(([name, text]) => <button key={name} type="button" className="mini" onClick={() => onPick(text)}>{name}</button>)}</p>;
+}
+
+// The visit assistant without a microphone: the same questions as spoken ones. Which patient it knows most about stands in lib/demo.ts (ASSISTANT_PATIENT).
+const ASK = ["last pressure, right eye?", "allergies?", "last injection?", "last visit?"];
+/** Where to try it. */
+export const AssistantHint = () => ASSISTANT_ENABLED && WORKSPACE_ENABLED
+  ? <p className="muted sm" data-testid="assistant-hint">New here: the visit assistant. Open Nora Examplewood and say “Chart, last pressure, right eye?”, or press a question.</p> : null;
+export function AskByPress({ a, live }: { a: { press: (words: string, live: boolean) => void }; live: boolean }) {
+  return <p className="small ready" data-testid="ask-by-press">Without a microphone, press a question: {ASK.map((q) => <button key={q} type="button" className="mini" onClick={() => a.press(`Chart, ${q}`, live)}>{q[0].toUpperCase() + q.slice(1)}</button>)}</p>;
 }

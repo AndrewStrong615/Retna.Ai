@@ -85,7 +85,14 @@ const PATIENTS: Pt[] = [
     history: [{ days: 56, reason: "wet AMD injection visit OD", secs: 63, codes: [["H35.3211", "Exudative AMD with active choroidal neovascularization", "OD"]],
       findings: { va_sc_od: "20/60", va_sc_os: "20/25", iop_od: 16, iop_os: 15, macula_od: "intraretinal fluid; OCT CST 344 µm", macula_os: "intermediate drusen, no fluid",
         assessment_text: "Exudative AMD OD, fluid decreasing; dry AMD OS", plan_text: "faricimab OD today, extend to 8 weeks, return with OCT" } }] },
+  // the visit assistant has the most to say here (seedNora: what happened between her visits)
+  { id: "p10", first: "Nora", last: "Examplewood", dob: "1958-10-02", sex: "F", allergies: [["penicillin", "rash", "moderate"]],
+    problems: [["H40.1131", "Primary open-angle glaucoma, mild stage", "OU"], ["Z96.1", "Artificial lens after cataract surgery", "OS"], ["M06.9", "Rheumatoid arthritis", "NA"]],
+    history: [...([[104, 16, 15, "Mild glaucoma both eyes, pressure controlled", "continue latanoprost both eyes at bedtime, return in 3 months"], [290, 17, 16, "Mild glaucoma both eyes, timolol burns", "stop timolol, continue latanoprost both eyes at bedtime, return in 6 months"],
+      [470, 21, 20, "Mild glaucoma both eyes", "start latanoprost both eyes at bedtime, return in 6 months"]] as const).map(([days, iop_od, iop_os, assessment_text, plan_text]) => ({ days, reason: "glaucoma follow-up", secs: 49, codes: [["H40.1131", "Primary open-angle glaucoma, mild stage", "OU"]] as [string, string, string][],
+      findings: { va_sc_od: "20/25", va_sc_os: "20/20", iop_od, iop_os, cornea_od: "clear", cornea_os: "clear", lens_od: "1+ nuclear sclerosis", lens_os: "artificial lens, clear", optic_nerve_od: "0.6 cup, intact rim", optic_nerve_os: "0.55 cup, intact rim", assessment_text, plan_text } }))] },
 ];
+export const ASSISTANT_PATIENT = "p10";
 // One clinic day. ago = minutes since arrival (intake = minutes since the technician finished; none = still in intake);
 // later = minutes from now for a booking nobody has checked in yet; signed = seen and signed earlier today.
 type Visit = { pid: string; reason: string; ago?: number; intake?: number; later?: number; signed?: boolean; tech?: Row };
@@ -96,6 +103,7 @@ const DAY: Visit[] = [
   { pid: "p6", reason: "post-op day 1, cataract surgery OD", ago: 36, intake: 22, tech: { va_sc_od: "20/40", va_sc_os: "20/30", iop_od: 24, iop_os: 15 } },
   { pid: "p2", reason: "diabetic eye exam", ago: 30, intake: 14, tech: { va_sc_od: "20/20", va_sc_os: "20/30", iop_od: 16, iop_os: 17, pupils_od: "PERRL", pupils_os: "PERRL" } },
   { pid: "p5", reason: "cataract evaluation, glare driving at night", ago: 21, intake: 6, tech: { va_sc_od: "20/60", va_sc_os: "20/30", iop_od: 17, iop_os: 16 } },
+  { pid: "p10", reason: "glaucoma follow-up", ago: 18, intake: 4, tech: { va_sc_od: "20/30", va_sc_os: "20/20", iop_od: 28, iop_os: 16, pupils_od: "PERRL", pupils_os: "PERRL" } },
   { pid: "p4", reason: "dry eye, burning OU", ago: 12 },
   { pid: "p3", reason: "new floaters OD", ago: 4 },
   { pid: "p1", reason: "wet AMD injection visit", later: 5 },     // at the front desk now: check-in, then intake (the demo's walk-through)
@@ -138,12 +146,26 @@ function seedTreatments(db: Db) {
     });
 }
 
+// Between Nora's visits: a drop against pressure that burned and was stopped, a steroid drop from an urgent care, a visit she missed, and a tablet that has been on her list for years.
+function seedNora(db: Db) {
+  const at = (days: number) => addDays(-days).toISOString(), seen = (days: number) => db.encounters.find((e) => e.patient_id === "p10" && e.date_of_service === ymd(addDays(-days)))!.encounter_id;
+  const add = (name: string, eye: string, sig: string, days: number, source: string, more: Row = {}) => db.medications.push({ med_id: uid(), patient_id: "p10", name, eye, sig, status: "active", erx_status: "n/a", source, recorded_at: at(days), ...more });
+  add("hydroxychloroquine 200 mg", "NA", "twice daily", 2200, "technician");
+  add("timolol 0.5%", "OU", "1 drop twice daily", 700, "technician", { status: "stopped", stopped_at: at(290), stopped_reason: "burning", stopped_encounter: seen(290), stopped_by_name: "Dr. Demo Provider" });
+  add("latanoprost 0.005%", "OU", "1 drop at bedtime", 470, "signed visit", { encounter_id: seen(470) });
+  add("prednisolone acetate 1%", "OD", "1 drop 4 times daily", 24, "technician");
+  db.appointments.push({ appointment_id: uid(), patient_id: "p10", provider_id: PROVIDER, starts_at: at(12), reason: "glaucoma follow-up", status: "no-show", encounter_id: null });
+}
+
 function seedToday(db: Db) {
   db.meta ??= { days: [] };
-  const d = today();
-  if (db.meta.days.includes(d)) return;
+  const d = today(), opened = db.meta.days.includes(d), late = ASSISTANT_PATIENT;   // a demo that was opened today before this patient existed gets her as well
+  if (opened && db.patients.some((x) => x.patient_id === late)) return false;
+  const met = db.patients.some((x) => x.patient_id === late);
   for (const p of PATIENTS) addPatient(db, p);
+  if (!met) seedNora(db);
   DAY.forEach((v, k) => {
+    if (opened && v.pid !== late) return;
     // someone booked or seen today already (in this browser) keeps that visit: no second one
     if (db.appointments.some((a) => a.patient_id === v.pid && ymd(new Date(a.starts_at)) === d) ||
       db.encounters.some((e) => e.patient_id === v.pid && e.date_of_service === d)) return;
@@ -168,7 +190,8 @@ function seedToday(db: Db) {
         review_reasons: [], clearinghouse_ref: null, status_detail: null, created_at: at, created: Date.now(), environment: "test", coding_version: "demo-2026.1 (demo subset, not authoritative)" });
     }
   });
-  db.meta.days.push(d);
+  if (!opened) db.meta.days.push(d);
+  return true;
 }
 
 function empty(): Db {
@@ -180,9 +203,9 @@ function load(): Db {
   try { const x = JSON.parse(page ?? localStorage.getItem(KEY) ?? ""); if (x.appointments) d = x; } catch { /* first visit */ }
   if (!d) try { localStorage.removeItem(OLD_KEY); } catch { /* nothing stored */ }
   d ??= empty();
-  const before = d.treatments ? d.meta?.days?.length ?? -1 : -2;
-  seedToday(d); seedTreatments(d);
-  if ((d.meta?.days.length ?? 0) !== before) save(d);
+  const more = seedToday(d) || !d.treatments;
+  seedTreatments(d);
+  if (more) save(d);
   return d;
 }
 let page: string | null = null;   // a browser that cannot store it (full, or switched off): the state lasts as long as this page, and the banner says so
@@ -220,6 +243,19 @@ function visitOf(db: Db, e: Row, user: string) {
       amended: amendedBy(db, x.encounter_id).filter((n) => !n.content.billing_codes && !n.content.glasses).map((n) => n.content.text ?? "") })),
     given: (db.treatments ?? []).filter((t) => t.patient_id === pid && !t.removed_at).map((t) => ({ code: t.code, name: t.name, eye: t.eye, on: t.done_on })),
     ai_draft: draft ?? null, last_version: Math.max(0, ...notes.map((x) => x.version)), working: db.drafts?.find((x) => x.encounter_id === e.encounter_id) ?? null };
+}
+
+// Everything that ever stood on this patient's chart, for the visit assistant alone (bridge.py: Db._chart). A moment comes with its day as this browser's calendar has it.
+function chartOf(db: Db, e: Row) {
+  const mine = (rows: Row[] | undefined, blank: string[] = []) => (rows ?? []).filter((x) => x.patient_id === e.patient_id).map((x) => {
+    const row: Row = { ...Object.fromEntries(blank.map((k) => [k, null])), ...x };
+    for (const k of ["recorded_at", "stopped_at", "done_at", "created_at", "starts_at"]) if (k in row) row[k.replace(/_at$/, "_day")] = row[k] ? ymd(new Date(row[k])) : null;
+    return row;
+  });
+  const encounters = mine(db.encounters, ["signed_at", "chief_complaint"]), ids = new Set(encounters.map((x) => x.encounter_id));
+  return { encounters, findings: Object.fromEntries([...ids].map((id) => [id, db.findings[id] ?? null])), notes: mine(db.notes.filter((n) => ids.has(n.encounter_id)).map((n) => ({ ...n, patient_id: e.patient_id })), ["transcript"]).sort((a, b) => a.version - b.version),
+    claims: db.claims.filter((c) => ids.has(c.encounter_id)), treatments: mine(db.treatments, ["removed_at", "note", "drug", "code", "encounter_id"]), allergies: mine(db.allergies), medications: mine(db.medications, ["encounter_id", "stopped_at", "stopped_reason", "stopped_encounter", "replaced_by", "mistake"]),
+    problems: mine(db.problems, ["encounter_id", "replaced_by", "code"]), recalls: mine(db.recalls), appointments: mine(db.appointments, ["encounter_id", "reason"]), tasks: mine(db.tasks, ["detail", "resolution", "done_at"]) };
 }
 
 // ---- workflow helpers ----
@@ -277,7 +313,7 @@ const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointm
 // ---- the endpoints ----
 const checking = new Set<string>(), failed = new Map<string, string>();
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
-  if (!/\/(process|add-words|check-meds|medication-list|physician-draft|sign)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
+  if (!/\/(process|listen|recap|add-words|check-meds|medication-list|physician-draft|sign)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
   let db = load();
   const url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
   const done = <T,>(x: T) => (save(db), x);
@@ -318,7 +354,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const drugAsk = (t: Row) => `Which drug was given? ${t.name}, ${t.eye === "OD" ? "right eye" : t.eye === "OS" ? "left eye" : "eye not recorded"}, ${t.done_on}`;
   // The server's own code answers; what it stores is stored here. It takes a moment, so everything is read again afterwards.
   const ask = async (name: string, data: unknown, eid?: string, about: Row = {}) => {
-    const r = await engine(name, eid ? visitOf(db, enc(eid), me.sub) : { today: today(), user: me.sub, ...about }, data);
+    const visit = eid ? visitOf(db, enc(eid), me.sub) : null;
+    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, enc(eid!)) }) } : { today: today(), user: me.sub, ...about }, data);
     db = load();
     const at_once = now();   // one answer, one time: rows a moment apart would change places in a list
     if (r.status) fail(detailText(r.detail), r.status, r.detail);
@@ -604,7 +641,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const stopped = db.medications.filter((m) => m.patient_id === pid && m.status === "stopped" && !m.replaced_by && (!previous.length || m.stopped_at.slice(0, 10) >= (previous[0] as Row).date_of_service));
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: { ...l, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, last_exam, last_refraction: glasses ? { on: glasses.date_of_service, od: glasses.refraction_od ?? null, os: glasses.refraction_os ?? null, amended: glasses.amendments.length > 0 } : null, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
+      context: { ...l, newer_visit: db.encounters.filter((x) => x.patient_id === pid && ["signed", "billed"].includes(x.status) && x.date_of_service > e.date_of_service).map((x) => x.date_of_service).sort().pop() ?? null, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, last_exam, last_refraction: glasses ? { on: glasses.date_of_service, od: glasses.refraction_od ?? null, os: glasses.refraction_os ?? null, amended: glasses.amendments.length > 0 } : null, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
         open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: known?.rules_version ?? null } };
   }
   if (p[2] === "cancel") {
@@ -653,6 +690,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[2] === "process") { openEnc(p[1]); const preview = q.get("provisional") === "true", a = await ask(preview ? "preview" : "process", body, p[1]); if (!preview) noted(p[1], body.transcript); return a; }
   if (p[2] === "check-meds" || p[2] === "medication-list" || p[2] === "add-words") { openEnc(p[1]); const a = await ask(p[2], body, p[1]); if (p[2] === "add-words") noted(p[1], body.transcript); return a; }
+  if (p[0] === "patients" && p[2] === "imaging" && method === "GET") { need(role, "provider", "technician"); return { patient: { patient_id: p[1] }, studies: [] }; }      // no scans in the demo
+  if (p[2] === "listen" || p[2] === "recap") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
   if (p[2] === "spoken-words") {
     openEnc(p[1]);
     const k = kept(p[1]), d = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
