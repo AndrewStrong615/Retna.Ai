@@ -851,6 +851,9 @@ def test_vit():
 def test_rig():
     """The bench-rig scripts (rig/): crop on made-up rig frames, capture logic with a pretend camera, light safety."""
     sys.path.insert(0, os.path.join(HERE, "rig"))
+    import fast_retina
+    for name, ok in fast_retina.checks().items():
+        check(f"fast_retina.py: {name}", ok)
     import capture as rig_capture
     import crop as rig_crop
     import light_safety

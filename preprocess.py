@@ -35,6 +35,8 @@ from multiprocessing import Pool
 import numpy as np
 from PIL import Image, ImageFilter
 
+import fast_retina  # Alejandro's C++ for the slow steps of enhance(), numpy when not built
+
 
 def black_border_box(img, threshold=10):
     """The box (left, top, right, bottom) around every pixel brighter than `threshold`, or None for a
@@ -110,6 +112,9 @@ def enhance(img, mask=None):
     """
     size = img.size[0]
     radius = size / 30
+    fast = _enhance_fast(img, mask, radius)      # src/retinafast.cpp when it is built; else the numpy below
+    if fast is not None:
+        return fast
     a = np.asarray(img, dtype=np.float32)
     if mask is None:
         b = np.asarray(img.filter(ImageFilter.GaussianBlur(radius=radius)), dtype=np.float32)
@@ -126,6 +131,19 @@ def enhance(img, mask=None):
     out = np.clip(4 * a - 4 * b + 128, 0, 255)
     out[outside] = 128
     return Image.fromarray(out.astype(np.uint8))
+
+
+def _enhance_fast(img, mask, radius):
+    """enhance() with a mask, its pixel loops in C++ (the same pixels), or None: not built, or no mask."""
+    rgb = np.asarray(img)
+    inside = fast_retina.mask_rgb(rgb, mask) if mask is not None else None
+    if inside is None:
+        return None
+    blur = ImageFilter.GaussianBlur(radius=radius)
+    num = np.asarray(Image.fromarray(inside).filter(blur))
+    den = np.asarray(Image.fromarray(mask.astype(np.uint8) * 255).filter(blur))
+    out = fast_retina.enhance_finish(rgb, num, den, mask)
+    return None if out is None else Image.fromarray(out)
 
 
 def preprocess_image(img, size, do_enhance, tight_mask, mask_margin=0.02):

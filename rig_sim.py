@@ -57,6 +57,7 @@ from multiprocessing import Pool
 import numpy as np
 from PIL import Image
 
+import fast_retina  # Alejandro's C++ for _blur(), numpy when not built
 from preprocess import crop_black_border, eye_mask, enhance, pad_to_square
 
 SIM_VERSION = 1
@@ -118,6 +119,9 @@ def _blur(a, sigma):
     x = np.arange(-half, half + 1, dtype=np.float32)
     k = np.exp(-x ** 2 / (2 * sigma ** 2))
     k /= k.sum()
+    fast = fast_retina.blur(a, k)                     # src/retinafast.cpp when it is built; else the numpy below
+    if fast is not None:
+        return fast
     out = a
     for axis in (0, 1):
         pad = [(0, 0)] * out.ndim

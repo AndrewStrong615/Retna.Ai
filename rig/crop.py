@@ -47,6 +47,9 @@ from collections import deque
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fast_retina  # noqa: E402  (Alejandro's C++ for the slow step of crop_circle, numpy when not built)
+
 CALIB_VERSION = 1
 WORK_WIDTH = 240        # circle finding runs on a small copy of the frame (fast, and noise averages out)
 EXTENSIONS = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
@@ -200,7 +203,12 @@ def crop_circle(img, center, radius, margin=0.03, rotate180=True):
     side = max(2, int(round(2 * r)))
     left, top = int(round(cx - side / 2)), int(round(cy - side / 2))
     # Image.crop pads with black where the box leaves the frame.
-    a = np.asarray(img.convert("RGB").crop((left, top, left + side, top + side))).copy()
+    rgb = img if img.mode == "RGB" else img.convert("RGB")             # (convert would copy all 12 million pixels)
+    square = np.asarray(rgb.crop((left, top, left + side, top + side)))
+    fast = fast_retina.cut_disc(square, INSIDE_FLOOR, rotate180)       # src/retinafast.cpp when built; else numpy
+    if fast is not None:
+        return Image.fromarray(fast)
+    a = square.copy()
     yy, xx = np.mgrid[:side, :side]
     c = (side - 1) / 2
     inside = (yy - c) ** 2 + (xx - c) ** 2 <= (side / 2) ** 2

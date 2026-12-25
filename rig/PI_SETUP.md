@@ -636,6 +636,16 @@ python rig/fast_aim.py check
 python rig/aetheris_ui.py bench
 ```
 
+Faster photos (Alejandro's `src/retinafast.cpp`: saving the full-size photo, cutting out the circle, the 8 views, the
+heat map), once per Pi and again after `git pull` changes that file; without it the old code runs (same answers).
+`bench` prints old against new for each step:
+
+```bash
+cd ~/Retna.Ai && python fast_retina.py build
+python fast_retina.py check
+python fast_retina.py bench
+```
+
 Beeps (optional, `--beep buzzer`): ticks that speed up as the image comes in, quick ticks during the countdown, a
 rising chirp when it shoots. Part: a **passive** piezo buzzer (~$1; an active one ignores the tone and only buzzes).
 

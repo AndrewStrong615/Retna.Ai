@@ -1090,6 +1090,13 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `tests/scan_sentences.json` (884 sentences) old vs new. Exam findings are only a button: "macula flat" is not what the OCT showed. While a note is made again nothing dictated can be saved (`stale`). A box holds the set of
   pictures it was filled for (`image_revision`). Words not typed are sent with `words` (filled | picked) and the server
   takes them only while the note still offers them for that scan (`still_said`: 409 `words_changed`); a conversation with an open identity hold offers none. `ScanHint` = the line in the signing window (never blocks). About 1 box in 3 fills itself on fresh whole visits, 0 wrong. `tests/test_scan_reads.py`, `ehr/web/e2e/scans_real.js`, `scans_unit.mjs`.
+- `fast_retina.py` + `src/retinafast.cpp` (Alejandro; same pattern as rig/fast_aim.py: `build` once per machine, else the old
+  code runs, unchanged and kept as the reference): C++ for crop_circle, enhance, the 8 views, the heat-map overlay,
+  rig_sim._blur, saving full-size PNGs (packed in 4 pieces at once) and the weighted AUC of every bootstrap (analyze.auc, so
+  all tools that import it; scores are sorted once, not 2,000 times). Pixels are bit-identical (heat map: at most 1 off), AUC to
+  1e-12. `check` (also in selftest) and `bench` (old against C++). Whoever changes one of these functions in Python must
+  change the C++ too, or `check` fails. Aetheris also hands the kept burst frame straight to measure_frame instead of
+  reading the PNG back.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

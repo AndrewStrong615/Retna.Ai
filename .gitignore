@@ -35,7 +35,7 @@ venv/
 # Generated CAD files (rebuild with: python hardware/handheld_case.py)
 hardware/out/
 
-# Built per machine (rig/fast_sharpness.py build)
+# Built per machine (fast_retina.py, rig/fast_sharpness.py and rig/fast_aim.py build)
 src/*.so
 
 # Generated (python rig/esp32_screens.py export): the screens packed for the ESP32 sketch, ~2 MB of text

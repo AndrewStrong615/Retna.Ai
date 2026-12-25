@@ -84,6 +84,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 from crop import CALIB_VERSION, crop_circle, list_images  # noqa: E402  (numpy + Pillow only)
 from preprocess import preprocess_image  # noqa: E402  (numpy + Pillow only)
+import fast_retina  # noqa: E402  (Alejandro's C++ for the slow steps, numpy when not built)
 import heat_overlay  # noqa: E402  (numpy + Pillow only)
 
 BUNDLE_VERSION = 1
@@ -164,6 +165,12 @@ def eight_views(x):
     d = x.transpose(0, 1, 3, 2)
     views = [x, x[..., ::-1], x[..., ::-1, :], x[..., ::-1, ::-1], d, d[..., ::-1], d[..., ::-1, :], d[..., ::-1, ::-1]]
     return [np.ascontiguousarray(v) for v in views]
+
+
+def view_batch(x):
+    """One photo (1, 3, S, S) -> its 8 views as one batch (8, 3, S, S); src/retinafast.cpp when it is built."""
+    fast = fast_retina.eight_views(x[0])
+    return fast if fast is not None else np.concatenate(eight_views(x))
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -307,7 +314,7 @@ def score_photo_marks(model, x, views):
     if views == 1:
         s, f, cam, marks = model.with_marks(x)
         return s, f[0], cam[0], marks[0]
-    s, f, cam, marks = model.with_marks(np.concatenate(eight_views(x)))
+    s, f, cam, marks = model.with_marks(view_batch(x))
     return s, f[0], heat_overlay.combine_views(cam), marks[0]
 
 
@@ -334,7 +341,7 @@ def score_photo_cam(model, x, views):
     if views == 1:
         s, f, cam = model.with_cam(x)
         return s, f[0], cam[0]
-    s, f, cam = model.with_cam(np.concatenate(eight_views(x)))
+    s, f, cam = model.with_cam(view_batch(x))
     return s, f[0], heat_overlay.combine_views(cam)
 
 
@@ -355,7 +362,7 @@ def score_photo(model, x, views):
     if views == 1:
         s, f = model(x)
         return s, f[0]
-    batch = np.concatenate(eight_views(x))
+    batch = view_batch(x)
     s, f = model(batch)
     return s, f[0]
 
@@ -469,15 +476,18 @@ def print_id(frame):
     return head if head and tail.isdigit() else frame
 
 
-def measure_frame(path, model, bundle, calib, keep_dir=None, on_prepared=None):
+def measure_frame(path, model, bundle, calib, keep_dir=None, on_prepared=None, frame=None):
     """A frame file -> dict with the view scores (standardized), features and picture measures. Saves the
     processed JPEG into keep_dir (the same bytes the model read), so every answer can be looked at later.
     on_prepared(img), if given, is called with the processed photo before the model runs (the device screen
-    shows it while the model works: rig/aetheris)."""
+    shows it while the model works: rig/aetheris).
+    frame: the picture saved at `path`, when the caller still has it (rig/aetheris, right after the shot): a
+    full-size PNG takes longer to read back than to prepare."""
     t0 = time.perf_counter()
     timing = {}                                        # seconds per step, for `bench` (the answers do not use it)
     name = os.path.splitext(os.path.basename(path))[0]
-    frame = Image.open(path)
+    if frame is None:
+        frame = Image.open(path)
     frame.load()                                       # read and decode the file now, so it is timed on its own
     timing["load"] = time.perf_counter() - t0
     img, jpeg = prepare(frame, calib, bundle["prep"], timing)

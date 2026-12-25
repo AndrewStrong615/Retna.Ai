@@ -24,6 +24,8 @@ not a lesion detector, not proof that the model is right, and not a localisation
 import numpy as np
 from PIL import Image
 
+import fast_retina  # Alejandro's C++ for overlay(), numpy when not built
+
 # The colour ramp: (position 0..1, R, G, B). Dark purple at the low end (only reached when it is already
 # see-through), then red, orange, and yellow at full heat. Reads on the orange-red of a fundus photo and on
 # the device's near-black screen alike.
@@ -102,6 +104,9 @@ def overlay(photo, cam, scale, max_alpha=0.7, gamma=0.8, floor=None):
     size = photo.size[0]
     cam = np.asarray(cam, dtype=np.float64)
     heat = heat_of(upsample(cam, size) if cam.shape[0] != size else cam, scale, floor=floor)
+    fast = fast_retina.heat_mix(np.asarray(photo), heat, RAMP, max_alpha, gamma)     # src/retinafast.cpp when built
+    if fast is not None:
+        return Image.fromarray(fast)
     a = (heat ** gamma * max_alpha)[..., None]
     base = np.asarray(photo, dtype=np.float64)
     mixed = (1 - a) * base + a * colours(heat).astype(np.float64)
