@@ -378,6 +378,20 @@ for (const q of ['How old is she?', 'When was she first seen?', 'Who saw her las
   eq(((x) => [x.asks.map((a) => a.what), x.rest])(heard(q, true)), [['free'], ''], `asked by a press: ${q}`); }
 for (const s of ['Chart, who saw her last OCT?', 'Chart, who referred her to retina?', 'Chart, who is her surgeon.', 'Chart, who saw her last.', 'Chart, who saw her last left eye?', 'Chart, who referred her, left eye?']) eq(freely(s), null, `it stays in the text: ${s}`);
 for (const [q, what, eye] of [['Compare the last two OCTs of the right eye.', 'oct', 'OD'], ['Compare her OCTs', 'oct', null], ['Compare the OCTs, left eye.', 'oct', 'OS'], ['Compare the OCTs right eye', 'oct', 'OD'], ['Compare the visual fields, both eyes.', 'field', 'OU'], ['What did we inject last time, left eye.', 'injection', 'OS'], ['What was injected last time in the right eye?', 'injection', 'OD'], ['Compare the visual fields in the left eye', 'field', 'OS'], ['What was injected last time?', 'injection', null], ['What did we inject at the last visit?', 'injection', null]]) eq(heard(q, true).asks.map((x) => [x.what, x.eye]), [[what, eye]], q), eq(heard(q, true).rest, '', `nothing of it in the note: ${q}`);
+// ---- "what changed since the last visit?", "summarize the last three visits" (backend/tests/since_wordings.json)
+{ const W = JSON.parse(readFileSync(new URL('../../backend/tests/since_wordings.json', import.meta.url))), N = /^summarize the last (two|three|four|five) visits$/;
+  for (const q of W.last) for (const live of [true, false]) eq(heard(q, live).asks.map((x) => x.ask), ['what changed since the last visit'], `asked by a press: ${q}`);
+  for (const q of W.visits) eq(heard(q, false).asks.map((x) => N.test(x.ask)), [true], `asked by a press: ${q}`);
+  for (const q of W.taken) { const [f] = questions(q); eq([f?.what, f?.ask === 'what changed since the last visit' || N.test(f?.ask ?? ''), f && q.slice(0, f.start).trim()], ['free', true, q.startsWith('Lens') ? 'Lens clear both eyes.' : ''], `taken out of the dictation: ${q}`); }
+  for (const q of W.dictated) eq([questions(q).filter((x) => x.what === 'free').length, freely(q)?.ask], [0, undefined], `stays in the text: ${q}`);
+  // a finding behind the comma is dictated, also behind a question without a word that asks
+  for (const [q, rest] of [['Everything about the right eye, macula flat.', 'macula flat.'], ['Changes since the injection, less fluid.', 'less fluid.'], ['Any changes since the laser, cornea clear.', 'cornea clear.'], ['Everything about the right eye, and the left?', ''], ['Changes since the last visit, right eye?', '']]) eq(((x) => [x.asks.length, x.rest])(heard(q, true)), [1, rest], `press while dictating: ${q}`);
+  eq(joined("What's new since the last visit?", 'Sorry, since the laser.')?.words, "What's new since the laser.", 'another day behind "sorry" is offered as the question'); eq(joined('Why was timolol stopped?', 'Sorry, since yesterday more pain.'), null, 'and no complaint is');
+  for (const q of ['What changed since December 5, 2025 in the left eye.', 'Any changes since March 10, 2025, in the right eye.', 'What happened between January 3, 2025 and March 4, 2026 in the left eye.']) eq(((x) => [x.asks.map((a) => a.words), x.rest])(heard(q, true)), [[q], ''], `the comma of a date ends nothing: ${q}`);
+  eq(heard('What changed since March 10, 2025, cornea clear left eye.', true).rest, 'cornea clear left eye.', 'the next one does');
+  for (const [a, b] of [["What's new since the last visit?", 'Sorry, since the laser 20/40 right eye.'], ['Pressure before the laser?', 'Sorry, after.']]) eq(joined(a, b), null, `no question is offered: ${b}`);
+  eq(joined('What changed between the last two visits?', 'Sorry, since the laser.')?.words, 'What changed since the laser.', 'another day instead of "between"'); }
+
 // ---- "catch me up", "what is still open?": the same wordings the server knows (backend/tests/story_wordings.json)
 { const W = JSON.parse(readFileSync(new URL('../../backend/tests/story_wordings.json', import.meta.url)));
   for (const q of [...W.story, ...W.open]) for (const live of [true, false]) {

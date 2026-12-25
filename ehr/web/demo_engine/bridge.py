@@ -383,7 +383,7 @@ CALLS = {
     "alerts": (dict, _alerts),
     "listen": (listen.Heard, lambda conn, e, b, u: listen.listen(e, b, u, conn)),      # the visit assistant: today's words against the chart, and what is new since the last visit
     "recap": (dict, lambda conn, e, b, u: recap.recap(e, u, conn)),
-    "look-up": (look_up.Ask, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"]}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
+    "look-up": (look_up.Ask, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"]}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
     "over-time": (dict, lambda conn, e, b, u: over_time.build(conn.v["chart"], db.today(conn))),
     "stop-med": (dict, _stop),
     "filled": (dict, _filled),

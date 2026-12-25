@@ -23,6 +23,8 @@ const SAME: [RegExp, string][] = [
   [new RegExp(`^what did the (?:eye )?exam show${LAST}$`, "i"), "last exam"],
   [new RegExp(`^(?:any (?:eye )?(?:surger(?:y|ies)|operations?|procedures?|lasers?)|what (?:surgeries|operations|procedures|treatments) (?:has|have) ${SHE} had|(?:has|have) ${SHE} had (?:any )?(?:eye )?(?:surger(?:y|ies)|operations?|procedures?))$`, "i"), "show treatments"],
   [/^(?:what (?:is|was) the )?highest pressure ever$/i, "highest pressure"],
+  [new RegExp(`^(?:(?:(?:is |are )?(?:there )?(?:anything|something) (?:else )?(?:new|different|changed)|any(?:thing)? (?:changes|news)|(?:the )?changes|what(?: is|(?:'|\u2019)s| has)? (?:new|different|changed)|what changes)(?: (?:with|for|on|about) ${HER})?(?:,? (?:since|from) (?:(?:the|her|his|their|our) )?last (?:visit|exam|appointment|time)|,? since then)?)$`, "i"), "what changed since the last visit"],
+  [/^(?:(?:(?:give|show) me )?(?:a |the )?(?:quick |short |brief )*(?:summary|overview|recap) of|review|walk me through|go through|open|read(?: me)?|pull up|sum up) (?:(?:the|her|his|their) )?last (two|three|four|five) visits$/i, "summarize the last $1 visits"],
   [new RegExp(`^(?:(?:get|bring) me up to (?:speed|date)|(?:(?:show|give) me )?(?:a |the )?(?:quick |short |brief )*(?:summary|overview|recap|timeline|run ?down)(?: (?:on|about|of|for) ${HER})?|(?:her|his|their) (?:whole |full |eye )*(?:story|timeline|summary|overview|background)|(?:what is |what(?:'|\u2019)s )?(?:her|his|their) (?:eye |ocular |whole )?(?:history|story)|(?:tell me )?about ${HER}|who is this(?: patient)?|what (?:do|should) i (?:need to )?know about ${HER}|what(?: is|(?:'|\u2019)s) going on with ${HER}|(?:catch|fill) me (?:up|in)|(?:remind me )?who ${HER} is|catch me up (?:on|for|with) (?:the |her |his )?(?:right|left|both) eyes?)$`, "i"), "catch me up"],
   [new RegExp(`^(?:(?:(?:are|is) there |has ${SHE} )?(?:any |the |all |show )*${OPEN} (?:items|things|tasks|orders|referrals)|(?:is |are )?(?:there )?(?:anything|something) (?:is )?(?:still )?${OPEN}(?: (?:for|on|with) ${HER})?|(?:what|which) (?:orders|referrals|tasks|orders and referrals) are (?:still )?${OPEN}|are (?:all )?(?:the |her |his )?(?:orders|referrals|tasks) (?:done|finished|complete|still open|open)|what(?: is|(?:'|\u2019)s) left to (?:do|be done)|what (?:still )?(?:needs|has) to be done|what are we (?:still )?waiting for)(?: now| today)?$`, "i"), "what is still open"],
 ];
@@ -35,6 +37,7 @@ const known = (s: string): Found | null => { if (POLITE.test(s)) return null; co
 
 const FILLER = /^(?:[\s.,!?]|\b(?:um+|uh+|hm+|mm+|er|erm|so|okay|ok|and|the|you|thanks?|thank you|very much|please|bye)\b)*$/i, POLITE = /^[\s.,!?]*(?:please|(?:ok(?:ay)?,? )?(?:thanks|thank you)(?: a lot| very much| so much)?)[\s.,!?]*$/i, OFF = /^(?:never ?mind|cancel(?: that)?|stop)[.!]*$/i;
 const ASK = /^(?:what|when|why|who|which|how|where|was|were|did|does|do|has|have|had|is|are|any|show|open (?:the|her|his|up)|find|tell me|give me|pull|bring|compare|list|look|search|check|latest|last|lowest|previous|can you|could you|(?:can|could|may) (?:she|he|they|the patient|this patient) (?:still )?(?:take|use|tolerate))\b/i, MARK = /\?\s*$/;
+const BROAD = /^(?:(?:tell me |show me )?(?:everything|all) (?:about|on|for) |(?:(?:any|the|all) )*changes (?:since|after|in)\b)/i;      // questions without a word that asks
 const asking = (s: string) => ASK.test(s.replace(HELLO, "").trim()), marked = (s: string) => MARK.test(s) && /[a-z]/i.test(s);
 const terms = new Set([...TERMS.map((w) => w.toLowerCase()), ..."lids lid lashes conj lens lenses iris iol pciol pseudophakia pseudophakic phakic cell cells flare ulcer ulcers clear flat normal quiet trace drusen fluid edema hemorrhage hemorrhages guttata guttae scar plus tear tears attached detached cup disc discs pink sharp stable worse better assessment impression plan return start stop continue refer pvd ns rapd pupil pupils abrasion blepharitis visual repeat chalazion membrane floaters injected follow".split(" ")]);
 const STATE = /\b(?:clear|flat|normal|quiet|deep|round|reactive|intact|pink|sharp|healthy|unremarkable|plus|trace|injected|attached|detached|ulcers?|edema|drusen|hemorrhages?|scars?|abrasion|infiltrate|tears?|fluid|cells?|flare)\b/i;
@@ -65,7 +68,8 @@ function corrected(q: Found, s: string, more: boolean): Found | null {
 const tail = (raw: string, end: string) => { let i = raw.length, n = end.replace(/\s/g, "").length; while (i > 0 && n > 0) { i--; if (/\S/.test(raw[i]) && !GAP.test(raw[i])) n--; } while (i > 0 && (GAP.test(raw[i - 1]) || (raw[i - 1] === " " && i > 1 && GAP.test(raw[i - 2])))) i--; return raw.slice(i); };
 /** A question, and behind a comma something that corrects it or is dictated. `rest` = how much of the end that is. */
 function before(s: string): { q: Found; rest: number } | null {
-  let eyed: { q: Found; rest: number } | null = null, all = [...s.matchAll(SEP)];
+  let eyed: { q: Found; rest: number } | null = null, all = [...s.matchAll(SEP)].filter((m) => !(/\b[a-z]{3,9}\.? \d{1,2}(?:st|nd|rd|th)?$/i.test(s.slice(0, m.index)) && /^(?:19|20)\d\d\b/.test(s.slice(m.index + m[0].length))));      // the comma of "March 10, 2025" ends nothing
+ 
   for (const m of [...all].reverse()) {
     const front = s.slice(0, m.index).trim(), rest = s.slice(m.index + m[0].length), q = known(front); if (!q) continue;
     const fix = corrected(q, rest, false); if (fix && SORRY.test(rest)) return { q: { ...fix, words: s.trim() }, rest: 0 };
@@ -75,7 +79,7 @@ function before(s: string): { q: Found; rest: number } | null {
     return { q, rest: rest.length };
   }
   if (eyed) return eyed;
-  if (asking(s)) for (const m of all) { const rest = s.slice(m.index + m[0].length); if (beside(rest) || closed(s.slice(0, m.index).trim(), rest)) { const words = s.slice(0, m.index).trim(), a = words.split(SEP), eye = a.length > 1 && eyeOf(a.at(-1)!) && !names.test(rest.split(/[,.]/)[0]); return { q: free(eye ? words.slice(0, words.lastIndexOf(a.at(-1)!)).replace(/[\s,;:]+$/, "") : words), rest: rest.length + (eye ? s.slice(words.lastIndexOf(a.at(-1)!), m.index + m[0].length).length : 0) }; } }
+  if (asking(s) || BROAD.test(s.replace(HELLO, "").trim())) for (const m of all) { const rest = s.slice(m.index + m[0].length); if (beside(rest) || closed(s.slice(0, m.index).trim(), rest)) { const words = s.slice(0, m.index).trim(), a = words.split(SEP), eye = a.length > 1 && eyeOf(a.at(-1)!) && !names.test(rest.split(/[,.]/)[0]); return { q: free(eye ? words.slice(0, words.lastIndexOf(a.at(-1)!)).replace(/[\s,;:]+$/, "") : words), rest: rest.length + (eye ? s.slice(words.lastIndexOf(a.at(-1)!), m.index + m[0].length).length : 0) }; } }
   return null;
 }
 const free = (words: string): Found => ({ what: "free", eye: null, words, start: 0, end: 0 });
@@ -130,5 +134,6 @@ export function joined(before: string, said: string): Found | null {
   const s = said.trim(), t = s.replace(SORRY, ""), and = s.replace(/^and\s+/i, ""), ask = (x: string) => heard(x, false).asks.at(-1) ?? null; if (!s) return null;
   if (/\b(?:the|before|after|in|of|on|since|an?|her|his|for|to|and|with|under|at)[\s.?\u2026]*$/i.test(before) && s.split(/\s+/).length <= 6 && !exam(s)) return ask(`${before.replace(/[\s.?\u2026]+$/, "")} ${s}`);
   if (eyeOf(s) || eyeOf(and) || (t !== s && (eyeOf(t) || known(t))) || (and !== s && known(and))) return ask(`${before.replace(/[\s.?]+$/, "")}. ${s}`);
+  const back = /\b(?:since|after|before|between)\b(?!.*\b(?:since|after|before)\b)/i; if (t !== s && /^(?:since|after|before) \w+ ?\w/i.test(t) && !/\d\/\d/.test(t) && back.test(before) && !exam(t)) return ask(before.slice(0, before.search(back)) + t);      // "What is new since the last visit? Sorry, since the laser."
   return /^[^.!?]{1,80}\?$/.test(s) ? known(s) ?? ask(`${before.replace(/[\s.?]+$/, "")} ${s}`) : null;
 }

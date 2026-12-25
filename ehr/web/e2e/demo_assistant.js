@@ -27,7 +27,7 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
   const signIn = async (p) => { await p.goto(B + '/'); await p.fill('input[autocomplete=username]', 'provider@demo.example'); await p.fill('input[type=password]', 'x'); await p.click('button:has-text("Continue")');
     await p.fill('input[autocomplete=one-time-code]', '123456'); await p.click('button:has-text("Sign in")'); await p.waitForURL(/worklist/); };
   const open = async (name) => { await page.goto(B + '/worklist/'); await page.locator(`button:has-text("${name}")`).first().click(); await page.waitForURL(/\/visit\//); await box.waitFor(); };
-  const press = async (q) => { await page.getByTestId('ask-by-press').locator(`button:has-text("${q}")`).click(); };
+  const press = async (q) => { await page.getByTestId('ask-by-press').getByRole('button', { name: q, exact: true }).click(); };
   const answered = (rx) => page.waitForFunction((s) => new RegExp(s, 'i').test([...document.querySelectorAll('[data-testid=answer]')].map((x) => x.innerText).join(' ')), rx.source);
   try {
     await signIn(page);
@@ -63,6 +63,8 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     await press('Catch me up'); await page.getByTestId('story').waitFor(); { const t = await page.getByTestId('story').innerText(); ok(/timolol 0\.5%.*Came off: burning/s.test(t) && /penicillin/.test(t) && /hydroxychloroquine/.test(t) && /missed/.test(t), 'her whole record on one page: ' + t.replace(/\n+/g, ' | ').slice(0, 400)); }
     if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/demo_story.png` }); await page.getByTestId('record-close').click();
     await press('What is still open?'); await page.getByTestId('story-open').waitFor(); ok(!await page.getByTestId('story-OD').count(), 'what is still open: ' + (await page.getByTestId('story-open').innerText()).replace(/\n+/g, ' | ').slice(0, 200)); await page.getByTestId('record-close').click();
+    await press('What changed since the last visit?'); await page.getByTestId('since').waitFor(); { const t = await page.getByTestId('since').innerText(); ok(/^Since the last signed visit here, /.test(t) && /prednisolone/.test(t) && /Missed appointment/.test(t), 'what changed since the last visit: ' + t.replace(/\n+/g, ' | ').slice(0, 500)); }
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/demo_since.png` }); await page.getByTestId('record-close').click();
     await press('Why was timolol stopped?'); await page.waitForFunction(() => /Stopped on .*: /.test(document.querySelector('[data-testid=record-sheet]')?.textContent ?? '')); ok(true, 'why a drop was stopped, by a press'); await page.getByTestId('record-close').click();
     await press('Last visit?'); await page.getByTestId('record-sheet').waitFor(); ok(/continue latanoprost/.test(await page.getByTestId('record-sheet').innerText()), 'the last visit opens'); await page.getByTestId('record-close').click();
 
