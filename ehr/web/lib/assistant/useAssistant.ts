@@ -106,7 +106,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     let kept: Left = null;
     if (qs.length && (hangs(w.transcript, text, qs[0]) || (!waits && !same))) { const q = qs.at(-1)!; kept = { words: q.words, why: waits ? "part" : "went on", q }; qs = []; }
     // "Chart, last pressure right eye." and then "18 today.": it was the label of that value, and a value without its label could be taken for another one
-    if (soon && l && !l.back && valueFirst(text, l.what, w.transcript, l.eye)) { l.back = true; setAsked((a) => a.map((x) => (x.id === l.id ? { ...x, back: true } : x))); kept = { words: l.words, why: "value" }; text = `${l.words.replace(/[.?!,\s]*$/, ".")} ${text}`; qs = []; }
+    if (soon && l && !l.back && valueFirst(text, l.what !== "free" ? l.what : /\b(?:pressures?|iop)\b/i.test(l.words) ? "pressure" : /\bvision\b/i.test(l.words) ? "vision" : l.what, w.transcript, l.eye)) { l.back = true; setAsked((a) => a.map((x) => (x.id === l.id ? { ...x, back: true } : x))); kept = { words: l.words, why: "value" }; text = `${l.words.replace(/[.?!,\s]*$/, ".")} ${text}`; qs = []; }
     const eye = soon && l && !l.eye && !["visit", "exam", "medicines", "allergies", "missing", "treatments"].includes(l.what) ? eyeAlone(text) : null, open = passed(text), unknown = unclear(text);
     setLeft(kept ?? (eye ? { words: eye, why: "eye" } : unknown ? { words: unknown, why: "unknown", q: { what: "free", eye: null, words: unknown, start: 0, end: 0 } } : open ? { words: open.words, why: "went on", q: open } : null));
     const rest = without(text, qs), asks = qs.filter((q) => q !== same);

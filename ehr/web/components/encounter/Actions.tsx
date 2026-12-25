@@ -167,7 +167,7 @@ export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms:
       else if (w.open && r.blockers.length && r.blockers.every((b) => b.group === "state")) { e.preventDefault(); wanted.current = { id: w.enc?.encounter_id, at: Date.now(), by: e }; }
     };
     // Nothing is open but a save or check of a moment (it comes and goes with every answer): the press is kept for it and never lost. Anything else pressed meanwhile ends it.
-    const other = (e: Event) => { if (e !== wanted.current?.by && !["Control", "Meta"].includes((e as KeyboardEvent).key)) wanted.current = null; };
+    const other = (e: Event) => { if (e !== wanted.current?.by && !(e as KeyboardEvent).repeat && !["Control", "Meta"].includes((e as KeyboardEvent).key)) wanted.current = null; };
     window.addEventListener("keydown", on); window.addEventListener("keydown", other); window.addEventListener("pointerdown", other);
     return () => { window.removeEventListener("keydown", on); window.removeEventListener("keydown", other); window.removeEventListener("pointerdown", other); };
   }, [w.open, r.ready, r.blockers, submitting, w.note, w.enc?.encounter_id]);

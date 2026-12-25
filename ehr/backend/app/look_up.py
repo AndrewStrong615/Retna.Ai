@@ -39,7 +39,7 @@ FAMILIES = [(re.compile(rf"\b(?:{a})\b", I), f) for a, f in (
 FAMILY_WORDS = {"corticosteroid": r"(?:cortico)?steroids?", "beta blocker": r"beta[- ]?blockers?", "nsaid": r"nsaids?", "latanoprost": r"prostaglandins?|bimatoprost|lumigan|travoprost|travatan|tafluprost|zioptan|vyzulta",
                 "fluoroquinolone": r"antibiotics?", "sulfa": r"sulfa", "acyclovir": r"anti-?virals?"}
 # "right pressure", "left cataract": an eye, too. Taking one for an eye that is none does no harm: nothing is left out for its eye, the other one only stands below and says so
-_EYE = [("OU", re.compile(r"\b(?:both eyes?|each eye|either eye|o\.?u\.?)(?!\w)", I)), ("OD", re.compile(r"\b(?:(?:(?:in|on|of|for) )?(?:the |her |his )?right(?: eye| side)?(?!\s+(?:now|away|after|before))|o\.?d\.?)(?!\w)", I)),
+_EYE = [("OU", re.compile(r"\b(?:both eyes?|each eye|either eye|o\.?u\.?)(?!\w)", I)), ("OD", re.compile(r"\b(?:(?:(?:in|on|of|for) )?(?:the |her |his )?right(?: eye| side)?(?!\s+(?:now|away|after|before|when|at the time))|o\.?d\.?)(?!\w)", I)),
         ("OS", re.compile(r"\b(?:(?:(?:in|on|of|for) )?(?:the |her |his )?left(?: eye| side)?(?!\s+(?:without|before|the|after))|o\.?s\.?)(?!\w)", I))]
 # words that ask and look for nothing by themselves
 SMALL = set("""far apart a an the and or of in on at to for from with by about into over than as is are was were be been being am do does did done has have had having can could would should will shall may might must

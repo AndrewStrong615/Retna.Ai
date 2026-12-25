@@ -42,7 +42,9 @@ def test_before_and_after_a_laser(q):
 
 @pytest.mark.parametrize("q", ["What was the pressure when timolol was stopped?", "pressure after stopping timolol", "pressure since she came off timolol", "did the pressure go up after we stopped timolol", "pressure after Timoptic was stopped"])
 def test_after_a_drop_was_stopped(q):
-    assert lines(q)[:4] == ["timolol 0.5%: off the list Mar 10, 2026", "Before: 21 (Sep 10, 2025)", "That day: 17 (Mar 10, 2026)", "After: 16* (Sep 12, 2026)"]
+    got = [x for x in lines(q) if x != "Timoptic itself is not on file here; this holds the same drug"]
+    assert ("Timoptic" in q) == (len(got) < len(lines(q)))
+    assert got[:4] == ["timolol 0.5%: off the list Mar 10, 2026", "Before: 21 (Sep 10, 2025)", "That day: 17 (Mar 10, 2026)", "After: 16* (Sep 12, 2026)"]
 
 
 @pytest.mark.parametrize("q", ["What was the pressure on timolol?", "pressure while she was on timolol", "pressure while using timolol drops", "pressure during timolol"])
@@ -249,3 +251,70 @@ def test_more_ordinary_wordings(q):
 def test_the_eye_of_the_laser_is_not_the_eye_of_the_number():
     assert ask("pressure in the left eye after the laser in the right eye")["worked"] is None
     assert ask("pressure in the right eye after the laser")["worked"]
+
+
+DROP = "timolol 0.5%"
+
+
+def test_the_same_drug_as_a_drop_and_as_an_implant():
+    rows, drop, shot = [("2024-01-10", "16"), ("2024-06-10", "35"), ("2025-02-10", "18")], [("dexamethasone 0.1%", "2024-03-01", "2024-07-01")], [("2025-01-10", SHOT, "dexamethasone")]
+    x = _of("highest pressure since starting dexamethasone drops", rows, shot, drop)
+    assert "Highest after that day: 35" in x and "Intravitreal injection: dexamethasone, Jan" not in x.split("Also")[0]
+    x = _of("pressure before dexamethasone", rows, shot, drop)
+    assert "Jan 10, 2025 | Before: 35" in x and "on the list since Mar 1, 2024, until Jul 1, 2024 | Before: 16" in x
+
+
+def test_every_time_a_drop_stood_on_the_list_counts():
+    rows = [("2022-03-01", "38")] + [(f"202{y}-03-01", "30") for y in (3, 4, 5)] + [("2026-03-01", "20")]
+    drops = [(DROP, f"202{y}-02-01", f"202{y}-04-01") for y in (2, 3, 4, 5, 6)]
+    x = _of("highest pressure on timolol", rows, (), drops)
+    assert x.startswith("timolol: 5 times on the list | Highest while it was listed, after each first day: 38 (Mar 1, 2022), measured 5 times")
+    assert "Highest after that day: 38" in _of("highest pressure since starting timolol", rows, (), drops) and "the first of 5" in _of("highest pressure since starting timolol", rows, (), drops)
+
+
+def test_a_brand_on_file_is_that_brand():
+    shots = [("2023-02-10", SHOT, "ranibizumab (Lucentis)"), ("2023-04-10", SHOT, "ranibizumab (Lucentis)"), ("2025-01-10", SHOT, "ranibizumab implant (Susvimo)")]
+    assert _of("vision since switching to Susvimo", SEEN, shots).startswith(f"{SHOT}: ranibizumab implant (Susvimo), Jan 10, 2025 |")
+    assert _of("vision since starting ranibizumab", SEEN, shots).startswith(f"{SHOT}: ranibizumab (Lucentis), Feb 10, 2023, the first of 3")
+    assert "Byooviz itself is not on file here" in _of("vision since starting Byooviz", SEEN, shots)
+
+
+def test_stopped_only_when_nothing_of_it_went_on():
+    rows = [("2023-01-01", "30"), ("2023-06-01", "17")]
+    x = _of("pressure after stopping latanoprost", rows, (), [("Xalatan", "2022-01-01", "2023-03-01"), ("latanoprost 0.005%", "2023-03-01", None)])
+    assert "Not counted: Xalatan (it went on as latanoprost 0.005%), off the list Mar 1, 2023" in x and "17" not in x
+    assert "After: 17" in _of("pressure after stopping Xalatan", rows, (), [("Xalatan", "2022-01-01", "2023-03-01"), ("latanoprost 0.005%", "2023-03-01", None)])
+
+
+def test_injections_beside_the_eye_and_those_nobody_can_place():
+    ken = [(on, "Sub-Tenon injection", "triamcinolone (Kenalog)") for on in ("2023-01-10", "2023-04-10")]
+    assert "2 injections of kenalog, this eye" in _of("how far apart were the Kenalog injections", (), ken) and "90 days after" in _of("how often does she get Kenalog", (), ken)
+    assert _of("how often does she get timolol", (), (), [(DROP, "2023-01-01", None)]) == ""
+    x = _of("vision before the first Avastin", SEEN, [("2023-02-10", SHOT, None), ("2023-06-10", SHOT, "Avastin")])
+    assert "Not counted: Intravitreal injection, drug not recorded Feb 10, 2023" in x
+    x = _of("how far apart were the injections", (), [("2023-03-10", "Injection", "Avastin"), ("2023-06-10", SHOT, "Avastin"), ("2023-07-10", SHOT, "Avastin")])
+    assert "2 injections into this eye" in x and "Not counted: Injection: Avastin Mar 10, 2023" in x
+
+
+def test_smaller_ones_of_the_second_review():
+    rows = [("2023-01-01", "12"), ("2023-07-01", "18"), ("2023-12-01", "soft")]
+    lasers = [("2023-02-10", "Argon laser trabeculoplasty", None), ("2023-08-10", "Laser trabeculoplasty (SLT)", None)]
+    assert _of("pressure before the first SLT", rows, lasers).startswith("Laser trabeculoplasty (SLT), Aug 10, 2023 | Before: 18")
+    assert "Argon laser trabeculoplasty, Feb 10, 2023, the first of 2" in _of("pressure before the laser trabeculoplasty", rows, lasers)
+    assert "Without a number to compare: soft (Dec 1, 2023)" in _of("highest pressure after the SLT", rows, lasers)
+    assert "Worst after that day: 20/1000" in _of("worst vision after the vitrectomy", [("2024-01-01", "20/40"), ("2024-02-01", "20/1000")], [("2023-01-01", "Vitrectomy", None)])
+    assert "That day: not measured at a signed visit" in _of("pressure on the day of the SLT", rows, lasers)
+    assert _of("How high is the pressure?", rows) == "" and _of("Is the pressure above 20?", rows) == "" and _of("is the pressure ever above 17", rows)
+    w = ask("What was the pressure right when we started timolol?")["worked"]
+    assert w and {e["eye"] for e in w["eyes"]} == {"OD", "OS"}
+
+
+@pytest.mark.parametrize("q", ["when was the pressure highest", "highest pressure on record", "highest pressure she's had", "was the pressure ever 30 or higher", "was the pressure ever over thirty", "pressure ever above twenty five", "pre-laser IOP", "IOP post SLT",
+                              "how many weeks apart are the injections", "what's the interval between injections", "pressure at the first injection"])
+def test_and_more_ordinary_wordings(q):
+    assert _of(q, [("2024-01-01", "40"), ("2024-05-01", "15")], [("2024-03-01", "SLT", None), ("2024-03-02", SHOT, "Avastin"), ("2024-04-02", SHOT, "Avastin")])
+
+
+@pytest.mark.parametrize("q", ["pressure without drops", "pressure at home", "average pressure after the laser", "pressure in the morning", "pressure in the 30s", "pressure in clinic after the laser", "difference in pressure after the laser", "pressure except after the laser"])
+def test_a_word_that_changes_the_question_leaves_it_to_the_entries(q):
+    assert _of(q, [("2024-01-01", "40"), ("2024-05-01", "15")], [("2024-03-01", "SLT", None)]) == ""

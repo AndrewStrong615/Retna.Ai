@@ -22,11 +22,11 @@ _SMALL = re.compile(r"\b(?:the|a|an|her|his|their|she|he|they|patients?|patient 
 _M = r"(?P<m>(?:intraocular )?(?:pressures?|iops?|i o p|tensions?)|visions?|(?:best corrected )?visual acuit(?:y|ies)|bcva|best corrected vision|acuit(?:y|ies)|v ?a|sight)(?: readings?| numbers?| values?| measurements?)?"
 _A = r"(?P<a>highest|lowest|best|worst|maximum|minimum|max|min|peak)"
 _NTH = r"(?:(?P<nth>first|last|latest|most recent|newest|previous) )?"
-_KIND = r"(?P<shot>(?:intravitreal )?(?:injections?|shots?)(?: treatments?)?)|(?P<slt>slt|selective laser(?: trabeculoplasty)?|laser trabeculoplasty)|(?P<lpi>lpi|(?:laser )?(?:peripheral )?iridotomy)|(?P<yag>yag(?: laser)?(?: cap(?:sulotomy)?)?|capsulotomy)|(?P<prp>prp|panretinal(?: laser)?(?: photocoagulation)?)|(?P<laser>lasers?(?: treatments?)?)|(?P<cataract>(?:cataract|phaco)(?: surgery| surgeries| operation| extraction)?)|(?P<operation>surgery|surgeries|operations?)"
+_KIND = r"(?P<shot>(?:intravitreal )?(?:injections?|shots?)(?: treatments?)?)|(?P<slt>slt|selective laser(?: trabeculoplasty)?)|(?P<ltp>laser trabeculoplasty|trabeculoplasty)|(?P<lpi>lpi|(?:laser )?(?:peripheral )?iridotomy)|(?P<yag>yag(?: laser)?(?: cap(?:sulotomy)?)?|capsulotomy)|(?P<prp>prp|panretinal(?: laser)?(?: photocoagulation)?)|(?P<laser>lasers?(?: treatments?)?)|(?P<cataract>(?:cataract|phaco)(?: surgery| surgeries| operation| extraction)?)|(?P<vit>(?:pars plana )?vitrectomy|ppv)|(?P<trab>trabeculectomy|trab)|(?P<operation>surgery|surgeries|operations?)"
 _DRUG = r"(?P<drug>[a-z][a-z0-9 ]{2,38}?)"
 _BEGAN, _ENDED = r"(?:start(?:ed|ing)?|switch(?:ed|ing) to|chang(?:ed|ing) to|beg[iau]n(?:ning)?|added|adding)", r"(?:stop(?:ped|ping)?|quit(?:ting)?|discontinu(?:ed|ing)|came off|coming off|off)"
 _EVENT = rf"{_NTH}(?:(?:{_BEGAN} (?:on )?)?(?:{_KIND})(?: {_BEGAN})?|{_ENDED} (?P<d1>[a-z][a-z0-9 ]{{2,38}}?)|(?P<d2>[a-z][a-z0-9 ]{{2,38}}?) {_ENDED}|(?:{_BEGAN} (?:on )?)?{_DRUG}(?: {_BEGAN})?)"
-_REL = r"(?P<r>before and after|right before|just before|shortly before|before|prior to|right after|just after|shortly after|(?:day|week|month) after|after|following|since|from|around|at time|on day|day|when on|when taking|when using|when|with|without|while on|while taking|while using|during|on|taking|using)"
+_REL = r"(?P<r>before and after|pre|post|right before|just before|shortly before|before|prior to|right after|just after|shortly after|(?:day|week|month) after|after|following|since|from|around|at time|at|on day|day|when on|when taking|when using|when|with|without|while on|while taking|while using|during|on|taking|using)"
 _CHANGE = r"(?:(?: ?\b(?:go|goes|going|gone|went|come|came|get|got|gotten|drop|dropped|rise|risen|rose|fall|fallen|fell|change|changed|improve|improved|respond|responded|do|doing|done|better|worse|up|down|higher|lower|develop|developed|behave|behaved|happened|to)\b)*)"
 _N = r"(?P<n>\d{1,2})"
 FORMS = [("around", re.compile(p, re.I)) for p in (
@@ -36,18 +36,22 @@ FORMS += [("beyond", re.compile(p, re.I)) for p in (
     rf"(?:when |first time |last time |first |last |many times |often |times |days )*(?:{_CHANGE} ?){_M}{_CHANGE}(?: last| first)? (?P<side>above|over|higher than|greater than|more than|at least|below|under|less than|lower than|at most) {_N}(?: mm ?hg)?",
     rf"(?:when |first time |last time |many times |often |times )*(?P<side>above|over|below|under) {_N}(?: mm ?hg)? {_M}")]
 FORMS += [("apart", re.compile(p, re.I)) for p in (
-    rf"(?:far apart|(?:many )?(?:time|days|weeks|months|long) between|intervals? between|gaps? between|spacing between|spacing|often get|often getting|often got|often gets) (?:last two |last few |last |all |two )?(?:{_DRUG} )?(?P<shot>(?:intravitreal )?(?:injections?|shots?))",
+    rf"(?:(?:far|many days|many weeks|many months) apart|(?:many )?(?:time|days|weeks|months|long) between|intervals? between|gaps? between|spacing between|spacing|often get|often getting|often got|often gets) (?:last two |last few |last |all |two )?(?:{_DRUG} )?(?P<shot>(?:intravitreal )?(?:injections?|shots?))",
     rf"often (?:get|getting|got|gets|given) {_DRUG}",
     r"(?P<shot>(?:injection|shot|treatment) (?:intervals?|spacing|dates)|(?:injections?|shots?) (?:apart|intervals?|spaced))")]
-FORMS += [("stretch", re.compile(rf"{_A} {_M}{_CHANGE}", re.I)), ("stretch", re.compile(rf"{_M}{_CHANGE}", re.I))]
-_NAMES = {"slt": r"trabeculoplasty|\bslt\b", "lpi": r"iridotomy|\blpi\b", "yag": r"^(?!.*iridotomy).*(?:capsulotomy|\byag\b)", "prp": r"panretinal|\bprp\b", "laser": r"laser|trabeculoplasty|iridotomy|capsulotomy|photocoagulation|\b(?:slt|lpi|yag|prp)\b",
-          "cataract": r"cataract|phaco", "operation": r"surgery|operation|cataract|phaco|vitrectomy|trabeculectomy|trabeculotomy|goniotomy|canaloplasty|\bvalve\b|ahmed|baerveldt|detachment repair|retinopexy|\b(?:dmek|dsaek|dsek|dalk|pkp)\b|hydrus|\bxen\b|blepharoplasty|ptosis repair|\btube\b|shunt|stent|graft|buckle|extraction|keratoplasty|excision", "shot": r"intravitreal"}
-_WORD = {"shot": "injection into the eye", "slt": "laser trabeculoplasty", "lpi": "laser iridotomy", "yag": "YAG capsulotomy", "prp": "panretinal laser", "laser": "laser", "cataract": "cataract surgery", "operation": "operation"}
+FORMS += [("stretch", re.compile(rf"{_A} {_M}{_CHANGE}", re.I)), ("stretch", re.compile(rf"(?:when )?{_M}{_CHANGE} {_A}", re.I)), ("stretch", re.compile(rf"{_M}{_CHANGE}", re.I))]
+_NAMES = {"slt": r"^(?!.*(?:argon|\balt\b)).*(?:trabeculoplasty|\bslt\b)", "ltp": r"trabeculoplasty|\b(?:slt|alt)\b", "lpi": r"iridotomy|\blpi\b", "yag": r"^(?!.*iridotomy).*(?:capsulotomy|\byag\b)", "prp": r"panretinal|\bprp\b", "laser": r"laser|trabeculoplasty|iridotomy|capsulotomy|photocoagulation|\b(?:slt|lpi|yag|prp)\b",
+          "cataract": r"cataract|phaco", "vit": r"vitrectomy|\bppv\b", "trab": r"trabeculectomy|\btrab\b", "operation": r"surgery|operation|cataract|phaco|vitrectomy|trabeculectomy|trabeculotomy|goniotomy|canaloplasty|\bvalve\b|ahmed|baerveldt|detachment repair|retinopexy|\b(?:dmek|dsaek|dsek|dalk|pkp)\b|hydrus|\bxen\b|blepharoplasty|ptosis repair|\btube\b|shunt|stent|graft|buckle|extraction|keratoplasty|excision", "shot": r"intravitreal"}
+_WORD = {"ltp": "laser trabeculoplasty", "shot": "injection into the eye", "slt": "SLT", "lpi": "laser iridotomy", "yag": "YAG capsulotomy", "prp": "panretinal laser", "laser": "laser", "cataract": "cataract surgery", "operation": "operation", "vit": "vitrectomy", "trab": "trabeculectomy"}
 _LOW = {"CF": 1.9, "HM": 2.3, "LP": 2.7, "NLP": 3.0}      # web/lib/encounter/trend.ts has the same order
 
 
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}
+_ONES = {w: i + 1 for i, w in enumerate("one two three four five six seven eight nine".split())}
+_NUMBER = re.compile(rf"\b({'|'.join(_TENS)})(?: ({'|'.join(_ONES)}))?\b")
 _DURING = ("on", "while on", "when on", "taking", "using", "while taking", "while using", "when taking", "when using", "with", "during")
-_EARLY = ("before", "prior to", "right before", "just before", "shortly before")
+_EARLY = ("before", "pre", "prior to", "right before", "just before", "shortly before")
+_FORM = {"drop", "drops", "injection", "injections", "shot", "shots", "intravitreal", "acetate", "maleate", "tartrate", "sodium", "hydrochloride"}
 _WORDS = {"high": "Highest", "low": "Lowest", "best": "Best", "worst": "Worst"}
 
 
@@ -92,9 +96,14 @@ def understand(text: str) -> Asked | None:
     for sign, word in ((">=|≥", " at least "), ("<=|≤", " at most "), (">", " above "), ("<", " below ")):
         text = re.sub(sign, word, text)
     t = re.sub(r"[^a-z0-9.%/ ]+", " ", text.lower().replace("'", " ").replace("’", " ")).replace(".", " ")
+    if re.match(r"(?:how (?:high|low|good|bad) )?(?:is|are)\b", " ".join(t.split())) and " ever " not in t:
+        return None                         # "is the pressure above 20?" asks about today
+    t = re.sub(r"\bs\b", " ", _NUMBER.sub(lambda x: str(_TENS[x[1]] + (_ONES[x[2]] if x[2] else 0)), t))
+    t = re.sub(r"\b(?:right|just) (when|at)\b", r"\1", t)
+    t = re.sub(r"\b(\d{1,2}) (?:or|and) (higher|more|above|greater|up|lower|less|below|under)\b", lambda x: f"at {'least' if x[2] in ('higher', 'more', 'above', 'greater', 'up') else 'most'} {x[1]}", t)
     t = re.sub(r"\bt ?max\b", "highest pressure", re.sub(r"\bhow (high|low)\b", r"\1est", " ".join(t.split())))
     t = _FILL.sub("", t + " ")
-    t = " ".join(_SMALL.sub(" ", t).split())
+    t = re.sub(r" (?:on record|on file|recorded|measured)$", "", " ".join(_SMALL.sub(" ", t).split()))
     if not t or len(t) > 140:
         return None
     for form, rx in FORMS:
@@ -131,7 +140,7 @@ def understand(text: str) -> Asked | None:
 def _height(v) -> float | None:
     """Higher = sees better; None = has no place in an order."""
     s = str(v or "").strip()
-    if m := re.fullmatch(r"20/([1-9]\d{1,2})(?: ([+-]\d))?", s):
+    if m := re.fullmatch(r"20/([1-9]\d{1,3})(?: ([+-]\d))?", s):
         return -(math.log10(int(m[1]) / 20) - 0.02 * int(m[2] or 0))
     return -_LOW[s.split(" ")[0]] if s and s.split(" ")[0] in _LOW else None
 
@@ -176,44 +185,69 @@ def _told(rows: list[dict], m: str) -> list[str]:
     if len(rows) <= MOST:
         return [_row(rows)]
     ends = [f"{word}: {p['v']}" for best, word in ((("low", "lowest"), ("high", "highest")) if m == "iop" else (("worst", "worst"), ("best", "best"))) for p in _peak(rows, m, best)]
-    odd = [r for r in rows if not (over_time._number(r["raw"]["iop"]) if m == "iop" else all(_height(r["raw"][k]) is not None for k in ("va_cc", "va_sc") if r["raw"][k]))]
+    odd = _odd(rows, m)
     return [f"{len(rows)} times, the first {_row(rows[:1])}, the last {_row(rows[-1:])}", *ends, *([_no_number(odd)] if odd else [])]
 
 
+def _odd(rows: list[dict], m: str) -> list[dict]:
+    """Those that have no place in an order ("soft"): never left out in silence beside a highest or a worst."""
+    return [r for r in rows if not (over_time._number(r["raw"]["iop"]) if m == "iop" else all(_height(r["raw"][k]) is not None for k in ("va_cc", "va_sc") if r["raw"][k]))]
+
+
 def _no_number(rows: list[dict]) -> str:
-    return f"without a number to compare: {_row(rows[-4:])}" + (f" and {len(rows) - 4} more" if len(rows) > 4 else "")
+    return f"Without a number to compare: {_row(rows[-4:])}" + (f" and {len(rows) - 4} more" if len(rows) > 4 else "")
 
 
 def _name(t: dict) -> str:
     return t["name"] + (f": {t['drug']}" if t["drug"] else "")
 
 
-def _events(a: Asked, data: dict) -> tuple[list[dict], list[dict]]:
-    """What was meant, oldest first: [{on, until, name, known, lasts}], and what may have been one as well and is not counted."""
-    out, maybe = [], []
+def _events(a: Asked, data: dict) -> list[tuple[list[dict], list[dict]]]:
+    """What was meant, oldest first: [{on, until, name, known, lasts}], and what may have been one as well and is not counted. Two of them for a drug that was injected AND listed."""
     if a.kind != "drug":
-        rx = re.compile(_NAMES[a.kind], re.I)
+        out, maybe, rx = [], [], re.compile(_NAMES[a.kind], re.I)
         for t in data["given"]:
             one = {"on": t["on"], "until": None, "name": _name(t), "known": True, "lasts": False}
             if rx.search(t["name"]) and not t["no_eye"]:
                 out.append(one)
-            elif rx.search(t["name"]) or a.kind in ("operation", "laser") and not re.search(_NAMES["operation" if a.kind == "laser" else "laser"] + r"|intravitreal|injection|\bshot\b", t["name"], re.I) or a.kind == "shot" and not over_time._NO_DRUG_IN.search(t["name"]) and (t["drug"] or not re.search(_NAMES["operation"], t["name"], re.I)):
+            elif rx.search(t["name"]) or a.kind in ("operation", "laser") and not t["drug"] and not re.search(_NAMES["operation" if a.kind == "laser" else "laser"] + r"|intravitreal|injection|\bshot\b", t["name"], re.I) or a.kind == "shot" and not over_time._NO_DRUG_IN.search(t["name"]) and (t["drug"] or not re.search(_NAMES["operation"], t["name"], re.I)):
                 maybe.append({**one, "name": one["name"] + (", eye not recorded" if t["no_eye"] else "")})
-        return out, maybe
+        return [(out, maybe)]
     want = cds.read(a.drug).ingredients
     holds = lambda name: want <= cds.read(name or "").ingredients      # noqa: E731
-    listed = [d for d in data["drops"] if holds(d["name"])]
-    if not a.ended and not (listed and a.rel in _DURING):
-        for t in data["given"]:
-            if holds(t["drug"]) or holds(t["name"]):
-                one = {"on": t["on"], "until": None, "name": _name(t), "known": True, "lasts": False}
-                (maybe if t["no_eye"] else out).append({**one, "name": one["name"] + (", eye not recorded" if t["no_eye"] else "")})
-    if not out:
-        for d in listed:
-            if not a.ended or d["until"]:
-                one = {"on": d["until"] if a.ended else d["since"], "until": d["until"], "since": d["since"], "name": d["name"], "known": d["known"] or a.ended, "lasts": True}
-                (maybe if d["no_eye"] else out).append({**one, "name": one["name"] + (", no eye named" if d["no_eye"] else "")})
-    return sorted(out, key=lambda e: e["on"]), maybe
+    given, listed = [t for t in data["given"] if holds(t["drug"]) or holds(t["name"])], [d for d in data["drops"] if holds(d["name"])]
+    # a brand that is on file means that one alone: Susvimo is no Lucentis, though both hold ranibizumab
+    brand = {w for w in re.findall(r"[a-z]{4,}", a.drug.lower()) if w not in " ".join(want).lower() and w not in _FORM}
+    own = lambda name: brand & set(re.findall(r"[a-z]{4,}", name.lower()))      # noqa: E731
+    if brand and any(own(_name(t)) for t in given) + any(own(d["name"]) for d in listed):
+        given, listed = [t for t in given if own(_name(t))], [d for d in listed if own(d["name"])]
+        brand = set()
+    note = f"{a.drug.title()} itself is not on file here; this holds the same drug" if brand else None
+    if a.ended or re.search(r"\bdrops?\b", a.drug) or listed and a.rel in _DURING:
+        given = []
+    elif re.search(r"\b(?:injections?|shots?)\b", a.drug):
+        listed = []
+    groups = []
+    if given:
+        out, maybe = [], []
+        for t in given:
+            one = {"on": t["on"], "until": None, "name": _name(t), "known": True, "lasts": False, "note": note}
+            (maybe if t["no_eye"] else out).append({**one, "name": one["name"] + (", eye not recorded" if t["no_eye"] else "")})
+        maybe += [{"on": t["on"], "name": t["name"] + ", drug not recorded" + (", eye not recorded" if t["no_eye"] else "")} for t in data["given"] if not t["drug"] and re.search(r"intravitreal|injection|\bshot\b", t["name"], re.I) and t not in given and not cds.read(t["name"]).ingredients]
+        groups.append((out, sorted(maybe, key=lambda x: x["on"])))
+    out, maybe = [], []
+    for d in listed:
+        if a.ended and not d["until"]:
+            continue
+        one = {"on": d["until"] if a.ended else d["since"], "until": d["until"], "since": d["since"], "name": d["name"], "known": d["known"] or a.ended, "lasts": True, "note": note}
+        on = next((x for x in listed if a.ended and x is not d and x["since"] <= d["until"] and (x["until"] is None or x["until"] > d["until"])), None)
+        if on:                                  # another strength or name of it stood on the list from that day on: she never stopped
+            maybe.append({**one, "name": f"{d['name']} (it went on as {on['name']}), off the list"})
+        else:
+            (maybe if d["no_eye"] else out).append({**one, "name": one["name"] + (", no eye named" if d["no_eye"] else "")})
+    if out or maybe:
+        groups.append((sorted(out, key=lambda e: e["on"]), maybe))
+    return groups
 
 
 def _else(data: dict, event: dict, until: str | None) -> list[str]:
@@ -233,21 +267,33 @@ def _else(data: dict, event: dict, until: str | None) -> list[str]:
     return said if len(said) <= 8 else [*said[:7], f"and {len(said) - 7} more"]
 
 
+def _best(a: Asked, pool: list[dict], side: str) -> list[str]:
+    odd = _odd(pool, a.m)
+    return ([f"{_WORDS[a.best]} {side}: {p['v']}, measured {p['of']} time{'' if p['of'] == 1 else 's'}" for p in _peak(pool, a.m, a.best)]
+            or ([] if odd else [f"{_WORDS[a.best]} {side}: not measured at a signed visit"])) + ([_no_number(odd)] if odd else [])
+
+
 def _around(a: Asked, data: dict) -> list[dict]:
     """One block per event that was meant: usually one, for a drug every stretch it stood on the list."""
-    events, maybe = _events(a, data)
+    return [b for events, maybe in _events(a, data) for b in _blocks(a, data, events, maybe)]
+
+
+def _blocks(a: Asked, data: dict, events: list[dict], maybe: list[dict]) -> list[dict]:
     rows, blocks = _values(data["visits"], a.m), []
     if not events:
-        return [{"title": f"No {_WORD.get(a.kind, a.drug)} with this eye and a day on file", "lines": [_uncounted(maybe)]}] if maybe else []
+        return [{"title": f"No day on which {a.drug} came off the list for this eye" if a.ended else f"No {_WORD.get(a.kind, a.drug)} with this eye and a day on file", "lines": [_uncounted(maybe)]}] if maybe else []
     if events[0]["lasts"] and a.nth is None:
-        chosen = events[-4:]
+        chosen = events if len(events) <= 4 else [events[0], *events[-3:]]
+        if a.best and a.rel in _DURING and len(events) > 1:
+            pool = [r for r in rows if any(e["on"] < r["on"] <= (e["until"] or r["on"]) for e in events)]
+            blocks.append({"title": f"{a.drug}: {len(events)} times on the list", "lines": _best(a, pool, "while it was listed, after each first day")})
     elif a.nth or a.many or a.began:
         chosen = [events[-1] if a.nth == "last" else events[0]]
     else:                                   # "before the laser", and there were two: nobody can tell which one is meant
         chosen = events[::-1] if len(events) <= 3 else [events[-1], events[0]]
     for e in chosen:
         k, day = events.index(e), dt.date.fromisoformat(e["on"])
-        lines, where = [], "" if len(events) == 1 else f", {'the first' if k == 0 else 'the last' if k == len(events) - 1 else f'number {k + 1}'} of {len(events)}"
+        lines, where = [e["note"]] if e.get("note") else [], "" if len(events) == 1 else f", {'the first' if k == 0 else 'the last' if k == len(events) - 1 else f'number {k + 1}'} of {len(events)}"
         during = a.rel in _DURING and e["lasts"]
         until = e["until"] if during and not a.ended else None
         before, same = [r for r in rows if r["on"] < e["on"]], [r for r in rows if r["on"] == e["on"]]
@@ -260,14 +306,15 @@ def _around(a: Asked, data: dict) -> list[dict]:
         if a.best:                          # the day itself is neither: its number stands in a line of its own
             for early in (True, False) if a.rel == "before and after" else (a.rel in _EARLY,):
                 side = "before that day" if early else "while it was listed, after the first day" if during else "after that day"
-                peaks = _peak(before if early else after, a.m, a.best)
-                lines += [f"{_WORDS[a.best]} {side}: {p['v']}, measured {p['of']} time{'' if p['of'] == 1 else 's'}" for p in peaks] or [f"{_WORDS[a.best]} {side}: not measured at a signed visit"]
+                lines += _best(a, before if early else after, side)
         if not e["known"]:
             lines.append("When it was begun is not known")
         elif not during or before:
             lines.append(f"Before: {_row(before[-1:]) if before else 'not measured at a signed visit'}")
         if same:
             lines.append(f"That day: {_row(same)}")
+        elif a.rel in ("on day", "day", "at time", "at", "when"):
+            lines.append("That day: not measured at a signed visit")
         stood = [r for r in after if not e["until"] or r["on"] <= e["until"]] if e["lasts"] and not a.ended else []
         for label, part in (("While it was listed", stood), ("After it was off the list", after[len(stood):] if e["until"] and not during else None)) if e["lasts"] and not a.ended else (("After", after),):
             if part is not None:
@@ -286,7 +333,7 @@ def _beyond(a: Asked, rows: list[dict], part: bool) -> dict:
     test = {"above": lambda x: x > a.n, "below": lambda x: x < a.n, "from": lambda x: x >= a.n, "to": lambda x: x <= a.n}[a.side]
     hits, word = [r for r in counted if test(float(r["raw"]["iop"]))], {"from": f"{a.n} or more", "to": f"{a.n} or less"}.get(a.side, f"{a.side} {a.n}")
     many, odd = f"{len(counted)} pressure{'' if len(counted) == 1 else 's'} of signed visits" + (" of that time" if part else ""), [r for r in rows if r not in counted]
-    odd = [_no_number(odd)[0].upper() + _no_number(odd)[1:]] if odd else []
+    odd = [_no_number(odd)] if odd else []
     if not counted:
         return {"title": f"Pressure {word}", "lines": odd or ["Not measured at a signed visit" + (" of that time" if part else "")]}
     lines = [f"{len(hits)} of {many}" + ("" if not hits else f": {_row(hits)}" if len(hits) <= 12 else f". The first {_row(hits[:1])}, the last {_row(hits[-1:])}")]
@@ -296,10 +343,15 @@ def _beyond(a: Asked, rows: list[dict], part: bool) -> dict:
 
 
 def _apart(a: Asked, data: dict) -> dict | None:
-    shots, maybe = _events(Asked("apart", kind="shot"), data)
-    if a.drug:                              # another drug in between is said, never counted over
-        mine = [s for s in shots if cds.read(a.drug).ingredients <= cds.read(s["name"]).ingredients]
-        shots, maybe = mine, sorted([*maybe, *(s for s in shots if s not in mine)], key=lambda x: x["on"])
+    shots, maybe = _events(Asked("apart", kind="shot"), data)[0]
+    if a.drug:                              # another drug in between is said, never counted over; a depot beside the eye counts for its own drug
+        found = [g for g in _events(Asked("apart", kind="drug", drug=a.drug + " injections"), data) if not any(e["lasts"] for e in g[0])]
+        if not found:
+            return None
+        mine, own = found[0]
+        others = [x for x in [*maybe, *shots, *own] if not any(x["on"] == m["on"] and x["name"] == m["name"] for m in mine)]
+        others = [x for x in others if not any(y is not x and y["on"] == x["on"] and y["name"].startswith(x["name"] + ", drug") for y in others)]
+        shots, maybe = mine, sorted({(x["on"], x["name"]): x for x in others}.values(), key=lambda x: x["on"])
     if not shots:
         return {"title": f"No injection{' of ' + a.drug if a.drug else ''} into this eye with a day on file", "lines": [_uncounted(maybe)]} if maybe else None
     lines, shown = [], shots[-9:]
@@ -313,10 +365,12 @@ def _apart(a: Asked, data: dict) -> dict | None:
     lines.reverse()
     if len(shots) > len(shown):
         lines.append(f"and {len(shots) - len(shown)} earlier, the first {_on(shots[0]['on'])}")
+    if early := [x for x in maybe if x["on"] < shots[0]["on"]]:
+        lines.append(_uncounted(early))
     late = [x for x in maybe if x["on"] > shots[-1]["on"]]
     if late:
         lines.insert(0, _uncounted(late))
-    return {"title": f"{len(shots)} injection{'' if len(shots) == 1 else 's'}{' of ' + a.drug if a.drug else ''} into this eye", "lines": lines}
+    return {"title": f"{len(shots)} injection{'' if len(shots) == 1 else 's'}{f' of {a.drug}, this eye' if a.drug else ' into this eye'}", "lines": lines}
 
 
 def work_out(text: str, eye: str | None, since: dt.date | None, until: dt.date | None, chart: dict, today: dt.date) -> dict | None:
