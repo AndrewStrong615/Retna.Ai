@@ -1,5 +1,5 @@
 // Real-stack check of weak wireless: a read that got no answer is asked again by itself and the page ends up complete; what still fails says so in plain words with
-// "Try again", which loads that part only; a save is never sent twice; an answer like "not found" is asked once; every try of one read carries the same number, so
+// "Try again", which loads that part only; a save is sent again only as the same save; an answer like "not found" is asked once; every try of one read carries the same number, so
 // that the access log counts one look at the chart. Synthetic patients only.
 // Run: E2E_REBUILD=1 E2E_SCRIPTS=weak_wireless_real.js bash e2e/real_stack.sh        ONLY=/tasks,rules: these parts alone (rules = what follows the pages). EACH=1: also every request by itself (slow; for a person)
 const { chromium } = require('playwright');
@@ -113,7 +113,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   // ---------- what is asked again and what is not ----------
   if (!only || only.includes('rules')) {
     const page = await sign('frontdesk'), log = []; let act = (r) => r.fallback();
-    await page.route('**/api/**', (r) => { const q = r.request(), h = q.headers(); log.push({ what: where(q), number: h['x-aetheris-read'], background: h['x-aetheris-background'] }); return act(r, q); });
+    await page.route('**/api/**', (r) => { const q = r.request(), h = q.headers(); log.push({ what: where(q), number: h['x-aetheris-read'], save: h['x-aetheris-save'], background: h['x-aetheris-background'] }); return act(r, q); });
     const of = (re) => log.filter((x) => re.test(x.what)), at = async (path) => { await page.goto('about:blank'); log.length = 0; await page.goto(WEB + path); };
     const chart = new RegExp(`^GET /patients/${anna}$`);
     for (const status of [403, 404, 409, 422]) {
@@ -132,15 +132,18 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
     const polls = of(/^GET \/tasks$/).filter((x) => x.background), first = polls.filter((x) => x.number === polls[0].number);
     check(first.length === 3 && first.every((x) => x.background === '1'), 'a request in the background that is asked again stays one in the background');
     act = (r) => r.fallback();
-    // a save without an answer is sent once
+    // a save without an answer is sent again, always with its own one number, by which the server stores it once (lost_saves_real.js: the ones that did arrive)
+    const paid = () => psql(`SELECT count(*) FROM patient_payments WHERE patient_id = '${anna}'`); let n = 0;
     for (const [why, lose] of [['no connection', (r) => r.abort()], ['a server fault', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Internal Server Error"}' })]]) {
       await at(`/patient?id=${anna}`); await page.getByRole('button', { name: 'Record payment' }).click(); const form = page.getByTestId('payment-form'); await form.locator('input').first().fill('5.00');
       const save = new RegExp(`^POST /patients/${anna}/payments$`); act = (r, q) => (save.test(where(q)) ? lose(r) : r.fallback());
       await form.locator('button.primary').click(); await page.locator('[data-testid=account] [role=alert]').first().waitFor(); await sleep(4000);
-      check(of(save).length === 1 && !of(save)[0].number, `a payment that got no answer (${why}) is sent once, never again by itself`);
-      act = (r) => r.fallback();
+      const sent = of(save), numbers = new Set(sent.map((x) => x.save));
+      check(sent.length === 4 && numbers.size === 1 && /^[0-9a-f]{32}$/.test(sent[0].save) && !sent[0].number, `a payment that got no answer (${why}) is sent four times, each time as the same save`);
+      check(paid() === String(n), 'and none of these arrived');
+      act = (r) => r.fallback(); await form.locator('button.primary').click(); await form.waitFor({ state: 'detached' }); await sleep(500);
+      check(paid() === String(++n) && of(save).length === 5 && of(save)[4].save === sent[0].save, 'pressed again when the connection is back: still the same save, recorded once');
     }
-    check(psql(`SELECT count(*) FROM patient_payments WHERE patient_id = '${anna}'`) === '0', 'and nothing was recorded twice, or at all');
     // the search only looks something up, although it is a POST
     let lost = 0; act = (r, q) => (/^POST \/patients\/search$/.test(where(q)) && lost++ < 1 ? r.abort() : r.fallback());
     await at('/patients'); await page.getByLabel('Search patients').fill(last); await page.locator('.picker').getByText('Bert').first().waitFor();

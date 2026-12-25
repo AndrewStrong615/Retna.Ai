@@ -199,7 +199,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await card('Marsh').getByLabel('A line for the patient, if you like').fill('Old floater.');
   await P.waitForTimeout(800);
   await P.getByRole('button', { name: `I have spoken with them: Cy Marsh${tag}` }).click();
-  await P.getByTestId('answered-call').filter({ hasText: 'Marsh' }).waitFor();
+  await P.getByTestId('answered-call').filter({ hasText: 'Marsh' }).waitFor().catch(async (x) => { console.log('the page showed: ' + (await P.innerText('main')).replace(/\s+/g, ' ').slice(0, 1500)); throw x; });
   check(!(await api('/calls', { token: T.desk })).some((c) => c.call_id === k), 'P5 spoken: it is over');
 
   // P6

@@ -16,6 +16,7 @@ import { mayLeave, shortcutBlocked } from "@/lib/keys";
 import { born } from "@/lib/people";
 import { nextUrgent, say, VISITS, waitsFirst, whenFree } from "@/lib/urgent";
 import { ANSWER, CALLS, TASKS } from "@/components/Calls";
+import { SaveNotice } from "@/components/SaveNotice";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
@@ -236,6 +237,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
           )}
         </main>
       </div>
+      <SaveNotice />
       {find && me && <Find me={me} close={() => setFind(false)} />}
     </div>
   );

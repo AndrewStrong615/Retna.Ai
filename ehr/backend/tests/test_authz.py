@@ -50,6 +50,7 @@ POLICY = {
     ("GET", "/patients/{patient_id}/record-copies"): FRONT,       # a copy of the record for the patient: test_record_copy
     ("POST", "/patients/{patient_id}/record-copies"): FRONT,
     ("POST", "/record-copies/{copy_id}/given"): FRONT,
+    ("POST", "/saves/{number}/settle"): {"provider", "technician", "frontdesk", "biller", "admin"},   # only one's own saves: test_saves
     ("GET", "/statements"): {"frontdesk", "biller", "admin"},       # bills and receipts on paper: test_statements
     ("POST", "/statements"): {"frontdesk", "biller", "admin"},
     ("GET", "/patients/{patient_id}/statement"): {"frontdesk", "biller", "admin"},
@@ -185,7 +186,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "number")})
 
 
 @pytest.fixture(scope="module")
@@ -265,6 +266,7 @@ def other(env, heads):
             "payment_id": payment["payment_id"], "closure_id": closure["closure_id"], "other": twice[0], "join_id": join["join_id"], "treatment_id": treatment["treatment_id"],
             "letter_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"][0]["letter_id"],
             "call_id": c.post(f"/patients/{pid}/calls", headers=h["frontdesk"], json={"call_id": str(uuid.uuid4()), "said": "eye pain"}).json()["call_id"],
+            "number": "none",      # a save number is looked for among one's own saves only (test_saves)
             "copy_id": c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"}).text[-39:-3]}
 
 

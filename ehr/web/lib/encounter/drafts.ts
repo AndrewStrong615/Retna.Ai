@@ -11,7 +11,7 @@ export type DecisionKind = "confirm" | "correct" | "remove";
 export type SItem = Item & { item_id: string; fingerprint: string; blocking: boolean; actions: DecisionKind[]; category: string };
 export type SDecision = { item_id: string; decision: DecisionKind; fingerprint: string; status?: "resolved" | "reopened" };
 export type ServerReview = { items: SItem[]; decisions: SDecision[]; open_items: Item[]; assessment_missing: boolean; unchanged?: Record<string, string> };
-export type Working = { revision: number; source_draft_version: number; content: Content; review_decisions: SDecision[]; updated_at: string; updated_by: string };
+export type Working = { revision: number; source_draft_version: number; content: Content; review_decisions: SDecision[]; updated_at: string; updated_by: string; request_id?: string };
 export type DraftBody = { encounter_id: string; encounter_status: string; latest_source_draft_version: number | null; working: Working | null; stale_source: boolean; review: ServerReview | null; replayed?: boolean };
 export type ConflictCode = "revision_conflict" | "source_draft_changed" | "already_signed" | "visit_cancelled" | "request_id_reused" | "invalid_review_decisions" | "working_revision_stale" | "review_required" | "forbidden" | "no_ai_draft" | "not_found";
 export type DraftError = { code: ConflictCode | "network" | "server" | "unavailable"; message: string; retryable: boolean; current_revision?: number; working?: Working | null; latest_source_draft_version?: number; problems?: string[]; review?: { items: SItem[]; rejected_acknowledgements?: { item_id: string; reason: string }[] } };
@@ -39,14 +39,14 @@ export function toError(x: any): DraftError {
 }
 
 export const getDraft = (id: string, background = false) => api<DraftBody>(`/encounters/${id}/physician-draft`, { background });
-export const putDraft = (id: string, body: { source_draft_version: number; expected_revision: number; request_id: string; content: Content; review_decisions: { item_id: string; decision: DecisionKind; fingerprint: string }[] }) =>
-  api<DraftBody>(`/encounters/${id}/physician-draft`, { method: "PUT", body });
+export const putDraft = (id: string, body: { source_draft_version: number; expected_revision: number; request_id: string; content: Content; review_decisions: { item_id: string; decision: DecisionKind; fingerprint: string }[] }, background = false) =>
+  api<DraftBody>(`/encounters/${id}/physician-draft`, { method: "PUT", body, background, own: 15000 });
 
 // Words said after the note was made ADD to it (backend/app/additions.py). An answer that got lost is asked for again: the server adds the same words once.
 export const unknown = (x: any) => (!x?.status || x.status >= 500) && !x?.detail?.scribe_error;
 export async function addWords(id: string, body: { transcript: string; draft_version: number; working_revision: number }): Promise<DraftBody & { draft: Note }> {
   for (let n = 0, lost = false; ; n++) {
-    try { return await api(`/encounters/${id}/add-words`, { body }); } catch (x: any) {
+    try { return await api(`/encounters/${id}/add-words`, { body, own: 60000 }); } catch (x: any) {
       lost ||= unknown(x);
       if (n >= 3 || !unknown(x) && !(lost && x?.detail?.code === "source_draft_changed")) throw x;   // "a newer draft exists" after a lost answer: that is the one with these words
       await new Promise((r) => setTimeout(r, 1000 * (n + 1)));

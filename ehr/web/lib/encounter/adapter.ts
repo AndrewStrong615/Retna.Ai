@@ -19,7 +19,7 @@ export const diagnosisCodes = (q: string, assessment: string, problems: Dx[] = [
 export type Kept = { words: string; draft_version: number; revision: number; saved_at: string | null };
 const soon = () => AbortSignal.timeout(10_000);   // a save that never answers is a failed one: the screen says so and tries again
 export const keptWords = (id: string, background = false) => api<Kept>(`/encounters/${id}/spoken-words`, { background, signal: soon() });
-export const keepWords = (id: string, body: { words: string; draft_version: number; expected_revision: number }, background = false) => api<{ revision: number; saved_at: string | null }>(`/encounters/${id}/spoken-words`, { method: "PUT", body, background, signal: soon() });
+export const keepWords = (id: string, body: { words: string; draft_version: number; expected_revision: number }, background = false) => api<{ revision: number; saved_at: string | null }>(`/encounters/${id}/spoken-words`, { method: "PUT", body, background, own: 10_000 });
 type Service = { code: string; description: string };
 export type BillingCodes = { visit: Service[]; procedures: Service[]; tests: Service[] };
 export const billingCodes = () => api<BillingCodes>("/billing-codes");
@@ -45,7 +45,7 @@ export async function medList(id: string, n: Note, me: string): Promise<MedList>
   return { ...x, cannotBe: h ? (x.returns ?? []).map((r) => cannotBe(h, r.due_on, r.late_after, today, me, doctors ?? [])).filter(Boolean)
     : x.returns?.length ? ["Could not check whether the clinic is open then."] : [] };
 }
-export const sign = (id: string, body: unknown) => api(`/encounters/${id}/sign`, { body });
+export const sign = (id: string, body: unknown) => api(`/encounters/${id}/sign`, { body, own: 60000 });
 // A signature whose answer never arrived (no connection, or a gateway or server error) may still have been stored. Ask, giving a slow server a
 // moment: "signed", "cancelled", "open" (nothing signed) or "unknown" (the server does not answer). A visit can only be signed once, so signing again is safe.
 export const lostAnswer = (x: any) => !x?.status || x.status >= 500;

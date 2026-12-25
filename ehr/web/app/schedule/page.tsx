@@ -100,10 +100,11 @@ export default function Schedule() {
         : e.active ? { text: `${a.last_name} checked in. Insurance active (${e.plan_name}), ${a.second_payer ? `no copay now: ${a.second_payer} is asked for it first` : `copay $${Number(e.copay ?? 0).toFixed(2)}`}. ${to}`, cls: "ok" }
         : { text: `${a.last_name} checked in, but insurance is NOT active: ${e.detail}. ${to} Collect payment details.`, cls: "warn" });
       load();
-    } catch (x: any) { if (x.detail?.seen_by) { setMsg(null); setSeen({ a, by: x.detail.seen_by }); } else { if (x.detail?.doctor_left) move(a); setMsg({ text: errText(x), cls: "bad" }); } }
+    } catch (x: any) { if (x.detail?.seen_by) { setMsg(null); setSeen({ a, by: x.detail.seen_by }); } else { if (x.detail?.doctor_left) move(a); setMsg({ text: errText(x), cls: "bad" }); load(); } }
   }
   async function mark(a: any, status: string) {
-    try { await api(`/appointments/${a.appointment_id}/status`, { body: { status } }); load(); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    try { await api(`/appointments/${a.appointment_id}/status`, { body: { status } }); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    load();
   }
 
   const shift = (d: number) => { const x = new Date(date + "T12:00:00"); x.setDate(x.getDate() + d); setDate(local(x).slice(0, 10)); };
