@@ -48,9 +48,9 @@ async function apiLogin(email) {
   await page.addInitScript(() => { window.printed = 0; window.print = () => { window.printed++; }; });
   const pressed = (n) => page.waitForFunction((k) => window.printed === k, n);
   const paper = async (name) => {      // what the printer gets, sheet by sheet
-    const pdf = await page.pdf({ path: `${SHOTS}/statements_${name}.pdf`, format: 'Letter', margin: { top: '13mm', bottom: '13mm', left: '15mm', right: '15mm' } }), n = pdf.toString('latin1').match(/\/Type \/Page\b(?!s)/g).length;
+    const pdf = await page.pdf({ path: `${SHOTS}/statements_${name}.pdf`, format: 'Letter', preferCSSPageSize: true }), n = pdf.toString('latin1').match(/\/Type \/Page\b(?!s)/g).length;
     await page.emulateMedia({ media: 'print' }); const text = (await page.locator('body').innerText()).replace(/\s+/g, ' '), sheets = (await page.locator('.papers .sheet').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')); await page.emulateMedia({ media: null });
-    if (sheets.length) check(n === sheets.length && text.trim() === sheets.join(' ').trim(), `${name}: ${n} sheets, and nothing else on them`);
+    if (sheets.length) check(n === sheets.length && text.replace(/ /g, '') === sheets.join('').replace(/ /g, ''), `${name}: ${n} sheets, and nothing else on them`);
     return sheets.length ? sheets : [text];
   };
   try {
@@ -69,14 +69,15 @@ async function apiLogin(email) {
     await page.route('**/api/statements', async (r) => { if (r.request().method() !== 'POST' || lost++) return r.fallback(); await r.fetch(); await r.abort(); });
     await box.getByRole('button', { name: `Print ${due} statements` }).click();
     await box.locator('.bad').waitFor(); check(await page.evaluate(() => window.printed) === 0 && onFile(ada) === 1, 'the answer is lost: nothing is printed, and it says so');
-    await box.getByRole('button', { name: /^Print \d+ statements?$/ }).click(); await pressed(1);
+    check(await box.getByRole('button', { name: 'Print them again' }).count() === 0, 'only one button says what to do now');
+    await box.getByRole('button', { name: 'Print again', exact: true }).click(); await pressed(1);
     check(onFile(ada) === 1 && onFile(ben) === 1, 'pressed again: the same statements, nobody has two');
     const all = await paper('2_all');
     check(all.length === due, `the printer gets ${due} sheets, one page each`);
     const hers = all.find((x) => x.includes('Ada Synthpaper'));
-    check(['Lakeside Eye Clinic', '12 Harbor Road', '(217) 555-0140', '4 Elm Street', 'Springfield, IL 62702', 'Please pay $40.00', 'Insurance paid', 'Payments are counted toward the oldest bill first'].every((x) => hers.includes(x)), 'it says clinic, patient, address, amount, whom to call');
+    check(['Lakeside Eye Clinic', '12 Harbor Road', '(217) 555-0140', '4 Elm Street', 'Springfield, IL 62702', 'Please pay $40.00', 'Insurance paid', 'Payments are counted toward the oldest visit first'].every((x) => hers.includes(x)), 'it says clinic, patient, address, amount, whom to call');
     check(!/cataract|nuclear|H25|99\d{3}|1950/i.test(all.join(' ')) && !/Balances|Schedule|Print/.test(all.join(' ')), 'no diagnosis, no code, no birthday, nothing of the screen');
-    await box.getByText(/No complete address on file: .*Ben Synthpaper/).waitFor(); check(true, 'who has no address is named');
+    await page.getByTestId('to-hand').getByText(/Ben Synthpaper/).waitFor(); check(true, 'who has no address is named');
     await row(ada).getByText(/^Printed /).waitFor(); await box.getByText('No statement is due').waitFor();
     await page.screenshot({ path: `${SHOTS}/statements_3_printed.png`, fullPage: true });
     await box.getByRole('button', { name: 'Print them again' }).click(); await pressed(2);
@@ -87,6 +88,9 @@ async function apiLogin(email) {
     await page.getByText('Interpreter needed: Spanish').waitFor(); await page.getByTestId('statement-paper').waitFor();
     await page.screenshot({ path: `${SHOTS}/statements_5_page.png`, fullPage: true });
     check(/Nothing was printed/.test((await paper('menu')).join(' ')), "the browser's own print command gives no statement");
+
+    await page.getByRole('button', { name: 'Print it again' }).click(); await pressed(1);
+    check((await paper('6_same')).length === 1 && onFile(ada) === 1, 'the page of today printed once more is not a second statement');
 
     // 3. she pays; the receipt is one press away, now and later; the statement has nothing left to ask
     await page.goto(WEB + `/patient?id=${ada.patient_id}`);
@@ -99,7 +103,7 @@ async function apiLogin(email) {
     await acc.getByRole('button', { name: 'Entered by mistake' }).click(); await acc.getByLabel('What was wrong').fill('The check came back'); await acc.getByRole('button', { name: 'Void it' }).click();
     await acc.getByText('owes $40.00').waitFor();
     await acc.getByRole('button', { name: 'Receipt', exact: true }).click(); await pressed(2);
-    slip = await paper('8_receipt_back'); check(/This payment was taken back on .*This receipt does not count/.test(slip[0]), 'a payment that was taken back says so on its receipt');
+    slip = await paper('8_receipt_back'); check(/This receipt does not count/.test(slip[0]) && !/Thank you/.test(slip[0]), 'a payment that was taken back says so on its receipt');
 
     // 4. the biller writes Ben's bill off: the page Ben holds asks for too much, and the next press prints a letter that takes it back
     await api(`/patients/${ben.patient_id}/write-offs`, { token: bill, body: { payment_id: crypto.randomUUID(), claim_id: ben.claim, amount: '40.00', reason: 'our mistake' } });
@@ -110,8 +114,9 @@ async function apiLogin(email) {
     await page.screenshot({ path: `${SHOTS}/statements_10_letter.png`, fullPage: true });
     await page.getByRole('button', { name: 'Print', exact: true }).click(); await pressed(1);
     const letter = await paper('11_letter');
-    check(letter.length === 1 && /Please do not pay the statement of/.test(letter[0]) && /You do not owe us anything now/.test(letter[0]) && !/How to pay|Please pay/.test(letter[0]), 'the letter takes the old page back');
+    check(letter.length === 1 && /Please do not pay our earlier statement of/.test(letter[0]) && /You do not owe us anything now/.test(letter[0]) && !/How to pay|Please pay/.test(letter[0]), 'the letter takes the old page back');
     await page.getByTestId('nothing').getByText('Nothing left to pay').waitFor();
+    await page.getByRole('button', { name: 'Print it again' }).click(); await pressed(2); check(onFile(ben) === 2, 'the letter can be printed once more');
     check(!errs.length, 'no page errors: ' + errs.join(' | '));
     console.log('PASS statements_real');
   } catch (x) { await page.screenshot({ path: `${SHOTS}/statements_failure.png`, fullPage: true }).catch(() => {}); throw x; } finally { await browser.close(); }

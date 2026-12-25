@@ -22,27 +22,31 @@ from .main import app, conn_for
 from .payments import DESK
 
 EVERY = 30      # days between two statements
+JAM = dt.timedelta(days=3)      # so long the pages of one press can be printed again; later they would go out with an old day on them
 CLINIC = "name, address_line, city, state, zip, phone"
 WITH_INSURER = ("submitting", "submitted", "accepted")
 # One SQL statement, so that all numbers are of one moment. Money leaves it as text: JSON numbers would come back as floats.
+# `joins`: the moments at which a page or a payment came over from another chart of the same person (join_charts.py)
 FACTS = """
+WITH came AS MATERIALIZED (SELECT x.id::uuid, jsonb_agg(j.joined_at) AS joins FROM chart_joins j, jsonb_array_elements_text(coalesce(j.moved -> 'patient_statements', '[]') || coalesce(j.moved -> 'patient_payments', '[]')) x(id)
+                           WHERE j.undone_at IS NULL GROUP BY 1)
 SELECT p.patient_id, p.first_name, p.last_name, p.dob, p.address_line, p.city, p.state, p.zip, p.phone, p.language, p.needs_interpreter, b.balance,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('encounter_id', e.encounter_id, 'day', e.date_of_service, 'status', l.clearinghouse_status, 'closed', l.closed_at IS NOT NULL, 'counts', s.claim_id IS NOT NULL,
                                                 'self_pay', s.self_pay, 'charged', c.total_charges::text, 'insurance', CASE WHEN NOT s.self_pay THEN c.paid_amount END::text,
-                                                'second', CASE WHEN s.second_status = 'paid' THEN s.second_paid END::text, 'share', s.share::text, 'written_off', s.written_off::text, 'waiting', s.waiting > 0)
+                                                'second', CASE WHEN s.second_status = 'paid' THEN s.second_paid END::text, 'by_hand', s.second_status = 'closed', 'share', s.share::text, 'written_off', s.written_off::text, 'waiting', s.waiting > 0)
                              ORDER BY s.posted_at, e.encounter_id), '[]')
      FROM encounters e LEFT JOIN billing_claims l ON l.encounter_id = e.encounter_id AND l.superseded_at IS NULL LEFT JOIN visit_shares s ON s.encounter_id = e.encounter_id AND s.patient_id = e.patient_id
      LEFT JOIN billing_claims c ON c.claim_id = s.claim_id WHERE e.patient_id = p.patient_id AND (l.claim_id IS NOT NULL OR s.claim_id IS NOT NULL)) AS visits,
-  (SELECT coalesce(jsonb_agg(jsonb_build_object('payment_id', y.payment_id, 'kind', y.kind, 'amount', y.amount::text, 'method', y.method, 'at', y.taken_at, 'voids', y.voids) ORDER BY y.taken_at), '[]')
-     FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.method <> 'writeoff') AS payments,
-  -- `came`: when this page came over from another chart of the same person (join_charts.py)
-  (SELECT coalesce(jsonb_agg(jsonb_build_object('at', t.printed_at, 'amount', t.amount::text,
-                                                'came', (SELECT max(j.joined_at) FROM chart_joins j WHERE j.undone_at IS NULL AND j.moved -> 'patient_statements' ? t.statement_id::text)) ORDER BY t.printed_at DESC), '[]')
-     FROM patient_statements t WHERE t.patient_id = p.patient_id AND NOT t.statement_id = ANY (%(without)s)) AS printed
+  (SELECT coalesce(jsonb_agg(jsonb_build_object('payment_id', y.payment_id, 'kind', y.kind, 'amount', y.amount::text, 'method', y.method, 'at', y.taken_at, 'voids', y.voids, 'joins', coalesce(c.joins, '[]')) ORDER BY y.taken_at), '[]')
+     FROM patient_payments y LEFT JOIN came c ON c.id = y.payment_id WHERE y.patient_id = p.patient_id AND y.method <> 'writeoff') AS payments,
+  (SELECT coalesce(jsonb_agg(jsonb_build_object('at', t.printed_at, 'amount', t.amount::text, 'joins', coalesce(c.joins, '[]')) ORDER BY t.printed_at DESC), '[]')
+     FROM patient_statements t LEFT JOIN came c ON c.id = t.statement_id WHERE t.patient_id = p.patient_id AND NOT t.statement_id = ANY (%(without)s)) AS printed
 FROM patients p JOIN patient_balances b USING (patient_id) WHERE """
-# who can be due at all: somebody who owes, or who holds a page that asks for more than came in since
-SOMEBODY = """(b.balance > 0 OR EXISTS (SELECT 1 FROM patient_statements t WHERE t.patient_id = p.patient_id AND t.amount >
-              (SELECT coalesce(sum(y.amount), 0) FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.method <> 'writeoff' AND y.taken_at > t.printed_at)))
+# who can be due at all: somebody who owes, or whose newest page asks for more than was paid since; of joined charts all, because each had pages of its own
+SOMEBODY = """(b.balance > 0 OR p.patient_id IN (SELECT kept FROM chart_joins WHERE undone_at IS NULL)
+              OR (SELECT t.amount > (SELECT coalesce(sum(y.amount), 0) FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.kind = 'payment' AND y.taken_at > t.printed_at
+                                                                           AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id))
+                  FROM patient_statements t WHERE t.patient_id = p.patient_id ORDER BY t.printed_at DESC LIMIT 1))
               ORDER BY lower(p.last_name), lower(p.first_name), p.patient_id"""
 
 
@@ -70,61 +74,74 @@ def _unknown(v) -> str | None:
     return "Your insurance has not answered yet." if v["status"] in WITH_INSURER else "We are still working on this bill."
 
 
-def _held(printed) -> list:
-    """The pages the patient holds that still count for them: the newest one, which replaced all before it. Two charts that became one since then had one each."""
-    out = printed[:1]
-    for t in printed[1:]:
-        joined = max(filter(None, (t["came"], out[0]["came"])), default=None)
-        if joined and joined > out[0]["at"] and t["came"] not in [x["came"] for x in out]:
-            out.append(t)
-    return out
+def _chart(x, at) -> tuple:
+    """On which chart a page or a payment stood at that moment: two of them stood on the same one if the same joins brought them here since."""
+    return tuple(sorted(j for j in x["joins"] if j > at))
 
 
-def state(f, clinic, today) -> dict:
-    """What one patient's page says today, and whether it is time to print it. `page` is None when there is nothing to say."""
-    at = lambda x: x and dt.datetime.fromisoformat(x)      # noqa: E731   # in the clinic's time zone, so .date() is its day
-    visits = [{**v, "why": _unknown(v)} for v in f["visits"]]
-    payments, printed = [{**y, "at": at(y["at"])} for y in f["payments"]], [{"amount": Decimal(t["amount"]), "at": at(t["at"]), "came": at(t["came"])} for t in f["printed"]]
-    left_over = sum((Decimal(y["amount"]) for y in payments), Decimal(0))
+def _held(printed, payments) -> list:
+    """The pages in the patient's hand that still count, newest first: a page replaces all before it, on its own chart (two charts that were joined since had one each).
+    `open` = what is left of each once the payments made after it are counted. Money given back does not reopen a page that was paid; a payment that was taken back does."""
+    held = [t for i, t in enumerate(printed) if not any(_chart(u, u["at"]) == _chart(t, u["at"]) for u in printed[:i])] if any(t["joins"] for t in printed) else printed[:1]
+    back = {y["voids"] for y in payments if y["kind"] == "void"}
+    for t in held:
+        t["open"] = t["amount"]
+    for y in payments:
+        money = y["amount"] if y["kind"] == "payment" and y["payment_id"] not in back else 0
+        for t in reversed(held):
+            if money > 0 and y["at"] > t["at"] and _chart(y, y["at"]) == _chart(t, y["at"]):
+                part = min(money, t["open"])
+                t["open"], money = t["open"] - part, money - part
+    return held
+
+
+def state(f, clinic, today, letter=False) -> dict:
+    """What one patient's page says today, and whether it is time to print it. `page` is None when there is nothing to say (`letter`: also then it is written, for the one that is printed again)."""
+    at = dt.datetime.fromisoformat      # in the clinic's time zone, so .date() is its day
+    known = lambda x: {**x, "at": at(x["at"]), "amount": Decimal(x["amount"]), "joins": [at(j) for j in x["joins"]]}      # noqa: E731
+    visits = sorted(({**v, "why": _unknown(v)} for v in f["visits"]), key=lambda v: v["day"])
+    payments = [known(y) for y in f["payments"]]
+    held = _held([known(t) for t in f["printed"]], payments)
+    since = min((t["at"] for t in held), default=None)
+    left_over, before = sum((y["amount"] for y in payments), Decimal(0)), sum((y["amount"] for y in payments if since and y["at"] <= since), Decimal(0))
     rows = []
     for v in visits:
         if v["why"] or not v["counts"]:
             continue
         share, off = Decimal(v["share"]), Decimal(v["written_off"])
-        paid = min(max(left_over, Decimal(0)), share - off)
-        left_over -= paid
-        if share - off == paid:
+        paid, had = (min(max(m, Decimal(0)), share - off) for m in (left_over, before))
+        left_over, before = left_over - paid, before - had
+        if share - off == paid and not (since and paid > had):      # nothing left to pay, and that is no news since the last page
             continue
-        paid_by = [Decimal(v[k] or 0) for k in ("insurance", "second")]
-        rest = Decimal(v["charged"]) - sum(paid_by) - share
-        rows.append({"day": v["day"], "charged": _money(Decimal(v["charged"])), "insurance": None if v["self_pay"] else _money(sum(paid_by)), "taken_off": _money(rest) if rest >= 0 else None,      # never a number that does not add up
+        paid_by = Decimal(v["insurance"] or 0) + Decimal(v["second"] or 0)
+        rest = Decimal(v["charged"]) - paid_by - share
+        # what the insurers paid and what was taken off are one number where nobody knows how it splits: the second insurer's part was settled by hand, or the split does not add up
+        one = rest < 0 or v["by_hand"]
+        rows.append({"day": v["day"], "charged": _money(Decimal(v["charged"])), "insurance": None if v["self_pay"] or one else _money(paid_by), "taken_off": None if one else _money(rest), "together": _money(Decimal(v["charged"]) - share) if one else None,
                      "part": _money(share), "not_charged": _money(off), "paid": _money(paid), "left": _money(share - off - paid)})
     ask = sum((Decimal(r["left"]) for r in rows), Decimal(0))
-    unknown = sorted(({"day": v["day"], "why": v["why"]} for v in visits if v["why"]), key=lambda v: v["day"])
-    held = _held(printed)
-    old, since = sum((t["amount"] for t in held), Decimal(0)), min((t["at"] for t in held), default=None)
-    too_much = bool(old) and old - sum((Decimal(y["amount"]) for y in payments if y["at"] > since), Decimal(0)) > ask      # the page they hold asks for more than they owe
+    unknown = [{"day": v["day"], "why": v["why"]} for v in visits if v["why"]]
+    old, too_much = sum((t["amount"] for t in held), Decimal(0)), sum((t["open"] for t in held), Decimal(0)) > ask      # the pages they hold ask for more than they owe
     last = held[0]["at"].date() if held else None
     due = too_much or bool(ask) and (not old or (today - last).days >= EVERY)
     page = None
-    if ask or too_much:
-        new = lambda t: t > since if since else t.date().isoformat() >= min(r["day"] for r in rows)      # noqa: E731   # since the last page, or else since the first visit on this one
+    if ask or too_much or letter:
         taken_back = {y["voids"]: y["at"] for y in payments if y["kind"] == "void"}
-        paid = []
-        for y in payments:
+        paid = []      # since the page they hold; on a first page the table says it all
+        for y in payments if since else ():
             back = taken_back.get(y["payment_id"])
-            if y["kind"] != "void" and (new(y["at"]) and not back or since and back and back > since >= y["at"]):      # one that was entered and taken back in between is a slip of the pen
-                paid.append({"day": y["at"].date().isoformat(), "kind": y["kind"], "amount": _money(abs(Decimal(y["amount"]))), "method": y["method"], "taken_back": back and back.date().isoformat()})
+            if y["kind"] != "void" and (y["at"] > since and not back or back and back > since >= y["at"]):      # one that was entered and taken back in between is a slip of the pen
+                paid.append({"day": y["at"].date().isoformat(), "kind": y["kind"], "amount": _money(abs(y["amount"])), "method": y["method"], "taken_back": back and back.date().isoformat()})
         name = " ".join(x for x in (f["first_name"], f["last_name"]) if x)
         town = " ".join(x for x in (", ".join(x for x in (f["city"], f["state"]) if x), f["zip"]) if x)
         child = today.year - f["dob"].year - ((today.month, today.day) < (f["dob"].month, f["dob"].day)) < 18
         page = {"clinic": clinic, "to": [("To the parent or guardian of " if child else "") + name, *(x for x in (f["address_line"], town) if x)], "patient": name, "ask": _money(ask), "visits": rows, "unknown": unknown, "payments": paid,
-                "replaces": [{"day": t["at"].date().isoformat(), "amount": _money(t["amount"])} for t in held if t["amount"]] if too_much else []}
+                "replaces": [{"day": t["at"].date().isoformat(), "amount": _money(t["amount"])} for t in held if t["open"]] if too_much else []}
         # what the page says about money and to whom: when this is unchanged, printing again gives the very same page
         page["version"] = hashlib.sha256(json.dumps([page[k] for k in ("clinic", "to", "ask", "visits", "unknown")], sort_keys=True).encode()).hexdigest()[:16]
         page["day"] = today.isoformat()
     return {"patient_id": f["patient_id"], "first_name": f["first_name"], "last_name": f["last_name"], "language": f["language"], "needs_interpreter": f["needs_interpreter"], "ask": _money(ask), "on_hold": _money(max(f["balance"] - ask, Decimal(0))), "unknown": unknown, "due": due, "takes_back": too_much and not ask,
-            "no_address": not (f["address_line"] and f["city"]), "last": {"day": last.isoformat(), "amount": _money(old), "too_much": too_much} if held else None, "page": page}
+            "no_address": not all(f[k] for k in ("address_line", "city", "state", "zip")), "today": today.isoformat(), "last": {"day": last.isoformat(), "amount": _money(old), "too_much": too_much} if held else None, "page": page}
 
 
 def _one_at_a_time(conn):
@@ -140,13 +157,29 @@ def _store(conn, s, batch=None, statement_id=None) -> dict:
     return {"statement_id": row["statement_id"], "no_address": s["no_address"], **s["page"]}
 
 
+def _again(conn, t, before, now, clinic, today, batch=None) -> dict | None:
+    """The page `t` once more: a lost answer, a paper jam, a closed print window. `before` = the facts without it. The very same page if it is still right, else a new one; None if there is nothing to say any more.
+    What it told the patient not to pay stays on it, and it names itself too if it asks for too much by now: nobody knows whether it went out."""
+    same, s = state(before, clinic, today), state(now, clinic, today)
+    if not same["page"] and t["content"]["replaces"] and not t["amount"]:      # a letter stays true as long as nothing is asked for, however often it was printed
+        same = state(now, clinic, today, letter=True)
+    if same["page"] and same["page"]["version"] == t["content"]["version"]:
+        return {"statement_id": t["statement_id"], "no_address": s["no_address"], **t["content"]}
+    page = same["page"] or s["page"]
+    if not page:
+        return None
+    named = [x for p in (t["content"], page, s["page"] or {}) for x in p.get("replaces", ())]
+    return _store(conn, {**s, "page": {**page, "replaces": [x for i, x in enumerate(named) if x not in named[:i]]}}, batch)
+
+
 @app.get("/statements", dependencies=[Depends(auth.require_role(*DESK))])
 def statements(conn=conn_for):
     """Everybody who owes something or holds a page that asks for too much: what can be asked for now, what is on hold, whether a page is due, and the last press on "Print statements"."""
     clinic, today = _clinic(conn), db.today(conn)
     people = [{k: v for k, v in state(f, clinic, today).items() if k != "page"} for f in _facts(conn, SOMEBODY)]
+    people = [p for p in people if p["due"] or Decimal(p["ask"]) or Decimal(p["on_hold"])]
     last = conn.execute("SELECT t.batch, min(t.printed_at) AS printed_at, count(DISTINCT t.patient_id) AS pages, min(u.full_name) AS printed_by FROM patient_statements t JOIN users u ON u.user_id = t.printed_by "
-                        "WHERE t.batch = (SELECT batch FROM patient_statements WHERE batch IS NOT NULL ORDER BY printed_at DESC LIMIT 1) GROUP BY 1").fetchone()
+                        "WHERE t.batch = (SELECT batch FROM patient_statements WHERE batch IS NOT NULL GROUP BY 1 HAVING min(printed_at) > now() - %s ORDER BY min(printed_at) DESC LIMIT 1) GROUP BY 1", (JAM,)).fetchone()
     return {"patients": people, "due": sum(p["due"] for p in people), "last_batch": last, "missing": [k for k in ("address_line", "phone") if not clinic[k]]}
 
 
@@ -160,20 +193,14 @@ def print_due(body: Batch, conn=conn_for):
     """The pages of everybody who is due. The same batch again gives the same pages; whose numbers have changed since gets a new one, and who has nothing to pay any more is left out."""
     _one_at_a_time(conn)
     clinic, today = _clinic(conn), db.today(conn)
-    had = {}
-    for t in conn.execute("SELECT * FROM patient_statements WHERE batch = %s ORDER BY printed_at", (body.batch,)).fetchall():
-        had[t["patient_id"]] = t
-    if not had:
+    all_of_it = conn.execute("SELECT * FROM patient_statements WHERE batch = %s ORDER BY printed_at", (body.batch,)).fetchall()
+    if not all_of_it:
         return {"pages": [_store(conn, s, body.batch) for s in (state(f, clinic, today) for f in _facts(conn, SOMEBODY)) if s["due"]], "left_out": 0}
-    audit.read(conn, "patient_statements", list(had.values()), "statement_id")
-    before = {f["patient_id"]: f for f in _facts(conn, "p.patient_id = ANY (%(who)s)", without=[t["statement_id"] for t in had.values()], who=list(had))}      # as if this page had not been printed: is it still the same one?
-    now, pages = {f["patient_id"]: f for f in _facts(conn, "p.patient_id = ANY (%(who)s)", who=list(had))}, []
-    for pid, t in had.items():
-        same, s = state(before[pid], clinic, today), state(now[pid], clinic, today)
-        if same["page"] and same["page"]["version"] == t["content"]["version"]:
-            pages.append({"statement_id": t["statement_id"], "no_address": s["no_address"], **t["content"]})
-        elif s["page"]:
-            pages.append(_store(conn, s, body.batch))
+    if all_of_it[0]["printed_at"] < dt.datetime.now(dt.timezone.utc) - JAM:
+        raise HTTPException(409, "These pages are too old to print again. Open the patient's statement and print a new one.")
+    had = {t["patient_id"]: t for t in audit.read(conn, "patient_statements", all_of_it, "statement_id")}      # the newest of each
+    before, now = ({f["patient_id"]: f for f in _facts(conn, "p.patient_id = ANY (%(who)s)", without=ids, who=list(had))} for ids in ([t["statement_id"] for t in all_of_it], ()))
+    pages = [x for x in (_again(conn, t, before[pid], now[pid], clinic, today, body.batch) for pid, t in had.items()) if x]
     return {"pages": pages, "left_out": len(had) - len(pages)}
 
 
@@ -187,7 +214,7 @@ def _of(conn, patient_id) -> dict:
 @app.get("/patients/{patient_id}/statement", dependencies=[Depends(auth.require_role(*DESK))])
 def statement(patient_id: UUID, conn=conn_for):
     s, clinic = _of(conn, patient_id), _clinic(conn)
-    printed = conn.execute("SELECT t.statement_id, t.amount, t.content, t.printed_at::date AS day, u.full_name AS printed_by FROM patient_statements t JOIN users u ON u.user_id = t.printed_by WHERE t.patient_id = %s ORDER BY t.printed_at DESC",
+    printed = conn.execute("SELECT t.statement_id, t.amount, t.content, t.printed_at, t.printed_at::date AS day, u.full_name AS printed_by FROM patient_statements t JOIN users u ON u.user_id = t.printed_by WHERE t.patient_id = %s ORDER BY t.printed_at DESC",
                            (patient_id,)).fetchall()
     return {**s, "printed": audit.read(conn, "patient_statements", printed, "statement_id"), "missing": [k for k in ("address_line", "phone") if not clinic[k]]}
 
@@ -205,7 +232,11 @@ def print_one(patient_id: UUID, body: One, conn=conn_for):
     had = conn.execute("SELECT * FROM patient_statements WHERE statement_id = %s AND patient_id = %s", (body.statement_id, patient_id)).fetchall()
     if had:
         t = audit.read(conn, "patient_statements", had, "statement_id")[0]
-        return {"statement_id": t["statement_id"], **t["content"]}
+        before, now = (_facts(conn, "p.patient_id = %(p)s", without=ids, p=patient_id)[0] for ids in ([t["statement_id"]], ()))
+        again = _again(conn, t, before, now, _clinic(conn), db.today(conn))
+        if not again:
+            raise HTTPException(409, "What this patient owes has changed. Look at the page again before you print it.")
+        return again
     s = _of(conn, patient_id)
     if not s["page"] or s["page"]["version"] != body.version:
         raise HTTPException(409, "What this patient owes has changed. Look at the page again before you print it.")

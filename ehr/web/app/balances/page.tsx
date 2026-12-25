@@ -1,13 +1,13 @@
 "use client";
 // Who owes the clinic money, oldest first, and who paid ahead (a copay before the payer answered, or money due back).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, DEMO, errText, link, role } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import { askBeforeLeaving } from "@/lib/keys";
 import { LanguageChip } from "@/components/Language";
 import { ClinicHours } from "@/components/ClinicHours";
 import { owes, usd } from "@/components/Account";
-import { Missing, Statement, usePaper } from "@/components/Paper";
+import { Missing, notPrinted, Statement, usePaper } from "@/components/Paper";
 import { clock, dateWords } from "@/lib/time";
 import { TryAgain } from "@/components/TryAgain";
 
@@ -27,9 +27,9 @@ export default function Balances() {
       {!DEMO && <Statements st={st} setSt={setSt} />}
       <div className="tabs" role="tablist">{[false, true].map((a) => <button key={String(a)} role="tab" aria-selected={ahead === a} className={ahead === a ? "on" : ""} onClick={() => setAhead(a)}>{a ? "Paid ahead" : "Owes"}{rows && <b>{of(a).length}</b>}</button>)}</div>
       <table>
-        <thead><tr><th>Patient</th><th>Phone</th><th>Balance</th><th>{ahead ? "" : "Owed since"}</th>{!DEMO && !ahead && <th>Statement</th>}</tr></thead>
+        <thead><tr><th>Patient</th><th>Phone</th><th>Balance</th><th>{ahead ? "" : "Owed since"}</th>{!DEMO && !ahead && <th className="wideonly">Statement</th>}</tr></thead>
         <tbody>{shown.map((r) => <tr key={r.patient_id}><td><a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a></td>
-          <td className="muted">{r.phone} <LanguageChip p={r} /></td><td className="mono">{owes(r.balance)}{Number(r.waiting) > 0 && <div className="muted sm">{usd(r.waiting)} waits for a second insurer</div>}</td><td className="muted">{!ahead && r.owed_since}</td>{!DEMO && !ahead && <td><Had s={st?.patients.find((s: any) => s.patient_id === r.patient_id)} pid={r.patient_id} /></td>}</tr>)}</tbody>
+          <td className="muted">{r.phone} <LanguageChip p={r} /></td><td className="mono">{owes(r.balance)}{Number(r.waiting) > 0 && <div className="muted sm">{usd(r.waiting)} waits for a second insurer</div>}</td><td className="muted">{!ahead && r.owed_since}</td>{!DEMO && !ahead && <td className="wideonly"><Had s={st?.patients.find((s: any) => s.patient_id === r.patient_id)} pid={r.patient_id} /></td>}</tr>)}</tbody>
       </table>
       {rows && !shown.length && <p className="muted" style={{ padding: "12px 10px" }}>{ahead ? "Nobody has paid ahead." : "No patient owes anything."}</p>}
       {ahead && shown.length > 0 && <p className="muted sm">Usually a copay taken before the insurance answered. If the claim is finished and nothing waits for a second insurer, the money is due back: open the patient and record the refund.</p>}
@@ -50,33 +50,35 @@ function Had({ s, pid }: { s: any; pid: string }) {
 function Statements({ st, setSt }: { st: any; setSt: (x: any) => void }) {
   const [busy, setBusy] = useState(false), [lost, setLost] = useState("");
   const [m, setM] = useState<{ text: string; cls: string } | null>(null);
-  const batch = useRef("");      // the same number until the answer is here: pressing again after a lost answer prints the same people, not the next ones
+  const [toHand, setToHand] = useState<string[]>([]);      // whose page has no complete address
+  const [batch, setBatch] = useState("");      // the number of a press that got no answer yet: pressing again prints the same people, not the next ones
   const { print, paper } = usePaper();
   const load = () => api("/statements").then((x) => { setSt(x); setLost(""); }).catch((x) => setLost(errText(x)));
   useEffect(() => void load(), []);
   const go = async (again?: string) => {
     if (busy) return;
-    setBusy(true); setM(null); if (!again) batch.current ||= crypto.randomUUID();
+    const number = again ?? (batch || crypto.randomUUID());
+    setBusy(true); setM(null); setToHand([]);
     try {
-      const x = await api("/statements", { body: { batch: again ?? batch.current } }), n = x.pages.length, no = x.pages.filter((p: any) => p.no_address).map((p: any) => p.patient);
-      if (!again) batch.current = "";
-      setM({ cls: "ok", text: [n ? `${n} ${n === 1 ? "statement is" : "statements are"} ready for the printer.` : "Nobody needs a statement any more.", x.left_out && `${x.left_out} left out: nothing to ask for any more.`, no.length && `No complete address on file: ${no.join(", ")}.`].filter(Boolean).join(" ") });
+      const x = await api("/statements", { body: { batch: number } }), n = x.pages.length;
+      setBatch(""); setToHand(x.pages.filter((p: any) => p.no_address).map((p: any) => p.patient));
+      setM({ cls: "ok", text: [n ? `${n} ${n === 1 ? "statement is" : "statements are"} ready for the printer.` : x.left_out ? "" : "Nothing to print: another desk may just have printed them.", x.left_out && `${x.left_out} left out: nothing to ask for any more.`].filter(Boolean).join(" ") });
       if (n) print(<>{x.pages.map((p: any) => <Statement key={p.statement_id} s={p} />)}</>);
       await load();
-    } catch (x) { setM({ text: errText(x), cls: "bad" }); }
+    } catch (x: any) { setM({ text: notPrinted(x), cls: "bad" }); setBatch(x?.status && x.status < 500 ? "" : number); }
     setBusy(false);
   };
   const back = st?.patients.filter((p: any) => p.takes_back) ?? [], b = st?.last_batch;
-  if (st && !st.patients.length && !b && !lost && !m) return null;      // nobody owes, nobody had one
+  if (st && !st.patients.length && !b && !lost && !m && !batch) return null;      // nobody owes, nobody had one
   return <div className="box" style={{ marginBottom: 18 }} data-testid="statements">
     <TryAgain what="The statements could not be loaded." err={lost} again={load} />
     {st && <><div className="row" style={{ gap: 12, alignItems: "center" }}>
-      {st.due > 0 && <button className="primary" disabled={busy} onClick={() => void go()}>Print {st.due} {st.due === 1 ? "statement" : "statements"}</button>}
-      <span className="muted sm">{st.due > 0 ? "One page each, for everybody who owes and had none for 30 days. Nothing is sent from here." : "No statement is due. Each patient who owes gets one every 30 days."}</span></div>
+      {(st.due > 0 || batch) && <button className="primary" disabled={busy} onClick={() => void go()}>{batch ? "Print again" : `Print ${st.due} ${st.due === 1 ? "statement" : "statements"}`}</button>}
+      <span className="muted sm">{st.due > 0 || batch ? <>For everybody who owes and had none for 30 days. Nothing is sent from here.{(st.due > 1 || batch) && <b> Set the printer to one-sided, or two patients share a sheet.</b>}</> : "No statement is due. Each patient who owes gets one every 30 days."}</span></div>
       {back.length > 0 && <p className="warn sm" data-testid="takes-back">Among them a letter that takes back an earlier statement: {back.map((p: any, i: number) => <span key={p.patient_id}>{i > 0 && ", "}<a href={link(`/statement?id=${p.patient_id}`)}>{p.first_name} {p.last_name}</a></span>)}.</p>}
       {st.due > 0 && st.missing.length > 0 && <Missing keys={st.missing} />}
-      {b && <p className="muted sm" data-testid="last-batch">Last printed {dateWords(b.printed_at)}, {clock(b.printed_at)}: {b.pages} {b.pages === 1 ? "page" : "pages"} by {b.printed_by}. <button className="mini" disabled={busy} onClick={() => void go(b.batch)}>Print them again</button></p>}</>}
-    <Msg m={m} />{paper}
+      {b && !batch && <p className="muted sm" data-testid="last-batch">Last printed {dateWords(b.printed_at)}, {clock(b.printed_at)}: {b.pages} {b.pages === 1 ? "page" : "pages"} by {b.printed_by}. <button className="mini" disabled={busy} onClick={() => void go(b.batch)}>Print them again</button></p>}</>}
+    <Msg m={m} />{toHand.length > 0 && <p className="warn" data-testid="to-hand">No complete address: {toHand.join(", ")}. Hand these over, or enter the address and print again.</p>}{paper}
   </div>;
 }
 
