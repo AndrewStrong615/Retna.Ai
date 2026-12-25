@@ -240,8 +240,8 @@ async function save<T>(path: string, opts: Opts): Promise<T> {
   const route = `${methodOf(opts)} ${plain}`, key = `${methodOf(opts)} ${path}\n${JSON.stringify(body ?? null)}`;
   // some routes carry separate things: another patient's booking, the other list gone through, another code's price, the other eye's target. These neither wait for nor replace each other
   const about = JSON.stringify([route, body?.patient_id, body?.list, methodOf(opts) === "PUT" && body?.code, body?.targets && Object.keys(body.targets)]);
-  // a new entry; a change (PUT, PATCH) or a note made anew simply takes the place of the last one, as a target pressure does; every payment form has an id of its own that the server knows
-  const adds = methodOf(opts) === "POST" && !plain.endsWith("/process") && !body?.payment_id && !body?.targets;
+  // a new entry; a change (PUT, PATCH) or a note made anew simply takes the place of the last one, as a target pressure does; every payment form and every printed statement has an id of its own that the server knows
+  const adds = methodOf(opts) === "POST" && !plain.endsWith("/process") && !body?.payment_id && !body?.statement_id && !body?.batch && !body?.targets;
   const last = [...kept].filter((u) => u.about === about && u.run).pop();
   if (last?.key === key) return last.run;        // pressed twice: one save
   const mine: Save = { number: hex(16), route, about, key, lost: false, at: 0, nth: 0 };

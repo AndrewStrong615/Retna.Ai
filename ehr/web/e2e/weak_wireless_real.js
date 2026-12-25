@@ -69,7 +69,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const plan = {
     provider: ['/worklist', '/tasks', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, '/sessions'],
     technician: ['/worklist', `/intake?id=${open}`, '/tasks', `/patient?id=${anna}`],
-    frontdesk: ['/schedule', '/tasks', '/patients', `/patient?id=${anna}`, '/balances', `/letter?id=${letter}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
+    frontdesk: ['/schedule', '/tasks', '/patients', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/letter?id=${letter}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
     biller: ['/claims', '/claims/prices', '/tasks'],
     admin: ['/balances', '/claims', '/staff', '/reports', `/patient?id=${anna}`],
   };
