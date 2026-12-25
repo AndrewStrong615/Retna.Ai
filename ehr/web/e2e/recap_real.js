@@ -60,9 +60,11 @@ async function apiLogin(seeded) {
 
     // the technician measured again: the old line does not stay
     await api(`/encounters/${E}/findings?confirm=true`, { method: 'PUT', token: tech, body: { iop_od: 17 } });
+    await page.waitForTimeout(5200);      // lib/useReturn.ts: not more often than every five seconds
+    let slow = 0; await page.route('**/recap', async (r) => { slow++; await new Promise((f) => setTimeout(f, 4000)); await r.continue(); });
     await page.evaluate(() => { dispatchEvent(new Event('blur')); dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); });
-    await page.waitForFunction(() => !document.querySelector('[data-kind=pressure]') && document.querySelector('[data-testid=recap-line]'), null, { timeout: 20000 }).catch(() => {});
-    if (await page.locator('[data-kind=pressure]').count()) await page.reload();
+    await page.getByText('17', { exact: true }).first().waitFor(); await page.waitForTimeout(400);
+    check(!(await page.locator('[data-kind=pressure]').count()), 'measured again: the line about the old number goes at once'); await page.getByTestId('recap-line').first().waitFor(); check(slow === 1, 'and the rest comes with the new answer'); await page.unroute('**/recap');
     await box.waitFor(); check(!(await page.locator('[data-kind=pressure]').count()) && (await lines()).length === 2 && (await lines()).some((x) => x.startsWith('Added to the medication list: Pred Forte')), 'measured again and normal: its lines are gone');
 
     // no answer

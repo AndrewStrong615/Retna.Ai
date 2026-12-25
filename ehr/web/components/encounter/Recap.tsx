@@ -22,7 +22,7 @@ export function Recap({ enc }: { enc: any }) {
     if (mine === seq.current) whenFree(() => { if (mine === seq.current) setGot({ id, basis, ...r }); });      // it pushes the page down: never under a finger
   };
   // the old lines go at once, but never under a finger; the new ones come with the answer
-  useEffect(() => { const mine = seq.current + 1; whenFree(() => setGot((g) => (seq.current === mine && g?.basis !== basis ? null : g))); void load(); return () => { seq.current++; }; }, [basis]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(); const mine = seq.current; whenFree(() => { if (mine === seq.current) setGot((g) => (g?.basis === basis ? g : null)); }); return () => { seq.current++; }; }, [basis]);   // eslint-disable-line react-hooks/exhaustive-deps
   const now = got?.id === id ? got : null;
   if (!now?.lines.length && !now?.err) return null;
   return (

@@ -33,7 +33,7 @@ def test_drugs_that_lower_the_pressure(name, n):
     assert len(pc.lowers(name)) == n and not pc.steroid(name)
 
 
-@pytest.mark.parametrize("name", ["Lumify", "Latisse", "Vuity", "Qlosi", "atenolol 25 mg", "metoprolol", "Pred Forte", "artificial tears"])
+@pytest.mark.parametrize("name", ["Lumify", "brimonidine 0.025%", "Mirvaso", "Latisse", "Vuity", "Qlosi", "atenolol 25 mg", "metoprolol", "Pred Forte", "artificial tears"])
 def test_drugs_that_are_taken_for_something_else(name):
     assert not pc.lowers(name)
 
@@ -64,7 +64,13 @@ def test_a_steroid_and_since_when():
     assert s([med("Pred Forte", since=10, eye="NA")]) == [("Pred Forte (steroid, no eye named) prescribed", 10, None)]
     assert s([med("prednisone 20 mg", since=10, eye="NA")]) == [("prednisone 20 mg (steroid tablet) prescribed", 10, None)]
     # a taper is one steroid, and so is what is left of a line for both eyes
-    assert s([med("Pred Forte", since=30, until=20), med("Pred Forte", since=20, until=10), med("prednisolone 1%", since=10)]) == [("prednisolone 1% (steroid) prescribed", 30, None)]
+    assert s([med("Pred Forte", since=30, until=20), med("Pred Forte", since=20, until=10), med("Pred Forte", since=10)]) == [("Pred Forte (steroid) prescribed", 30, None)]
+    # another name is another line: the day, the end and the eye of one are never said of the other
+    assert s([med("TobraDex", since=60), med("Maxitrol", since=30, until=20)]) == [("TobraDex (steroid) on the list since", 60, None), ("Maxitrol (steroid) prescribed", 30, 20)]
+    assert s([med("Pred Forte", since=38), med("Pred Mild", since=10)]) == [("Pred Forte (steroid) prescribed", 38, None), ("Pred Mild (steroid) prescribed", 10, None)]
+    assert s([med("Pred Forte", "OU", since=20), med("Pred Forte", "NA", since=10)]) == [("Pred Forte (steroid) prescribed", 20, None)]
+    assert s([med("Dextenza 0.4 mg", "OD", since=10)]) == [("Dextenza 0.4 mg (steroid) prescribed", 10, None)]
+    assert s([med("prednisolone 1% (10 mg per mL)", "NA", since=10)]) == [("prednisolone 1% (10 mg per mL) (steroid, no eye named) prescribed", 10, None)]
     assert s([med("Pred Forte", "OU", since=30, until=20), med("Pred Forte", "OS", since=20)], "OS") == [("Pred Forte (steroid) prescribed", 30, None)]
     assert s([med("Pred Forte", "OU", since=30, until=20), med("Pred Forte", "OS", since=20)], "OD") == [("Pred Forte (steroid) prescribed", 30, 20)]
 
@@ -93,9 +99,9 @@ def test_random_lists_against_an_account_kept_day_by_day():
         meds.sort(key=lambda m: m["since"])
         since, eye = r.randint(1, 100), r.choice(["OD", "OS"])
         mine = [m for m in meds if m["eye"] in (eye, "OU", "NA")]
-        on = lambda day, what: any(m["since"] <= D(day) and (m["until"] is None or D(day) <= m["until"]) and what in (pc.lowers(m["name"]) | pc.steroid(m["name"])) for m in mine)      # noqa: E731,B023
-        steroids = {(x, y) for x in ("prednisolone", "dexamethasone") for y in range(since + 1) if on(y, x)}
-        told = {(x, y) for f in pc._steroids(meds, eye, D(since)) for x in pc.steroid(f["text"].split(" (")[0]) for y in range(since + 1) if D(y) >= f["on"] and (f["until"] is None or D(y) <= f["until"])}
+        on = lambda day, what: any(m["since"] <= D(day) and (m["until"] is None or D(day) <= m["until"]) and (what == m["name"] or what in pc.lowers(m["name"])) for m in mine)      # noqa: E731,B023
+        steroids = {(x, y) for x in ("Pred Forte", "prednisolone 1%", "TobraDex") for y in range(since + 1) if on(y, x)}
+        told = {(x, y) for f in pc._steroids(meds, eye, D(since)) for x in [f["text"].split(" (")[0]] for y in range(since + 1) if D(y) >= f["on"] and (f["until"] is None or D(y) <= f["until"])}
         assert steroids == told, (meds, since, eye)
         gone = {x for x in ("timolol", "dorzolamide", "brimonidine", "latanoprost") if any(on(y, x) for y in range(since + 1)) and not any(m["until"] is None and x in pc.lowers(m["name"]) for m in mine)}
         stopped = set().union(*(pc.lowers(f["rows"][0]["name"]) for f in pc._stopped(meds, eye, D(since)))) if any(True for _ in pc._stopped(meds, eye, D(since))) else set()
@@ -183,6 +189,7 @@ def test_above_the_target_is_enough(env, h):
     glaucoma(env, h, pid)
     assert set_target(env, h, pid, {"OD": 18}, NONE).status_code == 201
     assert [x[0] for x in lines(env, h, open_visit(env, h, pid, iop_od=20), "pressure")] == ["OD"]
+    assert ", target 18. On the chart" in lines(env, h, open_visit(env, h, pid, iop_od=20), "pressure")[0][1]
     assert lines(env, h, open_visit(env, h, pid, iop_od=18), "pressure") == []
 
 
@@ -228,6 +235,20 @@ def test_an_implant_that_lasts_for_years(env, h):
     for drug, days in (("Iluvien", 800), ("Ozurdex", 400)):
         assert env["client"].post(f"/patients/{pid}/treatments", headers=h["technician"], json={"name": "Intravitreal implant", "drug": drug, "eye": "OD", "done_on": str(D(days))}).status_code == 201
     assert lines(env, h, open_visit(env, h, pid, iop_od=29)) == [("OD", f"Pressure 29, was 16 on {at(60)}. On the chart: Iluvien (steroid, given into the eye) {at(800)}", None)]
+
+
+def test_injections_beside_the_eye_are_named_as_what_they_were(env, h):
+    pid, _ = back(env, h, 60, iop_od=16)
+    assert env["client"].post(f"/patients/{pid}/treatments", headers=h["technician"], json={"name": "Chalazion injection", "drug": "Kenalog", "eye": "OD", "done_on": str(D(20))}).status_code == 201
+    assert lines(env, h, open_visit(env, h, pid, iop_od=29)) == [("OD", f"Pressure 29, was 16 on {at(60)}. On the chart: Kenalog (steroid, chalazion injection) {at(20)}", None)]
+
+
+def test_an_open_visit_of_yesterday_is_read_today(env, h):
+    pid, _ = back(env, h, 60, iop_od=16)
+    listed(env, pid, "Pred Forte", "OD", 30, until=0)
+    eid = env["client"].post("/encounters", headers=h["provider"], json={"patient_id": pid, "date_of_service": str(D(1))}).json()["encounter_id"]
+    assert env["client"].put(f"/encounters/{eid}/findings", headers=h["technician"], json={"iop_od": 29}).status_code == 200
+    assert lines(env, h, eid)[0][1].endswith(f"added to the list {at(30)}, stopped today") or lines(env, h, eid)[0][1].endswith(f"{at(30)}, stopped today")
 
 
 def book(env, pid, days, status):
@@ -305,7 +326,38 @@ def test_the_worst_calls_first_and_how_many_more(env, h):
     owner(env, "UPDATE encounters SET chief_complaint = 'glaucoma follow-up, no severe pain right eye' WHERE encounter_id = %s", eid)
     assert len(lines(env, h, eid)) == 3
     owner(env, "UPDATE encounters SET chief_complaint = 'Severe pain right eye' WHERE encounter_id = %s", eid)
-    assert "severe pain" not in str(lines(env, h, eid))
+    assert len(lines(env, h, eid)) == 3                                                       # said seven weeks ago, and again today: that is worth knowing
+    call(env, h, pid, "severe pain right eye", 3)
+    owner(env, "UPDATE encounters SET created_at = now() WHERE encounter_id = %s", eid)
+    assert at(3) not in str(lines(env, h, eid))
+
+
+def test_a_refill_does_not_hide_come_today(env, h):
+    pid, _ = back(env, h, 90)
+    cid = call(env, h, pid, "severe pain right eye, out of latanoprost", 20, "today", "come now")
+    owner(env, "INSERT INTO call_answers (clinic_id, call_id, answer, refills, answered_by) SELECT clinic_id, call_id, 'refill', jsonb_build_array(jsonb_build_object('line', 'latanoprost')), taken_by FROM patient_calls WHERE call_id = %s", cid)
+    assert lines(env, h, open_visit(env, h, pid))[0][1] == f"Called {at(20)} (a doctor said: come today: come now):"
+
+
+def test_the_reason_of_the_last_visit_is_no_news_and_the_apps_own_words_stay_out(env, h):
+    pid, last = back(env, h, 30)
+    cid = call(env, h, pid, "severe pain right eye since last night", 20, "again", "Look at them before you sign it.")
+    eid = open_visit(env, h, pid)
+    assert lines(env, h, eid) == [(None, f"Called {at(20)} (not answered yet):", "severe pain right eye since last night")]
+    owner(env, "ALTER TABLE patient_calls DISABLE TRIGGER USER")
+    owner(env, "WITH a AS (INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, status, encounter_id) SELECT clinic_id, patient_id, provider_id, created_at, 'pain', 'checked-in', encounter_id "
+               "FROM encounters WHERE encounter_id = %s RETURNING appointment_id) UPDATE patient_calls SET appointment_id = (SELECT appointment_id FROM a) WHERE call_id = %s", last, cid)
+    owner(env, "ALTER TABLE patient_calls ENABLE TRIGGER USER")
+    assert lines(env, h, eid) == []
+
+
+def test_a_call_before_the_last_visit_was_typed_in(env, h):
+    pid, last = back(env, h, 40)
+    call(env, h, pid, "severe pain right eye", 38)
+    owner(env, "ALTER TABLE encounters DISABLE TRIGGER USER")
+    owner(env, "UPDATE encounters SET created_at = %s, signed_at = %s WHERE encounter_id = %s", D(35), D(35), last)
+    owner(env, "ALTER TABLE encounters ENABLE TRIGGER USER")
+    assert len(lines(env, h, open_visit(env, h, pid))) == 1
 
 
 def test_a_call_on_the_day_of_the_last_visit_after_it_began(env, h):

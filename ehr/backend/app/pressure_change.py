@@ -10,7 +10,7 @@ BEFORE REAL USE an eye doctor must confirm the limits below and the wording. The
 """
 import re
 
-from . import audit, cds, drug_labels, pressure
+from . import audit, cds, db, drug_labels, pressure
 
 RISE = 6                  # mmHg above that eye's last pressure. Above the target pressure (and not lower than last time) counts as well
 STEROID_IN_EYE = 183      # days in which a steroid that was injected or implanted is still named
@@ -19,8 +19,10 @@ TOO_LOW = 6               # a pressure under this was itself too low: coming bac
 
 _KINDS = ("beta blocker drop", "prostaglandin drop", "brimonidine-type drop", "carbonic anhydrase inhibitor drop", "carbonic anhydrase inhibitor tablet", "netarsudil drop")
 PRESSURE = frozenset(x for k in _KINDS for x in drug_labels.KINDS[k].split(", ")) | {"omidenepag", "pilocarpine", "echothiophate"}
-_NOT_FOR_PRESSURE = re.compile(r"\b(?:lumify|latisse|vuity|qlosi)\b", re.I)      # redness, lashes, reading
+_NOT_FOR_PRESSURE = re.compile(r"\b(?:lumify|mirvaso|latisse|vuity|qlosi|brimonidine\b.*(?:0?\.025|gel))\b", re.I)      # redness, lashes, reading
 _SYSTEMIC = {"prednisone", "methylprednisolone"}
+_TABLET = re.compile(r"\b(?:tablets?|tabs?|capsules?|caps|pills?|dose ?pa(?:ck|k)|\d+ ?mg(?! ?(?:/|per) ?ml))\b", re.I)
+_FOR_THE_EYE = re.compile(r"%|\b(?:drops?|gtts?|ointment|suspension|solution|gel|inserts?|implants?|dextenza)\b", re.I)
 
 
 def lowers(name) -> frozenset:
@@ -54,14 +56,15 @@ def _no_eye(row) -> str:
 
 
 def tablet(row) -> bool:
-    return bool(cds.read(row["name"]).ingredients & (_SYSTEMIC | {"acetazolamide", "methazolamide"}) or cds._TABLET.search(f"{row['name']} {row['sig'] or ''}"))
+    return bool(cds.read(row["name"]).ingredients & (_SYSTEMIC | {"acetazolamide", "methazolamide"}) or row["eye"] == "NA" and _TABLET.search(row["name"]) and not _FOR_THE_EYE.search(f"{row['name']} {row['sig'] or ''}"))
 
 
 def _steroids(meds, eye, since):
-    """Each steroid of this eye that was on the list at some time since then. Lines that follow each other without a gap (another frequency, what is left of a line for both eyes) are one."""
+    """Each steroid of this eye that was on the list at some time since then. Lines of the same name that follow each other without a gap (another frequency, what is left
+    of a line for both eyes) are one; another name is another line, or the day of one would be said of the other."""
     runs = {}
     for m in (m for m in meds if _here(m, eye) and steroid(m["name"])):
-        mine = runs.setdefault((steroid(m["name"]), tablet(m)), [])
+        mine = runs.setdefault((" ".join(m["name"].lower().split()), tablet(m)), [])
         if mine and (mine[-1]["until"] is None or m["since"] <= mine[-1]["until"]):
             last = mine[-1]
             last["until"] = None if None in (last["until"], m["until"]) else max(last["until"], m["until"])
@@ -74,7 +77,7 @@ def _steroids(meds, eye, since):
             continue
         first, last, r["since"] = known[0], r["rows"][-1], known[0]["since"]
         how = "on the list since" if r["since"] < since else "prescribed" if first["encounter_id"] else "added to the list"
-        yield {"text": f"{last['name']} (steroid{' tablet' if tablet(last) else ''}{_no_eye(last)}) {how}", "on": r["since"], "until": r["until"], "rows": r["rows"]}
+        yield {"text": f"{last['name']} (steroid{' tablet' if tablet(last) else ''}{_no_eye(last) if all(m['eye'] == 'NA' for m in r['rows']) else ''}) {how}", "on": r["since"], "until": r["until"], "rows": r["rows"]}
 
 
 def _stopped(meds, eye, since):
@@ -87,21 +90,23 @@ def _stopped(meds, eye, since):
         if not gone:
             continue
         seen |= gone
-        instead = list(dict.fromkeys(x["name"] for x in mine if x["since"] == m["until"] and not x["until"]))
+        then = [x for x in mine if x["since"] == m["until"] and not x["until"]]
+        instead = list(dict.fromkeys(x["name"] for x in then))
         yield {"text": f"{m['name']}{_no_eye(m)} {'stopped' if m['stopped_encounter'] else 'taken off the list'}", "on": m["until"], "until": None,
-               "note": f"{' and '.join(instead)} started that day" if instead else None, "rows": [m]}
+               "note": f"{' and '.join(instead)} started that day" if instead else None, "rows": [m, *then]}
 
 
 def _treated(conn, e, eye, since):
     rows = conn.execute("SELECT * FROM treatments WHERE patient_id = %s AND removed_at IS NULL AND eye IN (%s, 'NA') AND done_on BETWEEN least(%s, %s::date - %s) AND %s "
                         "AND encounter_id IS DISTINCT FROM %s AND recorded_at < coalesce(%s, 'infinity'::timestamptz) ORDER BY done_on",
-                        (e["patient_id"], eye, since, e["date_of_service"], LONG_IMPLANT, e["date_of_service"], e["encounter_id"], e["signed_at"])).fetchall()
+                        (e["patient_id"], eye, since, e["day"], LONG_IMPLANT, e["day"], e["encounter_id"], e["signed_at"])).fetchall()
     for t in rows:
         drug = t["drug"] or t["name"]
+        how = "given into the eye" if re.search(r"intravitreal|implant", f"{t['name']} {drug}", re.I) else t["name"][:1].lower() + t["name"][1:]
         what = cds.read(drug).ingredients
         days = LONG_IMPLANT if any("fluocinolone" in i for i in what) else STEROID_IN_EYE
-        if (t["done_on"] >= since or (e["date_of_service"] - t["done_on"]).days <= days) and any("corticosteroid" in cds.DRUGS[i].families for i in what):
-            yield {"text": f"{drug} (steroid, given into the eye{', no eye named' if t['eye'] == 'NA' else ''})", "on": t["done_on"], "until": None, "treatment": t}
+        if (t["done_on"] >= since or (e["day"] - t["done_on"]).days <= days) and any("corticosteroid" in cds.DRUGS[i].families for i in what):
+            yield {"text": f"{drug} (steroid, {how}{', no eye named' if t['eye'] == 'NA' else ''})", "on": t["done_on"], "until": None, "treatment": t}
 
 
 def _earlier(conn, e):
@@ -114,9 +119,9 @@ def _earlier(conn, e):
 
 
 def _up(conn, e, now):
-    """({eye: the visit with its last pressure} for the eyes whose pressure is clearly up, all earlier visits)."""
+    """{eye: (the visit with its last pressure, the target it is above or None)} for the eyes whose pressure is clearly up."""
     if e["status"] == "cancelled" or all(now.get(k) is None for k in ("iop_od", "iop_os")):
-        return {}, []
+        return {}
     before = _earlier(conn, e)
     last = {eye: next((v for v in before if v["iop_" + eye.lower()] is not None), None) for eye in ("OD", "OS")}
     targets, up = None, {}
@@ -127,22 +132,25 @@ def _up(conn, e, now):
         if now[k] >= was[k] and targets is None:
             targets = {x: r["mmhg"] for x, r in pressure.current(conn, e["patient_id"], e["signed_at"]).items()}
         if is_up(now[k], was[k], (targets or {}).get(eye)):
-            up[eye] = was
-    return up, before
+            target = (targets or {}).get(eye)
+            up[eye] = was, target if target is not None and now[k] > target else None
+    return up
 
 
 def _list(conn, e):
-    return conn.execute(_MEDS, {"p": e["patient_id"], "e": e["encounter_id"], "day": e["date_of_service"], "cut": e["signed_at"] or "infinity"}).fetchall()
+    return conn.execute(_MEDS, {"p": e["patient_id"], "e": e["encounter_id"], "day": e["day"], "cut": e["signed_at"] or "infinity"}).fetchall()
 
 
 def since(conn, e, now):
-    """[{"eye", "now", "was", "on", "amended", "facts": [{"text", "on", "until", "note"}], "meds": ids of the lines named}] for the eyes whose pressure is clearly up and
+    """[{"eye", "now", "was", "target", "on", "amended", "facts": [{"text", "on", "until", "note"}], "meds": ids of the lines named}] for the eyes whose pressure is clearly up and
     for which the chart holds something since then."""
-    up, _ = _up(conn, e, now)
+    up = _up(conn, e, now)
     if not up:
         return []
+    # an open visit of yesterday is read today: what was started or stopped since then counts too
+    e = {**e, "day": e["date_of_service"] if e["signed_at"] else max(e["date_of_service"], db.today(conn))}
     meds, eyes, used, given, read = _list(conn, e), [], [], [], []
-    for eye, was in up.items():
+    for eye, (was, target) in up.items():
         day = was["date_of_service"]
         facts = [*_steroids(meds, eye, day), *_stopped(meds, eye, day), *_treated(conn, e, eye, day)]
         if not facts:
@@ -152,7 +160,7 @@ def since(conn, e, now):
         used += named
         read.append(was)
         k = "iop_" + eye.lower()
-        eyes.append({"eye": eye, "now": now[k], "was": was[k], "on": day, "amended": was["amended"], "facts": sorted(facts, key=lambda f: f["on"]), "meds": {m["med_id"] for m in named}})
+        eyes.append({"eye": eye, "now": now[k], "was": was[k], "target": target, "on": day, "amended": was["amended"], "facts": sorted(facts, key=lambda f: f["on"]), "meds": {m["med_id"] for m in named}})
     audit.read(conn, "medications", list({m["med_id"]: m for m in used}.values()), "med_id")
     audit.read(conn, "treatments", list({t["treatment_id"]: t for t in given}.values()), "treatment_id")
     audit.read(conn, "encounters", list({v["encounter_id"]: v for v in read}.values()), "encounter_id")
