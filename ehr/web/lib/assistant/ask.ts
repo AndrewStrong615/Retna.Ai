@@ -41,6 +41,8 @@ const CHECK = /^(?:(?:please )?(?:run|start|show|show me) )?(?:an? |the )?(?:pre
 const HERS = "(?: (?:on|about|of|for) (?:her|him|them|this patient|the patient))?", OPEN = "(?:open|outstanding|pending|overdue)";
 const STORY = new RegExp(`^(?:please )?(?:(?:can|could) you )?(?:(?:catch me up|bring me up to (?:speed|date)|fill me in|refresh my memory|(?:give|show) me (?:an? |the )?(?:quick |short |brief )?(?:summary|overview|run ?down|recap))${HERS}|summari[sz]e (?:her|him|this patient|the patient|(?:her|his|their|this|the) chart))(?: please)?$`);
 const STANDS = new RegExp(`^(?:please )?(?:(?:what is|what s|is anything|is there anything|is something) (?:still )?${OPEN}${HERS}|(?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for (?:anything|something)|what (?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for)(?: please)?$`);
+// "Chart, what changed since the last visit?" (backend/app/since.py), "Chart, summarize the last three visits.": whole forms only, too
+const CHANGED = /^(?:please )?(?:(?:what|what s|what has|what is) (?:changed|new|different|happened)|(?:has anything|is anything) (?:changed|new|different|happened)) since (?:(?:the|her|his|their) )?last (?:visit|exam|appointment|time)$/, NEWEST = /^(?:please )?(?:summari[sz]e|go over|show me|show) (?:(?:the|her|his|their) )?last (two|three|four|five) visits(?: please)?$/;
 /** The words behind "chart" as a question, or null: one word that is not in the wordings, or two eyes, and it is none. */
 export function read(words: string): Ask | null {
   let t = ` ${flat(words)} `.replace(/\bo s c t\b|\bo\.c\.t\b/g, "oct"), eye: Eye = null;
@@ -50,6 +52,8 @@ export function read(words: string): Ask | null {
   if (/^ (?:get|check|find) |\b(?:eylea|avastin|vabysmo|lucentis|anti vegf)\b/.test(t) && !/\b(?:last|latest|previous|prior|most recent|when|how long|earlier)\b/.test(t)) return null;      // "get OCT left eye" is an order
   if (STORY.test(t.trim())) return { what: "free", eye: null, ask: "catch me up" };
   if (STANDS.test(t.trim())) return { what: "free", eye: null, ask: "what is still open" };
+  if (CHANGED.test(t.trim())) return { what: "free", eye: null, ask: "what changed since the last visit" };
+  const newest = NEWEST.exec(t.trim()); if (newest) return { what: "free", eye: null, ask: `summarize the last ${newest[1]} visits` };
   t = t.trim().replace(/\b((?:pressures?|iops?|i o p|visions?|v ?a|acuity)(?: today)?) (right|left)$/, "$1 $2 eye");      // only there can it be nothing but an eye
   for (const [what, form] of FORMS) if (form.test(t)) return { what, eye };      // before an eye is looked for: "what is left"
   for (const [re, e] of EYES) { const m = re.exec(t); if (!m) continue; if (eye) return null; eye = e; t = (t.slice(0, m.index) + " " + t.slice(m.index + m[0].length)).replace(/\s+/g, " ").trim(); }
@@ -65,7 +69,7 @@ const START = new RegExp(`(^|[.?!\\n]\\s*)(${WAKE})\\b|([,;]\\s*)(${HEY}chart)\\
 const ASKS = /\b(?:last|latest|previous|what|whats|when|show|open|pull|tell|highest|target|any|repeat|close)\b/i, PAPERS = /\b(?:review\w*|records?|notes?|request\w*|obtain\w*|copy|copies|per|from|images?|labs?|see|with|compared)\b[^.?!]*$/i;
 const SHOWN = /\b(?:show|whats?|what is|how|open|pull|bring|display|plot|graph|draw|tell|give|see|can|could)\b/i;
 // "charge" is how the engine writes "chart", and it is billing ("Charge OCT both eyes."): it takes words that ask, and for what can be billed the ones that cannot be an order
-const charged = (what: What, words: string) => what === "free" ? STORY.test(flat(words)) : ASKS.test(words) && (!["oct", "photo", "field", "exam", "before", "injection", "treatments", "thickness", "visit"].includes(what) || /\b(?:when|what|show|open|pull|tell)\b/i.test(words));
+const charged = (what: What, words: string) => what === "free" ? STORY.test(flat(words)) || CHANGED.test(flat(words)) : ASKS.test(words) && (!["oct", "photo", "field", "exam", "before", "injection", "treatments", "thickness", "visit"].includes(what) || /\b(?:when|what|show|open|pull|tell)\b/i.test(words));
 /** Everything in a passage that reads as a question, in order. `end` is behind its full stop or question mark. */
 function readable(text: string): Found[] {
   const out: Found[] = [];

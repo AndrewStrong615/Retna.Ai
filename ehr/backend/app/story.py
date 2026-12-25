@@ -13,7 +13,8 @@ _HER = r"(?:her|him|them|this (?:patient|chart|record)|the (?:patient|chart|reco
 _ABOUT = rf"(?: (?:on|about|of|for|with) {_HER})?"
 _STORY = re.compile(rf"(?:catch me up|bring me up to (?:speed|date)|get me up to (?:speed|date)|fill me in|brief me|update me|refresh my memory){_ABOUT}|remind me (?:of|about|who) {_HER}(?: is)?|"
                     rf"(?:an? |the |quick |short |brief )*(?:summary|overview|recap|story|timeline|background|run ?down)(?: so far)?{_ABOUT}|(?:her|his|their|the|this|patient)(?: patient's)? (?:whole |full |eye |ocular |patient )*(?:story|summary|timeline|overview|background)(?: so far)?|"
-                    rf"(?:eye|ocular) history|(?:what is |what's )?(?:her|his|their) (?:eye |ocular |whole )?(?:history|story)|summari[sz]e {_HER}|who is this(?: patient)?|(?:tell me |all )?about {_HER}|what (?:do|should) i (?:need to |have to |should )?know(?: about {_HER})?|what(?: is|'s) going on with {_HER}", I)
+                    rf"(?:eye|ocular) history|(?:what is |what's )?(?:her|his|their) (?:eye |ocular |whole )?(?:history|story)|summari[sz]e {_HER}|who is this(?: patient)?|(?:tell me |all |everything (?:(?:there is|(?:you|we) (?:have|know)) )?)?(?:about|on file for) {_HER}|what (?:do|should) i (?:need to |have to |should )?know(?: about {_HER})?|what(?: is|'s) going on with {_HER}", I)
+_ONE = re.compile(rf"(?:everything|all|all of it)(?: (?:there is|(?:you|we) (?:have|know)|that we have))? (?:about|on|for|in|of) (?:the |her |his |their )?(?P<eye>right|left) eye(?: only)?", I)
 _OPEN = re.compile(r"(?:what|which things?)(?: is|'s| are)? (?:still |left )?(?:open|outstanding|pending|due|overdue|not done|undone)(?: (?:for|on|with) (?:her|him|them|this patient|the patient))?(?: now| today)?|(?:is |are )?(?:there )?(?:anything|something|things) (?:is |are )?(?:still |left )?(?:open|outstanding|pending|due|overdue|to do)(?: (?:for|on|with) (?:her|him|them|this patient|the patient))?(?: now| today)?|"
                    r"(?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for (?:anything|something)(?: now| today)?|what (?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for(?: now| today)?|what's (?:she|he) (?:over)?due for|(?:(?:are|is) there |has (?:she|he|they) )?(?:any |the |all |what |her |his )?(?:open|outstanding|pending|overdue) (?:items|things|tasks|orders|referrals|orders and (?:tasks|referrals))|(?:what|which) (?:orders|referrals|tasks|orders and referrals) are (?:still )?(?:open|outstanding|pending|overdue)|are (?:all )?(?:the |her |his )?(?:orders|referrals|tasks) (?:done|finished|complete|still open|open)|what(?: is|'s) left to (?:do|be done)|what (?:still )?(?:needs|has) to be done|what are we (?:still )?waiting for(?: (?:for|with) (?:her|him|them|this patient))?", I)
 _POLITE = re.compile(r"^(?:(?:hey|ok|okay|and|so|please|can you|could you|would you|just|quickly|give me|show me|show|tell me|i need|i want|let me see|let's see)\b[ ,]*)+|[ ,]*(?:please|quickly|again|real quick|thanks|thank you)$", I)
@@ -26,11 +27,18 @@ CARE = ("order", "referral", "follow-up", "rx", "clinical", "letter", "call")   
 NAMED = 12                                   # medicines that came off without a reason, named in one line
 
 
-def understand(question: str) -> str | None:
-    """'story', 'open' or None. "Catch me up on the left eye" shows both, each in a column of its own; "What is open in the left eye?" may mean an angle or a wound and is none of ours."""
+def _plain(question: str) -> str:
     t = " ".join(re.sub(r"[?.!]+\s*$", "", re.sub(r"[’‘]", "'", question)).split())
     while (s := _POLITE.sub("", t).strip(" ,")) != t:
         t = s
+    return t
+
+
+def understand(question: str) -> str | None:
+    """'story', 'open' or None. "Catch me up on the left eye" shows both, each in a column of its own; "What is open in the left eye?" may mean an angle or a wound and is none of ours."""
+    t = _plain(question)
+    if _ONE.fullmatch(t):
+        return "story"
     either = re.sub(r"[ ,]*\b(?:(?:on|for|in|of) )?(?:the |her |his )?(?:right|left|both) eyes?$", "", t, flags=I)
     return "story" if _STORY.fullmatch(either) else "open" if _OPEN.fullmatch(t) else None
 
@@ -212,7 +220,7 @@ def answer(question: str, chart: dict, today: dt.date) -> dict | None:
     days = {v["encounter_id"]: v["date_of_service"] for v in chart["encounters"]}
     still = _still_open(chart, today, days)
     if kind == "open":
-        return {"only_open": True, "open": still, "eyes": [], "rest": None, "allergies": [], "visits": [], "scans": [], "star": False}
+        return {"only_open": True, "only": None, "open": still, "eyes": [], "rest": None, "allergies": [], "visits": [], "scans": [], "star": False}
     data, by_id = over_time.build(chart, today), {str(p["problem_id"]): p for p in chart["problems"]}
     of_an_eye, rest, eyes = (lambda e: e in ("OD", "OS", "OU")), [], []
     given = [t for t in chart["treatments"] if not t.get("removed_at")]
@@ -235,5 +243,7 @@ def answer(question: str, chart: dict, today: dt.date) -> dict | None:
     went = (chart.get("asked") or {}).get("allergies") or {}
     said = went.get("known_none")
     allergies = sorted(a["substance"] + (f" ({more})" if (more := ", ".join(x for x in (a["reaction"], a["severity"]) if x)) else "") for a in chart["allergies"]) or [None if said else "none recorded, which is not the same as no known allergies"]
-    return {"only_open": False, "eyes": eyes, "rest": body, "allergies": [a for a in allergies if a] or ["the patient said there are none" + (f", asked {_on(went['asked_on'])}" if went.get("asked_on") else "")], "visits": _visits(chart), "scans": _scans(chart, days), "open": still,
+    if only := (m := _ONE.fullmatch(_plain(question))) and ("OD" if m["eye"].lower() == "right" else "OS"):      # one eye by itself: the page says that the other one is left out
+        eyes = [e for e in eyes if e["eye"] == only]
+    return {"only_open": False, "only": only or None, "eyes": eyes, "rest": body, "allergies": [a for a in allergies if a] or ["the patient said there are none" + (f", asked {_on(went['asked_on'])}" if went.get("asked_on") else "")], "visits": _visits(chart), "scans": _scans(chart, days), "open": still,
             "star": any("*" in x for e in eyes for x in e["measured"])}

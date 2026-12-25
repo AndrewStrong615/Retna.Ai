@@ -37,6 +37,8 @@ export const foundLine = (l: Look) => {
   const c = l.chart.length + l.more.chart, v = l.visits.length + l.more.visits, n = (k: number, one: string, more: string) => (k ? `${k} ${k === 1 ? one : more}` : "");
   if (l.story) return l.story.only_open ? `On the screen: ${l.story.open.length ? `${l.story.open.length} open ${l.story.open.length === 1 ? "thing" : "things"}` : "no open care item found in this record"}.` : "On the screen: this patient’s record on one page.";
   if (l.who) return `${l.who.rows[0].title}: ${l.who.rows[0].text}`;
+  if (l.since) return `On the screen: ${l.since.title[0].toLowerCase()}${l.since.title.slice(1)}.`;
+  if (l.last) return `On the screen: ${l.visits.length ? `the last ${l.visits.length === 1 ? "signed visit" : `${l.visits.length} signed visits`}` : "no signed visit yet"}.`;
   if (l.may) return "On the screen: what this chart and the drug labels say.";
   if (l.worked) return "On the screen: worked out of the signed visits.";
   return c || v ? `On the screen: ${[n(c, "entry on the chart", "entries on the chart"), n(v, "visit", "visits")].filter(Boolean).join(", ")}.` : "No entry holds these words.";
@@ -69,7 +71,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
       setSheet({ show: "found", eye: null, asked });
       lookUp(w.enc.encounter_id, q.ask ?? asked).then((look) => {
         if (seq.current !== mine) return;
-        setSheet({ show: "found", eye: null, asked, look }); change(id, [foundLine(look)]); speak(look.story || look.who || look.worked || look.may || look.chart.length || look.visits.length ? ["on_screen"] : ["look"], fresh);
+        setSheet({ show: "found", eye: null, asked, look }); change(id, [foundLine(look)]); speak(look.story || look.who || look.since || look.worked || look.may || look.chart.length || look.visits.length ? ["on_screen"] : ["look"], fresh);
       }).catch((x) => { if (seq.current === mine) { setSheet({ show: "found", eye: null, asked, err: errText(x) }); change(id, ["Could not be looked up."]); speak(["look"], fresh); } });
       return [LOOKING];
     }

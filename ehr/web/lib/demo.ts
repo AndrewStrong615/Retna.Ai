@@ -19,7 +19,7 @@ import { engine, notKept, warm } from "./demo_engine";
 import { uuid } from "./encounter/drafts";
 import { find, near } from "./demo_patients";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; drafts?: Row[]; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -245,16 +245,19 @@ function visitOf(db: Db, e: Row, user: string) {
     ai_draft: draft ?? null, last_version: Math.max(0, ...notes.map((x) => x.version)), working: db.drafts?.find((x) => x.encounter_id === e.encounter_id) ?? null };
 }
 
+// The same moment with this browser's own offset from UTC, as the server's database gives it: its day is the clinic's day, also after 6 PM in Chicago.
+const localIso = (s: string) => { const d = new Date(s), off = -d.getTimezoneOffset(), a = Math.abs(off); return `${new Date(d.getTime() + off * 60000).toISOString().slice(0, -1)}${off < 0 ? "-" : "+"}${pad(Math.floor(a / 60))}:${pad(a % 60)}`; };
 // Everything that ever stood on this patient's chart, for the visit assistant alone (bridge.py: Db._chart). A moment comes with its day as this browser's calendar has it.
 function chartOf(db: Db, e: Row, asked: Row) {
   const mine = (rows: Row[] | undefined, blank: string[] = []) => (rows ?? []).filter((x) => x.patient_id === e.patient_id).map((x) => {
     const row: Row = { ...Object.fromEntries(blank.map((k) => [k, null])), ...x };
     for (const k of ["recorded_at", "stopped_at", "done_at", "created_at", "starts_at"]) if (k in row) row[k.replace(/_at$/, "_day")] = row[k] ? ymd(new Date(row[k])) : null;
+    for (const k in row) if (k.endsWith("_at") && typeof row[k] === "string") row[k] = localIso(row[k]);
     return row;
   });
   const encounters = mine(db.encounters, ["signed_at", "chief_complaint"]), ids = new Set(encounters.map((x) => x.encounter_id));
   return { encounters, findings: Object.fromEntries([...ids].map((id) => [id, db.findings[id] ?? null])), notes: mine(db.notes.filter((n) => ids.has(n.encounter_id)).map((n) => ({ ...n, patient_id: e.patient_id })), ["transcript"]).sort((a, b) => a.version - b.version),
-    claims: db.claims.filter((c) => ids.has(c.encounter_id)), treatments: mine(db.treatments, ["removed_at", "note", "drug", "code", "encounter_id"]), allergies: mine(db.allergies), medications: mine(db.medications, ["encounter_id", "stopped_at", "stopped_reason", "stopped_encounter", "replaced_by", "mistake"]),
+    claims: db.claims.filter((c) => ids.has(c.encounter_id)), treatments: mine(db.treatments, ["removed_at", "note", "drug", "code", "encounter_id"]), allergies: mine(db.allergies), allergies_off: mine(db.allergies_off), medications: mine(db.medications, ["encounter_id", "stopped_at", "stopped_reason", "stopped_encounter", "replaced_by", "mistake"]),
     problems: mine(db.problems, ["encounter_id", "replaced_by", "code"]), recalls: mine(db.recalls), appointments: mine(db.appointments, ["encounter_id", "reason"]), tasks: mine(db.tasks, ["detail", "resolution", "done_at"]),
     asked, born: db.patients.find((p) => p.patient_id === e.patient_id)?.dob ?? null,
     patient: { language: null, needs_interpreter: null, primary_care_name: null, referring_name: null, insurance_payer_id: null, insurance_member_id: null, second_payer_id: null, ...db.patients.find((p) => p.patient_id === e.patient_id) },
@@ -535,7 +538,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, "provider", "technician", "admin");
     const a = db.allergies.find((x) => x.allergy_id === p[1]) ?? fail("allergy not found or already taken off the list", 409);
     if (String(body.reason).trim().length < 3) fail("give a reason", 422);
-    db.allergies = db.allergies.filter((x) => x !== a);   // shortcut: the real server keeps the row, the reason and who
+    db.allergies = db.allergies.filter((x) => x !== a);
+    (db.allergies_off ??= []).push({ ...a, removed_at: now(), removed_reason: String(body.reason).trim() });      // for "what changed since ..."; the real server also keeps who
     db.asked = (db.asked ?? []).filter((x) => x.patient_id !== a.patient_id || x.list !== "allergies");
     if (role !== "provider") task(db, a.patient_id, null, "clinical", `Allergy taken off the list: ${a.substance}`, null, "provider", null, `Reason: ${body.reason}. If that is wrong, record the allergy again.`);
     return done(a);

@@ -192,7 +192,7 @@ def _period(q: Question, today: dt.date) -> str:
         how, between = (b4[1] or b4[2] or "").lower(), b4[3].lower()
         then = found[k + 1] if k + 1 < len(found) and _AND.fullmatch(t[m.end():found[k + 1].start()]) else None      # the other end of a stretch
         bare = re.fullmatch(_M, m[0], I)
-        if re.fullmatch(r"oct \d{1,2}", m[0], I) or bare and not (how not in ("", "of", "on") or between or then) or m[0].lower() == "oct" and not (then or re.search(r"\d", t[m.end():m.end() + 5])) and (how not in ("since", "in", "before", "after") or "last" in between):
+        if re.fullmatch(r"oct \d{1,2}", m[0], I) or bare and not (how not in ("", "of", "on") or between or then) or m[0].lower() == "oct" and not (then or re.search(r"\d", t[m.end():m.end() + 5])) and (how not in ("since", "in", "before", "after") or re.search(r"\b(?:last|the)\b", between)):
             continue                                             # "may" and "march" are words as well, and "last OCT" is a scan
         year = next((int(y) for y in re.findall(_Y, then[0])), None) if then and not re.search(_Y, m[0]) else None
         p = _point(m[0], today, "last" if "last" in between else how, ahead, year)
@@ -392,6 +392,12 @@ def _of_visit(v: dict, notes: list[dict], chart: dict) -> tuple[list[Entry], lis
     return out, sorted(fixes, key=lambda f: (str(f["on"]), f["text"]))
 
 
+def ended(r: dict) -> str:
+    """Behind a glasses prescription that must not be used any more: why."""
+    state = (r.get("standing") or {}).get("state")
+    return "" if state is None else f". Not to be used any more: {dict(newer='a newer one was written', held='the note was corrected later', expired='expired', again='the eyes were measured again later').get(state, state)}"
+
+
 def _of_chart(chart: dict, today: dt.date) -> list[Entry]:
     """The lists of the chart: medicines, problems, allergies, treatments, scans, calls, orders, bookings."""
     out, visits = [], {v["encounter_id"]: v["date_of_service"] for v in chart["encounters"]}
@@ -448,9 +454,8 @@ def _of_chart(chart: dict, today: dt.date) -> list[Entry]:
         newest.add(t["eye"])
     for r in chart.get("prescriptions") or []:
         if r["standing"]["state"] != "unsigned" if r.get("standing") else True:
-            stands = (r.get("standing") or {}).get("state")
             numbers = "; ".join(f"{EYES[e]} {', '.join(f'{k} {x}' for k, x in (r[e.lower()] or {}).items())}" for e in ("OD", "OS"))
-            out.append(Entry("Glasses prescription" if r["kind"] == "glasses" else "Contact lens prescription", numbers + ("" if stands is None else f". Not to be used any more: {dict(newer='a newer one was written', held='the note was corrected later', expired='expired').get(stands, stands)}"), _day(r["created_at"])))
+            out.append(Entry("Glasses prescription" if r["kind"] == "glasses" else "Contact lens prescription", numbers + ended(r), _day(r["created_at"])))
     for r in chart["recalls"]:
         if r["status"] == "due":
             out.append(Entry("Return visit, not booked", f"due {_on(r['due_on'])}{': ' + r['reason'] if r['reason'] else ''}", r["due_on"]))
@@ -515,14 +520,21 @@ def _out(q: Question, e: Entry) -> dict:
 def search(question: str, chart: dict, today: dt.date) -> dict:
     """`chart`: the rows of main._chart, already read. Pure. `worked`: what could be worked out of this patient's measurements (worked_out.py), above the entries."""
     out = _entries(question, chart, today)
-    from . import may_have, story, who, worked_out          # they read over_time, and that one reads this module
+    from . import may_have, since, story, who, worked_out          # they read over_time, and that one reads this module
+    alone = {"looked_for": [], "dropped": [], "missing": [], "period": None, "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
     if one := {k: x for k, f in (("story", story), ("who", who)) if (x := f.answer(question, chart, today))}:      # a question of its own: no entry is looked for
-        return out | one | {"read_as": [], "looked_for": [], "dropped": [], "missing": [], "period": None, "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
+        return out | alone | one | {"read_as": []}
+    if n := _last_visits(question):
+        return out | alone | {"read_as": []} | _newest(n, chart)
     text = question
     for r in out["read_as"]:
         text = re.sub(rf"\b{re.escape(r['said'])}\b", r["as"], text)
     q = Question(re.sub(r"\s+", " ", re.sub(r"[’‘]", "'", text)).strip())
-    text, eyes = _period(q, today), set()
+    whole, text, eyes = q.text, _period(q, today), set()
+    named = {k for k, rx in _EYE if rx.search(whole)}
+    if one := since.answer(whole, text, q.since, q.until, named, chart, today):
+        period = one.pop("period")
+        return out | (alone | {"period": period} if one["last"] or not period else {}) | {"since": one}      # below a stretch of time: the notes of its visits, in their own words
     if q.since is None and q.until is None and (may := may_have.answer(text, chart, today)):      # "could she have Eylea in 2019?" is another question
         # below it every entry that names the drug or its kind; several rows have a button each
         group = may.pop("group")
@@ -539,6 +551,32 @@ def search(question: str, chart: dict, today: dt.date) -> dict:
     if worked := worked_out.work_out(text, q.eye, q.since, q.until, chart, today):
         out |= {"worked": worked, "dropped": [], "missing": []}      # every word was understood
     return out
+
+
+_VISITS = re.compile(r"(?:(?:(?:an? |the |quick |short |brief )*(?:summary|overview|recap) of|summari[sz]e|recap|sum up|go over|go through|walk me through|review|show(?: me)?|open|pull up|read(?: me)?|what happened (?:at|in|during)) )?(?:the |her |his |their )*(?:last|past|previous|most recent) "
+                     r"(?:(?P<n>\d{1,2}|two|three|four|five|six|seven|eight) )?(?:signed )?(?P<v>visits?|notes?|visit notes?|exams?)", I)
+
+
+def _last_visits(question: str) -> int | None:
+    """How many of the newest visits are asked for as they are ("summarize the last three visits"), or None."""
+    m = _VISITS.fullmatch(re.sub(r"^(?:(?:please|can you|could you|just|give me|let me see)\b[ ,]*)+|[ ,]*\bplease$", "", re.sub(r"[?.!\s]+$", "", " ".join(question.split())), flags=I).strip())
+    if not m:
+        return None
+    return (int(m["n"]) if m["n"].isdigit() else _COUNT[m["n"].lower()]) if m["n"] else 3 if m["v"].lower().endswith("s") else 1
+
+
+def _newest(n: int, chart: dict) -> dict:
+    """The newest signed visits, each with its reason, its numbers, its tests, its whole assessment and plan and what was corrected later. The exam boxes are left out, and the page says so."""
+    signed = sorted((v for v in chart["encounters"] if v["status"] in ("signed", "billed")), key=lambda v: v["date_of_service"], reverse=True)
+    q, out, left = Question(""), [], {label for _k, label in letters.EXAM} | {"Eye movements"}
+    given = lambda v: sorted((t for t in chart["treatments"] if not t.get("removed_at") and t["done_on"] == v["date_of_service"] and t.get("encounter_id") in (None, v["encounter_id"])), key=lambda t: (t["name"], str(t["drug"]), str(t["eye"]), str(t["note"])))      # noqa: E731  # its drug stands nowhere else
+    told: set = set()                       # one typed in by hand belongs to no visit: with two on that day it stands once
+    for v in signed[:max(1, min(n, MOST["visits"]))]:
+        mine = [t for t in given(v) if id(t) not in told]
+        told |= {id(t) for t in mine}
+        lines, fixes = _of_visit(v, [x for x in chart["notes"] if x["encounter_id"] == v["encounter_id"]], chart)
+        out.append({"on": str(v["date_of_service"]), "encounter_id": str(v["encounter_id"]), "lines": [_out(q, e) for e in [x for x in lines if x.title not in left] + [Entry("Treatment", ". ".join(x for x in (f"{t['name']}{': ' + t['drug'] if t['drug'] else ''}", t["note"]) if x), t["done_on"], eye=t["eye"]) for t in mine]], "corrections": [{"on": str(f["on"]), "text": " ".join(f["text"].split()), "marks": []} for f in fixes]})
+    return {"visits": out, "last": {"asked": n, "of": len(signed)}}
 
 
 def _entries(question: str, chart: dict, today: dt.date, group: Group | None = None) -> dict:
@@ -640,4 +678,5 @@ def look_up(encounter_id: UUID, body: Ask, user=Depends(auth.require_role("provi
         came = conn.execute("SELECT min(b.brought_at)::date AS on FROM bring_overs b JOIN brought_rows r USING (bring_id) WHERE r.chart = %s AND r.tab = 'patients' AND r.made", (e["patient_id"],)).fetchone()
         more = {"brought": came["on"], "patient": {k: p[k] for k in who.PATIENT}, "eligibility": sections["eligibility"](),
                 "doctors": {str(u["user_id"]): u["full_name"] for u in conn.execute("SELECT user_id, full_name FROM users WHERE user_id IN (SELECT provider_id FROM encounters WHERE patient_id = %s)", (e["patient_id"],))}}
-    return search(body.question, {**more, **{k: sections[k]() for k in SECTIONS}, "targets": targets, "born": e["dob"]}, db.today(conn))
+    off = audit.read(conn, "allergies", conn.execute("SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NOT NULL ORDER BY removed_at DESC, substance", (e["patient_id"],)).fetchall(), "allergy_id")
+    return search(body.question, {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": e["dob"]}, db.today(conn))

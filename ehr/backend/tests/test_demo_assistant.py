@@ -19,7 +19,7 @@ SAYS = ["", "Glaucoma follow-up. No known allergies. Last pressure was 22 right 
         "NKDA. Last pressure was 16 left eye. Lens OD 3+ cortical cataract. Never had an injection. Last injection was 4 weeks ago. Plan: amoxicillin 500 mg twice a day for a week. Start brimonidine left eye three times a day.",
         "New floaters right eye. Assessment: wet AMD left eye, dry AMD right eye. Eylea injection left eye today. Plan: return in 4 weeks."]
 
-ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye", "what is she taking for glaucoma", "right pressure last 3 visits", "how many injections in the last year", "is she booked in January", "is she on timolol for her glaucoma", "what was the pressure before the last injection", "vision since the first injection", "was the pressure ever above 20", "can she take Diamox?", "is timolol ok for her left eye?", "can she have Iluvien?", "which pressure drops are left?", "how far apart were the injections", "highest pressure since the laser", "catch me up", "what is still open?", "how old is she?", "who saw her last?", "is she insured?", "does she need an interpreter?"]
+ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye", "what is she taking for glaucoma", "right pressure last 3 visits", "how many injections in the last year", "is she booked in January", "is she on timolol for her glaucoma", "what was the pressure before the last injection", "vision since the first injection", "was the pressure ever above 20", "can she take Diamox?", "is timolol ok for her left eye?", "can she have Iluvien?", "which pressure drops are left?", "how far apart were the injections", "highest pressure since the laser", "catch me up", "what is still open?", "how old is she?", "who saw her last?", "is she insured?", "does she need an interpreter?", "what changed since the last visit?", "what happened since the last injection", "what changed since I last saw her", "what happened last year?", "summarize the last three visits", "everything about the left eye"]
 
 
 class Charts:
@@ -66,6 +66,8 @@ class Charts:
             for t in ("medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments"):
                 for r in db[t]:
                     self.put(conn, t, r)
+            for a in db.get("allergies_off", ()):
+                self.put(conn, "allergies", a)
         return db
 
     def same(self, name, method, path, body=None):
@@ -247,6 +249,8 @@ def random_chart(r: random.Random) -> dict:
         db["problems"].append(p)
     for s in r.sample(["penicillin", "sulfa", "latex", "timolol"], r.choice([0, 1, 2])):
         db["allergies"].append({"allergy_id": uid(), "patient_id": pid, "substance": s, "reaction": "rash", "severity": "mild", "source": "technician", "recorded_at": at(ago())})
+    if r.random() < .3:
+        db["allergies_off"] = [{"allergy_id": uid(), "patient_id": pid, "substance": "codeine", "reaction": None, "severity": None, "source": "technician", "recorded_at": at(900), "removed_at": at(ago(800)), "removed_reason": "It was nausea", "removed_by": "u-provider"}]
     for on in [ago(400) for _ in range(r.randint(0, 5))]:
         of = r.choice([None, now["encounter_id"], *old])
         db["treatments"].append({"treatment_id": uid(), "patient_id": pid, "encounter_id": of, "code": "67028" if of else None, "name": "Intravitreal injection", "eye": r.choice(["OD", "OS", "NA"]), "drug": r.choice([None, "aflibercept 2 mg (Eylea)", "triamcinolone (Triesence)", "fluocinolone (Iluvien)"]), "lot": None,

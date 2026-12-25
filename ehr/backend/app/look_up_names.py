@@ -35,7 +35,7 @@ SAME = [(re.compile(rf"\b(?:{a})\b", I), re.compile(rf"\b(?:{b or a})\b", I)) fo
     (r"targets?(?: pressures?)?|goal pressures?", r"targets?|goal"), (r"dilat(?:ed|ion|e)(?: exams?)?", r"dilat\w+|dfe"),
     (r"(?:sugars?|a1c|hba1c|glucose)", r"sugars?|a1c|hba1c|glucose|hemoglobin a1c"), (r"blood pressures?|bp", r"blood pressure|(?<!ocular )hypertension|bp|htn"),
     (r"family(?: history)?", r"family|famil\w+|mother|father|sister|brother|parents?|grand\w+|siblings?|aunt|uncle|fhx?"),
-    (r"lids?|eyelids?", r"lids?|eyelids?|ptosis|blephar\w*"), (r"angles?|gonio(?:scopy)?", r"angles?|gonio\w*"), (r"thickness(?:es)?", r"thickness\w*|pachy\w*|cct|microns?"),
+    (r"lids?|eyelids?", r"lids?|eyelids?|ptosis|blephar\w*"), (r"angles?|gonio(?:scopy)?", r"(?<!open )(?<!open-)angles?|angles?(?! glaucoma)|gonio\w*"), (r"thickness(?:es)?", r"thickness\w*|pachy\w*|cct|microns?"),
     (r"(?:glasses|contact lens|contacts?|lens) prescriptions?|(?:glasses|contact lens) rx", r"(?:glasses|contact lens) prescription"))]
 # names for one and the same thing: any of them finds all of them, and nothing else. Two diseases, two drugs of a family or two operations are never one line ("Lipitor" is no Crestor)
 ALIKE = (
