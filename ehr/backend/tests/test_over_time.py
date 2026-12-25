@@ -35,6 +35,8 @@ def test_a_drop_and_the_pressures_while_it_stood_on_the_list():
     a = eye()["drops"]
     assert [(d["name"], d["since"], d["until"], d["why"]) for d in a] == [("timolol 0.5%", "2025-09-10", "2026-03-10", "burning"), ("latanoprost 0.005%", "2026-03-10", None, None)]      # no blood thinner, and no line that was entered by mistake
     assert a[0]["before"]["iop"] == "21" and [m["iop"] for m in a[0]["then"]] == ["17"] and a[1]["before"]["iop"] == "17" and [m["iop"] for m in a[1]["then"]] == ["16"]
+    same = eye(medications=[{**med("timolol 0.5%", since=T(2025, 9, 10)), "source": "old system"}])["drops"][0]
+    assert [m["iop"] for m in same["then"]] == ["21", "17", "16"]      # measured on the day it was brought over: while it stood there
     old = eye(medications=[{**med("timolol 0.5%", since=T(2025, 9, 10)), "source": "old system"}])["drops"][0]
     assert not old["known"] and old["before"] is None      # nobody knows since when it was used
 
@@ -57,7 +59,7 @@ def test_treatments_and_the_days_between_injections():
     assert [(g["on"], g["days"]) for g in eye()["given"]] == [("2026-05-05", None), ("2026-06-05", 31)] and [(g["on"], g["days"]) for g in eye("OS")["given"]] == [("2026-07-05", None)]      # what was taken off is gone
     laser = dict(name="Selective laser trabeculoplasty (SLT)", drug=None, note=None, done_on=D(2026, 5, 20), eye="OD", removed_at=None)
     assert [(g["name"][:9], g["days"]) for g in eye(treatments=[*CHART["treatments"], laser])["given"]] == [("Intravitr", None), ("Selective", None), ("Intravitr", 31)]
-    for name, e in (("Eylea injection", "OD"), ("Intravitreal injection", "NA"), ("Intravitreal injection", None)):      # may have been one in between: no number of days
+    for name, e in (("Eylea injection", "OD"), ("Beovu", "OD"), ("IVT OD", "OU"), ("Intravitreal injection", "NA"), ("Intravitreal injection", None)):      # may have been one in between: no number of days
         assert [g["days"] for g in eye(treatments=[*CHART["treatments"], dict(name=name, drug=None, note=None, done_on=D(2026, 5, 20), eye=e, removed_at=None)])["given"]] == [None, None, None]
     assert [t["mmhg"] for t in eye(targets=[dict(eye="OD", mmhg=None, set_at=T(2026, 9, 12)), dict(eye="OS", mmhg=14, set_at=T(2026, 9, 1)), dict(eye="OD", mmhg=18, set_at=T(2026, 3, 10))])["targets"]] == [18, None]
 

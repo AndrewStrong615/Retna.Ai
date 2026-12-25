@@ -12,14 +12,14 @@ function Eye({ data, eye, m, now, today, beside }: { data: EyeData; eye: "OD" | 
   if (!rows.length) return <section className="over" data-testid={`over-${eye}`}><h3>{SIDE[eye]}</h3><p className="muted">Nothing measured at a signed visit, no drop against pressure and no treatment on file.</p></section>;
   return (
     <section className={`over e-${eye.toLowerCase()}`} data-testid={`over-${eye}`} aria-label={`${SIDE[eye]} over time`}>
-      <h3>{SIDE[eye]} <span className="muted">{what}{a.steps.length > 0 && <> · <i className="key" /> target {a.steps.map((t) => t.mmhg).join(", then ")}</>}</span></h3>
+      <h3>{SIDE[eye]} <span className="muted">{what}{a.top && ` · highest ${a.top.v} (${when(a.top)})`}{a.steps.length > 0 && <> · <i className="key" /> target {a.steps.map((t) => t.mmhg).join(", then ")}{a.gone && `, taken away ${dateWords(a.gone)}`}</>}</span></h3>
       {a.points.length > 1 ? <div className="plot" role="img" aria-label={`${what}, ${SIDE[eye].toLowerCase()}: ${a.points.map((p) => `${p.v} (${when(p)})`).join(", ")}.`}>
         {a.grid.map((g) => <span key={g.t} className="gl" style={{ top: P(g.y) }}><i>{g.t}</i></span>)}
         {a.years.map((y) => <span key={y.y} className="yr" style={{ left: P(y.x) }}><i>{y.y}</i></span>)}
         {a.given.flatMap((g) => g.at.map((t, i) => <span key={g.name + i} className="tk" style={{ left: P(t.x) }} title={`${g.name}, ${dateWords(t.on)}`} />))}
         {a.steps.map((t, i) => <span key={i} className="tg" style={{ left: P(t.x), width: P(t.to - t.x), top: P(t.y!) }} title={`Target ${t.mmhg}, set ${dateWords(t.on)}`} />)}
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points={a.points.map((p) => `${p.x * 100},${p.y * 100}`).join(" ")} /></svg>
-        {a.points.map((p, i) => <span key={i} className={`pt${p.now ? " now" : ""}`} style={{ left: P(p.x), top: P(p.y) }} title={`${p.v}, ${when(p)}`}>{p.label && <b className={`${p.y < 0.12 ? "low" : ""}${p.x < 0.04 ? " first" : ""}`}>{p.v}</b>}</span>)}
+        {a.points.map((p, i) => <span key={i} className={`pt${p.now ? " now" : ""}`} style={{ left: P(p.x), top: P(p.y) }} title={`${p.v}, ${when(p)}`}>{p.label && <b className={`${p.label === "below" ? "low" : ""}${p.x < 0.04 ? " first" : ""}`}>{p.v}</b>}</span>)}
       </div> : <p className="muted">{a.points.length ? `Measured once: ${a.points[0].v}, ${when(a.points[0])}.` : "Not measured at a signed visit."} A drawing needs two.</p>}
       {a.out.length > 0 && <p className="muted small" data-testid="over-out">Not in the drawing: {a.out.slice(-4).map((x) => `${x.v} (${when(x)})`).join(", ")}{a.out.length > 4 && `, and ${a.out.length - 4} earlier ones in the table`}.</p>}
       {a.lanes.length > 0 && <ul className="lanes" aria-label="Drops against pressure, and steroids">{a.lanes.map(({ d, x, to }, i) => <li key={i} data-testid="over-drop"><span className="what"><b>{dropName(d)}</b> {d.known ? dateWords(d.since) : `brought over ${dateWords(d.since)}`} to {d.until ? dateWords(d.until) : "now"}{d.why && ` (${d.why})`} · {pressures(d, dateWords)}</span>

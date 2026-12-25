@@ -16,7 +16,9 @@ from .look_up import _day
 from .main import _own_open_encounter, app, conn_for
 
 EYES = ("OD", "OS")
-_INTO_THE_EYE, _A_SHOT = re.compile(r"intravitreal", re.I), re.compile(r"inject|shot|eylea|aflibercept|avastin|bevacizumab|lucentis|ranibizumab|vabysmo|faricimab|anti.?vegf", re.I)
+_INTO_THE_EYE = re.compile(r"intravitreal", re.I)
+# the only entries that surely put no drug into the eye: every other name ("Beovu", "IVT OD") may have, and then the days between two injections are not known
+_NO_DRUG_IN = re.compile(r"\b(?:laser|trabeculoplasty|slt|alt|iridotomy|lpi|capsulotomy|yag|photocoagulation|prp|cataract|phaco\w*|punctal|plugs?|chalazion|blepharoplasty)\b", re.I)
 
 
 def _number(v) -> bool:
@@ -80,7 +82,7 @@ def _pressures(run, visits) -> dict:
     """The pressure of the day it was put on the list (else the last one before that) and those measured later, up to the day it came off."""
     measured = [v for v in visits if _number(v["iop"])]
     before = [v for v in measured if v["on"] <= run["since"]]
-    after = [v for v in measured if v["on"] > run["since"] and (run["until"] is None or v["on"] <= run["until"])]
+    after = [v for v in measured if (v["on"] > run["since"] or not run["known"] and v["on"] == run["since"]) and (run["until"] is None or v["on"] <= run["until"])]
     one = lambda v: {"on": str(v["on"]), "iop": v["iop"], "corrected": v["corrected"]}      # noqa: E731
     return {"before": one(before[-1]) if before and run["known"] else None, "then": [one(v) for v in after]}
 
@@ -93,7 +95,7 @@ def _given(chart, eye) -> list[dict]:
         named = t["eye"] in (eye, "OU")
         shot = bool(_INTO_THE_EYE.search(t["name"])) and named
         out.append({"on": t["done_on"], "name": t["name"], "drug": t["drug"] or None, "no_eye": not named, "days": (t["done_on"] - last).days if shot and last and t["done_on"] > last else None})
-        last = t["done_on"] if shot else None if _A_SHOT.search(f"{t['name']} {t['drug'] or ''}") else last
+        last = t["done_on"] if shot else last if _NO_DRUG_IN.search(t["name"]) and not t["drug"] else None
     return out
 
 

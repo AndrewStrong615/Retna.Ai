@@ -12,7 +12,7 @@ export type Given = { on: string; name: string; drug: string | null; no_eye: boo
 export type EyeData = { visits: Visit[]; drops: Drop[]; given: Given[]; targets: { on: string; mmhg: number | null }[] };
 export type Over = { OD: EyeData; OS: EyeData; today: string };
 export type Measure = "iop" | "va";
-export type Point = { x: number; y: number; v: string; on: string; corrected: boolean; now: boolean; label: boolean };
+export type Point = { x: number; y: number; v: string; on: string; corrected: boolean; now: boolean; label: "above" | "below" | null };
 export type Row = { on: string; now: boolean; iop: string | null; va: string[]; corrected: boolean; what: string[] };
 
 const day = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5;
@@ -30,15 +30,17 @@ const all = (data: EyeData, now: Visit | null): Visit[] => (now ? [...data.visit
 export const kindOf = (visits: Visit[]): "va_cc" | "va_sc" => { const n = (k: "va_cc" | "va_sc") => visits.filter((v) => height(k, v[k]) !== null).length; return n("va_sc") > n("va_cc") ? "va_sc" : "va_cc"; };
 /** The pressure of this visit belongs to the drops that were on the list on its day, in its place among the others. */
 export function withVisit(d: Drop, now: Visit | null): Drop {
-  if (!now || place(now.iop) === null || now.on < d.since || (d.until && now.on > d.until)) return d;
+  if (!now || place(now.iop) === null || (d.until && now.on > d.until)) return d;
   const m = { on: now.on, iop: now.iop!, corrected: false };
-  return now.on === d.since && d.known ? { ...d, before: m } : { ...d, then: [...d.then.filter((x) => x.on <= m.on), m, ...d.then.filter((x) => x.on > m.on)] };
+  if (now.on < d.since && (!d.known || (d.before && d.before.on > now.on))) return d;
+  return now.on < d.since || (now.on === d.since && d.known) ? { ...d, before: m } : { ...d, then: [...d.then.filter((x) => x.on <= m.on), m, ...d.then.filter((x) => x.on > m.on)] };
 }
-/** "24 that day, then 18, 17 … 16": the numbers of the days it stood on the list, no word about why. */
+/** "24 that day, then 18, 17, 16": the numbers of the days it stood on the list, no word about why. A long row is told by its lowest and highest: cut short, it hid the peak. */
 export function pressures(d: Drop, dates: (d: string) => string): string {
-  const then = d.then.length > 4 ? [...d.then.slice(0, 3).map((m) => m.iop + star(m)), `… ${d.then.at(-1)!.iop}${star(d.then.at(-1)!)}`] : d.then.map((m) => m.iop + star(m));
-  const first = d.before && `${d.before.iop}${star(d.before)} ${d.before.on === d.since ? "that day" : `before (${dates(d.before.on)})`}`, none = d.until ? "not measured again while it was listed" : "not measured since";
-  return [first, then.length ? `${first ? "then" : d.until ? "measured while it was listed:" : "measured since:"} ${then.join(", ").replace(", …", " …")}` : none].filter(Boolean).join(", ");
+  const at = (n: (x: number, y: number) => boolean) => d.then.reduce((a, b) => (n(Number(b.iop), Number(a.iop)) ? b : a)), word = (m: Measured) => m.iop + star(m);
+  const then = d.then.length > 6 ? `${d.then.length} times between ${word(at((x, y) => x < y))} and ${word(at((x, y) => x > y))}, the last ${word(d.then.at(-1)!)}` : d.then.map(word).join(", ");
+  const first = d.before && `${word(d.before)} ${d.before.on === d.since ? "that day" : `before (${dates(d.before.on)})`}`, none = d.until ? `not measured ${first ? "again " : ""}while it was listed` : "not measured since";
+  return [first, then ? `${first ? "then" : d.until ? "measured while it was listed:" : "measured since:"} ${then}` : none].filter(Boolean).join(", ");
 }
 export const dropName = (d: Drop) => d.name + (d.kind === "steroid" ? ` (steroid${d.tablet ? " tablet" : ""})` : d.tablet ? " (tablet)" : "") + (d.no_eye ? ", no eye named" : "");
 
@@ -49,6 +51,21 @@ const measured = (data: EyeData, now: Visit | null, m: Measure) => {
     // measured, and with no place on this line: said under the drawing, or its end would be taken for the newest
     out: visits.filter((v) => h(v) === null).flatMap((v) => [key, ...other].flatMap((k) => (v[k] ? [{ on: v.on, now: v === now, v: `${v[k]}${star(v)}${k === "iop" ? "" : k === "va_cc" ? " cc" : " sc"}` }] : []))) };
 };
+/** Which numbers are written, and on which side of their point: never over another number, never nearer to another point than to their own. The ones that matter are placed first: the newest, the
+    highest, the lowest, the first, then the rest from the newest back; what finds no place stands in the table (the highest pressure in the heading as well). In pixels of the narrowest drawing. */
+const WIDE = 245, HIGH = 170, FAR = 14;
+function number(points: Point[]) {
+  const by = points.map((_, i) => i).reverse(), peak = (sign: number) => by.reduce((a, b) => (sign * (points[a].y - points[b].y) > 1e-9 ? b : a), by[0]), boxes: { x: number; y: number; w: number }[] = [];
+  for (const i of new Set(by.length ? [by[0], peak(1), peak(-1), 0, ...by] : [])) {
+    const p = points[i], w = p.v.length * 6.4 + 4, x = p.x * WIDE + (p.x < 0.04 ? 12 + w / 2 : 0), sides = p.y < 0.12 ? [1] : p.y > 0.88 ? [-1] : [-1, 1];
+    for (const side of sides) {
+      const y = p.y * HIGH + side * FAR, own = Math.hypot(x - p.x * WIDE, FAR);
+      if (boxes.some((b) => Math.abs(b.x - x) < (b.w + w) / 2 && Math.abs(b.y - y) < 13)) continue;
+      if (points.some((q, k) => { if (k === i) return false; const dx = q.x * WIDE - x, dy = q.y * HIGH - y; return Math.hypot(dx, dy) <= own + 2 || (Math.abs(dx) < w / 2 + 7 && Math.abs(dy) < 13); })) continue;
+      p.label = side < 0 ? "above" : "below"; boxes.push({ x, y, w }); break;
+    }
+  }
+}
 /** `beside` = the other eye, when both are drawn: then both have the same years and the same numbers at the side, else the calmer eye looks like the other one. */
 export function arrange(data: EyeData, m: Measure, now: Visit | null, today: string, beside: { data: EyeData; now: Visit | null } | null = null) {
   const { key, seen, out } = measured(data, now, m), other = beside && measured(beside.data, beside.now, m).seen, sides = beside ? [data, beside.data] : [data], every = [...seen, ...(other ?? [])];
@@ -59,23 +76,22 @@ export function arrange(data: EyeData, m: Measure, now: Visit | null, today: str
   const low = m === "iop" ? Math.max(0, Math.floor((Math.min(...hs, 15) - 1) / 5) * 5) : Math.min(...hs, -1) - 0.05, high = m === "iop" ? Math.ceil((Math.max(...hs, 20) + 1) / 5) * 5 : Math.max(...hs, 0) + 0.05, Y = (h: number) => (high - h) / (high - low);
   const grid = m === "iop" ? Array.from({ length: Math.round((high - low) / 5) + 1 }, (_, i) => low + i * 5).filter((g) => high - low <= 25 || g % 10 === 0).map((g) => ({ y: Y(g), t: String(g) }))
     : ["20/20", "20/40", "20/100", "20/200", "CF", "HM", "LP", "NLP"].map((t) => ({ t, h: height("va_cc", t)! })).filter((g) => g.h <= high && g.h >= low).map((g) => ({ y: Y(g.h), t: g.t }));
-  const points: Point[] = seen.map(({ v, h }) => ({ x: X(v.on), y: Y(h), v: v[key] + star(v), on: v.on, corrected: v.corrected, now: v === now, label: false }));
-  // numbers that would lie on each other are left out, the ones that matter are placed first: the newest, the highest, the lowest, the first, then the rest from the newest back. All of them stand in the table.
-  const by = seen.map((_, i) => i).reverse(), peak = (sign: number) => by.reduce((a, b) => (sign * (seen[b].h - seen[a].h) > 0 ? b : a), by[0] ?? 0), wide = (p: Point) => 0.02 + p.v.length * 0.022, shown: Point[] = [];
-  for (const i of new Set([...by.slice(0, 1), ...(seen.length ? [peak(1), peak(-1), 0] : []), ...by])) { const p = points[i]; if (!shown.some((q) => Math.abs(q.x - p.x) < (wide(p) + wide(q)) / 2 && Math.abs(q.y - p.y) < 0.12)) { p.label = true; shown.push(p); } }
+  const points: Point[] = seen.map(({ v, h }) => ({ x: X(v.on), y: Y(h), v: v[key] + star(v), on: v.on, corrected: v.corrected, now: v === now, label: null }));
+  number(points);
   const steps = target.map((t, i) => ({ x: Math.max(0, X(t.on)), to: i + 1 < target.length ? X(target[i + 1].on) : 1, y: t.mmhg ? Y(t.mmhg) : null, mmhg: t.mmhg, on: t.on })).filter((t) => t.y !== null && t.to >= 0 && t.x <= 1);
   const lanes = drops.map((d) => ({ d, x: Math.max(0, X(d.since)), to: d.until ? X(d.until) : 1 }));
   // one line for one drug given in one way: an injection into the eye and one beside it are two
   const ways = [...new Set(data.given.map((g) => JSON.stringify([g.drug, g.name, g.no_eye])))], given = ways.map((w) => { const g = data.given.filter((x) => JSON.stringify([x.drug, x.name, x.no_eye]) === w); return { name: (g[0].drug ?? g[0].name) + (g[0].no_eye ? " (eye not recorded)" : ""), kind: g[0].drug ? g[0].name : "", at: g.map((x) => ({ x: X(x.on), on: x.on })) }; });
   const y0 = new Date(from * 864e5).getUTCFullYear(), years = Array.from({ length: Number(today.slice(0, 4)) - y0 }, (_, i) => y0 + 1 + i).map((y) => ({ y, x: X(`${y}-01-01`) })).filter((t) => t.x >= 0 && t.x < 0.98), apart = Math.ceil(years.length / 8);
-  return { points, out, grid, steps, lanes, given, kind: key, years: years.filter((_, i) => (years.length - 1 - i) % apart === 0), from: new Date(from * 864e5).toISOString().slice(0, 10) };
+  const top = m === "iop" && points.length > 1 ? points.reduce((a, b) => (b.y <= a.y ? b : a)) : null, gone = target.at(-1)?.mmhg === null ? target.at(-1)!.on : null;
+  return { points, top, gone, out, grid, steps, lanes, given, kind: key, years: years.filter((_, i) => (years.length - 1 - i) % apart === 0), from: new Date(from * 864e5).toISOString().slice(0, 10) };
 }
 
 /** The same in words, the newest day first: what was measured and what was done on it. */
 export function table(data: EyeData, now: Visit | null): Row[] {
   const rows = new Map<string, Row>(), at = (on: string) => { if (!rows.has(on)) rows.set(on, { on, now: false, iop: null, va: [], corrected: false, what: [] }); return rows.get(on)!; };
   for (const v of all(data, now)) {
-    const r = at(v.on), say = (k: Kind, unit = "") => v[k] && `${v[k]}${star(v)}${unit}${v.intake?.[k] ? ` in today's note, ${v.intake[k]} at the intake` : ""}`;
+    const r = at(v.on), say = (k: Kind, unit = "") => v[k] && `${v[k]}${star(v)}${unit}${v.intake?.[k] ? ` in the note, ${v.intake[k]} at the intake` : ""}`;
     r.iop = [r.iop, say("iop")].filter(Boolean).join(", then ") || null; r.va.push(...[say("va_cc", " cc"), say("va_sc", " sc")].filter((x): x is string => !!x)); r.corrected ||= v.corrected; r.now ||= v === now;
   }
   for (const d of data.drops) for (const l of d.lines) {      // each line with its own directions and reason, also when the drawing has one bar for them
@@ -84,5 +100,5 @@ export function table(data: EyeData, now: Visit | null): Row[] {
   }
   for (const g of data.given) at(g.on).what.push(`${g.name}${g.drug ? `: ${g.drug}` : ""}${g.no_eye ? ", eye not recorded" : ""}${g.days ? `, ${g.days} days after the one before` : ""}`);
   for (const t of data.targets) at(t.on).what.push(t.mmhg ? `Target pressure set: ${t.mmhg}` : "Target pressure taken away");
-  return [...rows.values()].map((r) => ({ ...r, what: [...new Set(r.what)] })).sort((a, b) => b.on.localeCompare(a.on));
+  return [...rows.values()].map((r) => ({ ...r, what: [...new Set(r.what)].map((w) => { const n = r.what.filter((x) => x === w).length; return n > 1 ? `${w} (${n} times)` : w; }) })).sort((a, b) => b.on.localeCompare(a.on));
 }
