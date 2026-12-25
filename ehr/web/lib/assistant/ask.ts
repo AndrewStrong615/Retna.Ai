@@ -123,7 +123,7 @@ const FREE = new RegExp(`(?:^|[.?!\\n]\\s*)(${HEY}chart[,.:]?\\s+(?:and |so |ple
 /** Said like a question and still no question: "what was a small tear is now sealed", "why she stopped is not clear", "how many fingers am I holding up". Such words stay in the text. */
 const TOLD = /^(?:and |so |please )?(?:what (?:was|were|is|are) (?:a|an|once|thought|believed)\b|what (?:was|were) (?:[\w'-]+ ){1,4}(?:is|are) |when (?:was|were) (?:last )?(?:seen|examined|treated|asked)\b|(?:why|when|how|who) (?:she|he|they|it)\b)|\b(?:did|happened)\b.* (?:is|are|was|were|has|wants|needs) |\bam i\b|\bhow many fingers\b/i, VERB = /\b(?:is|are|was|were|has|wants|needs|agrees)\b/gi;
 const NO_VALUE = /\b(?:(?:in|since|before|after|until|from|of) (?:(?:january|february|march|april|may|june|july|august|september|october|november|december) )?(?:19|20)\d\d|(?:last|past) \d{1,2} (?:days|weeks|months|years|visits))\b/gi, VALUES = /\d|\b(?:ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|point|plus|minus)\b/i;
-const sure = (asked: string) => new RegExp(`^(?:and |so |please )?${SURE}\\?$`, "i").test(asked);
+const sure = (asked: string) => new RegExp(`^(?:and |so |please )?${SURE}\\?$`, "i").test(asked) && !VALUES.test(asked.replace(/(?:above|over|higher than|below|under|lower than) \d{1,2}\b/i, ""));
 const titles = (text: string) => text.replace(/\b(dr|mr|mrs|ms)\./gi, "$1_");      // their full stop ends no sentence
 export function freely(text: string): Found | null {
   const m = FREE.exec(titles(text)); if (!m || questions(text).length) return null;

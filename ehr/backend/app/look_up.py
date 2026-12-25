@@ -513,11 +513,15 @@ def search(question: str, chart: dict, today: dt.date) -> dict:
     for r in out["read_as"]:
         text = re.sub(rf"\b{re.escape(r['said'])}\b", r["as"], text)
     q = Question(re.sub(r"\s+", " ", re.sub(r"[’‘]", "'", text)).strip())
-    text = _period(q, today)
+    text, eyes = _period(q, today), set()
     for eye, rx in _EYE:
         if rx.search(text):
             q.eye, text = eye if q.eye is None else "OU", rx.sub(" ", text)
+            eyes.add(eye)
     from . import worked_out                 # it reads over_time, and that one reads this module
+    asked = worked_out.understand(text)
+    if len(eyes) > 1 and asked and asked.form == "around":
+        return out                            # the pressure of one eye after a laser in the other: only the entries
     if worked := worked_out.work_out(text, q.eye, q.since, q.until, chart, today):
         out |= {"worked": worked, "dropped": [], "missing": []}      # every word was understood
     return out

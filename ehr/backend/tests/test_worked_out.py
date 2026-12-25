@@ -82,7 +82,7 @@ def test_what_may_have_been_one_is_named_and_not_counted():
 
 
 @pytest.mark.parametrize("q, said", [("Was the pressure ever above 18?", "1 of 3 pressures of signed visits: 21 (Sep 10, 2025)"), ("when was the IOP over 30", "0 of 3 pressures of signed visits"), ("How many times was the pressure below 17?", "1 of 3 pressures of signed visits: 16* (Sep 12, 2026)"),
-                                     ("has the pressure ever been higher than 16 since January", "1 of 2 pressures of signed visits: 17 (Mar 10, 2026)"), ("was the pressure at least 21", "1 of 3 pressures of signed visits: 21 (Sep 10, 2025)")])
+                                     ("has the pressure ever been higher than 16 since January", "1 of 2 pressures of signed visits of that time: 17 (Mar 10, 2026)"), ("was the pressure at least 21", "1 of 3 pressures of signed visits: 21 (Sep 10, 2025)")])
 def test_above_a_number(q, said):
     r = ask(q)
     assert lines(q)[1] == said and not r["dropped"] and not r["missing"]
@@ -161,7 +161,7 @@ def test_random_charts_against_a_second_count():
         n = r.randrange(8, 40)
         numbers = [float(v.strip("*")) for _, v in truth if v[0].isdigit()]
         x = look_up.search(f"Was the pressure ever above {n} in the {name}?", c, TODAY)["worked"]["eyes"][0]["blocks"][0]["lines"][0]
-        assert x.startswith(f"{sum(a > n for a in numbers)} of {len(numbers)} ") if numbers else x == "Not measured at a signed visit"
+        assert x.startswith(f"{sum(a > n for a in numbers)} of {len(numbers)} ") if numbers else x == "Not measured at a signed visit" if not truth else x.startswith("Without a number to compare: ")
         shots = sorted(t["done_on"] for t in c["treatments"] if t["name"] == SHOT and t["eye"] in (eye, "OU"))
         w = look_up.search(f"injection intervals {name}", c, TODAY)["worked"]
         if shots:
@@ -176,3 +176,76 @@ def test_words_thrown_together_are_quick_and_harmless():
     for _ in range(4000):
         worked_out.work_out(" ".join(r.choice(bag) for _ in range(r.randrange(1, 14))), None, None, None, CHART, TODAY)
     assert (dt.datetime.now() - begun).total_seconds() < 20
+
+
+def _of(q, visits, given=(), drops=()):
+    """The blocks of the right eye, from rows as over_time.build makes them."""
+    day = lambda on, v, star=False: {"on": on, "iop": v if v[0] != "2" or "/" not in v else None, "va_cc": None, "va_sc": None, "corrected": star}      # noqa: E731
+    rows = [{**day(*x[:1], x[1], *x[2:]), **({"iop": None, "va_cc": x[1]} if "/" in x[1] or x[1][:2] in ("CF", "HM") else {})} for x in visits]
+    data = {"visits": rows, "given": [{"on": on, "name": n, "drug": d, "no_eye": False} for on, n, d in given], "drops": [{"name": n, "since": a, "until": b, "known": True, "no_eye": False, "kind": "drop"} for n, a, b in drops]}
+    real, worked_out.over_time.build = worked_out.over_time.build, lambda chart, today: {"OD": data, "OS": {"visits": [], "given": [], "drops": []}}
+    try:
+        w = worked_out.work_out(q, "OD", None, None, {}, TODAY)
+    finally:
+        worked_out.over_time.build = real
+    return " # ".join(b["title"] + " | " + " / ".join(b["lines"]) for e in w["eyes"] for b in e["blocks"]) if w else ""
+
+
+EYLEA = [(on, SHOT, "Eylea") for on in ("2024-01-05", "2024-02-05", "2024-03-05", "2026-09-01")]
+SEEN = [("2024-01-05", "20/200"), ("2025-01-05", "20/50"), ("2026-08-01", "20/25"), ("2026-10-01", "20/20")]
+
+
+@pytest.mark.parametrize("q", ["vision when we started Eylea", "vision since Eylea was started", "vision before starting Eylea", "best vision since starting Eylea", "did the vision improve with Eylea", "BCVA before the first shot", "vision since starting the injection"])
+def test_the_start_of_a_drug_is_its_first_injection(q):
+    assert _of(q, SEEN, EYLEA).startswith(f"{SHOT}: Eylea, Jan 5, 2024, the first of 4 |") and "That day: 20/200" in _of(q, SEEN, EYLEA)
+
+
+def test_two_that_may_be_meant_are_both_shown():
+    x = _of("vision before Eylea", SEEN, EYLEA)
+    assert "Sep 1, 2026, the last of 4 | Before: 20/25" in x and "Jan 5, 2024, the first of 4 | Before: not measured" in x
+    x = _of("pressure before the laser", [("2024-01-01", "40"), ("2024-02-01", "22")], [("2024-01-15", "SLT", None), ("2024-03-01", "YAG capsulotomy", None)])
+    assert "YAG capsulotomy, Mar 1, 2024, the last of 2 | Before: 22" in x and "SLT, Jan 15, 2024, the first of 2 | Before: 40" in x
+
+
+def test_one_height_keeps_the_words_of_each_day():
+    x = _of("worst vision since the laser", [("2024-01-05", "CF 1 FT", True), ("2024-06-05", "CF 5 FT"), ("2025-01-05", "20/400")], [("2023-01-01", "SLT", None)])
+    assert "Worst after that day: CF 1 FT* with correction (Jan 5, 2024), CF 5 FT with correction (Jun 5, 2024), measured 3 times" in x
+
+
+def test_a_pressure_without_a_number_is_named():
+    odd = [("2024-01-01", "soft"), ("2025-01-01", "14"), ("2026-01-01", "34")]
+    assert _of("was the pressure ever above 30", odd[:1]) == "Pressure above 30 | Without a number to compare: soft (Jan 1, 2024)"
+    assert "0 of 2 pressures" in _of("was the pressure ever below 10", odd) and "soft (Jan 1, 2024)" in _of("was the pressure ever below 10", odd)
+
+
+def test_since_a_drop_was_started_goes_on_after_it():
+    rows, drop = [("2025-01-01", "22"), ("2025-03-01", "15"), ("2025-09-01", "38")], [("timolol 0.5%", "2025-02-01", "2025-06-01")]
+    x = _of("highest pressure since timolol was started", rows, (), drop)
+    assert "Highest after that day: 38" in x and "While it was listed: 15" in x and "After it was off the list: 38 (Sep 1, 2025)" in x
+    assert "38" not in _of("highest pressure on timolol", rows, (), drop) and "Highest while it was listed, after the first day: 15" in _of("highest pressure on timolol", rows, (), drop)
+    assert _of("lowest pressure on just timolol", rows, (), drop) == "" and _of("lowest pressure on timolol alone", rows, (), drop) == ""
+
+
+def test_both_sides_of_a_laser_and_other_operations():
+    rows = [("2024-01-01", "40"), ("2024-02-01", "22"), ("2024-05-01", "15"), ("2024-06-01", "18")]
+    x = _of("highest pressure before and after the laser", rows, [("2024-03-01", "SLT", None)])
+    assert "Highest before that day: 40" in x and "Highest after that day: 18" in x
+    assert _of("highest pressure around the laser", rows, [("2024-03-01", "SLT", None)]) == ""
+    assert _of("pressure before the last surgery", rows, [("2023-01-01", "Cataract surgery", None), ("2024-03-01", "Goniotomy", None)]).startswith("Goniotomy, Mar 1, 2024, the last of 2 | Before: 22")
+    assert "Not counted: Something new Mar 1, 2024" in _of("pressure before the last surgery", rows, [("2023-01-01", "Cataract surgery", None), ("2024-03-01", "Something new", None)])
+    assert _of("pressure before the yag cap", rows, [("2024-01-15", "YAG capsulotomy", None), ("2024-03-01", "Laser peripheral iridotomy (YAG)", None)]).startswith("YAG capsulotomy, Jan 15, 2024 | Before: 40")
+
+
+@pytest.mark.parametrize("q", ["Tmax", "max IOP", "how high did the pressure get", "highest pressure"])
+def test_the_highest_of_all(q):
+    assert _of(q, [("2024-01-01", "40"), ("2024-02-01", "22")]).startswith("Pressure of the signed visits | Highest: 40 (Jan 1, 2024)")
+
+
+@pytest.mark.parametrize("q", ["last pressure before the laser", "first pressure after the laser", "how much did the pressure drop after the laser", "pressure the day after the laser", "IOP >30", "any pressures above 30", "when was the pressure last above 30"])
+def test_more_ordinary_wordings(q):
+    assert _of(q, [("2024-01-01", "40"), ("2024-05-01", "15")], [("2024-03-01", "SLT", None)])
+
+
+def test_the_eye_of_the_laser_is_not_the_eye_of_the_number():
+    assert ask("pressure in the left eye after the laser in the right eye")["worked"] is None
+    assert ask("pressure in the right eye after the laser")["worked"]

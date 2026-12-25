@@ -14,7 +14,7 @@ const Row = ({ e, day }: { e: Entry; day?: boolean }) => <li data-testid="found-
 const list = (xs: string[]) => xs.map((x) => `“${x}”`).join(", ");
 
 /** `now` = this visit's numbers of an eye: in no signed note yet, so they are named and not counted. */
-export function Found({ asked, look: l, now }: { asked: string; look?: Look; now: (eye: "OD" | "OS") => string | null }) {
+export function Found({ asked, look: l, now }: { asked: string; look?: Look; now: (eye: "OD" | "OS", of: "iop" | "va") => string | null }) {
   if (!l) return <p className="muted">Looking for: {asked}</p>;
   const nothing = !l.chart.length && !l.visits.length, s = l.searched, [from, to] = l.period ?? [null, null];
   return (
@@ -22,7 +22,7 @@ export function Found({ asked, look: l, now }: { asked: string; look?: Look; now
       <p>You asked: “{asked}”</p>
       {l.read_as.map((r) => <p key={r.said} className="warn" data-testid="read-as">Read “{r.said}” as “{r.as}”.</p>)}
       {l.period && <p className="small">Only {from && to ? `from ${dateWords(from)} to ${dateWords(to)}` : from ? `since ${dateWords(from)}` : `until ${dateWords(to!)}`}.</p>}
-      {l.worked && <section data-testid="worked" className="worked"><div className="sides">{l.worked.eyes.map((e) => <div key={e.eye}><p><EyeTag eye={e.eye} big /></p>{e.blocks.map((b, i) => <div key={i}><h3>{b.title}</h3><ul>{b.lines.map((x, k) => <li key={k}>{x}</li>)}</ul></div>)}{now(e.eye) && <p className="small">Today, not counted: {now(e.eye)}</p>}</div>)}</div>
+      {l.worked && <section data-testid="worked" className="worked"><div className="sides">{l.worked.eyes.map((e) => <div key={e.eye}><p><EyeTag eye={e.eye} big /></p>{e.blocks.map((b, i) => <div key={i}><h3>{b.title}</h3><ul>{b.lines.map((x, k) => <li key={k}>{x}</li>)}</ul></div>)}{l.worked!.of && now(e.eye, l.worked!.of) && <p className="small">Today, not counted: {now(e.eye, l.worked!.of)}</p>}</div>)}</div>
         <p className="muted small">Counted from the signed visits of this record. {l.worked.star && "* the note of that day was corrected later. "}On the list says nothing about use.</p></section>}
       {!l.worked && !l.looked_for.length && !l.period && <p data-testid="found-none">Please ask with a word to look for: a drug, a disease, a test, a year.</p>}
       {l.dropped.length > 0 && <p className="warn" data-testid="found-dropped">{list(l.dropped)} was not looked at: numbers are not compared. Shown is what holds the rest.</p>}
