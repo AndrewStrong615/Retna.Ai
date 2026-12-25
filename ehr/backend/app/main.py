@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, each_eye, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -1417,7 +1417,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         encounter_id=encounter_id, source_version=draft["version"], working_revision=wd["revision"] if live_wd else None,
         ai=ai, masked=masked, on_file=on_file, findings=body.findings, billing=body.billing, orders=body.orders,
         medications=body.medications, follow_up=body.follow_up, stops=alerts, acks=acks, legacy_ids=legacy,
-        carried=review_protocol.carried(draft["content"]), on_list=active, last=unchanged.on_file(conn, e, masked))
+        carried=review_protocol.carried(draft["content"]), on_list=active, last=unchanged.on_file(conn, e, masked), eyes=each_eye.on_file(conn, e))
     r = rv["r"]
     if rv["open"]:
         raise HTTPException(422, {"code": "review_required", "problems": review_protocol.problems(rv["open"]),

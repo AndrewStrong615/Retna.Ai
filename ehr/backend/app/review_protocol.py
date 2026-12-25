@@ -22,7 +22,7 @@ lists come from signing.py, alerts from cds.alerts. This file only identifies, b
 import hashlib
 import json
 
-from . import coverage, own_words, plan_lines, refraction, said_findings, scribe, signing, test_results, unchanged
+from . import coverage, each_eye, own_words, plan_lines, refraction, said_findings, scribe, signing, test_results, unchanged
 
 EXAM_FIELDS = set(scribe.Exam.model_fields)
 
@@ -33,9 +33,9 @@ def _h(*parts, n=16) -> str:
 
 def evaluate(*, encounter_id, source_version: int, working_revision: int | None, ai: scribe.ScribeResult, masked: str,
              on_file: dict, findings: scribe.Exam, billing: scribe.Billing, orders, medications, follow_up,
-             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=(), last: unchanged.Last | None = None) -> dict:
+             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=(), last: unchanged.Last | None = None, eyes: each_eye.Past | None = None) -> dict:
     """Review the exact submitted note. acks: [(item_id, fingerprint)] confirmations to judge. legacy_ids: bare ids
-    from the old protocol (only passed when the caller allows them). stops: cds.alerts for the submitted medications (only severity "stop" blocks). on_list: the patient's active medication rows. last: the last signed exam, when "unchanged" was said (unchanged.on_file). Returns
+    from the old protocol (only passed when the caller allows them). stops: cds.alerts for the submitted medications (only severity "stop" blocks). on_list: the patient's active medication rows. last: the last signed exam, when "unchanged" was said (unchanged.on_file). eyes: what is on file about each eye (each_eye.on_file). Returns
       items      every current item, structured (see `public`)
       open       the blocking items nothing valid confirms
       accepted   {item_id: how} confirmations that count
@@ -82,6 +82,9 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
             raw.append((f"{q[0][0]}:{q[0][1]}", q[0][0], q[0][1], q[0][2], None, "finding", None))
     if last and (odd := unchanged.doubtful(ai.findings, said, findings, last)):
         raw.append((f"uncertain:{unchanged.DOUBT}", "uncertain", unchanged.DOUBT, odd[0], odd[1], "finding", None))
+    if facts := each_eye.ask(findings, billing, orders, eyes):      # right and left mixed up, today or then: only the past shows it
+        codes[f"{each_eye.KIND}:{each_eye.FIELD}"] = each_eye.CODE
+        raw.append((f"{each_eye.KIND}:{each_eye.FIELD}", each_eye.KIND, each_eye.FIELD, each_eye.message(facts), facts, "finding", None))
     # Fail safe, never collapse: two distinct blocking items must never share an id (a dict keyed by id would let one
     # confirmation resolve both). Ids are made unique deterministically by their order (~2, ~3 ...); the fingerprint
     # carries the new id, so a confirmation of one cannot be replayed on the other.
@@ -115,6 +118,8 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
             items[-1]["lines"], items[-1]["rest"] = said_findings.lines(said, findings, said_findings.quoted(message))
         if field == unchanged.FIELD and category != "ambient":
             items[-1].update(unchanged.lines(said, findings, last, {row[2] for row in raw}))
+        if field == each_eye.FIELD and category != "ambient":
+            items[-1]["eyes"] = facts[:each_eye.SHOWN]
         if field == refraction.FIELD and category != "ambient":
             items[-1]["lines"], items[-1]["rest"] = refraction.lines(said, findings, on_file)
         if codes.get(item_id) == test_results.CODE and kind == "uncertain" and category != "ambient":
