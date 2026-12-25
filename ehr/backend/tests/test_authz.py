@@ -91,6 +91,7 @@ POLICY = {
     ("POST", "/diagnosis-codes"): {"provider"},                             # these two: test_diagnosis_search
     ("GET", "/billing-codes"): {"provider"},
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
+    ("GET", "/encounters/{encounter_id}/recap"): {"provider"},           # tested in test_recap
     ("POST", "/encounters/{encounter_id}/listen"): {"provider"},           # tested in test_listen
     ("GET", "/encounters/{encounter_id}/physician-draft"): {"provider"},   # tested in test_physician_drafts
     ("PUT", "/encounters/{encounter_id}/physician-draft"): {"provider"},

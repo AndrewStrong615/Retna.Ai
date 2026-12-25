@@ -2,7 +2,7 @@
 // What came before this visit: the last visit and its plan, treatments per eye, and what is still open. Before there is a note it stands in
 // the middle of the page (`wide`), because that is what the physician reads at the door; with a note it moves beside it.
 // Problems, medications and allergies are in the header, once. The whole record is one link away.
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { EYE } from "@/components/Shell";
 import { link } from "@/lib/api";
 import { dateWords, dueWords } from "@/lib/time";
@@ -30,13 +30,14 @@ export function FollowUps({ recalls, alerts }: { recalls: any[]; alerts: { id: s
     </section>);
 }
 
-export function Context({ enc, wide, recalls }: { enc: any; wide?: boolean; recalls: boolean }) {
+export function Context({ enc, wide, recalls, top }: { enc: any; wide?: boolean; recalls: boolean; top?: ReactNode }) {
   const ctx = enc.context, last = ctx.previous[0];
   const treated = byEye(ctx.treatments, enc).length > 0, stopped: any[] = ctx.stopped_medications ?? [];
   const ago = last && daysBetween(last.date_of_service, enc.date_of_service);
   const tasks = ctx.open_tasks.filter((t: any) => t.role !== "biller");   // claims are the biller's work, nothing to decide in the room
   return (
     <section className={"ctx" + (wide ? " wide" : "")} aria-label="Before this visit" data-testid="context">
+      {top}
       {last && <LastVisit last={last} ago={ago} exam={ctx.last_exam} />}
       {treated && <section aria-labelledby="ctx-tr" data-testid="ctx-treatments"><h3 id="ctx-tr">Treatments</h3><TreatmentHistory rows={ctx.treatments} visit={enc} /></section>}
       {/* once there is a note, "completed by this visit" sits next to its follow-up field (Note.tsx) */}

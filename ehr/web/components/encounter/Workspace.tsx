@@ -4,7 +4,7 @@
 // scans, then the note with the scans under it. Beside it (below it on an upright tablet) the dictation, then what needs an answer.
 // Nothing is behind a drawer. All server decisions stay on the server (review items, laterality, coding, signing); this file only arranges what it returns.
 import { useEffect, useRef, useState } from "react";
-import { leaveTo, link } from "@/lib/api";
+import { claim, leaveTo, link } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { useEncounter } from "@/lib/encounter/useEncounter";
 import { Shell } from "@/components/Shell";
@@ -13,6 +13,7 @@ import { Context } from "./Context";
 import { NoteColumn, NoteReview } from "./Note";
 import { useAssistant } from "@/lib/assistant/useAssistant";
 import { RecordSheet } from "./Assistant";
+import { Recap } from "./Recap";
 import { Dictation, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
@@ -111,7 +112,7 @@ function Inner({ id }: { id: string }) {
   const { enc } = w, phase = phaseOf(w, dict);
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
   // questions about the draft and, once the middle belongs to the note, what came before. Everything is on the page exactly once.
-  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} />;
+  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} top={!draft && helper.can && helper.mode !== "off" && enc.provider_id === claim("sub") && <Recap enc={enc} />} />;
   // why nothing that was said may stand as the read of a scan right now (components/ScanReads.tsx notCurrent)
   const scanWait = dict.pending || !!finishing || w.gen.status === "processing" ? "What you say about these scans appears here once the note is made."
     : !ambientOn || ["idle", "discarded", "withdrawn"].includes(amb.phase) ? "" : amb.openHolds.length ? "The conversation may be about another patient, so its words are not used here."
