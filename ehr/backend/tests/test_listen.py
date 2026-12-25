@@ -173,6 +173,13 @@ def test_a_drug_taken_off_because_of_trouble_is_named_when_it_comes_back(env, h)
     assert r.status_code == 200, r.text
     x = heard(env, h, visit(env, h, pid), "Assessment: glaucoma. Plan: start brimonidine twice a day both eyes.")
     assert ["burning" in f["file"] for f in x] == [True]
+    # the note's plan still says it while the prescription is only a question: that is when it matters; taken out of the plan, the line goes
+    eid, _, _, body = new_visit(c, h, pid=pid, text="Assessment: glaucoma. Plan: observe.")
+    note = {k: body[k] for k in ("findings", "billing", "orders")} | {"medications": []}
+    note["findings"] = {**note["findings"], "plan_text": "start brimonidine twice a day both eyes"}
+    assert [f["about"] for f in heard(env, h, eid, "", **note) if "burning" in f["file"]] == ["Stopped before"]
+    note["findings"]["plan_text"] = "No brimonidine, it burned."
+    assert not [f for f in heard(env, h, eid, "", **note) if "burning" in f["file"]]
 
 
 def test_only_the_visits_own_physician_and_only_while_it_is_open(env, h):  # noqa: F811

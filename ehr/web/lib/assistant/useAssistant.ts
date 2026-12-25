@@ -43,7 +43,12 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const aloud = () => now.current.can && now.current.mode === "aloud" && !muted.current;
 
   const change = (id: number, lines: string[]) => setAsked((a) => a.map((x) => (x.id === id ? { ...x, lines } : x)));
-  const speak = (say: Clip[], fresh: boolean) => { if (fresh && aloud() && (pressed.current || free.current())) voice.current?.say(say); };
+  const speak = (say: Clip[], fresh: boolean) => {
+    if (!fresh || !aloud()) return;
+    if (!pressed.current) { if (free.current()) voice.current?.say(say); return; }
+    // the very first press also loads the voice: the answer stands on the screen meanwhile, and is said if that takes seconds only and nothing else was asked or begun
+    const mine = seq.current, at = Date.now(); void voice.current?.loaded.then(() => { if (seq.current === mine && pressed.current && aloud() && Date.now() - at < 5000) voice.current?.say(say); });
+  };
   // One question: its lines at once; a scan is looked up first, and "on the screen" is said only when it is there.
   const reply = (q: Found, fresh: boolean, id: number, before: string): string[] => {
     const { w } = now.current;
@@ -106,9 +111,9 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     return { id, words: q.words, what: ask.what, lines: reply(ask, fresh, id, before) };
   };
   /** Public demo: a question that is pressed, for visitors without a microphone. While somebody dictates it is answered like a spoken one: aloud only when nobody speaks. */
-  const press = async (words: string, live: boolean) => {
+  const press = (words: string, live: boolean) => {
     const q = questions(words)[0]; if (!DEMO || !q || !now.current.can || mode === "off") return;
-    assist.begin(); await voice.current?.loaded; if (!now.current.can) return;
+    assist.begin();
     pressed.current = !live; const x = row(q, true, now.current.w.transcript); setAsked((a) => [...a, { ...x, pressed: true }]);
   };
   /** The question is plain, but something else in its passage is not and is being heard again: the answer does not wait for that. */

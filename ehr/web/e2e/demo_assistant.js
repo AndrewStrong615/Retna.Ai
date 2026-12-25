@@ -35,6 +35,7 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     await page.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('aetheris-demo-v')), d = JSON.parse(localStorage[k]); for (const t in d) if (Array.isArray(d[t])) d[t] = d[t].filter((x) => x.patient_id !== 'p10');
       d.patients.find((x) => x.patient_id === 'p0').phone = '214-555-9999'; localStorage[k] = JSON.stringify(d); window.__visits = d.encounters.length; });
     const visits = await page.evaluate(() => window.__visits);
+    ok(/Nora Examplewood/.test(await page.locator('[data-testid=assistant-hint]').innerText()), 'the day says where to try it');
     await open('Examplewood');
     ok(await page.evaluate((n) => { const d = JSON.parse(localStorage[Object.keys(localStorage).find((x) => x.startsWith('aetheris-demo-v'))]); return d.encounters.length === n + 4 && d.patients.find((x) => x.patient_id === 'p0').phone === '214-555-9999' && d.meta.days.length === 1; }, visits),
       'a demo that was opened before gets the new patient once, and keeps what was made in it');
@@ -45,7 +46,9 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'aloud', 'in the demo the assistant is on');
     await page.screenshot({ path: SHOTS + '/demo_assistant_1.png' });
 
-    await press('Last pressure, right eye?'); await answered(/\b16\b/);
+    await page.route('**/voice.mp3', async (r) => { await new Promise((f) => setTimeout(f, 2500)); await r.continue(); });      // a slow line: the answer does not wait for its voice
+    const pressedAt = Date.now(); await press('Last pressure, right eye?'); await answered(/\b16\b/); ok(Date.now() - pressedAt < 2000, 'the answer stands there before the voice is loaded');
+    await page.waitForFunction(() => window.__played.length > 0, null, { timeout: 15000 });
     ok(await played() > 0, 'a question that is pressed is answered aloud, without a microphone: ' + (await answers()).join(' '));
     ok(await box.inputValue() === '' && !await page.getByTestId('not-asked').count(), 'it leaves nothing in the dictation');
     let n = await played(); await press('Allergies?'); await answered(/penicillin/);
@@ -74,6 +77,8 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     await page.locator('[data-testid=fact], [data-testid=leaving]').first().waitFor({ timeout: 60000 });
     await page.waitForFunction(() => /Return visit/.test([...document.querySelectorAll('[data-testid=leaving]')].map((x) => x.innerText).join(' ')), null, { timeout: 60000 });
     ok(true, 'once there is a note, what is still open is said: no return visit');
+    ok(/timolol 0.5%.*burning/s.test((await facts()).join(' ')), 'and the drug that burned is still named while the plan says to start it');
+    ok(!/dictated 22|technician measured 28/i.test(await page.locator('main').innerText()), 'the pressure of the last visit is not taken for today\'s');
     await page.screenshot({ path: SHOTS + '/demo_assistant_3.png', fullPage: true });
 
     await open('Testwell'); await page.getByTestId('injection-check').click();

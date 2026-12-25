@@ -491,3 +491,14 @@ def test_where_a_pressure_can_still_follow_the_question_stays(said):
 def test_keep_using_behind_a_spoken_plan_is_an_instruction(said, asked):
     got = [i["code"] for i in scribe_review.medication_issues([scribe.MedDraft(name="latanoprost", eye="OU", sig="at night")], said)]
     assert ("reported_use" in got) is asked, got
+
+
+@pytest.mark.parametrize("said, asked", [
+    ("Last pressure was 22 right eye. Cornea clear both eyes.", False), ("Pressure today 28 right eye. Last pressure was 22 right eye.", False),
+    ("At the last visit, pressure was 22 OD and 18 OS. Lens clear.", False), ("Pressure was 22 right eye at the last visit.", False),
+    # anything that may be about today, or that is taken back, is still asked about
+    ("Pressure 22 right eye.", True), ("Last pressure 22 right eye.", True), ("Last pressure was 22 right eye today.", True), ("Last pressure was 22 right eye, today 25.", True), ("Last pressure was 22 right eye. Today 24.", True),
+    ("Last pressure was 22 right eye. Sorry, left eye.", True), ("Last pressure was 22 right eye. No, 24.", True), ("Last pressure was 22 right eye. OS 19.", True), ("First pressure was 30 OD. Last pressure was 22 right eye.", True),
+    ("Pressure was rechecked. Last pressure was 22 OD.", True), ("Last pressure was 16 right eye. Pressure 22 right eye.", True)])
+def test_the_pressure_of_an_earlier_visit_is_not_todays(said, asked):
+    assert bool(scribe_review.check_iop(said, {"iop_od": 28, "iop_os": 16})) == asked, said

@@ -436,6 +436,7 @@ def _facts(e, body: Heard, text: str, lists: dict, tech: dict, chart: Chart, pas
         note, orders, meds, drugs = body.findings, body.orders, body.medications, []
         billing = body.billing and body.billing.model_copy(update={"icd10_codes": named(None, text, body.billing.icd10_codes)})
         said = ". ".join(x.strip(" .") for x in (note.assessment_text, note.plan_text) if x)
+        meds = [*meds, *wanted(note.plan_text or "")]       # "start timolol" in the plan and no prescription yet: asked about at this very moment, so what is known about it belongs beside it
     else:
         said, text = text, ". ".join(s for s in settled(text, True) if s and not _IT_IS.fullmatch(s))
         heard = scribe.offline(text)

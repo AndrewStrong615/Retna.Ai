@@ -265,3 +265,17 @@ def test_random_charts(charts):
         body, _ = (notes_of(a, e, SAYS[1 + n % 3]) for a in (charts.real, charts.demo))
         kinds |= {f"note: {f.get('kind') or f['about']}" for f in charts.same(f"{name}: with a note", "POST", f"/encounters/{e}/listen", body)["facts"]}
     assert {"watch", "added", "pressure", "missed", "Allergies", "Drug check", " lens", " last pressure", "Last injection", "note: leaving"} <= kinds, kinds
+
+
+def test_a_newer_signed_visit_is_known(charts):
+    """A visit left open while a newer one was signed: every "last ..." would be the one before the last, so the assistant only says that a newer one exists."""
+    got = []
+    for n in range(8):
+        db = random_chart(random.Random(7000 + n))
+        now = db["encounters"][-1]
+        now["date_of_service"] = (T - dt.timedelta(days=r)).isoformat() if (r := [0, 1, 3, 40, 200, 500, 900, 2500][n]) else now["date_of_service"]
+        charts.load(db)
+        real, demo = (ok(a("provider", "GET", f"/encounters/{now['encounter_id']}"))["context"]["newer_visit"] for a in (charts.real, charts.demo))
+        assert real == demo, (n, real, demo)
+        got.append(bool(real))
+    assert True in got and not got[0], got

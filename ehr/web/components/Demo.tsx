@@ -2,6 +2,7 @@
 // What only the public demo shows (NEXT_PUBLIC_DEMO=1).
 import { useEffect, useState } from "react";
 import { ASSISTANT_PATIENT } from "@/lib/demo";
+import { ASSISTANT_ENABLED, WORKSPACE_ENABLED } from "@/lib/encounter/flag";
 import { engineState, kept, NOT_HERE, NOT_KEPT } from "@/lib/demo_engine";
 
 // Everything a visitor could look for and not find. A part that is added to the demo leaves this sentence.
@@ -30,6 +31,9 @@ export function ReadyDictations({ onPick, patient }: { onPick: (text: string) =>
 
 // The visit assistant without a microphone: the same questions as spoken ones. Which patient it knows most about stands in lib/demo.ts (ASSISTANT_PATIENT).
 const ASK = ["last pressure, right eye?", "allergies?", "last injection?", "last visit?"];
+/** Where to try it. */
+export const AssistantHint = () => ASSISTANT_ENABLED && WORKSPACE_ENABLED
+  ? <p className="muted sm" data-testid="assistant-hint">New here: the visit assistant. Open Nora Examplewood and say “Chart, last pressure, right eye?”, or press a question.</p> : null;
 export function AskByPress({ a, live }: { a: { press: (words: string, live: boolean) => void }; live: boolean }) {
   return <p className="small ready" data-testid="ask-by-press">Without a microphone, press a question: {ASK.map((q) => <button key={q} type="button" className="mini" onClick={() => a.press(`Chart, ${q}`, live)}>{q[0].toUpperCase() + q.slice(1)}</button>)}</p>;
 }
