@@ -81,6 +81,13 @@ async function apiLogin(seeded) {
     await box.fill('Last pressure was 11 in the right eye. Lids normal.'); await page.waitForTimeout(2000); await page.unroute('**/api/encounters/*/listen');
     await page.getByTestId('fact').waitFor({ timeout: 9000 }); check(true, 'the server is back: it is compared without new words');
 
+    // the text box stays where it is when a line comes, and a line is back when the words are
+    await said('Lids normal.'); const top = async () => Math.round((await box.boundingBox()).y), was = await top();
+    f = await said('Last pressure was 11 in the right eye. No known drug allergies. Lids normal.'); check(f.length === 1 && await top() === was, 'a line pushes nothing away');
+    await page.route('**/api/encounters/*/listen', async (r) => { if (/Iris/.test(r.request().postData())) await new Promise((ok) => setTimeout(ok, 5500)); await r.continue().catch(() => {}); });
+    await box.fill('Last pressure was 11 in the right eye. No known drug allergies. Lids normal. Iris normal.'); await page.waitForTimeout(5800); await box.fill('Last pressure was 11 in the right eye. No known drug allergies. Lids normal.');
+    await page.getByTestId('fact').waitFor({ timeout: 9000 }); check(true, 'the words are as before a slow answer: the line stands again'); await page.unroute('**/api/encounters/*/listen');
+
     // the eyes exchanged: the lens that was clear has the cataract now
     const NOTE = 'Lens OD clear, posterior chamber implant centered. Lens OS 3+ nuclear sclerosis. Assessment: cataract OS. Plan: observe.';
     f = await said(NOTE); check(f.some((x) => /Right eye, lens/.test(x) && /On file/.test(x)), 'eyes that are the other way round: ' + f.join(' | ')); await shot('listen_eyes');

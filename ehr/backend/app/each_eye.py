@@ -65,6 +65,8 @@ PASSING = {f: [(n, re.compile(rf"\b(?:{w})", I)) for n, w in xs] for f, xs in {
     "optic_nerve": [("disc swelling", r"swollen|edema|swelling|papill\w+"), ("disc hemorrhage", r"hem\w+")],
     "periphery": [("tear or detachment", r"tears?\b|(?:retinal )?detach\w+|\brd\b|hole")],
 }.items()}
+NOT_THERE_YET = re.compile(r"\b(?:needs?|may|might|consider\w*|plan\w*|candidate|schedul\w+|for|new|newly|now|start\w*|early|since|also|too|recent\w*|develop\w+)\b", I)      # "needs a DMEK graft", "1+ cell, new": the second eye has or gets it, too
+TREATED = re.compile(r"\b(?:after|s/?p|status post|peel\w*|repair\w*|removed|excised|closed|resolved|gone)\b", I)                    # it is gone from the first eye, and the words say why
 OPERATED = re.compile(r"\b(?:post[- ]?op\w*|s/?p|status post|surgery|operation|extraction|phaco\w*|conjunctivitis|pink ?eye)\b", I)      # beside these a passing finding may well be in the second eye now
 
 # Diseases that stay in their eye. Code -> name; every other code counts for SOON days only, those in NEVER not at all.
@@ -187,7 +189,8 @@ def today(findings, billing, orders, past: Past | None) -> list[dict]:
         if found and (seen is None or seen <= max(found)[0]):
             gone[e] = max(found)
             on, then = gone[e]
-            now = [f"{unchanged.WORDS.get(f, f)} {_short(note[f'{f}_{e}'])}" for f in INSIDE if note.get(f"{f}_{e}") and not NOTHING_THERE.search(_t(note[f"{f}_{e}"]))]
+            now = [f"{unchanged.WORDS.get(f, f)} {_short(note[f'{f}_{e}'])}" for f in INSIDE if note.get(f"{f}_{e}") and note.get(f"{f}_{e}") != note.get(f"{f}_{OTHER[e]}") and not NOTHING_THERE.search(_t(note[f"{f}_{e}"]))]
+            # ("Cornea clear both eyes" is a habit of speech, not a finding of the eye that is gone)
             now += [f"a pressure of {note[f'iop_{e}']}"] if note.get(f"iop_{e}") is not None else []
             now += [f"vision {note[k]}" for k in (f"va_cc_{e}", f"va_sc_{e}") if note.get(k) and SEES.search(_t(note[k]))][:1]
             now += [f"{name.lower()} today" for code, name, x in _done(billing.procedures) if x == e and re.match(r"6[567]\d\d\d", code) and not re.match(r"67[789]", code)]
@@ -261,7 +264,7 @@ def today(findings, billing, orders, past: Past | None) -> list[dict]:
             o = OTHER[e]
             (here, on), (there, _) = last(f"{f}_{e}"), last(f"{f}_{o}")
             a, b = note.get(f"{f}_{e}"), note.get(f"{f}_{o}")
-            if not here or not b:
+            if not here or not b or NOT_THERE_YET.search(_t(b)) or a and TREATED.search(_t(a)):
                 continue
             changed = any(g["on"] >= on and g["eyes"] & {e, o} and f in unchanged._changes(g["code"], g["name"]) for g in given) or any(f in unchanged._changes(c, n) for c, n, _ in done)
             moved = _tags(STAYS.get(f, ()), here) - _tags(STAYS.get(f, ()), there) - _tags(STAYS.get(f, ()), a) & _tags(STAYS.get(f, ()), b) if there and a and not changed else set()
@@ -285,8 +288,12 @@ def today(findings, billing, orders, past: Past | None) -> list[dict]:
             of.setdefault(_lasting(p["code"]), {}).setdefault(e, (p["on"], p["code"]))
     now_: dict[str, dict] = {}
     # "converted to wet AMD in the left eye as well": the second eye has it now, and says so
-    second = re.search(r"\b(?:as well|too|also|new|newly|now|conver\w+|onset|develop\w+|second eye|fellow|other eye)\b", str(note.get("assessment_text") or ""), I)
+    second = re.search(r"\b(?:as well|too|also|new|newly|now|conver\w+|onset|develop\w+|first|since|remains?|start\w*|second eye|fellow|other eye)\b", str(note.get("assessment_text") or ""), I)
+    # "amblyopia, patching the left eye": the eye that is named is the good one
+    lazy = re.search(r"\b(?:patch\w*|atropine|occlu\w+|penali[sz]\w+|sound|good|better|stronger|prefer\w*|fixat\w+)\b", words_now, I)
     for d in billing.icd10_codes if not second else ():
+        if lazy and d.code.startswith("H53.0"):
+            continue
         for e in _of(d.eye):
             now_.setdefault(_lasting(d.code) or d.code[:5], {})[e] = d
     for n, eyes in now_.items():

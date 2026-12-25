@@ -1,5 +1,6 @@
-"""1,000 sentences, visits and corrections a reviewer wrote to break the first version of app/listen.py, read against six invented charts. The first version spoke up at 156 of the 768 sentences that say nothing new.
-Before a rule there gets looser, these must still be left alone; new sentences go into listen_sentences.json."""
+"""About 2,300 sentences, visits and corrections two reviewers wrote to break app/listen.py, read against fifteen invented charts. The first version spoke up at 156 of the 768 sentences that say nothing new.
+Before a rule there gets looser, these must still be left alone; new sentences go into listen_sentences.json. `still_said`: what the second reviewer wanted silent and a line comes all the same
+(a drug of the family the patient is allergic to, a drug that was stopped for the other eye); `not_noticed`: real differences nobody is told about."""
 import datetime as dt
 import json
 from pathlib import Path
@@ -71,12 +72,58 @@ E = P(visits=[(3, "Cornea OS 2 mm infiltrate with epithelial defect. Cornea OD c
 F = P(visits=[(200, "Cornea OD inferior steepening, faint scar. Cornea OS clear. Iris OD patent iridotomy. Periphery OD laser scars around old tear. Periphery OS lattice. Assessment: keratoconus OD.", 13, 14)],
  given=[T("67145", "OD", 800), T("66761", "OD", 600)], problems=[("H18.611", "Keratoconus, right eye", "OD", 800)], allergies=[("Shellfish", "hives"), ("Aspirin", "stomach upset")],
  stopped=[("Loteprednol 0.5%", "OU", "pressure went up", 250), ("Cyclosporine 0.05%", "OU", "burning", 150)])
-PATIENTS = {"A": A, "B": B, "C": C, "D": D, "E": E, "F": F}
+# G to O: a second reviewer, who knew the rules and wrote 1,254 sentences around them (what the sentence beside a remark says about it)
+# G: glaucoma, right worse, tube OD, cataract surgery OD; OS phakic; pressures 14/21; asthma, sulfa
+G = P(visits=[(90, "Lens OD PCIOL centered. Lens OS 2+ nuclear sclerosis, 1+ cortical. Optic nerve OD 0.9 with thin inferior rim. Optic nerve OS 0.6. Anterior chamber OD tube superotemporal. Anterior chamber OS deep and quiet. Assessment: severe primary open angle glaucoma OD, mild primary open angle glaucoma OS. Plan: continue brimonidine.", 14, 21),
+ (210, "Optic nerve OD 0.9. Optic nerve OS 0.6. Assessment: primary open angle glaucoma OU.", 26, 17)],
+ given=[T("66180", "OD", 150, name="Glaucoma drainage tube shunt"), T("66984", "OD", 1500), T("65855", "OS", 800)],
+ problems=[("H40.1133", "Primary open-angle glaucoma, severe, right", "OD", 900), ("H40.1121", "Primary open-angle glaucoma, mild, left", "OS", 900), ("J44.9", "COPD", "NA", 900), ("Z96.1", "Pseudophakia", "OD", 1500)],
+ allergies=[("Sulfa", "hives")], meds=[("Brimonidine 0.2%", "OU", "twice a day"), ("Latanoprost 0.005%", "OS", "at bedtime")],
+ stopped=[("Dorzolamide 2%", "OU", "stinging, could not tolerate", 400), ("Bimatoprost 0.01%", "OD", "dark lids", 700), ("Pilocarpine", "OU", "headaches", 600)])
+# H: diabetic DME OS getting Eylea; phakic both; OD NPDR; PRP none
+H = P(visits=[(42, "Lens OU 1+ nuclear sclerosis. Macula OD few microaneurysms. Macula OS cystoid edema, hard exudates. Optic nerve OU 0.3. Periphery OU attached. Assessment: moderate nonproliferative diabetic retinopathy with macular edema OS, moderate nonproliferative diabetic retinopathy without macular edema OD. Plan: Eylea OS today.", 17, 16)],
+ given=[T("67028", "OS", 42, "aflibercept (Eylea)"), T("67028", "OS", 77, "aflibercept (Eylea)"), T("67028", "OS", 112, "bevacizumab (Avastin)")],
+ problems=[("E11.3312", "Type 2 diabetes with moderate NPDR with macular edema, left eye", "OS", 300), ("E11.3391", "Type 2 diabetes with moderate NPDR without macular edema, right eye", "OD", 300), ("N18.6", "End stage renal disease", "NA", 300)],
+ allergies=[("Penicillin", "anaphylaxis"), ("Lisinopril", "cough")],
+ stopped=[("Ketorolac 0.5%", "OS", "burning", 60)])
+# I: uveitis OS w steroid response, HSV keratitis OD past
+I_ = P(visits=[(14, "Cornea OD old stromal scar. Cornea OS keratic precipitates. Anterior chamber OS 3+ cell. Anterior chamber OD deep and quiet. Lens OU clear. Iris OS posterior synechiae. Assessment: anterior uveitis OS. Plan: prednisolone every two hours left eye.", 12, 27)],
+ given=[], problems=[("H20.012", "Primary iridocyclitis, left eye", "OS", 14), ("B00.52", "Herpes simplex keratitis", "OD", 900)],
+ allergies=[("Ibuprofen", "swelling"), ("Peanuts", None)], meds=[("Prednisolone acetate 1%", "OS", "every 2 hours"), ("Cyclopentolate 1%", "OS", "twice a day")],
+ stopped=[("Difluprednate 0.05%", "OS", "pressure spike to 38", 500), ("Atropine 1%", "OS", "confusion", 500)], born=dt.date(1988, 2, 2))
+# J: child, amblyopia OD, esotropia, no allergies
+J = P(visits=[(120, "Lens OU clear. Optic nerve OU 0.2. Macula OU normal. Assessment: amblyopia OD. Accommodative esotropia. Plan: patch left eye two hours a day.", None, None)],
+ problems=[("H53.021", "Refractive amblyopia, right eye", "OD", 120)], allergies=[("Amoxicillin", "rash")], born=dt.date(2020, 3, 1))
+# K: prosthesis OS, RD repair OD silicone oil, both history; NVG
+K = P(visits=[(70, "Lens OD PCIOL centered. Vitreous OD silicone oil. Periphery OD attached 360 with laser scars. Lids OS prosthesis in place, good fit. Assessment: history of retinal detachment OD. Prosthetic eye OS.", 19, None)],
+ given=[T("67108", "OD", 400, name="Retinal detachment repair with vitrectomy"), T("66984", "OD", 410), T("65105", "OS", 4000, name="Enucleation"), T("67028", "OD", 380, "triamcinolone")],
+ problems=[("Z97.0", "Presence of artificial eye", "OS", 4000), ("Z90.01", "Acquired absence of eye", "OS", 4000)], allergies=[("Neomycin", "lid swelling"), ("Codeine", "vomiting")],
+ stopped=[("Timolol 0.5%", "OD", "slow heart rate", 300)])
+# L: plastics/cornea: Fuchs, DMEK OS, dry eye, ptosis OS, BCC OD; anticoag
+L = P(visits=[(180, "Cornea OD 2+ guttata. Cornea OS DMEK graft clear and attached. Lens OU PCIOL centered. Lids OS ptosis. Lids OD pearly lesion lower lid. Macula OU flat. Optic nerve OD 0.3. Optic nerve OS 0.35. Assessment: Fuchs dystrophy OU. Ptosis OS.", 15, 18)],
+ given=[T("65756", "OS", 400, name="Endothelial keratoplasty"), T("66984", "OD", 600), T("66984", "OS", 610), T("66821", "OS", 200)],
+ problems=[("H18.513", "Fuchs dystrophy", "OU", 600), ("H02.402", "Ptosis, left", "OS", 180)], allergies=[("Tetracycline", "sun rash"), ("Adhesive tape", "rash"), ("Moxifloxacin", "itching")],
+ meds=[("Prednisolone acetate 1%", "OS", "once a day")], stopped=[("Cyclosporine 0.05%", "OU", "stinging", 250), ("Lifitegrast 5%", "OU", "bad taste, cost", 200)])
+# M: wet AMD OS on Vabysmo, geographic atrophy OD, phakic OU; N: BRVO OD, ERM + laser retinopexy OS, IOL OS; post-op OS cataract 10 d = O
+M = P(visits=[(63, "Lens OU 2+ nuclear sclerosis. Macula OD geographic atrophy, drusen. Macula OS drusen, small subretinal fluid. Vitreous OD PVD. Vitreous OS clear. Optic nerve OU 0.4. Assessment: wet AMD OS. Dry AMD OD. Plan: Vabysmo OS today, return in nine weeks.", 13, 15)],
+ given=[T("67028", "OS", d, "faricimab (Vabysmo)") for d in (63, 126)]+[T("67028", "OS", d, "bevacizumab (Avastin)") for d in (160, 190, 220)],
+ problems=[("H35.3221", "Exudative AMD, left eye, active CNV", "OS", 220), ("H35.3113", "Nonexudative AMD, right eye, advanced atrophic", "OD", 220), ("I48.91", "Atrial fibrillation", "NA", 220)],
+ allergies=[("Fluorescein", "nausea"), ("Shellfish", "hives")], stopped=[("Dorzolamide-timolol", "OS", "dizziness", 120)])
+N = P(visits=[(100, "Lens OD 1+ nuclear sclerosis, 2+ cortical. Lens OS PCIOL centered, open capsule. Macula OD cystoid edema with hemorrhage. Macula OS epiretinal membrane. Periphery OS laser scars. Periphery OD attached. Optic nerve OD 0.5. Optic nerve OS 0.45. Assessment: branch retinal vein occlusion OD with macular edema. Epiretinal membrane OS. Plan: Eylea OD.", 16, 16, "Return visit is in eight weeks, not six."),
+ (160, "Assessment: branch retinal vein occlusion OD with macular edema.", 22, 20)],
+ given=[T("67028", "OD", 100, "aflibercept (Eylea)"), T("67028", "OD", 160, "aflibercept (Eylea)"), T("67145", "OS", 1300), T("66984", "OS", 700), T("66821", "OS", 420)],
+ problems=[("H34.8310", "Branch retinal vein occlusion, right eye, with macular edema", "OD", 160), ("H35.372", "Epiretinal membrane, left eye", "OS", 700), ("I10", "Hypertension", "NA", 700)],
+ allergies=[("Aspirin", "hives")], stopped=[("Brinzolamide 1%", "OD", "blurry, did not help", 90)])
+O = P(visits=[(10, "Lens OS PCIOL centered. Lens OD 2+ nuclear sclerosis. Cornea OS trace edema. Anterior chamber OS 1+ cell. Anterior chamber OD deep and quiet. Assessment: one day after cataract surgery OS. Plan: prednisolone and ofloxacin four times a day.", 16, 29),
+ (45, "Lens OU 2+ nuclear sclerosis. Assessment: cataract OU.", 15, 16)],
+ given=[T("66984", "OS", 11)], problems=[("H25.13", "Age-related nuclear cataract, bilateral", "OU", 45)], allergies=[],
+ meds=[("Prednisolone acetate 1%", "OS", "four times a day"), ("Ofloxacin", "OS", "four times a day")], stopped=[("Ketorolac 0.5%", "OS", "corneal burning", 5)])
+PATIENTS = {"A": A, "B": B, "C": C, "D": D, "E": E, "F": F, "G": G, "H": H, "I": I_, "J": J, "K": K, "L": L, "M": M, "N": N, "O": O}
 # only while nothing more has been said: the next words ("Except penicillin.") take the line away again, before the page has shown it (it waits until nobody speaks)
 A_MOMENT = {"No known allergies. Except penicillin and sulfa.", "No known drug allergies. Penicillin and sulfa only.", "No drug allergies. Oh, she is allergic to penicillin.", "No medication allergies. Shellfish gives her hives."}
 
 
-@pytest.mark.parametrize("who", PATIENTS)
+@pytest.mark.parametrize("who", SAID["silent"])
 def test_what_fits_the_chart_raises_nothing_while_it_is_said(who):
     for said in SAID["silent"][who]:
         text = f"Here for a check. {said} Lids normal OU."
@@ -89,7 +136,7 @@ def test_ordinary_visits_raise_nothing_at_any_word():
         assert PATIENTS[who].as_it_grows(text, [i for i, c in enumerate(text) if c == " "] + [len(text)]) == [], text
 
 
-@pytest.mark.parametrize("who", PATIENTS)
+@pytest.mark.parametrize("who", SAID["heard"])
 def test_what_does_not_fit_is_named(who):
     for said, what in SAID["heard"].get(who, []):
         found = PATIENTS[who].hears(f"Here for a check. {said} Return in 4 months.")
@@ -99,6 +146,29 @@ def test_what_does_not_fit_is_named(who):
 def test_a_correction_takes_the_line_away():
     for who, text in SAID["corrections"]:
         assert PATIENTS[who].hears(f"Here for a check. {text} Lids normal OU.") == [], text
+
+
+@pytest.mark.parametrize("who", list(PATIENTS)[6:])
+def test_the_sentence_beside_a_remark_belongs_to_it(who):
+    """Read with the sentence behind them. "Last pressure was 26 right eye." stands for a moment before "Before the tube was placed." comes; the page has it for no longer than that."""
+    p = PATIENTS[who]
+    for said in SAID["silent_2"].get(who, []) + SAID["silent_2"]["ANY"]:
+        assert p.hears(f"Follow-up visit. {said} Pupils round.") == [], said
+    for k, said, what in SAID["heard_2"]:
+        if k == who:
+            found = p.hears(f"Follow-up visit. {said} Pupils round. Return in 4 months.")
+            assert any(what.lower() in (x["about"] + x["said"] + x["file"]).lower() for x in found), (said, what, found)
+    for k, text in SAID["corrections_2"]:
+        assert k != who or p.hears(f"Follow-up visit. {text} Pupils round. Return in 4 months.") == [], text
+    for k, text in SAID["visits_2"]:
+        assert k != who or p.as_it_grows(text, [i for i, c in enumerate(text) if c == " "] + [len(text)]) == [], text
+
+
+def test_an_unsigned_visit_in_between_holds_the_last_pressure_and_injection():
+    p = PATIENTS["H"]
+    assert p.hears("Last injection 12 weeks ago left eye. Pupils round.")
+    chart = listen.Chart(p.chart.day, p.chart.allergies, {}, p.chart.given, p.chart.stopped, True)
+    assert listen.claims("Last injection 12 weeks ago left eye. Last pressure 30 left eye.", chart) == []
 
 
 def test_other_charts():

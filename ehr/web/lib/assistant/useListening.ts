@@ -25,7 +25,7 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, qu
     const mine = now.current;
     if (busy.current || !mine || mine === done.current || !id) return;
     busy.current = true;
-    const drop = () => whenFree(() => { if (done.current !== now.current) setAll([]); }), slow = setTimeout(drop, SLOW_MS);
+    const drop = () => whenFree(() => { if (done.current !== now.current) { setAll([]); done.current = ""; } }), slow = setTimeout(drop, SLOW_MS);
     const facts = await listen(id, mine).then((x) => x.facts, () => null);
     busy.current = false; clearTimeout(slow);
     if (now.current !== mine) { clearTimeout(timer.current); if (now.current) timer.current = setTimeout(compare, SETTLE_MS); return; }      // compared with words that have changed meanwhile

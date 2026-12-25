@@ -8,7 +8,7 @@ import { ReadyDictations } from "@/components/Demo";
 import { Heard, SpeechLoading } from "@/components/Heard";
 import { DEMO } from "@/lib/api";
 import { mmss } from "@/lib/encounter/model";
-import { Assistant, type Helper } from "./Assistant";
+import { Assistant, Differs, type Helper } from "./Assistant";
 import { WordsKept } from "./WordsKept";
 import { chartOf } from "@/lib/speech/open";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -65,7 +65,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {onSkip && <p className="small">Waiting for your last words. <button className="link" onClick={onSkip} data-testid="no-wait">Keep this note for now</button></p>}
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
       <SpeechLoading dict={dict} />
-      {helper.can && !w.fromRecording && <Assistant a={helper} live={live} off={busy || signing} exam={w.enc?.context?.last_exam?.on} />}
+      {helper.can && !w.fromRecording && <Assistant a={helper} live={live} off={busy || signing} />}
       <label htmlFor="tx" className="sr">Dictation text</label>
       <textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
         placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
@@ -75,6 +75,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {dict.silent && <p role="status" data-testid="speech-silent">Nothing heard yet. If you are speaking, check that the microphone is not muted and that the browser uses the right one.</p>}
       {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}
       {!w.fromRecording && <Heard dict={dict} text={w.transcript} from={from} note={w.note} setText={w.setText} box={() => box.current} off={busy || signing} />}
+      {helper.can && !w.fromRecording && <Differs a={helper} exam={w.enc?.context?.last_exam?.on} />}
       {!compact && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}
     </section>
   );
