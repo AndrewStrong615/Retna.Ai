@@ -159,7 +159,9 @@ async function apiLogin(seeded) {
     leave = false; asked.length = 0; await today().click(); await page.waitForTimeout(300); check(asked.length === 1 && page.url().includes(E), 'and leaving asks');
     await page.waitForTimeout(1200); await mic.click(); check(!await micOn(), 'it can be stopped before the model is loaded: the microphone is off');
     check(await sign.isDisabled(), 'stopped before a single word was written down: the note cannot be signed yet');
-    let last = await heard(1); await page.evaluate((id) => { window.__ready(); window.__hear(id, 'Start brimonidine OD twice daily.'); }, last); await more.waitFor();
+    // The engine answers EVERY piece it was sent, in the order they came. On a slow machine the microphone is on long enough for two, and the page rightly waits for both.
+    const hear = (text) => page.evaluate((t) => { const all = [...new Set(window.__posts)]; all.forEach((id, i) => window.__hear(id, i === all.length - 1 ? t : '')); }, text);
+    await heard(1); await page.evaluate(() => window.__ready()); await hear('Start brimonidine OD twice daily.'); await more.waitFor();
     check(/brimonidine/.test(await more.innerText()) && await sign.isDisabled() && !await micOn(), 'the last words arrive after Stop: shown, not signed over');
     await out.click(); await signable();
     // "Make the note again" while dictating waits for the last words, however long they take
@@ -170,7 +172,7 @@ async function apiLogin(seeded) {
     for (let i = 0; i < 40 && await assessment.isDisabled(); i++) await page.waitForTimeout(50);   // the page draws once more
     check(await assessment.isEnabled() && await sign.isDisabled() && drafts() === v, '"Keep this note for now": the note can be used again, nothing was replaced, and it cannot be signed while words are due');
     await make.click();
-    last = await page.evaluate(() => window.__posts.at(-1)); await page.evaluate((id) => window.__hear(id, 'Start brimonidine OD twice daily.'), last);
+    await hear('Start brimonidine OD twice daily.');
     for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
     check(/brimonidine/.test(psql(`SELECT transcript FROM notes WHERE encounter_id = '${E}' AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1`)), 'and they are in the note');
     // one short word right before Stop is sent too; silence is not (the model invents words for silence)

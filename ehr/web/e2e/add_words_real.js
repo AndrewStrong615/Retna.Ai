@@ -26,6 +26,7 @@ const EARS = () => {
   };
   window.__ready = () => window.__ears.onmessage({ data: { type: 'ready' } });
   window.__hear = (id, text) => window.__ears.onmessage({ data: { type: 'text', id, text } });
+  window.__hearAll = (text) => { const all = [...new Set(window.__posts)]; all.forEach((id, i) => window.__hear(id, i === all.length - 1 ? text : '')); };   // the engine answers every piece: on a slow machine there are two
 };
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
@@ -88,7 +89,7 @@ async function apiLogin(seeded) {
       await press(add); await page.waitForFunction(() => window.__posts.length > 0 && !window.__micOn() && document.querySelector('#f-macula_od').disabled); await page.waitForTimeout(500);
       check(/Adding/.test(await add.innerText()) && await add.isDisabled(), 'waiting for the last words: the note cannot be changed meanwhile');
       check(notes(E) === 1, 'and nothing is added before they are there');
-      await page.evaluate(() => window.__hear(window.__posts.at(-1), 'Also refer her to low vision services.')); await added(2);
+      await page.evaluate(() => window.__hearAll('Also refer her to low vision services.')); await added(2);
       check(presses === 2, 'two presses for one forgotten sentence');
       await signable();
       check(/Added to the note:.*low vision/i.test(await t('added').innerText()) && await t('requirement').count() === 0, 'what it brought is named, and nothing else is asked');
@@ -171,7 +172,7 @@ async function apiLogin(seeded) {
       await signable();
       // speaking, but nothing is heard
       await t('dict-toggle').click(); await page.waitForFunction(() => window.__micOn()); await page.evaluate(() => window.__ready()); await page.waitForTimeout(1500); await add.waitFor(); const posts = await page.evaluate(() => window.__posts.length);
-      await add.click(); await page.waitForFunction((n) => window.__posts.length > n || !window.__micOn(), posts); await page.waitForTimeout(500); await page.evaluate(() => window.__posts.length && window.__hear(window.__posts.at(-1), ''));
+      await add.click(); await page.waitForFunction((n) => window.__posts.length > n || !window.__micOn(), posts); await page.waitForTimeout(500); await page.evaluate(() => window.__posts.length && window.__hearAll(''));
       await page.waitForFunction(() => /No new words were heard/.test(document.body.innerText)); check(notes(E) === 13, 'nothing heard: it says so and adds nothing'); await signable();
 
       // ---- the way back stays: starting over, and leaving words out
