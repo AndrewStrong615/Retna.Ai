@@ -32,12 +32,20 @@ export function own(answer: string, heard: string): boolean {
   const a = norm(answer.replace(/\bH D\b/g, "HD")); let i = 0;
   return norm(heard).every((w) => { while (i < a.length && !fits(w, a[i])) i++; return i++ < a.length; });
 }
-const top = (lv: number[], q: number) => (lv.length ? [...lv].sort((a, b) => a - b)[Math.min(lv.length - 1, Math.floor(lv.length * q))] : 0);
-/** What to do with the sound of an answer. drop = nothing but a trace of the voice; keep = somebody may have spoken: the sound is kept and the physician decides; mute = the microphone
- *  hears the voice as loud as a person, and then the engine writes the answer only and says nothing about who spoke over it (10 of 34 tries): keep it, and never speak again in this visit. */
-export function judge(answer: string, heard: string, lost: boolean, during: number[], doctor: number[]): "drop" | "keep" | "mute" {
-  if (!heard.trim()) return lost ? "keep" : "drop";
-  const mine = own(answer, heard);
-  if (mine && !lost && top(during, 0.95) < 0.25 * top(doctor, 0.92)) return "drop";
-  return mine || own(heard, answer) ? "mute" : "keep";
+/** The loudest quarter of a second: two words said over ten seconds of silence are short, but they are there. */
+export const loudest = (lv: number[]) => (lv.length ? [...lv].sort((a, b) => b - a)[Math.min(lv.length - 1, 12)] : 0);
+const usual = (lv: number[]) => (lv.length ? [...lv].sort((a, b) => a - b)[Math.floor((lv.length - 1) * 0.92)] : 0);
+/** What to do with the sound of an answer; `during` = its loudness, the first `until` frames of it while the voice spoke, `doctor` = that of everything before.
+ *  drop = nothing but a trace of the voice. write = the microphone did not hear the voice and nobody spoke over it: what was heard came after it, from the doctor. keep = somebody may have
+ *  spoken over it: the sound is kept and the physician decides. mute = the microphone hears the voice as loud as a person, and then the engine writes the answer only and says nothing about
+ *  who spoke over it (10 of 34 tries): keep it, and never speak again in this visit. */
+export function judge(answer: string, heard: string, lost: boolean, during: number[], doctor: number[], until = during.length): "drop" | "write" | "keep" | "mute" {
+  const small = 0.25 * usual(doctor), whole = norm(heard);
+  if (loudest(during) < small && !lost && own(answer, heard)) return "drop";
+  if (!whole.length) return "keep";
+  // the voice left no trace while it spoke: what came after it was said by somebody, unless three words in a row are the answer's (a loudspeaker that is late)
+  const silent = until < during.length && loudest(during.slice(0, until)) < small, late = whole.some((_, i) => i + 3 <= whole.length && own(answer, whole.slice(i, i + 3).join(" ")));
+  if (silent && !late) return "write";
+  if (own(answer, heard)) return whole.length >= 4 ? "mute" : "keep";            // "left eye" said over it is the doctor, as a rule
+  return own(heard, answer) ? "mute" : "keep";
 }

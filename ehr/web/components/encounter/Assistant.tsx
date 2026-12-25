@@ -12,6 +12,9 @@ import { LastExam } from "./Unchanged";
 export type Helper = ReturnType<typeof useAssistant>;
 const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure? target pressure?", "last injection, left eye?", "corneal thickness?", "allergies? medications?", "show the last OCT, left eye", "show the last visual field, photo or report", "show the last visit, the last exam or the treatments", "what is still missing?", "repeat, close"];
 
+const WHY = { unknown: ["Not understood:", "It stays in your text."], "went on": ["Not answered:", "You went on speaking, so it stays in your text. Ask, then wait a moment."],
+  value: ["Put back into your text:", "A value came right behind it."], eye: ["Said after your question:", "It stays in your text."] } as const;
+
 export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boolean }) {
   const last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
   const back = (x: (typeof a.asked)[number]) => x.back ? <span className="muted"> put back at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words back</button>;
@@ -22,7 +25,7 @@ export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boo
       {a.mode !== "off" && <>
         {!last && <p className="small muted">{live ? "Say" : "While you dictate, say"} “Chart, last pressure, right eye?”{a.mode === "aloud" && " The patient hears the answer."}</p>}
         {last && <div aria-live={a.mode === "screen" ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className="ans" data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>}
-        {a.lost && <p className="small warn" role="status" data-testid="not-understood">Not understood: “{a.lost}” It stays in your text.</p>}
+        {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q ? "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}</p>}
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}
         {before.length > 0 && <details><summary>Asked before ({before.length})</summary><ul>{before.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>}
         <details><summary>What it understands</summary><p>Begin with “Chart”, then:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
@@ -30,11 +33,11 @@ export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boo
 }
 
 const TITLE = { visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports" };
-/** The record that was asked for, over the page and beside the dictation, which goes on. "Chart, close" or the button closes it. */
-export function RecordSheet({ a, enc }: { a: Helper; enc: any }) {
+/** The record that was asked for: over the page and beside the dictation, or (`flow`, one column) under the dictation, never on top of it. The dictation goes on. "Chart, close" or the button closes it. */
+export function RecordSheet({ a, enc, flow }: { a: Helper; enc: any; flow?: boolean }) {
   const s = a.sheet!, { urls, get } = useLinks(), c = enc.context ?? {}, last = c.previous?.[0], doubt = unsure(enc);
   return (
-    <section className="asheet" role="region" aria-label={TITLE[s.show]} data-testid="record-sheet" data-show={s.show} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); a.close(); } }}>
+    <section className={flow ? "asheet flow" : "asheet"} role="region" aria-label={TITLE[s.show]} data-testid="record-sheet" data-show={s.show} ref={(el) => { if (flow && el && el.dataset.seen !== s.show) { el.dataset.seen = s.show; el.scrollIntoView({ block: "nearest" }); } }}>
       <div className="head"><h2>{TITLE[s.show]}{s.eye && ` · ${s.eye === "OD" ? "right eye" : "left eye"}`} <span className="muted small">{enc.last_name}, {enc.first_name} · {enc.dob}</span></h2><button onClick={a.close} data-testid="record-close">Close</button></div>
       {doubt && <p className="bad">{doubt}</p>}
       {s.err && <p className="bad" role="alert">The scans could not be loaded: {s.err}</p>}

@@ -13,13 +13,13 @@ export class Voice {
   private ctx: AudioContext | null = null; private sound: AudioBuffer | null = null; private shift = 0; private nodes: AudioBufferSourceNode[] = [];
   playing: Playing | null = null;
   /** Inside a press (Start dictation): browsers let a page make sound only then. */
-  open() {
+  open(failed: () => void) {
     if (this.ctx) { void this.ctx.resume(); return; }
     const ctx = this.ctx = new AudioContext();
     fetch(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/assistant/voice.mp3`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }).then((b) => ctx.decodeAudioData(b)).then((s) => {
       const x = s.getChannelData(0); let i = 0; while (i < x.length && Math.abs(x[i]) < 0.004) i++;       // an mp3 decoder may leave its own silence in front
       this.shift = Math.max(0, i / s.sampleRate - LEAD); this.sound = s;
-    }).catch(() => { if (this.ctx === ctx) { void ctx.close(); this.ctx = null; } });                    // no voice then: the answer still stands on the screen
+    }).catch(() => { if (this.ctx === ctx) { void ctx.close(); this.ctx = null; failed(); } });                    // no voice then: the answer still stands on the screen
   }
   get ready() { return !!this.sound && this.ctx?.state === "running"; }
   /** Says the clips now; false = it cannot (not loaded, or a clip that does not exist: then nothing at all, never a part). */

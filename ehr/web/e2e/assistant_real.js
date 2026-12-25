@@ -2,7 +2,8 @@
 // hears two things: the doctor (recordings of a computer voice, e2e/speech/ask_*.ogg) and, when a loudspeaker stands beside it, the assistant's own sound.
 //  1. off until this device switches it on; a question is answered right, on the screen and aloud, within a few seconds, and is not in the dictated text;
 //  2. a record opens and closes by voice while the dictation goes on; 3. what the doctor says over the answer is never lost: written, or marked with its sound;
-//  4. with a loudspeaker beside the microphone (no echo cancelling at all) not one word of the answer gets into the text, and the voice goes silent for the visit.
+//  4. an eye named after the question, and words said right after the answer, are in the text; on a tablet the record stands under the dictation, not over it;
+//  5. with a loudspeaker beside the microphone (no echo cancelling at all) not one word of the answer gets into the text, and the voice goes silent for the visit.
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=assistant_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -11,7 +12,7 @@ const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
-const CLIPS = Object.fromEntries(['pressure', 'oct', 'close', 'over', 'after'].map((n) => [n, fs.readFileSync(`${__dirname}/speech/ask_${n}.ogg`).toString('base64')]));
+const CLIPS = Object.fromEntries(['pressure', 'oct', 'close', 'over', 'after', 'both', 'left'].map((n) => [n, fs.readFileSync(`${__dirname}/speech/ask_${n}.ogg`).toString('base64')]));
 // The room: one microphone; `__say(name)` = the doctor speaks. Everything the PAGE plays is noted, and heard by the microphone as loud as `__echo` says.
 const ROOM = (clips) => {
   window.__echo = 0; window.__played = [];
@@ -98,14 +99,24 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     // a record, by voice, while the dictation goes on
     t = await asked('oct', 'OCT macula, right eye', 'the scan is found'); await page.locator('[data-testid=record-sheet] img').first().waitFor(); await silence(300); await shot('assistant_record');
     check(await page.locator('[data-testid=record-sheet] img').count() === 1, 'only the eye that was asked for');
-    await silence(3500); await page.evaluate(() => window.__say('after')); await page.waitForFunction(() => /iris/i.test(document.querySelector('#tx').value), null, { timeout: 30000 }); check(true, 'dictation goes on beside the open record');
+    await silence(3500); await page.evaluate(() => window.__say('after')); await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 30000 }); check(true, 'dictation goes on beside the open record');
     await silence(1500); await page.evaluate(() => window.__say('close')); await page.waitForFunction(() => !document.querySelector('[data-testid=record-sheet]'), null, { timeout: 30000 }); check(true, 'and closes it');
     await stopped(); let now = await text(); check(!/chart|show me|close/i.test(now), 'no question in the text: ' + now);
     await page.getByTestId('not-asked').first().click(); check(/char/i.test(await text()), 'what was no question goes back into the text');
     check(!writes.some((x) => !/spoken-words|links$|telemetry|scan|check-meds|medication-list|\/draft/.test(x)), 'it wrote nothing: ' + [...new Set(writes)].join(', '));
 
+    // an eye on its own after a question about both: it may be the heading of the next finding, so it stays; what is said right after the voice is written, not marked
+    page.on('dialog', (d) => d.accept()); await visit(); await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 15000 }); await page.fill('#tx', '');   // the words of before had been kept
+    await page.setViewportSize({ width: 820, height: 1180 }); await mic.click(); await listening(); await silence(1200);
+    await asked('both', 'Left eye: 21 today, 23 on', 'both eyes are answered');
+    await page.waitForFunction(() => { const l = window.__played.at(-1); return l && performance.now() > l.at + l.secs * 1000 + 350; }); await page.evaluate(() => window.__say('left')); await silence(1700); await page.evaluate(() => window.__say('after'));
+    await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 30000 }); check(/left eye.*macula/is.test(await text()) && !/missing|chart/i.test(await text()), 'the eye said after the answer is in the text, and what follows it: ' + await text());
+    await silence(1500); await asked('oct', 'OCT macula, right eye', 'a record on a tablet'); await page.locator('[data-testid=record-sheet] img').first().waitFor(); await silence(300); await shot('assistant_tablet');
+    const [a, b] = await page.evaluate(() => ['dictation', 'record-sheet'].map((t) => { const r = document.querySelector(`[data-testid=${t}]`).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })); check(b.top >= a.bottom, 'the record stands under the dictation');
+    await page.focus('#tx'); await page.keyboard.press('Escape'); check(await page.getByTestId('record-sheet').count() === 0, 'Escape closes it, wherever the cursor is'); await stopped(); await page.setViewportSize({ width: 1440, height: 1000 });
+
     // a loudspeaker right beside the microphone
-    page.on('dialog', (d) => d.accept()); await visit(); await page.waitForFunction(() => /iris/i.test(document.querySelector('#tx').value), null, { timeout: 15000 }); await page.fill('#tx', '');   // the words of before had been kept
+    await visit(); await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 15000 }); await page.fill('#tx', '');
     await page.evaluate(() => { window.__echo = 0.8; });
     check(await mode.inputValue() === 'aloud', 'the choice is kept on this device');
     await mic.click(); await listening(); await silence(1200);
@@ -115,5 +126,5 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     check(await played() === had, 'but the voice stays silent for the rest of the visit'); await stopped();
     now = await text(); check(!/char|today|18|17|november|october/i.test(now.replace(/\[.*?\]/g, '')), 'and nothing of it is in the text at the end: ' + now);
     check(!errs.length, 'no page error ' + errs.join('; '));
-  } catch (e) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: SHOTS + '/assistant_failed.png' }).catch(() => {}); console.log(await page.locator('.dict').innerText().catch(() => '')); throw e; } finally { await browser.close(); }
+  } catch (e) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: SHOTS + '/assistant_failed.png' }).catch(() => {}); console.log(await page.locator('.dict').innerText().catch(() => ''), await text().catch(() => '')); throw e; } finally { await browser.close(); }
 })().catch((e) => { console.error(e.message); process.exit(1); });
