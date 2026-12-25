@@ -98,6 +98,7 @@ async function apiLogin(seeded) {
       const f = JSON.parse(psql(`SELECT row_to_json(f) FROM clinical_findings f WHERE encounter_id = '${E}'`)), c = JSON.parse(psql(`SELECT content FROM notes WHERE encounter_id = '${E}' AND kind = 'signed'`));
       check(f.macula_od === 'flat' && f.macula_os === 'flat, new drusen' && /0\.8/.test(f.optic_nerve_od), 'signed as it stood');
       check(c.unchanged.macula_od === ago(150) && !c.unchanged.macula_os && !c.unchanged.optic_nerve_od, 'the signed note keeps where each finding came from');
+      await t('signed-note').getByText('unchanged since ' + DAY).first().waitFor().catch(() => {});      // the signed screen stands first, its note is read right after
       check((await t('signed-note').innerText()).includes('unchanged since ' + DAY), 'and says so'); await shot('signed');
       // ---- 6. the next visit: the day is still the one when it was really seen; and without the words nothing is offered
       const N = await visit(pid); await page.goto(`${WEB}/visit?id=${N}`); await page.waitForSelector('#tx');
