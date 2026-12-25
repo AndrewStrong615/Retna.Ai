@@ -14,7 +14,9 @@ import { dateWords } from "@/lib/time";
 import { Found } from "./Found";
 import { OverTime } from "./OverTime";
 import { LastExam } from "./Unchanged";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { shortcutBlocked } from "@/lib/keys";
+import type { useDictation } from "@/lib/useDictation";
 
 export type Helper = ReturnType<typeof useAssistant>;
 const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure? target pressure?", "pressure history, right eye (all years, with the drops and treatments)", "vision history", "what was the pressure before the laser? was the pressure ever above 30? how far apart were the injections?", "last injection, left eye?", "corneal thickness?", "allergies? medications?", "injection check, left eye", "show the last OCT, left eye", "show the last visual field, photo or report", "show the last visit, the last exam or the treatments", "what is still missing?", "repeat, close"];
@@ -29,24 +31,36 @@ export function FactLine({ f }: { f: Fact }) {
   return <><b>{f.about}{f.kind === "leaving" ? ":" : "."}</b> {f.said && <>Today: {f.said}. On file: </>}{fileOf(f)}</>;
 }
 
-export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boolean }) {
-  const [q, setQ] = useState(""), last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
-  const back = (x: (typeof a.asked)[number]) => x.pressed ? null : x.back ? <span className="muted"> put back at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words back</button>;
+type Mic = Pick<ReturnType<typeof useDictation>, "asking" | "question" | "unask">;
+export function Assistant({ a, live, off, mic }: { a: Helper; live: boolean; off: boolean; mic: Mic }) {
+  const [q, setQ] = useState(""), shown = useRef(""), now = useRef({ mic, on: false }); now.current = { mic, on: a.mode !== "off" && !off };
+  // what was asked by voice stands in the box, where a misheard word can be corrected; what somebody is typing there stays
+  useEffect(() => { if (a.said) { setQ((old) => (!old || old === shown.current ? a.said : old)); shown.current = a.said; } }, [a.said]);
+  // A = ask by voice (also a foot pedal set to that key: at the slit lamp both hands are busy); Escape = never mind
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) now.current.mic.unask(); else if (e.key.toLowerCase() === "a" && !e.shiftKey && now.current.on && !shortcutBlocked(e)) { e.preventDefault(); now.current.mic.question(); } };
+    addEventListener("keydown", k); return () => removeEventListener("keydown", k);
+  }, []);
+  const hears = mic.asking === "hearing";
+  const last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
+  const back = (x: (typeof a.asked)[number]) => x.pressed ? null : x.back ? <span className="muted"> put {x.voice ? "" : "back "}at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words {x.voice ? "into the text" : "back"}</button>;
   return (
     <div className="asst" data-testid="assistant" data-mode={a.mode}>
       <div className="top"><label htmlFor="asst">Assistant</label>
-        <select id="asst" value={a.mode} onChange={(e) => a.setMode(e.target.value as Mode)} data-testid="assistant-mode"><option value="off">Off</option><option value="screen">Answers on the screen</option><option value="aloud">Answers aloud</option></select></div>
+        <select id="asst" value={a.mode} onChange={(e) => { if (e.target.value === "off") mic.unask(); a.setMode(e.target.value as Mode); }} data-testid="assistant-mode"><option value="off">Off</option><option value="screen">Answers on the screen</option><option value="aloud">Answers aloud</option></select></div>
       {a.mode !== "off" && <>
-        {!last && <p className="small muted">{live ? "Say" : "While you dictate, say"} “Chart, last pressure, right eye?”{a.mode === "aloud" && " The patient hears the answer."}</p>}
+        {!last && <p className="small muted">{live ? "Say" : "While you dictate, say"} “Chart, last pressure, right eye?”, or press Ask by voice and just ask.{a.mode === "aloud" && " The patient hears the answer."}</p>}
         <form className="askbox" onSubmit={(e) => { e.preventDefault(); if (q.trim()) { a.type(q); setQ(""); } }}>
-          <input value={q} onChange={(e) => setQ(e.target.value)} maxLength={300} aria-label="Ask about this patient" title="Ask about this patient" placeholder="Why was timolol stopped?" data-testid="ask-box" /><button disabled={!q.trim()} data-testid="ask-go">Ask</button></form>
+          <input value={q} onChange={(e) => setQ(e.target.value)} onFocus={(e) => { if (q && q === shown.current) e.target.select(); }} maxLength={300} aria-label="Ask about this patient" title="Ask about this patient" placeholder="Why was timolol stopped?" data-testid="ask-box" /><button disabled={!q.trim()} data-testid="ask-go">Ask</button></form>
+        <p className="byvoice"><button className={hears ? "rec" : ""} aria-pressed={hears} onClick={(e) => { if (e.detail < 2) mic.question(); }} disabled={off || mic.asking === "opening" || mic.asking === "reading"} data-testid="ask-voice" data-asking={mic.asking}>{hears ? "Listening: ask now" : mic.asking === "opening" ? "Opening the microphone…" : mic.asking === "reading" ? "Reading your question…" : <>Ask by voice <kbd>A</kbd></>}</button>
+          {hears && <button className="mini" onClick={mic.unask} data-testid="ask-never">Never mind</button>} <span className="small muted" role="status">{hears ? (live ? "This is not dictated. Pause, and the dictation goes on." : "Then pause.") : ""}</span></p>
         {DEMO && <AskByPress a={a} live={live} />}
         {last && <div aria-live={a.mode === "screen" ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className="ans" data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>}
         {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q ? a.left.why === "unknown" ? "Look it up, take it out of the text" : "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}</p>}
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}
         {a.years && <button className="mini" onClick={() => a.type("pressure history")} data-testid="over-open">Over the years</button>} {a.injected && <button className="mini" onClick={() => a.open("before")} data-testid="injection-check">Injection check</button>}
         {before.length > 0 && <details><summary>Asked before ({before.length})</summary><ul>{before.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>}
-        <details><summary>What it understands</summary><p>Any question about this patient, typed above or said as “Chart, why was timolol stopped?”: it shows the entries of the record that hold those words. Answered aloud, begin with “Chart”, then:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
+        <details><summary>What it understands</summary><p>Any question about this patient, typed above, asked after a press on “Ask by voice”, or said in the dictation as “Chart, why was timolol stopped?”: it shows the entries of the record that hold those words. Answered aloud:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
     </div>);
 }
 
