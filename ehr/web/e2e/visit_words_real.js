@@ -122,6 +122,8 @@ async function apiLogin(seeded) {
     const saved = (t) => { for (let i = 0; i < 40; i++) { if (psql(`SELECT count(*) FROM physician_drafts WHERE encounter_id = '${E}' AND content->'findings'->>'assessment_text' = ${lit(t)}`) === '1') return true; execFileSync('sleep', ['0.25']); } return false; };
     leave = false;
     await assessment.fill('cataract OU, my own words'); check(saved('cataract OU, my own words'), 'a correction is saved');
+    // the row is there a moment before the page has its answer; until then it asks before it is left, and this script says no (page.goto: net::ERR_ABORTED)
+    await page.waitForFunction(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
     await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await page.waitForTimeout(500);
     let v = drafts();
     check(await again() === 1 && drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'opened again, "make the note again" asks before it replaces the correction');

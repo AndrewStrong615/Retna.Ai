@@ -21,7 +21,7 @@ def url(eid):
 
 
 def empty_visit(c, h):
-    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Wanda", "last_name": "Synth" + uuid.uuid4().hex[:6], "dob": "1960-01-01",
+    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Wanda", "last_name": "Synth" + uuid.uuid4().hex, "dob": "1960-01-01",
                                                                            "insurance_payer_id": "DEMO1", "insurance_member_id": "M123"}).json()["patient_id"]
     return c.post("/encounters", headers=h["provider"], json={"patient_id": p}).json()["encounter_id"], p
 
@@ -271,7 +271,7 @@ def test_a_save_racing_the_note_and_the_signature(env, h):
 def test_a_patient_who_left_is_not_forgotten_while_words_are_kept(env, h):
     """'Left' at the front desk takes an untouched visit off every list. One that was dictated into stays with its physician, or the words would go after a day unseen."""
     c = env["client"]
-    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Lena", "last_name": "Synth" + uuid.uuid4().hex[:6], "dob": "1960-01-01"}).json()["patient_id"]
+    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Lena", "last_name": "Synth" + uuid.uuid4().hex, "dob": "1960-01-01"}).json()["patient_id"]
     me = c.get("/auth/me", headers=h["provider"]).json()["user_id"]
     a = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": p, "provider_id": me, "starts_at": dt.datetime.now(dt.timezone.utc).isoformat()}).json()
     eid = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=h["frontdesk"]).json()["encounter"]["encounter_id"]

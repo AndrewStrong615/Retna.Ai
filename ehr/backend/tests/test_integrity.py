@@ -37,9 +37,10 @@ def h(env):
 
 
 def new_visit(c, h, text=TEXT, allergy=None, tech=None, pid=None):
-    """A fresh synthetic patient per test (nothing shared), optionally an allergy and technician values, one draft."""
+    """A fresh synthetic patient per test (nothing shared), optionally an allergy and technician values, one draft.
+    A long name: with six signs about one pair in 3,000 looked like one person's two charts (same birthday, a typing slip apart), and then the app says so instead of what was tested."""
     p = {"patient_id": pid} if pid else c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={
-        "first_name": "Test", "last_name": "Synth" + uuid.uuid4().hex[:6], "dob": "1960-01-01",
+        "first_name": "Test", "last_name": "Synth" + uuid.uuid4().hex, "dob": "1960-01-01",
         "insurance_payer_id": "DEMO1", "insurance_member_id": "M123"}).json()
     if allergy:
         c.post(f"/patients/{p['patient_id']}/allergies", headers=h["frontdesk"], json={"substance": allergy})

@@ -43,7 +43,7 @@ def ambient_on(monkeypatch):
 
 def new_encounter(c, h, tech=None):
     p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={
-        "first_name": "Test", "last_name": "Synth" + uuid.uuid4().hex[:6], "dob": "1960-01-01",
+        "first_name": "Test", "last_name": "Synth" + uuid.uuid4().hex, "dob": "1960-01-01",
         "insurance_payer_id": "DEMO1", "insurance_member_id": "M123"}).json()
     eid = c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"]}).json()["encounter_id"]
     if tech:
