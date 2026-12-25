@@ -202,3 +202,30 @@ def test_listening_does_not_fill_the_log(env, h):  # noqa: F811
     for text in ("Lens OD clear.", "Lens OD clear. Lens OS clear.", "Lens OD clear. Lens OS clear. Cornea clear OU."):
         heard(env, h, eid, text)
     assert owner_rows(env, q, old)[0]["n"] == 1
+
+
+def test_an_injection_too_soon():
+    shot = "Intravitreal injection"
+    of = lambda *mods: [scribe.Code(code="67028", description=shot, modifiers=list(mods))]      # noqa: E731
+    chart = lambda given: listen.Chart(DAY, given=[{"code": "67028", "name": shot, "eye": e, "on": ago(n), "drug": d} | (more[0] if more else {}) for e, n, d, *more in given])      # noqa: E731
+    lines = lambda mods, text, *given, pressed=(): [(f["about"], f["file"], f["on"]) for f in listen.too_soon(of(*mods), text, chart(given), [treatments.Detail(code="67028", eye=e, drug=d) for e, d in pressed])]      # noqa: E731
+    left = ("OS", 13, "aflibercept (Eylea)")
+    assert lines(["LT"], "Eylea left eye today.", left) == [("Left eye, injection", "aflibercept (Eylea), 13 days before this visit", str(ago(13)))]
+    assert lines(["50"], "Avastin both eyes today.", left, ("OD", 40, "bevacizumab"))[0][0] == "Left eye, injection"
+    assert lines(["LT"], "Injection left eye today.", left, pressed=[("OS", "faricimab (Vabysmo)")]) and lines(["LT"], "Eylea left eye today.", ("OS", 10, None, {"code": None, "name": "Avastin injection"}))
+    # other drugs that are only spoken of
+    for more in ("On methotrexate for rheumatoid arthritis.", "Had Ozurdex in 2023.", "Allergic to vancomycin.", "Dexamethasone ointment at night.", "Consider Ozurdex next time.", "Syfovre right eye."):
+        assert lines(["LT"], f"{more} Eylea left eye today.", left), more
+    assert lines(["LT"], "Eylea left eye today.", left, ("OS", 6, "triamcinolone (Triesence)"))
+    # the eye whose turn it is, four weeks, a drug nobody recorded, another family, no eye
+    assert not lines(["RT"], "Eylea right eye today.", left, ("OD", 42, "aflibercept (Eylea)"))
+    assert not lines(["LT"], "Eylea left eye today.", ("OS", 27, "faricimab")) and not lines(["LT"], "Eylea left eye today.", ("OS", 5, None))
+    assert not lines(["LT"], "Eylea left eye today.", ("OS", 7, "triamcinolone (Triesence)")) and not lines([], "Eylea today.", left)
+    # what was given today is not one of these, or nobody said what it was
+    for other in ("Ozurdex left eye today.", "Vancomycin and ceftazidime injected left eye.", "Injection left eye today.", "Intravitreal steroid injected left eye.", "Ilaris left eye.", "Eylea left eye 4 days ago. Endophthalmitis. Tap and inject done today.", "Eylea right eye was last month. Injection left eye."):
+        assert not lines(["LT"], other, left), other
+    assert not lines(["LT"], "Eylea left eye today.", left, pressed=[("OS", "triamcinolone (Triesence)")])
+    # a later one on file of which the drug or the eye is not known: "the last one" cannot be said
+    assert not lines(["LT"], "Eylea left eye today.", left, ("OS", 6, None)) and not lines(["LT"], "Eylea left eye today.", left, ("NA", 6, "faricimab"))
+    for name in ("Subconjunctival injection", "Tube shunt"):
+        assert not lines(["LT"], "Eylea left eye today.", ("OS", 10, "bevacizumab", {"code": None, "name": name})), name

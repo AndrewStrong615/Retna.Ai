@@ -20,9 +20,9 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, scribe
+from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, scribe, treatments
 from . import scribe_review as sr
-from .treatments import DRUGS
+from .treatments import DRUGS, Detail
 from .main import _latest_draft, _own_open_encounter, _plan_words, app, chart_lists, conn_for, scribe_input
 
 log = logging.getLogger("aetheris.listen")
@@ -314,6 +314,37 @@ def claims(text: str, chart: Chart, unfinished: bool = False) -> list[dict]:
     return [x for f in (allergies, last_pressure, last_injection, never) for x in f(text, chart, unfinished)]
 
 
+_EVERY = 25                                                    # days: the labels of these drugs say every four weeks at most, and a few days either way are ordinary (ours: an eye doctor must confirm it)
+
+
+_NOT_INTO_IT = re.compile(r"sub-?conj|sub-?\s?tenon|bulbar|periocular|intracam|tube|shunt|trab|lid\b", I)
+_ANOTHER_REASON = re.compile(r"endophthalm\w*|\btap\b|\bantibiotics?\b|\bgas\b|\bt-?pa\b", I)
+
+
+def too_soon(procedures, text: str, chart: Chart, pressed=()) -> list[dict]:
+    """An injection billed for today, and the same eye had one of the same family a short while ago: a wrong eye when both are treated in turn, or one that is too early.
+    It takes today's drug to say so: the one that was pressed for this eye, else the one that is named for it and not as an earlier one. pressed: the note's "Done today" answers."""
+    family = cds.read("anti vegf").ingredients
+    of_it = lambda words: bool(cds.read(words or "").ingredients & family)      # noqa: E731
+    named = [d for q in treatments.drug_quotes(text) for d in q["drugs"] if not d["past"]]
+    out = []
+    for e in sorted({x["eye"] for x in treatments.done(procedures) if x["code"] == "67028" and x["eye"] in EYES}):
+        mine = [d.drug for d in pressed if d.code == "67028" and d.eye == e and d.drug]
+        if not (all(map(of_it, mine)) if mine else not _ANOTHER_REASON.search(text) and any(of_it(d["drug"]) and (not d["eyes"] or e in d["eyes"]) for d in named)):
+            continue
+        had = sorted((g for g in chart.given if g["eye"] in (e, "OU", "NA") and not _NOT_INTO_IT.search(g["name"])
+                      and (g["code"] == "67028" or not g["code"] and (of_it(g["name"]) or re.search(r"inject", g["name"], I)))), key=lambda g: g["on"], reverse=True)
+        for g in had:
+            what = g["drug"] or g["name"]
+            if g["eye"] == "NA" or not (r := cds.read(what)).ingredients:
+                break                                          # a later one, and nobody knows what it was or in which eye: "the last one" cannot be said
+            if r.ingredients & family:
+                if 0 < (n := (chart.day - g["on"]).days) < _EVERY:
+                    out.append(_fact(f"{EYES[e]}, injection", "one more", f"{what}, {n} day{'s' if n > 1 else ''} before this visit", g["on"]))
+                break
+    return out
+
+
 # ---------- the route ----------
 
 LONG = 40_000                                                  # letters; an hour of speech. More is not compared: it would take seconds each time
@@ -328,6 +359,7 @@ class Heard(BaseModel):
     orders: list[scribe.Order] = []
     medications: list[scribe.MedDraft] = []
     follow_up: str | None = Field(None, max_length=4000)
+    treatments: list[Detail] = Field([], max_length=40)          # the drugs pressed under "Done today"
 
 
 def newest_pressures(past: each_eye.Past) -> dict:
@@ -419,4 +451,4 @@ def _facts(e, body: Heard, text: str, lists: dict, tech: dict, chart: Chart, pas
         eyes = [x for x in eyes if x["what"] not in {y["what"] for y in eyes if y["now"] == "nothing said"}]
     if _MOVED.search(f"{text} {said}"):
         eyes = [x for x in eyes if x["what"] in ("lens", "cup", "cataract", "artificial eye", "laser capsulotomy")]
-    return list({x["id"]: x for x in _of_an_eye(eyes) + drugs + (claims(said, chart, unfinished=not body.findings) if len(said) < LONG else []) + stopped_before(meds, chart, lists["medications"])}.values())[:6]
+    return list({x["id"]: x for x in (too_soon(body.billing.procedures, text, chart, body.treatments) if body.findings and body.billing else []) + _of_an_eye(eyes) + drugs + (claims(said, chart, unfinished=not body.findings) if len(said) < LONG else []) + stopped_before(meds, chart, lists["medications"])}.values())[:6]

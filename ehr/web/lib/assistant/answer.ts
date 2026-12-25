@@ -6,10 +6,10 @@ import { under, type Past } from "../encounter/trend.ts";
 import type { Ask, What } from "./ask.ts";
 
 export type Clip = string;
-export type Show = "visit" | "exam" | "medicines" | "treatments" | "oct" | "photo" | "field" | "report" | null;
+export type Show = "visit" | "exam" | "medicines" | "treatments" | "oct" | "photo" | "field" | "report" | "before" | null;
 export type Answer = { say: Clip[]; lines: string[]; show: Show; eye?: "OD" | "OS" | null };
 const NAME = { OD: "Right eye", OS: "Left eye" } as const, SIDES = ["OD", "OS"] as const;
-const SHOWS: Partial<Record<What, Show>> = { visit: "visit", exam: "exam", medicines: "medicines", treatments: "treatments", oct: "oct", photo: "photo", field: "field", report: "report" };
+const SHOWS: Partial<Record<What, Show>> = { visit: "visit", exam: "exam", medicines: "medicines", treatments: "treatments", oct: "oct", photo: "photo", field: "field", report: "report", before: "before" };
 const LINES = [10, 12, 13, 15, 16, 20, 25, 30, 32, 40, 50, 60, 63, 70, 80, 100, 125, 150, 160, 200, 250, 300, 320, 400];
 const DRUGS: [RegExp, Clip][] = [[/^aflibercept(?: 2 ?mg)?$/i, "drug_aflibercept"], [/^(?:aflibercept(?: 2 ?mg)? \(eylea\)|eylea(?: 2 ?mg)?)$/i, "drug_eylea"], [/^(?:aflibercept 8 ?mg(?: \(eylea hd\))?|eylea hd)$/i, "drug_eylea_hd"],
   [/^bevacizumab$/i, "drug_bevacizumab"], [/^(?:bevacizumab \(avastin\)|avastin)$/i, "drug_avastin"], [/^ranibizumab$/i, "drug_ranibizumab"], [/^(?:ranibizumab \(lucentis\)|lucentis)$/i, "drug_lucentis"],
@@ -25,7 +25,7 @@ export function dateClips(d: string, visitDay: string): Clip[] {
   return [`m${m}`, `d${n}`, ...(y === Number(visitDay.slice(0, 4)) ? [] : [`n${Math.floor(y / 100)}`, `n${y % 100}`])];
 }
 /** How long ago, only when it is exactly that: 27 days are not "three weeks" between two injections. The screen has it to the day. */
-export const agoClips = (days: number): Clip[] => (days < 14 ? [`n${days}`, days === 1 ? "day_ago" : "days_ago"] : days % 7 === 0 && days <= 182 ? [`n${days / 7}`, "weeks_ago"] : []);
+export const agoClips = (days: number): Clip[] => (days < 1 ? [] : days < 14 ? [`n${days}`, days === 1 ? "day_ago" : "days_ago"] : days % 7 === 0 && days <= 182 ? [`n${days / 7}`, "weeks_ago"] : []);
 /** "20/25 -2" as clips; null = not a value the voice may say (counting fingers and worse, or written another way). */
 export function acuity(v: unknown): Clip[] | null {
   const m = /^20\/(\d{2,3})(?: ([+-])(\d))?$/.exec(String(v ?? "").trim());
@@ -60,6 +60,13 @@ function measured(enc: Visit, keys: Record<string, string>, clips: (v: unknown) 
   return { say, lines };
 }
 
+/** Never said aloud, "none" least of all: nobody can be sure that no reaction was mentioned a moment ago. */
+function allergyLines(ctx: any, heard: Said, dates: (d: string) => string): string[] {
+  const none = !ctx.allergies?.length && ctx.asked?.allergies?.known_none, more = heard.allergy ? ["A reaction or an allergy was spoken of today: see your text."] : [];
+  return [...(ctx.allergies?.length ? ctx.allergies.map((a: any) => `Allergy: ${a.substance}${a.reaction ? ` (${a.reaction})` : ""}`)
+    : [none ? `No known allergies, asked ${dates(ctx.asked.allergies.asked_on)}` : "No allergies recorded. That is not the same as no known allergies."]), ...more];
+}
+
 /** `heard`: what of the note was said so far, for "what is still missing". `dates`: how the page writes a day. */
 export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => string): Answer {
   const eyes = ask.eye === "OD" || ask.eye === "OS" ? [ask.eye] : SIDES, visit = day(enc.date_of_service), ctx = enc.context ?? {}, doubt = unsure(enc);
@@ -69,6 +76,12 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
     return { show: null, say: no.length ? ["not_heard", ...no.map(([k]) => (k === "back" ? "return" : k))] : ["look"], lines: [no.length ? `Not heard yet: ${no.map(([, t]) => t).join(", ")}` : "An assessment, a plan and a return visit seem to be there. Please check the text."] };
   }
   const show = SHOWS[ask.what] ?? null;
+  if (ask.what === "before") {
+    // the record beside the needle: aloud only the last injection, then always the screen. It never says that all is well. A chart in doubt hides nothing here: an allergy counts whoever wrote it
+    const last = answer({ what: "injection", eye: ask.eye }, enc, heard, dates), now = eyes.map((e) => [e, enc.findings?.[`iop_${e.toLowerCase()}`]]).filter(([, v]) => !blank(v)).map(([e, v]) => `Pressure today, ${e === "OD" ? "right" : "left"} eye: ${v}`);
+    const p = doubt ? now : answer({ what: "pressure", eye: ask.eye }, enc, heard, dates).lines.map((l) => `Pressure, ${l[0].toLowerCase()}${l.slice(1)}`);
+    return { say: last.say.at(-1) === "look" ? last.say : [...last.say, "look"], lines: [...allergyLines(ctx, heard, dates), ...last.lines, ...p], show: "before", eye };
+  }
   if (doubt) return { say: ["look"], lines: [`${doubt} Please read it on the page.`], show, eye };
   if (ask.what === "pressure") { const m = measured(enc, { iop: "" }, pressure, eyes, dates, heard.noted); return { ...m, say: ["pressure", ...m.say], show: null }; }
   if (ask.what === "vision") { const m = measured(enc, { va_cc: "cc", va_sc: "sc" }, acuity, eyes, dates, heard.noted); return { ...m, say: ["vision", ...m.say], show: null }; }
@@ -115,12 +128,7 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
     for (const x of of("NA").slice(0, 1)) lines.push(`No eye recorded: ${x.drug ?? "drug not recorded"}, ${dates(x.done_on)}`);
     return { say, lines, show: null };
   }
-  if (ask.what === "allergies") {
-    // never said aloud, "none" least of all: nobody can be sure that no reaction was mentioned a moment ago
-    const none = !ctx.allergies?.length && ctx.asked?.allergies?.known_none, more = heard.allergy ? ["A reaction or an allergy was spoken of today: see your text."] : [];
-    return { say: ["look"], lines: [...(ctx.allergies?.length ? ctx.allergies.map((a: any) => `Allergy: ${a.substance}${a.reaction ? ` (${a.reaction})` : ""}`)
-      : [none ? `No known allergies, asked ${dates(ctx.asked.allergies.asked_on)}` : "No allergies recorded. That is not the same as no known allergies."]), ...more], show: null };
-  }
+  if (ask.what === "allergies") return { say: ["look"], lines: allergyLines(ctx, heard, dates), show: null };
   if (ask.what === "visit" || ask.what === "exam") {
     const last = ask.what === "visit" ? ctx.previous?.[0]?.date_of_service : ctx.last_exam?.on;
     return last ? { say: ["on_screen"], lines: [`${ask.what === "visit" ? "Last visit" : "Last exam"}: ${dates(last)}`], show } : { say: ["none"], lines: [ask.what === "exam" && ctx.previous?.length ? "No exam in the earlier visits here." : "No signed visit before this one."], show: null };

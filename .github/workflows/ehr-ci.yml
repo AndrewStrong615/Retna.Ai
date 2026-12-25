@@ -189,7 +189,7 @@ jobs:
           - { group: workspace drafts, scripts: encounter_combined.js }
           - { group: weak wireless, scripts: weak_wireless_real.js lost_saves_real.js }
           # a recording is spoken into the page; the only group with the real speech model, and the only one with the assistant built in (off on a device until chosen)
-          - { group: speech, speech: '1', assistant: '1', scripts: speech_real.js assistant_real.js listen_real.js recap_real.js leaving_real.js }
+          - { group: speech, speech: '1', assistant: '1', scripts: speech_real.js assistant_real.js listen_real.js recap_real.js leaving_real.js injection_real.js }
           # the listening mode is switched on for these test builds only: the real API, then a server that has it off, then the page's own stand-in
           - { group: listening, ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js treatments_real.js }
           - { group: listening off, ambient: '1', scripts: ambient_http_contract.js }
