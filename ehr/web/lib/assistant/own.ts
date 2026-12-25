@@ -35,17 +35,20 @@ export function own(answer: string, heard: string): boolean {
 /** The loudest quarter of a second: two words said over ten seconds of silence are short, but they are there. */
 export const loudest = (lv: number[]) => (lv.length ? [...lv].sort((a, b) => b - a)[Math.min(lv.length - 1, 12)] : 0);
 const usual = (lv: number[]) => (lv.length ? [...lv].sort((a, b) => a - b)[Math.floor((lv.length - 1) * 0.92)] : 0);
+const low = (lv: number[]) => (lv.length ? [...lv].sort((a, b) => a - b)[Math.floor(lv.length * 0.08)] : 0);
 /** What to do with the sound of an answer; `during` = its loudness, the first `until` frames of it while the voice spoke, `doctor` = that of everything before.
- *  drop = nothing but a trace of the voice. write = the microphone did not hear the voice and nobody spoke over it: what was heard came after it, from the doctor. keep = somebody may have
- *  spoken over it: the sound is kept and the physician decides. mute = the microphone hears the voice as loud as a person, and then the engine writes the answer only and says nothing about
- *  who spoke over it (10 of 34 tries): keep it, and never speak again in this visit. */
+ *  drop = nothing but a trace of the voice. write = nobody spoke over the voice, and what was heard came after it, from the doctor. keep = nobody can tell: the sound is kept and the
+ *  physician decides. mute = the microphone hears the voice as loud as a person, and then the engine writes the answer only and says nothing about who spoke over it (10 of 34 tries): keep
+ *  it, and never speak again in this visit. When unsure it is "keep": "left eye", said softly after an answer, was dropped once, and the ulcer after it stood under the right eye. */
 export function judge(answer: string, heard: string, lost: boolean, during: number[], doctor: number[], until = during.length): "drop" | "write" | "keep" | "mute" {
-  const small = 0.25 * usual(doctor), whole = norm(heard);
-  if (loudest(during) < small && !lost && own(answer, heard)) return "drop";
-  if (!whole.length) return "keep";
-  // the voice left no trace while it spoke: what came after it was said by somebody, unless three words in a row are the answer's (a loudspeaker that is late)
-  const silent = until < during.length && loudest(during.slice(0, until)) < small, late = whole.some((_, i) => i + 3 <= whole.length && own(answer, whole.slice(i, i + 3).join(" ")));
-  if (silent && !late) return "write";
-  if (own(answer, heard)) return whole.length >= 4 ? "mute" : "keep";            // "left eye" said over it is the doctor, as a rule
+  const small = 0.25 * usual(doctor), voice = loudest(during.slice(0, until)), later = until < during.length ? loudest(during.slice(until)) : 0, whole = norm(heard);
+  if (!whole.length) return lost || Math.max(voice, later) >= small ? "keep" : "drop";
+  const mine = own(answer, heard), after = later > 1.5 * voice, trace = voice > 3 * low(doctor), run = trace ? 2 : 4;
+  // a voice that is heard faintly is read whole, or nearly: one to three of its words alone are as likely the doctor's
+  if (mine && !lost && whole.length >= 4 && voice < small && !after) return "drop";
+  // so many words in a row that are the answer's: a loudspeaker that is late, or a trace of it in front of the doctor's words
+  const late = whole.length >= run && whole.some((_, i) => i + run <= whole.length && own(answer, whole.slice(i, i + run).join(" ")));
+  if (voice < small && after && !late) return "write";
+  if (mine) return whole.length >= 4 ? "mute" : "keep";
   return own(heard, answer) ? "mute" : "keep";
 }

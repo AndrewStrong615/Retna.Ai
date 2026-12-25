@@ -13,6 +13,7 @@ export type Helper = ReturnType<typeof useAssistant>;
 const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure? target pressure?", "last injection, left eye?", "corneal thickness?", "allergies? medications?", "show the last OCT, left eye", "show the last visual field, photo or report", "show the last visit, the last exam or the treatments", "what is still missing?", "repeat, close"];
 
 const WHY = { unknown: ["Not understood:", "It stays in your text."], "went on": ["Not answered:", "You went on speaking, so it stays in your text. Ask, then wait a moment."],
+  part: ["Not answered:", "It could be part of a sentence, so it stays in your text."], hand: ["Please take it out of the text by hand:", ""],
   value: ["Put back into your text:", "A value came right behind it."], eye: ["Said after your question:", "It stays in your text."] } as const;
 
 export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boolean }) {

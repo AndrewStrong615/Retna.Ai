@@ -86,7 +86,7 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
     const words: any[] = p.words ?? [];
     for (const e of eyes) {
       const g = ask.what === "target" ? p[e]?.target : p[e]?.highest, now = Number(enc.findings?.[`iop_${e.toLowerCase()}`]) || 0, c = pressure(g?.mmhg);
-      const noted = ask.what === "highest" ? Number(heard.noted?.[`iop_${e.toLowerCase()}`]) || 0 : 0, over = noted > Math.max(now, g?.mmhg ?? 0) ? noted : 0;
+      const noted = ask.what === "highest" ? Number(heard.noted?.[`iop_${e.toLowerCase()}`]) || 0 : 0, over = noted && noted !== now && Math.max(noted, now) > (g?.mmhg ?? 0) ? noted : 0;      // the note says another number than the technician, and it matters
       const look = over > 0 || (!!g && (!c || !!g.amended || !sayable(g.on))) || (ask.what === "target" && words.length > 0);
       const today = ask.what === "highest" && now > (g?.mmhg ?? 0) && now > 0 ? now : 0;
       say.push(e, ...(look ? ["look"] : today ? [...(pressure(today) ?? ["look"]), "today"] : !g ? ["none"] : [...c!, "on", ...dateClips(g.on, visit)]));

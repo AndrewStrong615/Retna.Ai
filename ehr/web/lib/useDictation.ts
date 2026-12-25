@@ -75,10 +75,10 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
   const see = (t: string) => { shown.current = t; setPartial(t); };
   // One finished piece goes into the dictation: its form tidied, names from this patient's chart and misheard eye words written, passages without words marked.
   const write = ({ audio: sound, text, lost, said: began, own }: Piece) => {
-    let words = text ?? ""; const sounds: Record<string, Float32Array> = {};
+    let words = text ?? "", mine = own == null; const sounds: Record<string, Float32Array> = {};   // mine: these are the doctor's words, and may be a question
     if (own != null) {   // somebody else's words in it are never guessed at: the physician hears the sound and decides
       const what = judge(own.text, words, lost.length > 0, levels(sound), room.current, own.until); if (what === "mute") helper.current?.echoed(); if (what === "drop" || (what === "keep" && !lost.length && helper.current?.hushed(words))) return;
-      if (what !== "write") { words = ""; lost = [{ at: 0, from: 0, to: sound.length / RATE }]; }
+      if (what === "write") mine = true; else { words = ""; lost = [{ at: 0, from: 0, to: sound.length / RATE }]; }
     }
     let out = "", from = 0;
     for (const l of lost) {
@@ -88,7 +88,7 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
     out = (out + words.slice(from)).replace(/ +/g, " ").replace(/ ,/g, ",").trim();
     // who asks waits for the answer: when somebody has gone on speaking, it was dictated. Aloud only if it ended just now.
     const since = due.current.size ? Infinity : spoken(loud.current, faintLevel(room.current));
-    if (out && helper.current?.on() && own == null) out = helper.current!.take(out, since < 0.2, !!audio.current && since < 0.06 && Date.now() - began - (sound.length / RATE) * 1000 < 6000);
+    if (out && helper.current?.on() && mine) out = helper.current!.take(out, since < 0.2, !!audio.current && since < 0.06 && Date.now() - began - (sound.length / RATE) * 1000 < 6000);
     if (!out) return;
     const named = fill(tidy(out, unfinished.current), chart.current, leave.current);
     unfinished.current = !/[.;?!]$/.test(out);
