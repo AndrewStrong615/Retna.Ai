@@ -13,16 +13,16 @@ const EYES: [RegExp, Eye][] = [
   [/\b(?:(?:in|of|for|on|from) )?(?:the )?(?:both eyes?|o ?u|each eye)\b/, "OU"],
   [/\b(?:(?:in|of|for|on|from) )?(?:the )?(?:(?:right|write|rite|ride|rate|wright) (?:eyes?|i|ey|hi)|o ?d)\b/, "OD"],   // how the speech engine writes "right eye"
   [/\b(?:(?:in|of|for|on|from) )?(?:the )?(?:(?:left|lef|lift) (?:eyes?|i|ey|hi)|o ?s)\b/, "OS"]];      // "right" alone may mean "correct", and "left" what remains
-const LEAD = /^(?:(?:please|what is|what s|whats|what was|what were|what are|what|when was|when is|is|tell me|give me|read me|read|show me|show|open up|open|pull up|bring up|put up|display|let me see|can you|could you|and|is there|are there|do we have|do you have|does (?:she|he|the patient|this patient) have|has (?:she|he) had|did (?:she|he) (?:last )?have|had|find|get|list|look up|check|how long (?:ago )?(?:since|is|was)|how high (?:is|was)|how about|what about) )+/;
-const OWN = /\b(?:the|a|an|his|her|their|this|that|patient s|patients|my|any|please|for me|again please|now|currently|current|today s|she s|he s|(?:is )?(?:she|he) (?:is )?(?:on|using|taking)|it been since|do) ?\b/g;
+const LEAD = /^(?:(?:please|what is|what s|whats|what was|what were|what are|what|when was|when is|is|tell me|give me|read me|read|show me|show|open up|open|pull up|bring up|put up|display|let me see|can you|could you|and|is there|are there|do we have|do you have|does (?:she|he|the patient|this patient) have|has (?:she|he) had|did (?:she|he) (?:last )?have|find|get|list|look up|check|how (?:long|many weeks|many months) (?:ago )?(?:since|is|was)|date of|how high (?:is|was)|how about|what about) )+/;
+const OWN = /\b(?:the|a|an|his|her|their|this|that|patient s|patients|my|any|please|for me|again please|now|currently|current|today s|is (?:she|he) (?:on|using|taking)|(?:she|he) (?:on|using|taking)|it been since) ?\b/g;
 const LAST = "(?:last |previous |prior |latest |most recent |earlier )?", TAIL = "(?: last time| last visit| at the last visit| from last time| from last visit| on file| list| results?)?";
 const WORDINGS: [What, string][] = [
   ["pressure", "(?:eye )?(?:pressures?|iops?|i o p|intraocular pressures?)(?: today)?"], ["highest", "(?:highest|maximum|max|peak) (?:eye )?(?:pressures?|iops?|i o p)|t ?max"],
   ["target", "(?:target|goal)(?: pressures?| iops?| i o p)?|(?:pressure|iop) (?:target|goal)"], ["vision", "(?:visions?|visual acuity|visual acuities|acuity|v ?a)(?: today)?"],
-  ["injection", "(?:intravitreal )?(?:injections?|shots?)|(?:eylea|avastin|vabysmo|lucentis|anti vegf)(?: injections?| shots?)?"], ["thickness", "(?:central )?(?:corneal? )?thickness(?:es)?|pachymetry|c ?c ?t"], ["allergies", "allerg(?:y|ies)|(?:patient |he |she |they )?allergic(?: to)?(?: anything| what)?"],
-  ["medicines", "(?:eye )?(?:medications?|medicines?|meds|drops)"], ["visit", "(?:visits?|visit notes?|notes?|plans?|visit plan|visit s plan|assessments?)"],
+  ["injection", "(?:intravitreal )?(?:injections?|shots?)|(?:eylea|avastin|vabysmo|lucentis|anti vegf)(?: injections?| shots?)?"], ["thickness", "(?:central )?(?:corneal? )?thickness(?:es)?|pachymetry|pachy|c ?c ?t|how thick is the cornea"], ["allergies", "(?:drug |medication )?allerg(?:y|ies)|(?:patient |he |she |they )?allergic(?: to)?(?: anything| what)?"],
+  ["medicines", "(?:eye |glaucoma )?(?:medications?|medicines?|meds?|drops)|what is (?:she|he) (?:taking|using)"], ["visit", "(?:visits?|visit notes?|notes?|plans?|visit plan|visit s plan|assessments?)|when was (?:she|he) last seen"],
   ["missing", "(?:what |what is |what s |anything |something )(?:still |else )?(?:is )?(?:missing|left|open|forgotten)|what did i (?:forget|miss)|what am i (?:missing|forgetting)|am i missing (?:anything|something)|did i (?:forget|miss)(?: anything| something)?|(?:anything|what) else"],
-  ["repeat", "repeat(?: it| that)?|say (?:it|that)|say (?:it |that )?again|again|once more"], ["close", "close(?: it| that| this| the (?:oct|scans?|photos?|pictures?|fields?|chart|records?|window))?|hide(?: it| that| this)?|thank you|thanks|stop|quiet|be quiet|never ?mind|cancel"],
+  ["repeat", "repeat(?: it| that)?|say (?:it|that)|say (?:it |that )?again|again|once more|one more time|(?:please )?say that again please"], ["close", "close(?: it| that| this| the (?:oct|scans?|photos?|pictures?|fields?|chart|records?|window))?|hide(?: it| that| this)?|thank you(?: very much)?|thanks|stop(?: talking)?|quiet|be quiet|never ?mind|cancel"],
   ["oct", "(?:(?:macular?|optic nerve|nerve|rnfl) )?(?:o ?c ?t|optical coherence tomography)(?: scans?| macula| (?:optic )?nerve| rnfl)?|rnfl|nerve fiber layer|scans?"], ["photo", "(?:fundus |retinal? )?(?:photos?|pictures?|photographs?|images?)"],
   ["field", "(?:visual )?fields?(?: tests?)?"], ["exam", "(?:eye )?(?:exams?|examinations?|findings)"], ["treatments", "treatments?|(?:treatment|injection) history|lasers?"],
   ["report", "(?:outside )?reports?"]];
@@ -34,6 +34,9 @@ const flat = (s: string) => s.toLowerCase().replace(/[’']/g, " ").replace(/[^a
 export function read(words: string): Ask | null {
   let t = ` ${flat(words)} `.replace(/\bo s c t\b|\bo\.c\.t\b/g, "oct"), eye: Eye = null;
   if (/\d/.test(t)) return null;
+  t = t.replace(/ (?:uh|um|er) /g, " ");
+  if (/^ (?:(?:she|he|they|patient|the patient) |had |do )/.test(t)) return null;                                          // somebody tells, and does not ask
+  if (/^ (?:get|check|find) |\b(?:eylea|avastin|vabysmo|lucentis|anti vegf)\b/.test(t) && !/\b(?:last|latest|previous|prior|most recent|when|how long|earlier)\b/.test(t)) return null;      // "get OCT left eye" is an order
   t = t.trim().replace(/\b((?:pressures?|iops?|i o p|visions?|v ?a|acuity)(?: today)?) (right|left)$/, "$1 $2 eye");      // only there can it be nothing but an eye
   for (const [what, form] of FORMS) if (form.test(t)) return { what, eye };      // before an eye is looked for: "what is left"
   for (const [re, e] of EYES) { const m = re.exec(t); if (!m) continue; if (eye) return null; eye = e; t = (t.slice(0, m.index) + " " + t.slice(m.index + m[0].length)).replace(/\s+/g, " ").trim(); }
@@ -46,6 +49,8 @@ export function read(words: string): Ask | null {
 const START = new RegExp(`(^|[.?!\\n]\\s*)(${WAKE})\\b|([,;]\\s*)(${HEY}chart)\\b`, "gi");
 // In the middle of a sentence "chart" is mostly a thing ("reviewed old records, chart, medications"): there it takes words that ask, and no talk of papers before it
 const ASKS = /\b(?:last|latest|previous|what|whats|when|show|open|pull|tell|highest|target|any|repeat|close)\b/i, PAPERS = /\b(?:review\w*|records?|notes?|request\w*|obtain\w*|copy|copies|per|from|images?|labs?|see|with|compared)\b[^.?!]*$/i;
+// "charge" is how the engine writes "chart", and it is billing ("Charge OCT both eyes."): it takes words that ask, and for what can be billed the ones that cannot be an order
+const charged = (what: What, words: string) => ASKS.test(words) && (!["oct", "photo", "field", "exam", "injection", "treatments", "thickness", "visit"].includes(what) || /\b(?:when|what|show|open|pull|tell)\b/i.test(words));
 /** Everything in a passage that reads as a question, in order. `end` is behind its full stop or question mark. */
 function readable(text: string): Found[] {
   const out: Found[] = [];
@@ -57,6 +62,7 @@ function readable(text: string): Found[] {
       const ask = read(text.slice(from, end));
       // an eye with a sentence of its own is the heading of what comes behind it: it belongs to the question only when nothing does
       if (!ask || (text.slice(end).trim() && /[.?!]\s*(?:the )?(?:right eye|left eye|both eyes|o\.?\s?[dsu])[.?!]*$/i.test(text.slice(from, end)))) continue;
+      if (/charge|shark/i.test(m[2] ?? "") && !charged(ask.what, text.slice(from, end))) break;
       if (m[3] !== undefined && (!ASKS.test(text.slice(from, end)) || PAPERS.test(text.slice(0, start)))) break;
       out.push({ ...ask, start, end, words: text.slice(start, end).trim() }); break;
     }
@@ -72,16 +78,27 @@ export function questions(text: string): Found[] {
 /** The last question with something said behind it: it stays in the text, and the page offers to answer it. */
 export const passed = (text: string): Found | null => readable(text).filter((q) => text.slice(q.end).trim() && !questions(text).some((x) => x.start === q.start)).at(-1) ?? null;
 // "I reviewed the patient's" / "chart, medications.": the sentence began in the passage before. The engine likes to end a passage with a full stop, so these words hang even with one
-const HANGS = /(?:\b(?:the|a|an|his|her|their|this|that|of|with|and|or|per|from|to|by|old|outside|eye)|['’]s)\s*$|(?:\b(?:the|an?|his|their|of|with|and|or|per|from|by|old|outside)|['’]s)[,.]\s*$|\b(?:review\w*|see|records?|notes?|images?)[ ,]*$/i;
+const HANGS = /(?:\b(?:the|a|an|his|her|their|this|that|of|with|and|or|per|from|to|by|in|on|old|outside|paper|eye)|['’]s)\s*$|(?:\b(?:the|an?|his|her|their|of|with|and|or|per|from|by|old|outside)|['’]s)[,.]\s*$|\b(?:review\w*|see|records?|notes?|images?)[ ,]*$/i;
 export const hangs = (before: string, text: string, q: Found) => !text.slice(0, q.start).trim() && HANGS.test(before) && !/\b(?:right|left|both|each|dry|red) eye\s*$/i.test(before);
 // a value and nothing else, said right after a question about one: then that was its label, and no question ("Chart, last pressure right eye." / "18 today.")
 const LABELS: What[] = ["pressure", "highest", "target", "vision", "injection", "thickness"];
-const EYE = "(?:(?:the )?(?:right|left) eye|both eyes|o\\.?\\s?[dsu]\\b\\.?)", UNITS = "one|two|three|four|five|six|seven|eight|nine", SPOKEN = `(?:${UNITS}|ten|eleven|twelve|\\w+teen|(?:twenty|thirty|forty|fifty|sixty)(?:[ -](?:${UNITS}|\\w+teen|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty))*)`;
-const NUMBER = `(?:\\d+(?:/\\d+|s)?(?![+\\d]| ?plus (?:cell|flare|n|inj|ede|pap|foll|stain))|(?:(?:low|mid|high)[ -])?(?:teens?|twenties|thirties)|${SPOKEN}(?! plus)|hm|cf|nlp|lp|hand motions?|count\\w* fingers|(?:no )?light perception)`;
-const VALUE = new RegExp(`^\\s*(?:(?:and|it['’]?s|it|is|was|today|about|around|now|in|at|low|high|below|above|under|over|between|${EYE})[ ,:]*)*${NUMBER}\\b(?:[ ,]*(?:-? ?(?:minus|plus|-|\\+) ?|(?:and|to|or|over|today|then|now|on|in|at|was|is|mm ?hg|microns?|feet|foot|ft|stable|unchanged|same|right|left|with|without|correction|(?:days?|weeks?|months?|years?) ago|\\d+(?:st|nd|rd|th)?|january|february|march|april|may|june|july|august|september|october|november|december|${EYE}|${NUMBER})\\b))*\\s*(?:[.?!]|$)`, "i");
-// "Vision OD." / a question / "20/40.": the value has a label of its own, in front of the question
-const LABELLED = new RegExp(`\\b(?:visions?|acuity|va|pressures?|iops?|tensions?|thickness|pachymetry|cct|target|cup|ratio|axis|sphere|refraction)(?:[ ,:]*(?:today|is|was|now|in|the|of|at|with|without|correction|${EYE}))*[ .,:]*$`, "i");
-export const valueFirst = (text: string, asked: What = "pressure", before = "") => LABELS.includes(asked) && VALUE.test(text) && !LABELLED.test(before);
+const EYE = "(?:(?:the )?(?:right|left) eye|both eyes|o\\.?\\s?[dsu]\\b\\.?)", UNITS = "one|two|three|four|five|six|seven|eight|nine", SPOKEN = `(?:${UNITS}|ten|eleven|twelve|\\w+teen|(?:twenty|thirty|forty|fifty|sixty)(?:[ -](?:(?:one|two|three|four) hundred|${UNITS}|\\w+teen|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty))*)`;
+const NUMBER = `(?:\\d+(?:/\\d+|s)?(?:(?<=/\\d+)[+-]\\d)?(?![+\\d]|\\.\\d| ?plus (?:cell|flare|n|inj|ede|pap|foll|stain))|(?:(?:low|mid|high)[ -])?(?:teens?|twenties|thirties)|${SPOKEN}(?! plus)|hm|cf|nlp|lp|hand motions?|count\\w* fingers|(?:no )?light perception)`;
+const VALUE = new RegExp(`^\\s*(?:(?:and|it['’]?s|it|is|was|today|about|around|now|in|at|low|high|below|above|under|over|between|still|down|up|to|uh|um|ok|okay|(?:the )?right|(?:the )?left|both|${EYE})[ ,:]*)*${NUMBER}\\b(?:[ ,]*(?:-? ?(?:minus|plus|-|\\+) ?|(?:and|to|or|over|today|then|now|on|in|at|was|is|mm ?hg|microns?|feet|foot|ft|millimet(?:er|re)s?(?: of mercury)?|stable|unchanged|same|the|for|both|right|left|with|without|correction|by (?:applanation|tono-?pen|i-?care)|this (?:morning|afternoon)|elevated|high|low|good|better|worse|pin ?hole|(?:days?|weeks?|months?|years?) ago|\\d+(?:st|nd|rd|th)?|january|february|march|april|may|june|july|august|september|october|november|december|${EYE}|${NUMBER})\\b))*\\s*(?:[.?!]|$)`, "i");
+// "Vision OD." / a question / "20/40.": the value has a label of its own when that is the whole last sentence, of the same kind, and of no other eye
+const KIND: Partial<Record<What, string>> = { pressure: "pressures?|iops?|tensions?", highest: "pressures?|iops?|tensions?", target: "target(?: pressure| iop)?", vision: "(?:visual )?acuity|visions?|va", thickness: "(?:corneal |central corneal )?thickness|pachymetry|cct" };
+const side = (s: string): Eye => { for (const [re, e] of EYES) if (re.test(` ${flat(s)} `)) return e; return null; };
+function labelled(before: string, asked: What, eye: Eye): boolean {
+  const kind = KIND[asked]; if (!kind) return false;
+  const m = new RegExp(`(?:^|[.?!;\\n]\\s*)((?:${EYE}[ ,:]*)?(?:the )?(?:eye )?(?:${kind})(?:[ ,:]*(?:today|is|was|now|in|the|of|with|without|correction|${EYE}))*)[ .,:]*$`, "i").exec(before), mine = m && side(m[1]);
+  return !!m && (!mine || !eye || mine === eye);
+}
+const SEEN = /\d\/\d|\b(?:plus|minus|hm|cf|nlp|lp|hand|count\w*|perception|hundred)\b/i;                                    // these belong to a vision only
+export function valueFirst(text: string, asked: What = "pressure", before = "", eye: Eye = null): boolean {
+  const v = LABELS.includes(asked) ? VALUE.exec(text)?.[0] : null;
+  if (!v || /^\s*1\.\s+\S/.test(text) || (asked !== "injection" && /\bago\b/i.test(v)) || (asked !== "vision" ? SEEN.test(v) : /\bplus\b/i.test(v) && !/\d\/\d|twenty/i.test(v))) return false;
+  return !labelled(before, asked, eye);
+}
 /** An eye and nothing else, right after a question that named none: whose it is, nobody can tell. It stays in the text and the page says so. */
 export const eyeAlone = (text: string): string | null => new RegExp(`^\\s*(?:(?:in|of|for) )?${EYE}\\s*[.?!]*\\s*$`, "i").test(text) ? text.trim() : null;
 /** Does this passage end with a question (then it is answered at once), and with nothing dictated behind it? */
@@ -93,7 +110,7 @@ export const without = (text: string, qs: Found[]): string =>
 export function unclear(text: string): string | null {
   const known = readable(text);
   for (const m of text.matchAll(new RegExp(`(^|[.?!\\n]\\s*)${WAKE}[,.:]?\\s+([^.?!\\n]*[.?!]?)`, "gi"))) {
-    const start = m.index + m[1].length, asks = /^(?:what|when|show|open|pull|which|tell|is there|are there|did|do we|how|why|who|last|bring|read)\b|\?$/i.test(m[2]);
+    const start = m.index + m[1].length, asks = (!/charge|shark/i.test(m[0]) && /^(?:get|find|check|do) /i.test(m[2])) || /^(?:what|when|show|open|pull|which|tell|is there|are there|did|do we|how|why|who|last|bring|read)\b|\?$/i.test(m[2]);
     if (asks && !known.some((q) => q.start === start)) return m[0].slice(m[1].length).trim();
   }
   const bare = new RegExp(`(?:^|[.?!\\n]\\s*)(${HEY}chart)[,.?]*\\s*$`, "i").exec(text); if (bare) return bare[1];                 // "Chart," and a long breath

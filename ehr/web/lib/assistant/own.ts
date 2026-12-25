@@ -41,14 +41,14 @@ const low = (lv: number[]) => (lv.length ? [...lv].sort((a, b) => a - b)[Math.fl
  *  physician decides. mute = the microphone hears the voice as loud as a person, and then the engine writes the answer only and says nothing about who spoke over it (10 of 34 tries): keep
  *  it, and never speak again in this visit. When unsure it is "keep": "left eye", said softly after an answer, was dropped once, and the ulcer after it stood under the right eye. */
 export function judge(answer: string, heard: string, lost: boolean, during: number[], doctor: number[], until = during.length): "drop" | "write" | "keep" | "mute" {
-  const small = 0.25 * usual(doctor), voice = loudest(during.slice(0, until)), later = until < during.length ? loudest(during.slice(until)) : 0, whole = norm(heard);
+  // `noise`: what the room makes by itself. Below it the voice is not there at all (an earbud); above it, but far from a person's loudness, there is a trace of it
+  const small = 0.25 * usual(doctor), noise = 1.5 * low(doctor), voice = loudest(during.slice(0, until)), later = until < during.length ? loudest(during.slice(until)) : 0, whole = norm(heard);
   if (!whole.length) return lost || Math.max(voice, later) >= small ? "keep" : "drop";
-  const mine = own(answer, heard), after = later > 1.5 * voice, trace = voice > 3 * low(doctor), run = trace ? 2 : 4;
-  // a voice that is heard faintly is read whole, or nearly: one to three of its words alone are as likely the doctor's
-  if (mine && !lost && whole.length >= 4 && voice < small && !after) return "drop";
-  // so many words in a row that are the answer's: a loudspeaker that is late, or a trace of it in front of the doctor's words
-  const late = whole.length >= run && whole.some((_, i) => i + run <= whole.length && own(answer, whole.slice(i, i + run).join(" ")));
-  if (voice < small && after && !late) return "write";
-  if (mine) return whole.length >= 4 ? "mute" : "keep";
-  return own(heard, answer) ? "mute" : "keep";
+  if (voice >= small) return whole.length >= 4 && own(answer, heard) || own(heard, answer) ? "mute" : "keep";
+  const trace = voice > noise, spoken = later > Math.max(noise, trace ? 0.8 * voice : 0);      // spoken: somebody still makes a sound after the voice has ended
+  if (!spoken) return !lost && whole.length >= 4 && own(answer, heard) ? "drop" : "keep";      // a trace is read whole, or nearly: one to three of its words alone are as likely the doctor's
+  const said = norm(answer), run = trace ? 2 : 4;
+  // the end of a trace in front of the doctor's words: as many words in a row that are the answer's, or one of them, or a number (17 is heard as 70), at the beginning
+  if (whole.some((_, i) => i + run <= whole.length && own(answer, whole.slice(i, i + run).join(" ")))) return "keep";
+  return trace && (later <= 1.5 * voice || whole.slice(0, 2).some((w) => /\d/.test(w) || said.some((x) => fits(w, x)))) ? "keep" : "write";
 }
