@@ -86,8 +86,13 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     const listening = () => page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 });
     const stopped = async () => { await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); };
 
-    await mode.selectOption('aloud'); await mic.click(); await listening(); await silence(1200);
-    let t = await asked('pressure', 'Right eye: 17 today, 18 on', 'the last pressure is answered'); await silence(500);
+    await mode.selectOption('aloud');
+    // an answer that comes more than 6 s after the question stays silent on purpose (useDictation.ts): on a machine that slow the question is asked anew, and it must be said aloud once
+    let t; for (let tries = 1; ; tries++) {
+      await mic.click(); await listening(); await silence(1200); t = await asked('pressure', 'Right eye: 17 today, 18 on', 'the last pressure is answered'); await silence(500);
+      if (t.spoken != null || t.seen < 5500 || tries === 3) break;
+      console.log(`    slow machine: answered after ${(t.seen / 1000).toFixed(1)} s, too late to be said aloud. Once more.`); await stopped(); await page.fill('#tx', ''); await visit();
+    }
     console.log(`    answer on the screen after ${(t.seen / 1000).toFixed(1)} s, voice after ${t.spoken == null ? 'never' : (t.spoken / 1000).toFixed(1) + ' s'}`); await shot('assistant_answer');
     check(t.spoken != null, 'and said aloud'); check(t.spoken < (process.env.CI ? 8000 : 4000), 'soon after the question');
     await page.waitForFunction(() => /lens clear/i.test(document.querySelector('#tx').value), null, { timeout: 30000 });     // its passage may be heard a second time; the answer does not wait for that

@@ -19,7 +19,7 @@ SAYS = ["", "Glaucoma follow-up. No known allergies. Last pressure was 22 right 
         "NKDA. Last pressure was 16 left eye. Lens OD 3+ cortical cataract. Never had an injection. Last injection was 4 weeks ago. Plan: amoxicillin 500 mg twice a day for a week. Start brimonidine left eye three times a day.",
         "New floaters right eye. Assessment: wet AMD left eye, dry AMD right eye. Eylea injection left eye today. Plan: return in 4 weeks."]
 
-ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye", "what is she taking for glaucoma", "right pressure last 3 visits", "how many injections in the last year", "is she booked in January", "is she on timolol for her glaucoma", "what was the pressure before the last injection", "vision since the first injection", "was the pressure ever above 20", "can she take Diamox?", "is timolol ok for her left eye?", "can she have Iluvien?", "which pressure drops are left?", "how far apart were the injections", "highest pressure since the laser", "catch me up", "what is still open?"]
+ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye", "what is she taking for glaucoma", "right pressure last 3 visits", "how many injections in the last year", "is she booked in January", "is she on timolol for her glaucoma", "what was the pressure before the last injection", "vision since the first injection", "was the pressure ever above 20", "can she take Diamox?", "is timolol ok for her left eye?", "can she have Iluvien?", "which pressure drops are left?", "how far apart were the injections", "highest pressure since the laser", "catch me up", "what is still open?", "how old is she?", "who saw her last?", "is she insured?", "does she need an interpreter?"]
 
 
 class Charts:
@@ -28,7 +28,7 @@ class Charts:
         self.env, (self.real, self.demo) = env, both
         with psycopg.connect(env["owner"]) as conn:
             self.clinic, self.doctor = conn.execute("SELECT clinic_id, user_id FROM users WHERE email = 'provider@demo.example'").fetchone()
-            self.columns = {t: {c for c, in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (t,))} for t in ("patients", "encounters", "clinical_findings", "notes", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments", "billing_claims")}
+            self.columns = {t: {c for c, in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (t,))} for t in ("patients", "encounters", "clinical_findings", "notes", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments", "billing_claims", "eligibility_checks")}
 
     def put(self, conn, table, row, **more):
         row = {**row, **more, "clinic_id": self.clinic}
@@ -61,6 +61,8 @@ class Charts:
                 self.put(conn, "notes", n)
             for c in db["claims"]:
                 self.put(conn, "billing_claims", c, patient_id=of[c["encounter_id"]])
+            for c in db["eligibility"]:
+                self.put(conn, "eligibility_checks", c)
             for t in ("medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments"):
                 for r in db[t]:
                     self.put(conn, t, r)
@@ -69,7 +71,7 @@ class Charts:
     def same(self, name, method, path, body=None):
         real, demo = (a("provider", method, path, body) for a in (self.real, self.demo))
         assert real[0] == 200, real
-        found = differences(*(plain(json.loads(json.dumps(x))) for x in (real, demo)))
+        found = differences(*(plain(json.loads(json.dumps(x).replace("Dr. Demo Provider", "Demo Provider"))) for x in (real, demo)))      # the made-up doctor has a title in the demo
         assert not found, "\n".join([name, path, *found])
         return real[1]
 

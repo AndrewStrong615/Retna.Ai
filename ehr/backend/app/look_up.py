@@ -515,9 +515,9 @@ def _out(q: Question, e: Entry) -> dict:
 def search(question: str, chart: dict, today: dt.date) -> dict:
     """`chart`: the rows of main._chart, already read. Pure. `worked`: what could be worked out of this patient's measurements (worked_out.py), above the entries."""
     out = _entries(question, chart, today)
-    from . import may_have, story, worked_out          # they read over_time, and that one reads this module
-    if told := story.answer(question, chart, today):
-        return out | {"story": told, "read_as": [], "looked_for": [], "dropped": [], "missing": [], "period": None, "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
+    from . import may_have, story, who, worked_out          # they read over_time, and that one reads this module
+    if one := {k: x for k, f in (("story", story), ("who", who)) if (x := f.answer(question, chart, today))}:      # a question of its own: no entry is looked for
+        return out | one | {"read_as": [], "looked_for": [], "dropped": [], "missing": [], "period": None, "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
     text = question
     for r in out["read_as"]:
         text = re.sub(rf"\b{re.escape(r['said'])}\b", r["as"], text)
@@ -632,4 +632,12 @@ def look_up(encounter_id: UUID, body: Ask, user=Depends(auth.require_role("provi
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     sections = main._chart(conn, e["patient_id"])
     targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (e["patient_id"],)).fetchall(), "target_id")
-    return search(body.question, {**{k: sections[k]() for k in SECTIONS}, "targets": targets, "born": e["dob"]}, db.today(conn))
+    more = {}
+    from . import who
+    if who.understand(body.question):      # these are read, and logged, only when somebody asks for them
+        p = conn.execute("SELECT * FROM patients WHERE patient_id = %s", (e["patient_id"],)).fetchone()
+        audit.read(conn, "patients", [p], "patient_id")
+        came = conn.execute("SELECT min(b.brought_at)::date AS on FROM bring_overs b JOIN brought_rows r USING (bring_id) WHERE r.chart = %s AND r.tab = 'patients' AND r.made", (e["patient_id"],)).fetchone()
+        more = {"brought": came["on"], "patient": {k: p[k] for k in who.PATIENT}, "eligibility": sections["eligibility"](),
+                "doctors": {str(u["user_id"]): u["full_name"] for u in conn.execute("SELECT user_id, full_name FROM users WHERE user_id IN (SELECT provider_id FROM encounters WHERE patient_id = %s)", (e["patient_id"],))}}
+    return search(body.question, {**more, **{k: sections[k]() for k in SECTIONS}, "targets": targets, "born": e["dob"]}, db.today(conn))

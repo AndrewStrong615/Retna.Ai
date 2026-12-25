@@ -256,7 +256,9 @@ function chartOf(db: Db, e: Row, asked: Row) {
   return { encounters, findings: Object.fromEntries([...ids].map((id) => [id, db.findings[id] ?? null])), notes: mine(db.notes.filter((n) => ids.has(n.encounter_id)).map((n) => ({ ...n, patient_id: e.patient_id })), ["transcript"]).sort((a, b) => a.version - b.version),
     claims: db.claims.filter((c) => ids.has(c.encounter_id)), treatments: mine(db.treatments, ["removed_at", "note", "drug", "code", "encounter_id"]), allergies: mine(db.allergies), medications: mine(db.medications, ["encounter_id", "stopped_at", "stopped_reason", "stopped_encounter", "replaced_by", "mistake"]),
     problems: mine(db.problems, ["encounter_id", "replaced_by", "code"]), recalls: mine(db.recalls), appointments: mine(db.appointments, ["encounter_id", "reason"]), tasks: mine(db.tasks, ["detail", "resolution", "done_at"]),
-    asked, born: db.patients.find((p) => p.patient_id === e.patient_id)?.dob ?? null };
+    asked, born: db.patients.find((p) => p.patient_id === e.patient_id)?.dob ?? null,
+    patient: { language: null, needs_interpreter: null, primary_care_name: null, referring_name: null, insurance_payer_id: null, insurance_member_id: null, second_payer_id: null, ...db.patients.find((p) => p.patient_id === e.patient_id) },
+    eligibility: db.eligibility.filter((x) => x.patient_id === e.patient_id).map((x) => ({ ...x, checked_day: ymd(new Date(x.checked_at)) })), doctors: Object.fromEntries(USERS.map((u) => [u.user_id, u.full_name])) };
 }
 
 // ---- workflow helpers ----
@@ -277,7 +279,7 @@ function account(db: Db, pid: string) {   // as the views of migration 023: each
 function checkIn(db: Db, a: Row) {
   const p = db.patients.find((x) => x.patient_id === a.patient_id)!;
   const active = !!p.insurance_member_id && !String(p.insurance_member_id).toUpperCase().startsWith("X");
-  const elig = { check_id: uid(), patient_id: p.patient_id, active, plan_name: active ? "DEMO PPO (stub)" : null, copay: active ? 40 : null,
+  const elig = { check_id: uid(), patient_id: p.patient_id, payer_id: p.insurance_payer_id ?? null, member_id: p.insurance_member_id ?? null, active, plan_name: active ? "DEMO PPO (stub)" : null, copay: active ? 40 : null,
     deductible_remaining: active ? 250 : null, detail: active ? "stub 271: not a real payer response" : "stub 271: no active coverage found for this member ID", checked_at: now() };
   db.eligibility.push(elig);
   const own = db.encounters.find((x) => x.patient_id === a.patient_id && x.provider_id === a.provider_id && x.date_of_service === today()
