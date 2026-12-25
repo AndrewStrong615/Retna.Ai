@@ -256,7 +256,7 @@ def last_injection(text: str, chart: Chart, unfinished: bool = False) -> list[di
             differs = all(abs((chart.day - g["on"]).days - n * unit) > max(10 if unit > 1 else 3, round(n * unit * .3), unit // 2) for g in mine)
         out = []                                               # of several such sentences the last one counts
         if differs:
-            file = dict.fromkeys(f"{EYES[g['eye']].lower() if g['eye'] in EYES else 'both eyes'} {g['on']:%b %-d, %Y}{' ' + g['drug'] if g['drug'] else ''}" for g in sorted(mine, key=lambda g: g["on"], reverse=True))
+            file = dict.fromkeys(f"{EYES[g['eye']].lower() if g['eye'] in EYES else 'both eyes'} {g['on']:%b %-d, %Y}{' ' + g['drug'] if g['drug'] else ''}" for g in sorted(mine, key=lambda g: (g["on"], g["eye"] or ""), reverse=True))
             out = [_fact("Last injection", _q(p), ", ".join(file))]
     return out
 

@@ -2,7 +2,7 @@
 // the doctor's. node --experimental-transform-types e2e/assistant_unit.mjs
 import { readFileSync } from 'node:fs';
 import { acuity, agoClips, answer, dateClips, heardSoFar } from '../lib/assistant/answer.ts';
-import { endsAsking, eyeAlone, hangs, passed, questions, read, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
+import { bare, endsAsking, eyeAlone, freely, hangs, passed, questions, read, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
 import { judge, norm, own } from '../lib/assistant/own.ts';
 import { scansFor } from '../lib/assistant/records.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
@@ -34,6 +34,180 @@ for (const t of ['Chart reviewed.', 'Chart, pressure 18 right eye.', 'Chart show
   'Reviewed old records, chart, medications.', 'Reviewed old records, chart, images.', 'Reviewed old records, chart, last visit.', 'Old records requested, chart missing.', 'Chart open.', 'Lid burn right eye, charred left.', 'A/C deep, chart, quiet.', 'Chart, last pressure right eye? Sorry, left eye.', 'Chart, last pressure right eye? Left eye?',
   'Compared to, chart, last OCT.', 'Chart, left?', 'Chart, right.', 'Shark bite left eye.', 'Chart, last pressure O.D. O.S.?', 'Chart, is that the right OCT?', 'Chart, are there injections left?', 'Chart, any drops left?'])
   { eq(questions(t).length, 0, 'no question: ' + t); }
+// any other question ("free"): only what can be nothing else. The rest stays in the text
+for (const [t, q] of [['Chart, why did she stop timolol?', 'why did she stop timolol?'], ['Cornea clear both eyes. Hey chart, when did the flashes start?', 'when did the flashes start?'], ['Chart. Has she ever had a retinal tear?', 'Has she ever had a retinal tear?'], ['Chart, and did she tolerate brimonidine?', 'and did she tolerate brimonidine?'],
+  ['Chart, how many injections did she have in the left eye?', 'how many injections did she have in the left eye?'], ['Chart, tell me about her surgery?', 'tell me about her surgery?']]) {
+  const f = freely(t); eq([f?.what, bare(f?.words ?? '')], ['free', q], t); eq(without(t, f ? [f] : []), t.startsWith('Cornea') ? 'Cornea clear both eyes.' : '', 'only the question is taken out: ' + t); eq(endsAsking(t), true, 'answered at the pause: ' + t); }
+for (const t of ['Chart, why did she stop timolol.', 'Chart, timolol?', 'Chart, no change?', 'Chart, was the pressure 28?', 'Chart, why did she stop timolol? Cornea clear.', 'The chart, why did she stop timolol?', 'Eye chart, how far can she read?', 'Reviewed the chart, is the cornea clear?', 'Chart, cornea clear?', 'Charge, why did she stop timolol?',
+  'Chart, stop timolol?', 'Chart, last pressure right eye?', 'Chart, right eye is red?', 'Chart, patient asks why?', 'Chart, she wonders when to stop?', 'Why did she stop timolol?', 'Chart, is it?', 'Chart, why? Left eye.'])
+  eq(freely(t), null, 'stays in the text: ' + t);
+// what a reviewer dictated (or told the patient) that sounds like a question: none of it may leave the text
+for (const t of `Chart, any drops left?
+Chart, is it possible glaucoma suspect versus ocular hypertension?
+Chart, has cataract right eye greater than left, needs surgery?
+Chart, has corneal abrasion right eye, bandage lens placed?
+Chart, has new hemorrhage in the left macula?
+Chart, does have a horseshoe tear superotemporal right eye?
+Chart, was reviewed, no diabetes, no hypertension?
+Chart, was reviewed with the patient today?
+Chart is notable for prior retinal detachment repair left eye?
+Chart is consistent with angle closure glaucoma both eyes?
+Chart shows prior laser right eye?
+Chart, was seen by retina, no treatment needed?
+Chart, is allergic to penicillin, hives?
+Chart, has a history of retinal detachment left eye?
+Chart, is on timolol twice a day both eyes?
+Chart, is pseudophakic both eyes, posterior capsule open?
+Chart, are both lenses clear, macula flat both eyes?
+Chart, who is a glaucoma patient with uncontrolled pressure right eye?
+Chart, when she looks to the left she has double vision?
+Chart, when the drops ran out the pressure went up, restart latanoprost?
+Chart, which showed a scar in the right macula, was reviewed?
+Chart, where the scar is, there is subretinal fluid, right eye?
+Chart, what looks like a melanoma in the left eye, refer to oncology?
+Chart, how the flashes began is unclear, retina flat both eyes?
+Chart, any worsening, return immediately, else in six months?
+Chart, any new flashes or floaters, call us right away?
+Chart, does not want surgery, prefers drops?
+Chart, did not tolerate brimonidine, stop it today?
+Chart, did well after surgery, stop prednisolone?
+Chart, have her return in six weeks for pressure check?
+Chart, have the patient start latanoprost at bedtime both eyes?
+Chart, do OCT macula both eyes today?
+Chart, do a visual field next visit?
+Chart, do not dilate, narrow angles?
+Chart, please do the injection left eye today?
+Chart, was stable, continue latanoprost both eyes?
+Chart, were normal, cornea clear, lens clear both eyes?
+Chart, had cataract surgery right eye in twenty twenty?
+Chart, has twenty forty vision in the right eye?
+Chart, was pressure eighteen right eye, twenty left eye?
+Chart, is pressure eighteen right eye?
+Chart, are pressures sixteen and seventeen?
+Chart, tell me if you see flashes, start aspirin?
+Chart, find out the A1c from primary care?
+Chart, look up the old records, request from Dr. Kim?
+Chart, tell me about flashes, retinal tear right eye, laser today?
+Chart, how about we stop the timolol and start dorzolamide?
+Chart, why don't we stop the timolol and start latanoprost?
+Chart, what do you think about doing the laser on the left eye today?
+Chart, when can you come back, three months?
+Chart, does the left eye hurt when you look at the light?
+Chart, do you have any flashes or floaters?
+Chart, are you using your drops every night?
+Chart, have you had any pain in the right eye?
+Chart, did you bring your glasses?
+Chart. Have you had any pain in the right eye?
+Reviewed the chart. Chart, any pain in the left eye, any flashes?
+Look at the chart. Are you able to read the bottom line?
+Look at the eye chart. Can you read the letters?
+Read the chart. What is the smallest line you can see?
+Read the chart. Is it clearer with the left eye?
+Chart. What is the smallest line you can read?
+Cover your left eye. Chart, what is the lowest line you can read?
+Okay chart, which is better, first or second?
+Chart, which is clearer, lens one or lens two?
+Chart, is the left one blurrier?
+Chart, how is the reading vision with these glasses?
+Right eye cornea clear.
+Chart and any corneal staining, right eye, with fluorescein?
+Chart so was the pressure eighteen right eye?
+Chart: any new hemorrhage inferior left disc, field stable?
+Chart was updated, stop timolol, start latanoprost both eyes?
+Chart is up to date, assessment, dry eye both eyes, plan, artificial tears?
+Chart has penicillin allergy listed, patient says sulfa?
+Chart was reviewed, assessment, primary open angle glaucoma both eyes?
+Chart is open, consent signed, time out, left eye?
+Chart is reviewed, medications updated, any allergies none?
+Chart does say she had a stroke last spring?
+Chart was wrong, she is not on timolol, right?
+Chart is correct, right?
+Chart has her on Eliquis, right?
+Chart, did well with the first eye, wants the second eye done?
+Chart, did not show for the last two visits?
+Chart, did see the retina specialist last month?
+Chart, did have a fall on Sunday?
+Chart, did notice a shadow in the left eye?
+Chart, did respond to the injection, continue monthly?
+Chart, did complain of glare at night?
+Chart, did poorly on the visual field test?
+Chart, did stop the timolol on her own?
+Chart, did use her drops this morning?
+Chart, did tolerate the laser well right eye?
+Chart, did have pain after the last injection left eye?
+Chart, did bring her glasses today?
+Chart, did require suture removal right eye?
+Chart, did lose vision in the left eye after surgery?
+Chart, when did the pain start, two days ago?
+Chart, what was a small tear is now sealed?
+Chart, what was a hemorrhage in the left macula has cleared?
+Chart, what were drusen are now geographic atrophy right eye?
+Chart, when was seen in the emergency room, had a corneal abrasion?
+Chart, when was last seen the pressure was high?
+Chart, what happened to the left eye was a chemical burn?
+Chart, what happened is that she fell and hit the right eye?
+Chart, what happened was a retinal tear in the left eye?
+Chart, how did the surgery go was discussed with the patient?
+Chart, who did the surgery wants a letter?
+Chart, whose mother has glaucoma is worried?
+Chart, why she stopped the drops is not clear?
+Chart, why did she stop is not clear to me?
+Chart, does she understand the risks of surgery, she agrees?
+Chart, can she see the light with the right eye?
+Chart, will she need surgery on the left eye?
+Chart, is she allergic to betadine, use chlorhexidine?
+Chart, do we need consent for the left eye?
+Chart, do we inject today?
+Chart, do we treat the left eye as well?
+Chart, do we laser the tear in the left eye today?
+Chart, do we operate on the right eye first?
+Chart, do we need an OCT of the macula today?
+Chart, do we refer her to retina?
+Chart, do we order an MRI of the orbits?
+Chart, do we taper the prednisolone?
+Chart, do we stop timolol in the left eye?
+Chart, do we restart latanoprost?
+Chart, do we repeat the visual field in three months?
+Chart, do we observe the nevus in the left eye?
+Chart, how many drops a day in the right eye?
+Chart, how many fingers am I holding up?
+Chart, how many fingers is she seeing with the left eye?
+Chart, what are the cells doing in the left eye?
+Chart, how is the pressure today in the right eye?
+Chart, how are the discs, pink and healthy both eyes?
+Chart, how does the lens look, cloudy in the left eye?
+Chart, how does the left cornea look today?
+Chart, where is the tear, superotemporal in the left eye?
+Chart, where is the scar in the right macula?
+Chart, where does it hurt?
+Chart, what is she allergic to, sulfa?
+Chart, what is she here for, blurred vision left eye?
+Chart, tell me how it started?
+Chart, tell me what the vision is like in the left eye?
+Chart, tell me where the pain is?
+Chart, tell me when it hurts?
+Chart, tell me if this hurts?
+Chart, tell me which is better?
+Chart, tell me what is the lowest line that is clear?
+Chart, tell me when the light goes away?
+Chart, find out if the insurance covers Eylea for the left eye?
+Chart, find out when the last A1c was drawn?
+Chart, find out what drops the outside doctor gave her?
+Chart, look up which drops are covered?
+Chart, look up if there are samples of Rocklatan?
+Chart, was the left eye treated today without complication?
+Chart, did resolve with artificial tears?
+Chart, did fail two pressure drops in the right eye?
+Chart, did hit her head and lost vision in the left eye?
+Chart, how many has she missed is unknown?
+Chart. What were you doing when it happened?
+Reviewed the chart. Why did she stop the drops?
+Put it in the chart. When is she coming back?
+Hand me the chart. Who is she seeing next?
+Close the chart. How is she getting home?`.split('\n')) eq(freely(t), null, 'dictated, stays in the text: ' + t);
+for (const t of ['Chart, what did Dr. Patel say?', 'Chart, what happened with brimonidine?', 'Chart, what was the pressure in 2024?', 'Chart, how many injections did she have in the last 2 years?', 'Chart, did the laser work?', 'Chart, when was the left cataract surgery?', 'Chart, why was timolol stopped?', "Chart, why didn't she tolerate brimonidine?"]) {
+  const f = freely('Lens clear. ' + t); eq(f?.words, t, 'a question: ' + t); eq(without('Lens clear. ' + t, f ? [f] : []), 'Lens clear.', 'taken out whole: ' + t); }
+for (const t of ['Chart, was the pressure eighteen?', "Chart, why don't we stop the timolol?", 'Chart, is the left one blurrier?', 'Chart, did the pressure of twenty two worry you?']) { eq(freely(t), null, 'stays: ' + t); eq(unclear(t), t, 'and the page says so: ' + t); }
 { const t = 'Cornea clear OD. Chart, last pressure right eye?', q = questions(t); eq(without(t, q), 'Cornea clear OD.', 'the question is taken out, nothing else'); }
 eq(endsAsking('Cornea clear OD. Chart, last pressure right eye? Lens 2+ NS OD.'), false, 'words follow'); eq(passed('Cornea clear OD. Chart, last pressure right eye? Lens 2+ NS OD.')?.words, 'Chart, last pressure right eye?', 'and it can still be answered by a press'); eq(passed('Lens clear. Chart, last pressure right eye?'), null, 'a question');
 eq(without('Cornea clear OD, chart, last pressure right eye?', questions('Cornea clear OD, chart, last pressure right eye?')), 'Cornea clear OD', 'no comma is left behind');

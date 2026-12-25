@@ -10,12 +10,14 @@ import type { Fact } from "@/lib/encounter/adapter";
 import { AskByPress } from "@/components/Demo";
 import { DEMO } from "@/lib/api";
 import { dateWords } from "@/lib/time";
+import { Found } from "./Found";
 import { LastExam } from "./Unchanged";
+import { useState } from "react";
 
 export type Helper = ReturnType<typeof useAssistant>;
 const EXAMPLES = ["last pressure, right eye?", "last vision?", "highest pressure? target pressure?", "last injection, left eye?", "corneal thickness?", "allergies? medications?", "injection check, left eye", "show the last OCT, left eye", "show the last visual field, photo or report", "show the last visit, the last exam or the treatments", "what is still missing?", "repeat, close"];
 
-const WHY = { unknown: ["Not understood:", "It stays in your text."], "went on": ["Not answered:", "You went on speaking, so it stays in your text. Ask, then wait a moment."],
+const WHY = { unknown: ["Not answered:", "It stays in your text."], "went on": ["Not answered:", "You went on speaking, so it stays in your text. Ask, then wait a moment."],
   part: ["Not answered:", "It could be part of a sentence, so it stays in your text."], hand: ["Please take it out of the text by hand:", ""],
   value: ["Put back into your text:", "A value came right behind it."], eye: ["Said after your question:", "It stays in your text."] } as const;
 
@@ -26,7 +28,7 @@ export function FactLine({ f }: { f: Fact }) {
 }
 
 export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boolean }) {
-  const last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
+  const [q, setQ] = useState(""), last = a.asked.at(-1), before = a.asked.slice(0, -1).reverse();
   const back = (x: (typeof a.asked)[number]) => x.pressed ? null : x.back ? <span className="muted"> put back at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words back</button>;
   return (
     <div className="asst" data-testid="assistant" data-mode={a.mode}>
@@ -34,13 +36,15 @@ export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boo
         <select id="asst" value={a.mode} onChange={(e) => a.setMode(e.target.value as Mode)} data-testid="assistant-mode"><option value="off">Off</option><option value="screen">Answers on the screen</option><option value="aloud">Answers aloud</option></select></div>
       {a.mode !== "off" && <>
         {!last && <p className="small muted">{live ? "Say" : "While you dictate, say"} “Chart, last pressure, right eye?”{a.mode === "aloud" && " The patient hears the answer."}</p>}
+        <form className="askbox" onSubmit={(e) => { e.preventDefault(); if (q.trim()) { a.type(q); setQ(""); } }}>
+          <input value={q} onChange={(e) => setQ(e.target.value)} maxLength={300} aria-label="Ask about this patient" title="Ask about this patient" placeholder="Why was timolol stopped?" data-testid="ask-box" /><button disabled={!q.trim()} data-testid="ask-go">Ask</button></form>
         {DEMO && <AskByPress a={a} live={live} />}
         {last && <div aria-live={a.mode === "screen" ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className="ans" data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>}
-        {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q ? "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}</p>}
+        {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q ? a.left.why === "unknown" ? "Look it up, take it out of the text" : "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}</p>}
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}
         {a.injected && <button className="mini" onClick={() => a.open("before")} data-testid="injection-check">Injection check</button>}
         {before.length > 0 && <details><summary>Asked before ({before.length})</summary><ul>{before.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>}
-        <details><summary>What it understands</summary><p>Begin with “Chart”, then:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
+        <details><summary>What it understands</summary><p>Any question about this patient, typed above or said as “Chart, why was timolol stopped?”: it shows the entries of the record that hold those words. Answered aloud, begin with “Chart”, then:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing and sends nothing.</p></details></>}
     </div>);
 }
 
@@ -55,7 +59,7 @@ export function Differs({ a, exam }: { a: Helper; exam?: string }) {
     {open.length > 0 && <section className="asst facts" aria-labelledby="leaving"><h3 id="leaving">{LEAVING}</h3><ul aria-live={live}>{open.map((f) => <li key={f.id} data-testid="leaving"><FactLine f={f} /><span className="acts">{seen(f)}</span></li>)}</ul></section>}</>;
 }
 
-const TITLE = { visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports", before: "Before the injection" };
+const TITLE = { visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports", before: "Before the injection", found: "Found in this record" };
 /** The record that was asked for: over the page and beside the dictation, or (`flow`, one column) under the dictation, never on top of it. The dictation goes on. "Chart, close" or the button closes it. */
 export function RecordSheet({ a, enc, flow }: { a: Helper; enc: any; flow?: boolean }) {
   const s = a.sheet!, { urls, get } = useLinks(), c = enc.context ?? {}, last = c.previous?.[0], doubt = unsure(enc);
@@ -63,7 +67,8 @@ export function RecordSheet({ a, enc, flow }: { a: Helper; enc: any; flow?: bool
     <section className={flow ? "asheet flow" : "asheet"} role="region" aria-label={TITLE[s.show]} data-testid="record-sheet" data-show={s.show} ref={(el) => { if (flow && el && el.dataset.seen !== s.show) { el.dataset.seen = s.show; el.scrollIntoView({ block: "nearest" }); } }}>
       <div className="head"><h2>{TITLE[s.show]}{s.eye && ` · ${s.eye === "OD" ? "right eye" : "left eye"}`} <span className="muted small">{enc.last_name}, {enc.first_name} · {enc.dob}</span></h2><button onClick={a.close} data-testid="record-close">Close</button></div>
       {doubt && <p className="bad">{doubt}</p>}
-      {s.err && <p className="bad" role="alert">The scans could not be loaded: {s.err}</p>}
+      {s.err && <p className="bad" role="alert">{s.show === "found" ? "The question could not be looked up" : "The scans could not be loaded"}: {s.err}</p>}
+      {s.show === "found" && !s.err && <Found asked={s.asked!} look={s.look} />}
       {s.show === "visit" && last && <><p><b>{dateWords(last.date_of_service)}</b>{last.provider && ` · ${last.provider}`}</p><p><b>Assessment</b> {last.assessment_text || "none on file"}</p>{last.plan_text && <p><b>Plan</b> {last.plan_text}</p>}
         {(last.amendments ?? []).map((x: any) => <p key={x.at} className="warn"><b>Corrected {dateWords(x.at)}:</b> {x.text}</p>)}</>}
       {s.show === "before" && <><ul>{a.check(s.eye).map((l, i) => <li key={i} className={/^Allergy:|^A reaction/.test(l) ? "bad" : undefined}>{l}</li>)}</ul>

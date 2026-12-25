@@ -520,3 +520,6 @@
 @media (max-width: 1279px) { .ws .asheet { right: 324px; } }
 .ws .asheet.flow { position: static; margin: 10px 0; box-shadow: none; scroll-margin-bottom: 150px; } .ws .asheet.flow .head { position: static; } .ws .asheet.flow .pair img { max-height: 50vh; }
 @media (pointer: coarse) { .ws .asst select { min-height: 44px; } }
+.ws .askbox { display: flex; gap: 8px; margin: 10px 0 0; } .ws .askbox input { flex: 1; min-width: 0; min-height: 40px; background: #fff; }
+.ws .found h3 { margin: 16px 0 4px; font-size: 14px; } .ws .found h4 { margin: 12px 0 2px; font-size: 14px; } .ws .found ul { list-style: none; margin: 0; padding: 0; } .ws .found li { padding: 7px 0; border-top: 1px solid var(--line2); overflow-wrap: anywhere; } .ws .found li.other { color: var(--ink2, #5b6472); }
+.ws .found .day { display: inline-block; min-width: 92px; font-weight: 600; } .ws .found mark { background: #fff1b8; color: inherit; border-radius: 3px; padding: 0 1px; }

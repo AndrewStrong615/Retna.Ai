@@ -1,0 +1,102 @@
+// Real-stack check of "ask in your own words" (app/look_up.py), built with NEXT_PUBLIC_ASSISTANT=1:
+//  1. a question typed into the box: the entries of this patient's record that hold its words, each with its day, a corrected note with its correction, and what was not searched;
+//  2. a misheard word is read and said; what no entry holds is said of the words only; the box takes a question that has an answer of its own ("last pressure right eye") too;
+//  3. the same question spoken in the middle of a dictation: answered, not in the dictated text; nothing is written or stored by asking.
+// Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=look_up_real.js bash e2e/real_stack.sh
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const fs = require('fs');
+const { execFileSync } = require('child_process');
+const { freshCode } = require('./totp');
+const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
+const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
+const CLIPS = { why: fs.readFileSync(`${__dirname}/speech/ask_why.ogg`).toString('base64') };
+// The room: one microphone; `__say(name)` = the doctor speaks. Everything the PAGE plays is noted, and heard by the microphone as loud as `__echo` says.
+const ROOM = (clips) => {
+  window.__echo = 0; window.__played = [];
+  let ctx, out, room;
+  const open = () => { if (ctx) return; ctx = new AudioContext(); out = ctx.createMediaStreamDestination(); room = ctx.createGain(); room.connect(out);
+    const n = ctx.createBufferSource(), b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), x = b.getChannelData(0); for (let i = 0; i < x.length; i++) x[i] = (Math.random() - 0.5) * 0.0012; n.buffer = b; n.loop = true; n.connect(out); play.call(n); };
+  const play = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function (when = 0, offset = 0, secs) {
+    if (this.context !== ctx) {
+      const wait = Math.max(0, when - this.context.currentTime); window.__played.push({ at: performance.now() + wait * 1000, secs });
+      if (window.__echo && ctx) { const e = ctx.createBufferSource(), g = ctx.createGain(); g.gain.value = window.__echo; e.buffer = this.buffer; e.connect(g).connect(out); play.call(e, ctx.currentTime + wait + 0.06, offset, secs); }
+    }
+    return play.apply(this, arguments);
+  };
+  navigator.mediaDevices.getUserMedia = async () => { open(); return new MediaStream(out.stream.getAudioTracks().map((t) => t.clone())); };
+  window.__say = async (name) => { open(); const s = ctx.createBufferSource(); s.buffer = await ctx.decodeAudioData(Uint8Array.from(atob(clips[name]), (c) => c.charCodeAt(0)).buffer); s.connect(room);
+    const end = new Promise((done) => { s.onended = () => done(performance.now()); }); play.call(s); return end; };
+};
+const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
+function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
+  if (!users[seeded]) {
+    const email = `lu-${crypto.randomBytes(3).toString('hex')}-${seeded}`, secret = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled)
+      SELECT clinic_id, ${lit(email)}, full_name, role, password_hash, ${lit(secret)}, true FROM users WHERE email = ${lit(seeded)}`]);
+    users[seeded] = email; secrets[email] = secret;
+  }
+  return users[seeded];
+}
+const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); };
+async function api(p, { method, body, token, raw } = {}) {
+  const r = await fetch(WEB + '/api' + p, { method: method || (body || raw ? 'POST' : 'GET'), headers: { 'content-type': raw ? 'image/png' : 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: raw ?? (body && JSON.stringify(body)) });
+  const text = await r.text(); if (!r.ok) throw new Error(`${p} -> ${r.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+async function apiLogin(seeded) {
+  const email = own(seeded), r = await api('/auth/login', { body: { email, password: PASSWORD } });
+  return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token;
+}
+
+(async () => {
+  const prov = await apiLogin('provider@demo.example'), tech = await apiLogin('technician@demo.example'), PROV = own('provider@demo.example'), ago = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  const P = (await api('/patients?confirm_new=true', { token: prov, body: { first_name: 'Wilma', last_name: 'Lookfor' + crypto.randomBytes(3).toString('hex'), dob: '1951-02-03' } })).patient_id;
+  const visit = async (body, on) => { const e = (await api('/encounters', { token: prov, body: { patient_id: P, ...(on && { date_of_service: on }) } })).encounter_id; await api(`/encounters/${e}/findings`, { method: 'PUT', token: tech, body }); return e; };
+  const signed = async (e, transcript, extra = {}) => { const n = await api(`/encounters/${e}/process`, { token: prov, body: { transcript } }); await api(`/encounters/${e}/sign`, { token: prov, body: { ...Object.fromEntries(['draft_version', 'findings', 'billing', 'medications', 'follow_up', 'orders'].map((k) => [k, n[k]])), ...extra } }); };
+  const first = await visit({ iop_od: 24, iop_os: 23 }, ago(200)); await signed(first, 'Assessment: cataract OU. Plan: observe. Return in 3 months.');
+  const med = await api(`/patients/${P}/medications`, { token: tech, body: { name: 'timolol 0.5%', sig: '1 drop twice daily', eye: 'OU' } });
+  await api(`/medications/${med.med_id}/stop`, { token: prov, body: { reason: 'burning' } });
+  const second = await visit({ iop_od: 18, iop_os: 17 }, ago(60)); await signed(second, 'Assessment: cataract OU, timolol burned. Plan: stay off timolol. Return in 2 months.');
+  await api(`/encounters/${second}/amend`, { token: prov, body: { text: 'Timolol burned in the LEFT eye only.' } });
+  const E = await visit({ iop_od: 17, iop_os: 16 });
+  const browser = await chromium.launch({ proxy: { server: 'http://127.0.0.1:9', bypass: 'localhost' }, args: ['--autoplay-policy=no-user-gesture-required'] });
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ['microphone'], timezoneId: 'UTC' })).newPage(), errs = [], writes = [], urls = [];
+  page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => d.accept());
+  page.on('request', (r) => { urls.push(r.url()); if (r.method() !== 'GET' && !/\/auth\//.test(r.url())) writes.push(new URL(r.url()).pathname); });
+  const shot = async (name) => { if (process.env.E2E_SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: `${SHOTS}/${name}.png` }); } };
+  try {
+    await page.addInitScript(ROOM, CLIPS);
+    await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', PROV); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
+    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
+    await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor(); check(!(await page.getByTestId('ask-box').count()), 'off until this device switches it on'); await page.getByTestId('assistant-mode').selectOption('screen');
+    const found = page.getByTestId('found'), box = page.getByTestId('ask-box');
+    const ask = async (q) => { await box.fill(q); await box.press('Enter'); await page.waitForFunction((q) => document.querySelector('[data-testid=found]')?.textContent.includes(q), q); return found.innerText(); };
+
+    let t = await ask('why did she stop timolol?'); await shot('look_up');
+    check(/timolol 0\.5%, 1 drop twice daily/i.test(t) && /Stopped on .*: burning/.test(t), 'the line of the list with the day and the reason it was stopped');
+    check(/stay off timolol\. Return in 2 months/i.test(t) && /Corrected .*: Timolol burned in the LEFT eye only/.test(t), 'the whole plan that names it, and its correction');
+    check(/2 signed visits since .*Not searched: pictures, letters, bills, today's note/s.test(t), 'and what was searched');
+    t = await ask('is she on timelol'); check(/Read “timelol” as “timolol”/.test(t), 'a misspelled drug is read, and the page says so');
+    t = await ask('does she smoke'); check(/No entry holds “smoke”\. That says nothing about the patient/.test(t) && !(await page.getByTestId('found-row').count()), 'what no entry holds is said of the words only');
+    t = await ask('was the pressure ever above 40'); check(/“above 40” was not looked at/.test(t) && /24/.test(t), 'a limit that is not compared is said, never left out in silence');
+    t = await ask('pressure 6 months ago'); check(/Only from .* to /.test(t) && /24/.test(t) && !/\b18\b/.test(t), 'a stretch of time, with its days');
+    for (const [w, h] of [[834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits a screen ${w} wide`); await shot(`look_up_${w}`); }
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.keyboard.press('Escape'); check(!(await found.count()), 'Escape closes it');
+    await box.fill('last pressure right eye'); await box.press('Enter'); await page.waitForFunction(() => /Right eye: 17 today, 18 on/.test(document.querySelector('[data-testid=answer]')?.textContent)); check(true, 'a question with an answer of its own is answered in the box, too');
+    check(await box.inputValue() === '' && await page.locator('#tx').inputValue() === '', 'the box is empty again, and nothing of it is in the dictation');
+    // no answer from the server: said, and asked again by a press
+    await page.route('**/look-up', (r) => r.abort()); await box.fill('any allergies to penicillin'); await box.press('Enter'); await page.waitForFunction(() => /not|again|try/i.test(document.querySelector('[data-testid=answer]')?.textContent) && !/Looking/.test(document.querySelector('[data-testid=answer]')?.textContent), null, { timeout: 40000 });
+    console.log('    without an answer: ' + (await page.getByTestId('answer').first().innerText())); check(!(await found.count()) || !/No entry/.test(await found.innerText()), 'no answer is never "no entry"'); await page.unroute('**/look-up');
+
+    // spoken, in the middle of a dictation
+    const mic = page.getByTestId('dict-toggle'); await mic.click(); await page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 }); await page.waitForTimeout(1200);
+    await page.evaluate(() => window.__say('why')); await page.waitForFunction(() => /Stopped on/.test(document.querySelector('[data-testid=found]')?.textContent), null, { timeout: 40000 }).catch(async () => { throw new Error('FAILED: the spoken question. Text: ' + await page.locator('#tx').inputValue() + ' | ' + (await page.getByTestId('assistant').innerText().catch(() => ''))); });
+    console.log('    heard: ' + (await found.innerText()).split('\n')[0]); await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
+    check(!/chart|timolol|stop/i.test(await page.locator('#tx').inputValue()), 'the spoken question is answered and not in the text: ' + await page.locator('#tx').inputValue());
+    check(!writes.some((x) => !/look-up$|listen$|spoken-words|links$|telemetry|scan|check-meds|medication-list|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
+    check(!urls.some((u) => /timolol|smoke|penicillin/i.test(u)), 'and no question stands in an address');
+    check(!errs.length, 'no page errors ' + errs.join('; ')); console.log('ALL PASSED');
+  } catch (e) { await shot('look_up_failed'); throw e; } finally { await browser.close(); }
+})().catch((e) => { console.error(e.message); process.exit(1); });

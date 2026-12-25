@@ -313,7 +313,7 @@ const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointm
 // ---- the endpoints ----
 const checking = new Set<string>(), failed = new Map<string, string>();
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
-  if (!/\/(process|listen|recap|add-words|check-meds|medication-list|physician-draft|sign)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
+  if (!/\/(process|listen|recap|look-up|add-words|check-meds|medication-list|physician-draft|sign)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
   let db = load();
   const url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
   const done = <T,>(x: T) => (save(db), x);
@@ -355,7 +355,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   // The server's own code answers; what it stores is stored here. It takes a moment, so everything is read again afterwards.
   const ask = async (name: string, data: unknown, eid?: string, about: Row = {}) => {
     const visit = eid ? visitOf(db, enc(eid), me.sub) : null;
-    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, enc(eid!)) }) } : { today: today(), user: me.sub, ...about }, data);
+    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap", "look-up"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, enc(eid!)) }) } : { today: today(), user: me.sub, ...about }, data);
     db = load();
     const at_once = now();   // one answer, one time: rows a moment apart would change places in a list
     if (r.status) fail(detailText(r.detail), r.status, r.detail);
@@ -691,7 +691,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (p[2] === "process") { openEnc(p[1]); const preview = q.get("provisional") === "true", a = await ask(preview ? "preview" : "process", body, p[1]); if (!preview) noted(p[1], body.transcript); return a; }
   if (p[2] === "check-meds" || p[2] === "medication-list" || p[2] === "add-words") { openEnc(p[1]); const a = await ask(p[2], body, p[1]); if (p[2] === "add-words") noted(p[1], body.transcript); return a; }
   if (p[0] === "patients" && p[2] === "imaging" && method === "GET") { need(role, "provider", "technician"); return { patient: { patient_id: p[1] }, studies: [] }; }      // no scans in the demo
-  if (p[2] === "listen" || p[2] === "recap") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
+  if (p[2] === "listen" || p[2] === "recap" || p[2] === "look-up") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
   if (p[2] === "spoken-words") {
     openEnc(p[1]);
     const k = kept(p[1]), d = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
