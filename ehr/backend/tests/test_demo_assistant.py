@@ -98,6 +98,9 @@ def test_the_demos_own_patients(charts):
         assert plain(body) == plain(notes_of(charts.demo, e["encounter_id"], SAYS[1])), who
         facts.append(charts.same(f"{who}: with a note", "POST", f"{at}/listen", body)["facts"])
         charts.same(f"{who}: recap with a note", "GET", f"{at}/recap")
+        over = charts.same(f"{who}: over time", "GET", f"{at}/over-time")
+        if who == "Nora":
+            assert len(over["OD"]["visits"]) > 1 and {d["name"].split()[0] for d in over["OD"]["drops"]} == {"timolol", "latanoprost", "prednisolone"}, over
         found = {q: charts.same(f"{who}: {q}", "POST", f"{at}/look-up", {"question": q}) for q in ASKS}
         if who == "Nora":
             assert "burning" in found[ASKS[0]]["chart"][0]["text"] and found[ASKS[1]]["chart"][0]["text"].startswith("prednisolone") and found[ASKS[7]]["chart"][0]["title"].startswith("Missed"), found
@@ -266,6 +269,7 @@ def test_random_charts(charts):
         kinds |= {x["kind"] for x in charts.same(name, "GET", f"/encounters/{e}/recap")["lines"]}
         for say in SAYS:
             kinds |= {f["about"].split(",")[-1] for f in charts.same(f"{name}: {say[:30]}", "POST", f"/encounters/{e}/listen", {"transcript": say})["facts"]}
+        charts.same(f"{name}: over time", "GET", f"/encounters/{e}/over-time")
         for q in ASKS:
             charts.same(f"{name}: {q}", "POST", f"/encounters/{e}/look-up", {"question": q})
         # once there is a note, it is what counts (both have one, the same)

@@ -3,7 +3,7 @@
 // to one of the wordings below, and NOTHING is said behind it, because who asks waits for the answer ("Chart, last pressure right eye. 18." is dictated). Anything
 // else stays in the text, word for word: a finding must never disappear, nor lose its heading or its eye, because it sounded like a question.
 export type What = "pressure" | "highest" | "target" | "vision" | "injection" | "thickness" | "allergies" | "medicines" | "visit" | "missing" | "repeat" | "close"
-  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free";      // before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
+  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions";      // before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
 export type Eye = "OD" | "OS" | "OU" | null;                       // null: none was named, so both are answered, each by its name
 export type Ask = { what: What; eye: Eye };
 export type Found = Ask & { start: number; end: number; words: string };
@@ -26,6 +26,9 @@ const WORDINGS: [What, string][] = [
   ["oct", "(?:(?:macular?|optic nerve|nerve|rnfl) )?(?:o ?c ?t|optical coherence tomography)(?: scans?| macula| (?:optic )?nerve| rnfl)?|rnfl|nerve fiber layer|scans?"], ["photo", "(?:fundus |retinal? )?(?:photos?|pictures?|photographs?|images?)"],
   ["field", "(?:visual )?fields?(?: tests?)?"], ["exam", "(?:eye )?(?:exams?|examinations?|findings)"], ["treatments", "treatments?|(?:treatment|injection) history|lasers?"],
   ["report", "(?:outside )?reports?"]];
+const PATH = "(?:history|histories|trends?|graph|over time|over the years|so far)", PAST = "(?:past|previous|earlier|old|prior)";
+for (const [what, w, many] of [["pressures", "(?:intraocular )?(?:pressures?|iops?|i o p)", "(?:intraocular )?(?:pressures|iops)"], ["visions", "(?:visions?|visual acuity|visual acuities|acuity|acuities|v ?a)", "(?:visions|visual acuities|acuities)"]] as [What, string, string][])      // all of them, drawn over the years, with what was done in between
+  WORDINGS.unshift([what, `(?:eye |all )?${w}(?: readings?)? ${PATH}|(?:trend|graph) of (?:eye )?${w}|all (?:of )?(?:eye )?${w}|(?:all |${PAST} )(?:eye )?${w} readings|${PAST} (?:eye )?${many}|(?:plot|graph|draw) (?:the |all )?(?:eye )?${many}|(?:(?:how|what) )?(?:has|have) (?:eye )?${w} (?:been|changed|done)(?: doing| running)?(?: over time| over the years)?|how is (?:eye )?${w} trending`]);
 const ALONE: What[] = ["missing", "repeat", "close", "allergies", "medicines", "visit"];     // an eye behind these is no wording of ours
 const FORMS = WORDINGS.map(([what, w]) => [what, new RegExp(`^${LAST}(?:${w})${TAIL}$`)] as const);
 
@@ -65,6 +68,8 @@ function readable(text: string): Found[] {
       const ask = read(text.slice(from, end));
       // an eye with a sentence of its own is the heading of what comes behind it: it belongs to the question only when nothing does
       if (!ask || (text.slice(end).trim() && /[.?!]\s*(?:the )?(?:right eye|left eye|both eyes|o\.?\s?[dsu])[.?!]*$/i.test(text.slice(from, end)))) continue;
+      // "Chart the pressures over time.", "Chart all pressures.": without a pause behind it, chart is what somebody is told to do
+      if ((ask.what === "pressures" || ask.what === "visions") && /^\s+(?:please )?(?:the|all|an?|every|her|his|their|(?:right|left|both) eyes?)\b/i.test(text.slice(from, end))) break;
       if (/charge|shark/i.test(m[2] ?? "") && !charged(ask.what, text.slice(from, end))) break;
       if (m[3] !== undefined && (!ASKS.test(text.slice(from, end)) || PAPERS.test(text.slice(0, start)))) break;
       out.push({ ...ask, start, end, words: text.slice(start, end).trim() }); break;

@@ -5,6 +5,7 @@ import { api, claim } from "@/lib/api";
 import { cannotBe, type Hours } from "@/lib/hours";
 import { diffContent, type Content } from "./drafts";
 import type { Note, Write } from "./model";
+import type { Over } from "./overTime";
 import { givenToday } from "./treatments";
 import { nextUrgent, waitsFirst } from "@/lib/urgent";
 
@@ -31,6 +32,8 @@ export type Entry = { on: string | null; title: string; text: string; marks: [nu
 export type Look = { read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; partly: number; dropped: string[]; count: string | null; chart: Entry[];
   visits: { on: string; encounter_id: string; lines: Entry[]; corrections: { on: string; text: string; marks: [number, number][] }[] }[]; more: { chart: number; visits: number }; searched: { visits: number; since: string | null; unsigned: string[] } };
 export const lookUp = (id: string, question: string) => api<Look>(`/encounters/${id}/look-up`, { body: { question } });
+// One eye over the years (backend/app/over_time.py; lib/encounter/overTime.ts arranges it)
+export const overTime = (id: string) => api<Over>(`/encounters/${id}/over-time`);
 export const listen = (id: string, body: string) => api<{ facts: Fact[] }>(`/encounters/${id}/listen`, { body: JSON.parse(body), background: true, once: true });
 // What is different since the last visit, before the doctor walks in (backend/app/recap.py; components/encounter/Recap.tsx). quote: what was said in a call.
 export type RecapLine = { kind: "pressure" | "call" | "missed" | "added" | "watch"; eye: "OD" | "OS" | null; text: string; quote: string | null };

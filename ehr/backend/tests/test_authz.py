@@ -93,6 +93,7 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
     ("GET", "/encounters/{encounter_id}/recap"): {"provider"},           # tested in test_recap
     ("POST", "/encounters/{encounter_id}/listen"): {"provider"},           # tested in test_listen
+    ("GET", "/encounters/{encounter_id}/over-time"): {"provider"},         # tested in test_over_time
     ("POST", "/encounters/{encounter_id}/look-up"): {"provider"},          # tested in test_look_up
     ("GET", "/encounters/{encounter_id}/physician-draft"): {"provider"},   # tested in test_physician_drafts
     ("PUT", "/encounters/{encounter_id}/physician-draft"): {"provider"},

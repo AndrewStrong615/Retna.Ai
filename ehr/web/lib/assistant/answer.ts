@@ -8,10 +8,10 @@ import type { Ask, What } from "./ask.ts";
 const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";      // the public demo has neither
 
 export type Clip = string;
-export type Show = "visit" | "exam" | "medicines" | "treatments" | "oct" | "photo" | "field" | "report" | "before" | null;
+export type Show = "visit" | "exam" | "medicines" | "treatments" | "oct" | "photo" | "field" | "report" | "before" | "pressures" | "visions" | null;
 export type Answer = { say: Clip[]; lines: string[]; show: Show; eye?: "OD" | "OS" | null };
 const NAME = { OD: "Right eye", OS: "Left eye" } as const, SIDES = ["OD", "OS"] as const;
-const SHOWS: Partial<Record<What, Show>> = { visit: "visit", exam: "exam", medicines: "medicines", treatments: "treatments", oct: "oct", photo: "photo", field: "field", report: "report", before: "before" };
+const SHOWS: Partial<Record<What, Show>> = { visit: "visit", exam: "exam", medicines: "medicines", treatments: "treatments", oct: "oct", photo: "photo", field: "field", report: "report", before: "before", pressures: "pressures", visions: "visions" };
 const LINES = [10, 12, 13, 15, 16, 20, 25, 30, 32, 40, 50, 60, 63, 70, 80, 100, 125, 150, 160, 200, 250, 300, 320, 400];
 const DRUGS: [RegExp, Clip][] = [[/^aflibercept(?: 2 ?mg)?$/i, "drug_aflibercept"], [/^(?:aflibercept(?: 2 ?mg)? \(eylea\)|eylea(?: 2 ?mg)?)$/i, "drug_eylea"], [/^(?:aflibercept 8 ?mg(?: \(eylea hd\))?|eylea hd)$/i, "drug_eylea_hd"],
   [/^bevacizumab$/i, "drug_bevacizumab"], [/^(?:bevacizumab \(avastin\)|avastin)$/i, "drug_avastin"], [/^ranibizumab$/i, "drug_ranibizumab"], [/^(?:ranibizumab \(lucentis\)|lucentis)$/i, "drug_lucentis"],

@@ -5,8 +5,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceTime, KINDS, when } from "@/components/Imaging";
 import { claim, DEMO, errText } from "@/lib/api";
 import { dialogOpen } from "@/lib/keys";
-import { getImaging, lookUp, type Look } from "@/lib/encounter/adapter";
+import { getImaging, lookUp, overTime, type Look } from "@/lib/encounter/adapter";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
+import type { Over } from "@/lib/encounter/overTime";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { dateWords } from "@/lib/time";
 import { answer, heardSoFar, type Answer, type Clip } from "./answer";
@@ -22,12 +23,12 @@ const key = () => `aetheris.assistant.${claim("sub") ?? ""}`;
 export type Asked = { id: number; words: string; what: Ask["what"]; lines: string[]; back?: boolean; pressed?: boolean };
 /** What stays in the text, and why the page speaks of it. q: it can still be answered, and then comes out of the text. */
 export type Left = { words: string; why: "unknown" | "went on" | "part" | "value" | "eye" | "hand"; q?: Found } | null;
-export type Sheet = { show: NonNullable<Answer["show"]> | "found"; eye: "OD" | "OS" | null; scans?: Scan[]; err?: string; asked?: string; look?: Look } | null;
+export type Sheet = { show: NonNullable<Answer["show"]> | "found"; eye: "OD" | "OS" | null; scans?: Scan[]; err?: string; asked?: string; look?: Look; over?: Over } | null;
 /** What the dictation needs of it (lib/useDictation.ts). `free` is the dictation's answer to "may you speak now": is nobody else speaking? */
 export type Assist = { on: () => boolean; take: (text: string, waits: boolean, fresh: boolean) => string; early: (text: string) => void; hushed: (words: string) => boolean; playing: () => Playing | null; echoed: () => void; begin: () => void; hush: () => void; free: { current: () => boolean } };
 
 /** What "and the left eye?" may mean, and how that is written when the question becomes a label ("20 today." came behind it). */
-const SIDED: Partial<Record<Ask["what"], string>> = { pressure: "last pressure", highest: "highest pressure", target: "target pressure", vision: "last vision", injection: "last injection", before: "injection check", thickness: "corneal thickness", oct: "last OCT", photo: "last photo", field: "last visual field" };
+const SIDED: Partial<Record<Ask["what"], string>> = { pressure: "last pressure", highest: "highest pressure", target: "target pressure", vision: "last vision", injection: "last injection", before: "injection check", thickness: "corneal thickness", pressures: "pressure history", visions: "vision history", oct: "last OCT", photo: "last photo", field: "last visual field" };
 const LOOKING = "Looking for it…";
 const EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes", NA: "eye not recorded" };
 /** What the look-up found, in one line. "Nothing" is said of the words, never of the patient. */
@@ -76,6 +77,16 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
         const scans = d.patient?.patient_id === w.enc.patient_id ? scansFor(d.studies ?? [], show, eye) : [];
         if (!scans.length) { setSheet(null); change(id, ["Nothing on file."]); speak(doubt ? ["look"] : ["none"], fresh); return; }
         setSheet({ show, eye, scans }); change(id, [...a.lines, ...scans.map(titleOf)]); speak(doubt ? ["look"] : ["on_screen"], fresh);
+      }).catch((x) => { if (seq.current === mine) { setSheet({ show, eye, err: errText(x) }); change(id, ["Could not be loaded."]); speak(["look"], fresh); } });
+      return [...a.lines, LOOKING];
+    }
+    if (a.show === "pressures" || a.show === "visions") {
+      const show = a.show, eye = a.eye ?? null, mine = seq.current, doubt = a.say.length > 0;
+      setSheet({ show, eye });
+      overTime(w.enc.encounter_id).then((over) => {
+        if (seq.current !== mine) return;
+        const n = Math.max(...(eye ? [eye] : (["OD", "OS"] as const)).map((e) => over[e].visits.filter((v) => (show === "pressures" ? v.iop : v.va_cc || v.va_sc)).length));
+        setSheet({ show, eye, over }); change(id, [...a.lines, n ? `On the screen: measured at ${n} signed visit${n === 1 ? "" : "s"}.` : "Nothing was measured at a signed visit."]); speak(doubt || !n ? ["look"] : ["on_screen"], fresh);
       }).catch((x) => { if (seq.current === mine) { setSheet({ show, eye, err: errText(x) }); change(id, ["Could not be loaded."]); speak(["look"], fresh); } });
       return [...a.lines, LOOKING];
     }
@@ -153,5 +164,5 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const shut = useRef(close); shut.current = close;
   /** "That was no question": its words go back, to the end of the text, where they can be seen and moved. */
   const putBack = (id: number) => { const q = asked.find((x) => x.id === id); if (!q || q.back) return; voice.current?.hush(); w.setText((w.transcript.trimEnd() + " " + q.words).trim()); setAsked((a) => a.map((x) => (x.id === id ? { ...x, back: true } : x))); setSheet(null); };
-  return { can, mode, setMode, asked, press, type, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, current, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
+  return { can, mode, setMode, asked, press, type, left, answerLeft, note, sheet, close, putBack, assist, facts, dismiss, current, noted: w.note?.findings ?? null, years: (w.enc?.context?.trend ?? []).length > 1, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
 }
