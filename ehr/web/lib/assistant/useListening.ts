@@ -2,6 +2,7 @@
 // A moment after the text or the note has changed the server compares it (backend/app/listen.py; it reads only, without any paid AI) and answers with facts,
 // mostly none: what was said, what is on file, its day. They stand as quiet lines, hold nothing up, and go when the words are corrected or with "Seen".
 // A line must be true of what stands there now: when the comparison fails, the lines of older words go, and it is tried again.
+// With a note there may be lines of another kind ("leaving"): what is still open while the patient is here. Those are never spoken about.
 // Nobody hears what they say: the patient is in the room. Aloud there is only "please look at the screen", once, in a pause.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type Fact } from "@/lib/encounter/adapter";
@@ -17,25 +18,29 @@ const GIVE_UP_MS = 30000;     // no such pause: the line on the screen has to do
 /** `on`: chosen by this person. `quiet`: the microphone is on and nobody speaks. `look`: says "please look at the screen", where that is wanted. */
 export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, quiet: () => boolean, look: () => void) {
   const [all, setAll] = useState<Fact[]>([]), [seen, setSeen] = useState<Set<string>>(new Set());
-  const said = useRef(new Set<string>()), busy = useRef(false), failed = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined), done = useRef(""), stands = useRef<Fact[]>([]), away = useRef(seen), known = useRef<Fact[]>([]);
-  const { findings, billing, orders, medications } = w.note ?? {}, id = w.enc?.encounter_id;
-  const body = on && id && (w.note || w.transcript.trim()) ? JSON.stringify({ transcript: w.transcript, ...(w.note && { findings, billing, orders, medications }) }) : "";
+  const said = useRef(new Set<string>()), busy = useRef(false), failed = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined), done = useRef(""), stands = useRef<Fact[]>([]), away = useRef(seen), known = useRef<Fact[]>([]), anew = useRef(false);
+  const { findings, billing, orders, medications, follow_up } = w.note ?? {}, id = w.enc?.encounter_id;
+  const body = on && id && (w.note || w.transcript.trim()) ? JSON.stringify({ transcript: w.transcript, ...(w.note && { findings, billing, orders, medications, follow_up }) }) : "";
   const now = useRef(body); now.current = body;
   const compare = useCallback(async () => {
     const mine = now.current;
-    if (busy.current || !mine || mine === done.current || !id) return;
-    busy.current = true;
+    if (busy.current || !mine || (mine === done.current && !anew.current) || !id) return;
+    busy.current = true; anew.current = false;
     const drop = () => whenFree(() => { if (done.current !== now.current) { setAll([]); done.current = ""; } }), slow = setTimeout(drop, SLOW_MS);
     const facts = await listen(id, mine).then((x) => x.facts, () => null);
     busy.current = false; clearTimeout(slow);
     if (now.current !== mine) { clearTimeout(timer.current); if (now.current) timer.current = setTimeout(compare, SETTLE_MS); return; }      // compared with words that have changed meanwhile
     if (!facts) { done.current = ""; drop(); const wait = AGAIN_MS[failed.current++]; if (wait) timer.current = setTimeout(compare, wait); return; }
     failed.current = 0; done.current = mine; known.current = facts; whenFree(() => { if (now.current === mine) setAll(facts); });
+    if (anew.current) timer.current = setTimeout(compare, 100);      // the chart was read again while this answer was on its way
   }, [id]);
   useEffect(() => { if (!body) { setAll([]); done.current = ""; return; } failed.current = 0; timer.current = setTimeout(compare, SETTLE_MS); return () => clearTimeout(timer.current); }, [body, compare]);
+  // What is still open changes without a word: a scan is read, a visit is booked. So with a note the server is asked again whenever the page has read the chart again.
+  const chart = w.note ? w.enc : null;
+  useEffect(() => { if (!chart || !done.current) return; anew.current = true; const t = setTimeout(compare, 100); return () => clearTimeout(t); }, [chart, compare]);
   const facts = all.filter((f) => !seen.has(f.id));
   stands.current = facts; away.current = seen;
-  const fresh = facts.filter((f) => !said.current.has(f.id)).map((f) => f.id).join(" ");
+  const fresh = facts.filter((f) => f.kind !== "leaving" && !said.current.has(f.id)).map((f) => f.id).join(" ");
   useEffect(() => {
     if (!fresh) return;
     const start = performance.now(); let since = 0;
@@ -54,7 +59,8 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, qu
   const current = useCallback(async (ms: number): Promise<Fact[]> => {
     const mine = now.current;
     if (!mine || !id) return [];
-    const got = mine === done.current ? known.current : await Promise.race([listen(id, mine).then((x) => x.facts, () => []), new Promise<Fact[]>((ok) => setTimeout(ok, ms, []))]);
+    const old = mine === done.current ? known.current.filter((f) => f.kind !== "leaving") : [];      // these follow from the words alone; what is still open may be done by now
+    const got = await Promise.race([listen(id, mine).then((x) => x.facts, () => old), new Promise<Fact[]>((ok) => setTimeout(ok, ms, old))]);
     return got.filter((f) => !away.current.has(f.id));
   }, [id]);
   return { facts, current, dismiss: (f: Fact) => setSeen((s) => new Set(s).add(f.id)) };

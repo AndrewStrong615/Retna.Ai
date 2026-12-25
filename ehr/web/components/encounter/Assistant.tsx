@@ -20,7 +20,7 @@ const WHY = { unknown: ["Not understood:", "It stays in your text."], "went on":
 const fileOf = (f: Fact) => `${f.file}${f.on ? ` (${dateWords(f.on)})` : ""}`;
 /** One difference between what was said and the chart. It never says which of the two is right. */
 export function FactLine({ f }: { f: Fact }) {
-  return <><b>{f.about}.</b> {f.said && <>Today: {f.said}. On file: </>}{fileOf(f)}</>;
+  return <><b>{f.about}{f.kind === "leaving" ? ":" : "."}</b> {f.said && <>Today: {f.said}. On file: </>}{fileOf(f)}</>;
 }
 
 export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boolean }) {
@@ -40,12 +40,15 @@ export function Assistant({ a, live, off }: { a: Helper; live: boolean; off: boo
     </div>);
 }
 
-/** What was said and the chart says otherwise. It stands below the dictated text: above it, a new line pushed the text box away under the hand. */
+export const LEAVING = "Before the patient leaves";
+/** What was said and the chart says otherwise, and what is still open while the patient is here. It stands below the dictated text: above it, a new line pushed the text box away under the hand. */
 export function Differs({ a, exam }: { a: Helper; exam?: string }) {
-  if (a.mode === "off" || !a.facts.length) return null;
-  return <ul className="asst facts" aria-label="Differs from the chart" aria-live={a.mode === "screen" ? "polite" : "off"}>{a.facts.map((f) => <li key={f.id} data-testid="fact"><FactLine f={f} />
+  if (a.mode === "off") return null;
+  const seen = (f: Fact) => <button className="mini" onClick={(e) => { if (e.detail < 2) a.dismiss(f); }} data-testid="fact-seen">Seen</button>, differs = a.facts.filter((f) => f.kind !== "leaving"), open = a.facts.filter((f) => f.kind === "leaving"), live = a.mode === "screen" ? "polite" : "off";
+  return <>{differs.length > 0 && <ul className="asst facts" aria-label="Differs from the chart" aria-live={live}>{differs.map((f) => <li key={f.id} data-testid="fact"><FactLine f={f} />
     <span className="acts">{exam && f.on === exam && /^(?:Right|Left) eye, (?!last)/.test(f.about) && <button className="mini" onClick={() => a.open("exam")}>Show that exam</button>}{/^(?:Last injection|Earlier treatment)$/.test(f.about) && <button className="mini" onClick={() => a.open("treatments")}>Show the treatments</button>}
-      <button className="mini" onClick={() => a.dismiss(f)} data-testid="fact-seen">Seen</button></span></li>)}</ul>;
+      {seen(f)}</span></li>)}</ul>}
+    {open.length > 0 && <section className="asst facts" aria-labelledby="leaving"><h3 id="leaving">{LEAVING}</h3><ul aria-live={live}>{open.map((f) => <li key={f.id} data-testid="leaving"><FactLine f={f} /><span className="acts">{seen(f)}</span></li>)}</ul></section>}</>;
 }
 
 const TITLE = { visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports" };

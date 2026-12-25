@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, scribe
+from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, scribe
 from . import scribe_review as sr
 from .treatments import DRUGS
 from .main import _latest_draft, _own_open_encounter, _plan_words, app, chart_lists, conn_for, scribe_input
@@ -327,6 +327,7 @@ class Heard(BaseModel):
     billing: scribe.Billing | None = None
     orders: list[scribe.Order] = []
     medications: list[scribe.MedDraft] = []
+    follow_up: str | None = Field(None, max_length=4000)
 
 
 def newest_pressures(past: each_eye.Past) -> dict:
@@ -384,10 +385,17 @@ def listen(encounter_id: UUID, body: Heard, user=Depends(auth.require_role("prov
     past = None if shared else each_eye.history(conn, e)
     chart = _chart(conn, e, lists, past) if past else Chart(e["date_of_service"], lists["allergies"])
     try:
-        return {"facts": _facts(e, body, text, lists, tech, chart, past)}
+        facts = _facts(e, body, text, lists, tech, chart, past)
     except Exception as exc:
         log.error("listen: %s", logsafe.error(exc))
-        return {"facts": []}
+        facts = []
+    if body.findings:       # what is still open while the patient is here; a fault in one of the two never costs the other
+        try:
+            with audit.apart(conn), audit.again(conn):
+                facts += before_leaving.lines(conn, e, body, text, lists["medications"], shared)
+        except Exception as exc:
+            log.error("before leaving: %s", logsafe.error(exc))
+    return {"facts": facts}
 
 
 def _facts(e, body: Heard, text: str, lists: dict, tech: dict, chart: Chart, past) -> list[dict]:
