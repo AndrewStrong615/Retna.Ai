@@ -1,5 +1,5 @@
-"""What is still open while the patient is here (app/before_leaving.py): a complaint nobody spoke about, a high pressure nobody mentioned, a result nobody read, a test nobody did, no way back.
-Mostly nothing: any word that may be about it means silence."""
+"""What is still open while the patient is here (app/before_leaving.py): new floaters and no exam of the retina, a scan or report nobody read, no way back.
+Every line says what the record holds, never what somebody said."""
 import datetime as dt
 
 import psycopg
@@ -10,67 +10,37 @@ from tests.test_imaging import png, study, up  # noqa: F401
 from tests.test_integrity import h, new_visit, owner_rows  # noqa: F401
 from tests.test_needless_questions import VISITS, draft
 from tests.test_phase1 import env, pytestmark  # noqa: F401
-from tests.test_pressure import glaucoma, set_target, visit
+from tests.test_pressure import glaucoma, visit
 
 T = dt.date.today()
 D = lambda n: T - dt.timedelta(days=n)      # noqa: E731
 EXAM = "Lids normal both eyes. Lens 2+ nuclear sclerosis both eyes. Assessment: cataracts both eyes. Plan: glasses."
 
 
-# ---------- flashes, floaters, a curtain ----------
+# ---------- new flashes, floaters, a curtain ----------
 
 NOTHING = dict.fromkeys(("vitreous_od", "macula_os", "lens_od"))
-UNSEEN = "Lids normal both eyes, tear film poor. Lens 2+ nuclear sclerosis both eyes. Assessment: cataracts both eyes. Plan: artificial tears, new glasses."
 
 
-@pytest.mark.parametrize("reason", ["new floaters left eye", "Flashes and floaters OD since Monday", "curtain over right eye", "seeing flashes of light", "cataract check, new floaters"])
-def test_they_came_for_floaters_and_nobody_looked_behind(reason):
-    got = b.unseen(reason, NOTHING, UNSEEN)
-    assert len(got) == 1 and got[0]["file"] == f"\u201c{reason}\u201d. Nothing about the vitreous or the retina is in the note" and got[0]["kind"] == "leaving"
+@pytest.mark.parametrize("reason", ["new floaters left eye", "Flashes and floaters OD since Monday", "curtain over right eye", "seeing flashes of light", "cataract check, new floaters", "floaters OS x 4 days", "f/f OS x 1 week", "new floaters OS, no pain", "black dots left eye x 2 days",
+                                    "half my vision is gone, like a curtain", "flashes OS, 1 month post op cataract", "new floaters, headache resolved", "floaters worse, chronic dry eye", "new floaters since cataract surgery 2 weeks ago", "lightning streaks at the side of left eye", "Diabetic exam. New floaters."])
+def test_new_floaters_and_no_word_in_the_boxes_behind(reason):
+    got = b.unseen(reason, NOTHING, ["H25.13"])
+    assert len(got) == 1 and got[0]["file"] == f"\u201c{reason}\u201d. In the exam the vitreous, macula, vessels and periphery are empty" and got[0]["kind"] == "leaving"
 
 
-@pytest.mark.parametrize("said", [
-    "Vitreous clear both eyes.", "DFE both eyes, no holes or breaks.", "Scleral depression negative 360. RD precautions.", "Vit syneresis both eyes.", "PVD OS with Weiss ring.", "B scan left eye, no RD.", "Fundus normal both eyes.",
-    "Lattice at 6 o'clock.", "Assessment: ocular migraine.", "Macula off RD left eye from 1 to 5 o'clock.", "Amaurosis, carotid Doppler.", "No tears on exam.", "Dilated today.", "Assessment: VH right eye from PDR.", "PCO left, YAG today.",
-])
-def test_any_word_about_the_back_of_the_eye_is_enough(said):
-    assert b.unseen("new floaters left eye", NOTHING, f"{UNSEEN} {said}") == []
-
-
-def test_a_box_that_was_filled_is_enough():
+def test_a_filled_box_or_a_diagnosis_of_the_back_of_the_eye_is_enough():
     for box in ("vitreous_od", "periphery_os", "macula_od", "vessels_os"):
-        assert b.unseen("new floaters", {box: "normal"}, UNSEEN) == []
+        assert b.unseen("new floaters", {box: "normal"}, []) == []
+    for code in ("H43.811", "H33.001", "H34.8310", "H35.711", "E11.3311", "G43.109", "H30.23", "D31.31"):
+        assert bool(b.unseen("new floaters", {}, [code])) is (code == "D31.31"), code
 
 
-@pytest.mark.parametrize("reason", ["annual exam", "double vision", "eye pain", "red eye", "blurry vision", "denies flashes or floaters, diabetic exam", "flash burn from welding last night", "reaction to eye shadow", "floaters after eylea",
-                                    "floaters unchanged for years", "curtain gone after surgery post op week 1", "", None])
+@pytest.mark.parametrize("reason", ["annual exam", "double vision", "eye pain", "blurry vision", "flash burn from welding last night", "reaction to eye shadow", "eye shadow", "Shadow under eyes, wants bleph", "floaters after eylea", "camera flash hurts eyes", "hot flashes", "flashes from oncoming headlights",
+                                    "denies flashes or floaters, diabetic exam", "denies flashes, floaters. IOP check", "no flashes/floaters; dry eye f/u", "cataract eval - neg flashes neg floaters", "(-) flashes (-) floaters", "flashes/floaters: none. annual", "ROS: flashes no, floaters no", "floaters, none", "mom had floaters and RD",
+                                    "floaters unchanged for years", "long standing floaters", "known floaters OU", "occasional floaters for 10 years", "same floaters as always", "floaters better", "curtain gone after surgery post op week 1", "", None])
 def test_reasons_that_bring_no_line(reason):
-    assert b.unseen(reason, NOTHING, UNSEEN) == []
-
-
-def test_the_reason_alone_brings_no_line_before_anything_was_said():
-    assert b.unseen("new floaters", NOTHING, " ") == []
-
-
-# ---------- the pressure ----------
-
-high = lambda od, os, t=None, said="Primary open angle glaucoma both eyes. Continue latanoprost.", **more: [(x["about"], x["file"]) for x in b.high({"OD": od, "OS": os}, t or {}, said, **more)]      # noqa: E731
-
-
-def test_a_high_pressure_that_nobody_mentioned():
-    assert high(33, 16) == [("Right eye, pressure", "33. Nobody has mentioned it")]
-    assert high(29, 19, {"OD": 18, "OS": 18}) == [("Right eye, pressure", "29, target 18. Nobody has mentioned it")]      # "glaucoma" and "continue" are no word about it
-    assert high(30, None) == [] and high(20, 20, {"OD": 18, "OS": 20}) == [] and high(35, 35, said="") == []
-    assert high(21, 12, {"OD": 18, "OS": None}) != [] and high(38, 12, said="Tension headache. Reading glasses.") != [] and high(38, 12, said="Blood pressure 150 over 90.") != []
-
-
-@pytest.mark.parametrize("said", ["Pressure high.", "Pressure 29 and 18.", "IOP elevated", "Ocular hypertension", "SLT next week", "Goldmann repeated, 17 right eye.", "Above target today.", "Add dorzolamide right eye.", "Glaucoma. Switch timolol to Cosopt.", "Tube right eye next week."])
-def test_mentioned_or_acted_on(said):
-    assert high(35, 35, said=said) == []
-
-
-def test_a_new_drop_against_pressure_is_an_answer():
-    assert high(35, 35, new_drop=True) == [] and high(35, 35, said="Start artificial tears, new glasses.") != []
+    assert b.unseen(reason, NOTHING, []) == []
 
 
 # ---------- the way back ----------
@@ -84,15 +54,18 @@ def test_no_way_back():
     assert not back(("H25.13",)) and not back(("H04.123",)) and not back((), ("E11.9",)) and not back(ahead=True)
 
 
-@pytest.mark.parametrize("plan", ["Continue latanoprost. Sent to pharmacy.", "Eylea given right eye today, tolerated well.", "Background diabetic retinopathy, sugar control discussed.", "No retinal tear.", "Start dorzolamide twice a day. Come off timolol.", "Observe.", "Discharge instructions given."])
+@pytest.mark.parametrize("plan", ["Continue latanoprost. Sent to pharmacy.", "Eylea given right eye today, tolerated well.", "Background diabetic retinopathy, sugar control discussed.", "No retinal tear.", "Start dorzolamide twice a day. Come off timolol.", "Observe.", "Discharge instructions given.",
+                                  "Artificial tears as needed.", "Letter to Dr. Patel.", "Surgery today went well.", "Records from hospital requested.", "Cyclopentolate, start tonight."])
 def test_words_that_sound_like_a_visit_are_none(plan):
     assert back(plan=plan)
 
 
 def test_a_visit_that_signing_books_or_that_is_elsewhere():
-    for plan in ("Return in 3 months.", "See me in 4 weeks.", "Return tomorrow for a pressure check.", "RTO 4 mo.", "To the ER now.", "Admit to the hospital.", "Transferred to Mass Eye.", "Continue care with Dr. Patel.", "Return as needed."):
+    for plan in ("Return in 3 months.", "See me in 4 weeks.", "Return tomorrow for a pressure check.", "RTO 4 mo.", "To the ER now.", "Admit to the hospital.", "Return as needed.", "Follow up PRN."):
         assert not back(plan=plan), plan
-    assert not back(follow="3 months") and not back(follow="PRN") and back(follow="sometime in spring")      # nothing that anybody could book
+    assert not back(follow="3 months") and not back(follow="PRN") and not b.comes_back(["H40.1132"], [], [], "Tube needed.", None, False, referred=True)
+    for field in ("in the spring", "Friday", "RTC as scheduled"):      # nothing that signing could book: that return would be lost
+        assert back(follow=field), field
 
 
 @pytest.mark.parametrize("name", list(VISITS))
@@ -100,7 +73,7 @@ def test_ordinary_visits_have_no_line(name):
     """38 whole visits with a correct note: nothing about the complaint, a normal pressure or the way back."""
     r = draft(VISITS[name])
     f, said = r.findings, VISITS[name]["say"]
-    assert not b.unseen("new floaters", f.model_dump(), said) or not any(getattr(f, f"{x}_{e}") for x in b.BEHIND for e in ("od", "os"))
+    assert not b.unseen(said.split(".")[0], f.model_dump(), [x.code for x in r.billing.icd10_codes])
     assert b.comes_back([x.code for x in r.billing.icd10_codes], [], [x.code for x in r.billing.procedures], f.plan_text, r.follow_up, False) == []
 
 
@@ -123,64 +96,80 @@ def task(env, eid, title, kind="order", eye="OU", role="technician", **more):
     owner(env, f"INSERT INTO tasks (clinic_id, patient_id, encounter_id, {', '.join(cols)}) SELECT clinic_id, patient_id, encounter_id, {', '.join(['%s'] * len(cols))} FROM encounters WHERE encounter_id = %s", *cols.values(), eid)
 
 
-def signed_with_target(env, h):
+BACK = ("Return visit", "none can be booked from this note (it would need a time like \u201c3 months\u201d), and none is due or booked", None)
+UNREAD = "not read by a doctor yet"
+
+
+def with_glaucoma(env, h):
     pid, old = visit(env, h, day=str(D(60)), iop_od=17, iop_os=16)
     glaucoma(env, h, pid)
-    assert set_target(env, h, pid, {"OD": 18, "OS": 18}, {"OD": None, "OS": None}).status_code in (200, 201)
     return pid, old
+
+
+def letter(env, h, pid, name="Hospital letter"):
+    s = study(env["client"], h, pid, kind="outside_report", eye="NA", description=name)["study_id"]
+    r = up(env["client"], h, s, png(), "image/png")
+    assert r.status_code == 201, r.text
+    return s
+
+
+def read(env, h, s):
+    c = env["client"]
+    r = c.put(f"/imaging/{s}", headers=h["provider"], json={"interpretation": "Read, nothing to do.", "image_revision": c.get(f"/imaging/{s}", headers=h["provider"]).json()["image_revision"]})
+    assert r.status_code == 200, r.text
 
 
 def test_a_visit_with_everything_left_open_and_then_answered(env, h):
     c = env["client"]
-    pid, old = signed_with_target(env, h)
+    pid, old = with_glaucoma(env, h)
     task(env, old, "Visual field")      # stands under "Still open" on the visit already
-    s = study(c, h, pid, kind="outside_report", eye="NA", description="Hospital letter")
-    eid, _, _, body = new_visit(c, h, text=EXAM, tech={"iop_od": 26, "iop_os": 15, "chief_complaint": "new floaters left eye"}, pid=pid)
+    study(c, h, pid, kind="outside_report", eye="NA", description="No file yet")
+    eid, _, _, body = new_visit(c, h, text=EXAM, tech={"iop_od": 38, "iop_os": 15, "chief_complaint": "new floaters left eye"}, pid=pid)      # the pressure is marked on its card
     before = owner_rows(env, "SELECT (SELECT count(*) FROM tasks) AS t, (SELECT count(*) FROM notes) AS n, (SELECT count(*) FROM recalls) AS r")
-    floaters, back_ = ("Reason for this visit", "\u201cnew floaters left eye\u201d. Nothing about the vitreous or the retina is in the note", None), ("Return visit", "none can be booked from this note, and none is on file", None)
-    iop = ("Right eye, pressure", "26, target 18. Nobody has mentioned it", None)
-    assert ask(env, h, eid, body) == [floaters, iop, back_]      # no file in that report yet
-    assert up(c, h, s["study_id"], png(), "image/png").status_code == 201
-    letter = ("Hospital letter", "not read by a doctor yet", str(owner_rows(env, "SELECT current_date AS d")[0]["d"]))
-    assert ask(env, h, eid, body) == [floaters, iop, letter, back_]
+    floaters, today = ("Reason for this visit", "\u201cnew floaters left eye\u201d. In the exam the vitreous, macula, vessels and periphery are empty", None), str(owner_rows(env, "SELECT current_date AS d")[0]["d"])
+    assert ask(env, h, eid, body) == [floaters, BACK]
+    s = letter(env, h, pid)
+    assert ask(env, h, eid, body) == [floaters, ("Hospital letter", UNREAD, today), BACK]
     assert owner_rows(env, "SELECT (SELECT count(*) FROM tasks) AS t, (SELECT count(*) FROM notes) AS n, (SELECT count(*) FROM recalls) AS r") == before
-    # each line goes when it is answered: in a box, in words said after the note was made, by reading, by a date
     f = {**body["findings"], "periphery_os": "flat, no breaks"}
-    assert ask(env, h, eid, body, findings=f) == [iop, letter, back_]
-    assert ask(env, h, eid, body, findings=f, transcript=EXAM + " Goldmann pressure repeated by me, 17 right eye.") == [letter, back_]
-    assert ask(env, h, eid, body, findings=f, transcript=EXAM + " Pressure 17.", follow_up="3 months") == [letter]
-    r = c.put(f"/imaging/{s['study_id']}", headers=h["provider"], json={"interpretation": "Letter read, nothing to do.", "image_revision": c.get(f"/imaging/{s['study_id']}", headers=h["provider"]).json()["image_revision"]})
-    assert r.status_code == 200, r.text
-    assert ask(env, h, eid, body, findings=f, transcript=EXAM + " Pressure 17.", follow_up="3 months") == []
+    assert ask(env, h, eid, body, findings=f, follow_up="3 months") == [("Hospital letter", UNREAD, today)]
+    assert ask(env, h, eid, body, findings=f, orders=[{"kind": "referral", "title": "Glaucoma specialist", "eye": "OU"}]) == [("Hospital letter", UNREAD, today)]
+    read(env, h, s)
+    assert ask(env, h, eid, body, findings=f, follow_up="3 months") == []
 
 
-def test_a_corrected_measurement_takes_the_line_away(env, h):
-    pid, old = signed_with_target(env, h)
-    eid, _, _, body = new_visit(env["client"], h, text=EXAM, tech={"iop_od": 26, "iop_os": 15}, pid=pid)
-    assert [x[0] for x in ask(env, h, eid, body, follow_up="3 months")] == ["Right eye, pressure"]
-    owner(env, "UPDATE clinical_findings SET iop_od = 16 WHERE encounter_id = %s", eid)
+def test_a_read_that_is_out_of_date_is_not_called_unread(env, h):
+    pid, old = visit(env, h, day=str(D(60)))
+    s = letter(env, h, pid)
+    read(env, h, s)
+    eid, _, _, body = new_visit(env["client"], h, text=EXAM, pid=pid)
     assert ask(env, h, eid, body, follow_up="3 months") == []
+    assert up(env["client"], h, s, png(9), "image/png").status_code == 201      # a second page
+    assert [x[:2] for x in ask(env, h, eid, body, follow_up="3 months")] == [("Hospital letter", "changed since a doctor read it")]
 
 
 def test_many_unread_scans_are_counted():
-    row = {"title": None, "description": None, "kind": "oct_macula", "eye": "OD", "on": T}
-    got = [(x["about"], x["file"]) for x in b.unread([row] * 5)]
+    rows = [{"study_id": i, "title": None, "description": None, "kind": "oct_macula", "eye": "OD", "on": T, "outdated": False} for i in range(5)]
+    assert len({x["id"] for x in b.unread(rows)}) == 3 and b.unread(rows)[2]["id"] == b.unread(rows[1:])[2]["id"]      # "Seen" puts away one, and the rest does not come back with another number
+    got = [(x["about"], x["file"]) for x in b.unread(rows)]
     assert got == [("OCT macula, right eye", "not read by a doctor yet")] * 2 + [("Also not read", "3 more of this patient")]
-    assert len(b.unread([row] * 2)) == 2
+    assert len(b.unread(rows[:2])) == 2
 
 
 def test_booked_or_due_is_a_way_back(env, h):
     c = env["client"]
-    pid, old = visit(env, h, day=str(D(60)))
-    glaucoma(env, h, pid)
+    pid, old = with_glaucoma(env, h)
     eid, _, _, body = new_visit(c, h, text=EXAM, pid=pid)
     names = lambda: [x[0] for x in ask(env, h, eid, body)]      # noqa: E731
     assert names() == ["Return visit"]
     owner(env, "INSERT INTO recalls (clinic_id, patient_id, encounter_id, due_on, reason) SELECT clinic_id, patient_id, encounter_id, current_date + 30, 'pressure' FROM encounters WHERE encounter_id = %s", old)
-    assert names() == []
-    for days in (-1, 0, 3):      # due about now: that one is this visit, also when the patient comes a few days early
+    for days in (30, 10, 0, -30):      # somebody will still call this patient; the signing window asks whether this visit was it
         owner(env, "UPDATE recalls SET due_on = current_date + %s WHERE patient_id = %s", days, pid)
-        assert names() == ["Return visit"], days
+        assert names() == [], days
+    owner(env, "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, status, encounter_id, recall_id) SELECT e.clinic_id, e.patient_id, e.provider_id, now(), 'x', 'checked-in', e.encounter_id, r.recall_id "
+               "FROM encounters e JOIN recalls r USING (patient_id) WHERE e.encounter_id = %s", eid)
+    owner(env, "UPDATE recalls SET due_on = current_date + 3 WHERE patient_id = %s", pid)      # booked from that follow-up, and here three days early: it is this visit
+    assert names() == ["Return visit"]
     owner(env, "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) SELECT clinic_id, patient_id, provider_id, now() + interval '40 days', 'x' FROM encounters WHERE encounter_id = %s", old)
     assert names() == []
 
@@ -188,8 +177,7 @@ def test_booked_or_due_is_a_way_back(env, h):
 def test_only_with_a_note_and_only_this_patient(env, h):
     c = env["client"]
     pid, old = visit(env, h, day=str(D(60)))
-    s = study(c, h, pid, kind="outside_report", eye="NA", description="Hospital letter")
-    assert up(c, h, s["study_id"], png(), "image/png").status_code == 201
+    letter(env, h, pid)
     other = new_visit(c, h, text=EXAM)
     assert ask(env, h, other[0], other[3], follow_up="3 months") == []
     eid = new_visit(c, h, text=EXAM, pid=pid)[0]
@@ -199,8 +187,9 @@ def test_only_with_a_note_and_only_this_patient(env, h):
 
 def test_two_people_on_one_chart_leave_only_what_was_said_today(env, h, monkeypatch):
     c = env["client"]
-    pid, old = signed_with_target(env, h)
-    eid, _, _, body = new_visit(c, h, text=EXAM, tech={"chief_complaint": "new floaters", "iop_od": 26}, pid=pid)
+    pid, old = with_glaucoma(env, h)
+    letter(env, h, pid)
+    eid, _, _, body = new_visit(c, h, text=EXAM, tech={"chief_complaint": "new floaters"}, pid=pid)
     from app import join_charts
     monkeypatch.setattr(join_charts, "mixed_up", lambda *a: [{"task_id": "x"}])
     assert [x[0] for x in ask(env, h, eid, body)] == ["Reason for this visit"]
@@ -210,10 +199,9 @@ def test_a_fault_in_here_costs_nothing_else_and_hides_no_look(env, h, monkeypatc
     """What was read before the fault was not stored in the access log, so the next answer that shows it must log it."""
     c = env["client"]
     pid, old = visit(env, h, day=str(D(60)))
-    s = study(c, h, pid, kind="outside_report", eye="NA", description="Hospital letter")
-    assert up(c, h, s["study_id"], png(), "image/png").status_code == 201
+    s = letter(env, h, pid)
     eid, _, _, body = new_visit(c, h, text="No known drug allergies. " + EXAM, allergy="penicillin", pid=pid)
-    looks = lambda: owner_rows(env, "SELECT count(*) AS n FROM audit_logs WHERE action = 'READ' AND table_name = 'imaging_studies' AND record_id = %s AND detail->>'route' = '/encounters/{encounter_id}/listen'", str(s["study_id"]))[0]["n"]      # noqa: E731
+    looks = lambda: owner_rows(env, "SELECT count(*) AS n FROM audit_logs WHERE action = 'READ' AND table_name = 'imaging_studies' AND record_id = %s AND detail->>'route' = '/encounters/{encounter_id}/listen'", str(s))[0]["n"]      # noqa: E731
     with monkeypatch.context() as m:
         m.setattr(b, "comes_back", lambda *a: 1 / 0)
         note = {k: body[k] for k in ("findings", "billing", "orders", "medications", "follow_up")}

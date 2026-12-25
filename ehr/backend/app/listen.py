@@ -392,7 +392,7 @@ def listen(encounter_id: UUID, body: Heard, user=Depends(auth.require_role("prov
     if body.findings:       # what is still open while the patient is here; a fault in one of the two never costs the other
         try:
             with audit.apart(conn), audit.again(conn):
-                facts += before_leaving.lines(conn, e, body, text, lists["medications"], shared)
+                facts += before_leaving.lines(conn, e, body, shared)
         except Exception as exc:
             log.error("before leaving: %s", logsafe.error(exc))
     return {"facts": facts}

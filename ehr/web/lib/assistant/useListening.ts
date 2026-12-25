@@ -13,6 +13,7 @@ const SETTLE_MS = 1200;       // a sentence is not compared while its next words
 const PAUSE_MS = 2500;        // nobody has said anything for so long: then the voice may
 const SLOW_MS = 4000;         // no answer yet: lines about older words do not stay longer
 const AGAIN_MS = [3000, 6000, 12000, 30000];     // after no answer; then the next change asks
+const KNOWN_MS = 250;         // the signing window does not wait longer when what differs is known already
 const GIVE_UP_MS = 30000;     // no such pause: the line on the screen has to do
 
 /** `on`: chosen by this person. `quiet`: the microphone is on and nobody speaks. `look`: says "please look at the screen", where that is wanted. */
@@ -30,14 +31,21 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, qu
     const facts = await listen(id, mine).then((x) => x.facts, () => null);
     busy.current = false; clearTimeout(slow);
     if (now.current !== mine) { clearTimeout(timer.current); if (now.current) timer.current = setTimeout(compare, SETTLE_MS); return; }      // compared with words that have changed meanwhile
-    if (!facts) { done.current = ""; drop(); const wait = AGAIN_MS[failed.current++]; if (wait) timer.current = setTimeout(compare, wait); return; }
+    if (!facts) {
+      if (mine === done.current) { anew.current = true; whenFree(() => setAll((l) => l.filter((f) => f.kind !== "leaving"))); }      // the words are the ones compared before: what differs from the chart still does
+      else { done.current = ""; drop(); }
+      const wait = AGAIN_MS[failed.current++]; if (wait) timer.current = setTimeout(compare, wait); return; }
     failed.current = 0; done.current = mine; known.current = facts; whenFree(() => { if (now.current === mine) setAll(facts); });
     if (anew.current) timer.current = setTimeout(compare, 100);      // the chart was read again while this answer was on its way
   }, [id]);
   useEffect(() => { if (!body) { setAll([]); done.current = ""; return; } failed.current = 0; timer.current = setTimeout(compare, SETTLE_MS); return () => clearTimeout(timer.current); }, [body, compare]);
   // What is still open changes without a word: a scan is read, a visit is booked. So with a note the server is asked again whenever the page has read the chart again.
   const chart = w.note ? w.enc : null;
-  useEffect(() => { if (!chart || !done.current) return; anew.current = true; const t = setTimeout(compare, 100); return () => clearTimeout(t); }, [chart, compare]);
+  useEffect(() => {
+    if (!chart || !now.current) return;
+    anew.current = true; failed.current = 0; clearTimeout(timer.current); timer.current = setTimeout(compare, now.current === done.current ? 100 : SETTLE_MS);      // never half a word
+    return () => clearTimeout(timer.current);
+  }, [chart, compare]);
   const facts = all.filter((f) => !seen.has(f.id));
   stands.current = facts; away.current = seen;
   const fresh = facts.filter((f) => f.kind !== "leaving" && !said.current.has(f.id)).map((f) => f.id).join(" ");
@@ -59,8 +67,8 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, qu
   const current = useCallback(async (ms: number): Promise<Fact[]> => {
     const mine = now.current;
     if (!mine || !id) return [];
-    const old = mine === done.current ? known.current.filter((f) => f.kind !== "leaving") : [];      // these follow from the words alone; what is still open may be done by now
-    const got = await Promise.race([listen(id, mine).then((x) => x.facts, () => old), new Promise<Fact[]>((ok) => setTimeout(ok, ms, old))]);
+    const same = mine === done.current, old = same ? known.current.filter((f) => f.kind !== "leaving") : [];      // these follow from the words alone; what is still open may be done by now
+    const got = await Promise.race([listen(id, mine).then((x) => x.facts, () => old), new Promise<Fact[]>((ok) => setTimeout(ok, same ? Math.min(ms, KNOWN_MS) : ms, old))]);
     return got.filter((f) => !away.current.has(f.id));
   }, [id]);
   return { facts, current, dismiss: (f: Fact) => setSeen((s) => new Set(s).add(f.id)) };
