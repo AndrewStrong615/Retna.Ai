@@ -163,6 +163,13 @@ def test_one_thing_by_two_names(pair):
     assert bool(r["chart"]) != (pair in NAMES["missed"]), r
 
 
+@pytest.mark.parametrize("pair", NAMES["other"])
+def test_another_thing_is_not_brought(pair):
+    asked, says = pair.split("|")
+    r = ask(asked + "?", chart(problems=[dict(problem_id=1, code=None, description=says, eye="NA", status="active", recorded_at=T(2024, 1, 1), encounter_id=None)]))
+    assert not r["chart"], r
+
+
 def test_no_name_is_found_in_the_small_words():
     """"ON" is optic neuritis and stands in "On the list since": such a name would find every line."""
     for rx, find in look_up.SAME:
