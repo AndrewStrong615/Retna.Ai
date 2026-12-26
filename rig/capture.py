@@ -222,6 +222,8 @@ class Camera:
         c = dict(controls)
         if "AfMode" in c:                        # our json stores "manual"; libcamera wants its enum
             c["AfMode"] = lc.AfModeEnum.Manual
+        if self.lens_range() is None:            # a camera with fixed focus: picamera2 refuses these two controls
+            c.pop("AfMode", None), c.pop("LensPosition", None)
         self.cam.set_controls(c)
         for _ in range(SETTLE_FRAMES if settle else 0):
             self.cam.capture_metadata()

@@ -9,7 +9,7 @@ What runs where:
 
 | Step | Program | Where |
 |---|---|---|
-| **Do the real parts work?** Camera, screen, flash, buttons, halo, buzzer | `rig/device_test.py` | Pi |
+| **Do the real parts work?** Camera, screen, flash | `rig/device_test.py` | Pi |
 | Camera and light: focus, lock exposure and white balance, take photos | `rig/capture.py` | Pi (laptop: `--fake`) |
 | Find the aerial-image circle once | `rig/crop.py calibrate` | Pi or laptop |
 | Crop, preprocess, model, quality gate, answer | `rig/pi_screen.py` | Pi (laptop works too) |
@@ -82,12 +82,12 @@ Light test: `python -c "from gpiozero import LED; import time; l = LED(12); l.on
 ```bash
 cd ~/Retna.Ai && git pull && source ~/rig-venv/bin/activate
 sudo systemctl stop aetheris-ui            # only if the device's screen program starts by itself (it holds the pins)
-python rig/device_test.py                  # everything; or name parts: python rig/device_test.py camera screen ui flash
+python rig/device_test.py                  # camera, screen, flash; or name parts: python rig/device_test.py camera flash
 ```
 
 It takes a photo, puts a test picture and then the device's own screens on the LCD (the last one with the live camera
-picture), fires the white LED twice and measures from the photos whether it lit up, then tries the two buttons, the
-halo ring and the buzzer. It asks you what it cannot see itself (y / n / x = not connected, Enter = not sure). Each part ends as WORKS, BROKEN, NOT CONNECTED or
+picture), fires the white LED twice and measures from the photos whether it lit up. The handheld's extra parts are tested only
+when named: `python rig/device_test.py buttons halo buzzer`. It asks you what it cannot see itself (y / n / x = not connected, Enter = not sure). Each part ends as WORKS, BROKEN, NOT CONNECTED or
 NOT SURE, with the wire or setting to check. Report and photos: `~/aetheris_tests/<date-time>/`.
 The flash waits until you press Enter: point it at a wall or a print, **never at an eye**. With the light-safety board
 add `--aim-pin 13`: the board's timers are then tested first. The `check` commands of the other programs use pretend
