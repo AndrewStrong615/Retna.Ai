@@ -3,23 +3,25 @@
 // What the visit already holds is named by the server and must be seen before it goes through; nothing is erased.
 import { useState } from "react";
 import { api, errText, go } from "@/lib/api";
+import { Modal } from "@/components/encounter/Modal";
 import { leaveAnyway } from "@/lib/keys";
 import { unsaved as unsavedReads } from "@/components/ScanReads";
 
 const REASONS = ["Opened by mistake", "Wrong patient", "Duplicate visit", "Patient was not seen"];
 export const CLOSED = ["signed", "billed", "cancelled"];
 
-export function CancelVisit({ id, unsaved, busy }: { id: string; unsaved: boolean; busy: boolean }) {
-  const [open, setOpen] = useState(false), [reason, setReason] = useState(""), [other, setOther] = useState(false);
+/** `onClose`: opened from a menu, in a window of its own (`shown`); without it, its own button under the visit. */
+export function CancelVisit({ id, unsaved, busy, shown, onClose }: { id: string; unsaved: boolean; busy: boolean; shown?: boolean; onClose?: () => void }) {
+  const [mine, setOpen] = useState(false), open = onClose ? !!shown : mine, close = () => { setOpen(false); onClose?.(); setHas([]); setErr(""); }, [reason, setReason] = useState(""), [other, setOther] = useState(false);
   const [has, setHas] = useState<string[]>([]), [err, setErr] = useState(""), [sending, setSending] = useState(false);
   const cancel = async () => {
     setSending(true); setErr("");
     try { await api(`/encounters/${id}/cancel`, { body: { reason: reason.trim(), seen: has } }); leaveAnyway(); go("/worklist"); }
     catch (x: any) { setSending(false); if (x.detail?.code === "has_content") setHas(x.detail.has); else setErr(errText(x)); }
   };
-  if (!open) return <p className="muted small"><button className="link" onClick={() => setOpen(true)} disabled={busy} data-testid="cancel-open">Opened by mistake? Cancel this visit</button></p>;
-  return (
-    <section className="card" aria-label="Cancel this visit" data-testid="cancel-visit">
+  if (!open) return onClose ? null : <p className="muted small"><button className="link" onClick={() => setOpen(true)} disabled={busy} data-testid="cancel-open">Opened by mistake? Cancel this visit</button></p>;
+  const form = (
+    <section className={onClose ? undefined : "card"} aria-label="Cancel this visit" data-testid="cancel-visit">
       <h2>Cancel this visit</h2>
       <p className="muted">It leaves every list and cannot be reopened, signed or billed. Whatever was entered stays on record, marked cancelled; images stay with the patient. If it came from a booking, the front desk gets the booking back.</p>
       <div className="row" role="group" aria-label="Reason">
@@ -33,8 +35,9 @@ export function CancelVisit({ id, unsaved, busy }: { id: string; unsaved: boolea
       {err && <p className="bad" role="alert">{err}</p>}
       <div className="row" style={{ marginTop: 10 }}>
         <button className="primary" onClick={cancel} disabled={busy || sending || reason.trim().length < 3} data-testid="cancel-confirm">{sending ? "Cancelling…" : has.length ? "Cancel it anyway" : "Cancel visit"}</button>
-        <button onClick={() => { setOpen(false); setHas([]); setErr(""); }} disabled={sending}>Keep the visit</button></div>
+        <button onClick={close} disabled={sending}>Keep the visit</button></div>
     </section>);
+  return onClose ? <Modal label="Cancel this visit" narrow onClose={() => { if (!sending) close(); }}>{form}</Modal> : form;
 }
 
 // Shown in place of the signed note.

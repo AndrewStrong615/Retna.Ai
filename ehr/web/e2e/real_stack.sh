@@ -14,7 +14,7 @@ API_PORT=${API_PORT:-8000}; WEB_PORT=${WEB_PORT:-3000}
 LOGS=${E2E_LOGS:-/tmp/e2e-real-logs}; mkdir -p "$LOGS"
 pids=()
 # each server runs in its own process group (setsid), so the whole group (npx -> next-server) is stopped at exit
-trap 'for p in "${pids[@]}"; do kill -- -"$p" 2>/dev/null || true; done' EXIT
+trap 'r=$?; [ $r = 0 ] || tail -n 25 "$LOGS/api.log" 2>/dev/null; for p in "${pids[@]}"; do kill -- -"$p" 2>/dev/null || true; done' EXIT
 
 psql "$ADMIN" -q -c "DROP DATABASE IF EXISTS ehr_e2e WITH (FORCE)" -c "CREATE DATABASE ehr_e2e"
 (cd ../backend && EHR_DEMO_TIME_ZONE=UTC python -c "from app import migrate, seed; migrate.migrate('$OWNER'); seed.seed('$OWNER')")

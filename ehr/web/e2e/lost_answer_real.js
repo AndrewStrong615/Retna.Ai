@@ -64,7 +64,7 @@ async function apiLogin(seeded) {
     await b.click();
     if (await page.locator('[data-testid=workspace]').count()) await pressSign(page);
   };
-  const open = async (E) => { await page.goto(WEB + '/visit?id=' + E); await page.locator('[data-testid=review-sign], button:has-text("Review & Sign")').first().waitFor(); await page.waitForTimeout(2500); };
+  const open = async (E) => { await page.goto(WEB + '/visit?id=' + E); await page.locator('[data-testid=review-sign], button:has-text("Review & Sign")').first().waitFor({ state: 'attached' }); await page.waitForTimeout(2500); };
   const text = () => page.innerText('body');
   const says = async (rx, msg) => { for (let i = 0; i < 150; i++) { if (rx.test(await text())) return check(true, msg); await sleep(100); } throw new Error('FAILED: ' + msg + '\n' + (await text()).slice(0, 3000)); };
   const status = async (E) => (await api(`/encounters/${E}`, { token: prov })).status;

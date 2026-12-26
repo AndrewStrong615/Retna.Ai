@@ -1,10 +1,9 @@
 "use client";
 // What came before this visit: the last visit and its plan, treatments per eye, and what is still open. Before there is a note it stands in
 // the middle of the page (`wide`), because that is what the physician reads at the door; with a note it moves beside it.
-// Problems, medications and allergies are in the header, once. The whole record is one link away.
+// Problems, medications and allergies are in the header, once. The whole record is one press away, in the menu beside the name.
 import { Fragment, type ReactNode } from "react";
 import { EYE } from "@/components/Shell";
-import { link } from "@/lib/api";
 import { dateWords, dueWords } from "@/lib/time";
 import { byEye, daysBetween, span } from "@/lib/encounter/treatments";
 import { TreatmentHistory } from "@/components/Treatments";
@@ -54,8 +53,7 @@ export function Context({ enc, wide, recalls, top }: { enc: any; wide?: boolean;
         {ctx.previous.slice(1).flatMap((p: any) => (p.amendments ?? []).map((a: any) => <p key={p.encounter_id + a.at} data-testid="ctx-amended"><b>Visit of {dateWords(p.date_of_service)}, amended {dateWords(a.at)}:</b> {a.text}</p>))}
         {ctx.previous.length > 1 && <details><summary>Earlier visits</summary>
           {ctx.previous.slice(1).map((p: any) => <div key={p.encounter_id} className="item"><b>{dateWords(p.date_of_service)}</b> {p.assessment_text} <span className="src">{p.provider}</span>
-            {p.plan_text && <div><b>Plan</b> {p.plan_text}</div>}</div>)}</details>}
-        <a className="btn" href={link(`/patient?id=${enc.patient_id}`)}>Open full chart</a></div>
+            {p.plan_text && <div><b>Plan</b> {p.plan_text}</div>}</div>)}</details>}</div>
     </section>
   );
 }

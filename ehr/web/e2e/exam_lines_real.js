@@ -9,7 +9,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { visitScreen } = require('./visit');
+const { visitScreen, menuItems } = require('./visit');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
@@ -83,15 +83,15 @@ async function apiLogin(seeded) {
       check(await card.locator('li').count() === 1 && /deep and quiet/.test(await row('anterior_chamber').innerText()) && await file.isDisabled(), 'the line left over is still asked about');
       check(!/drusen/.test((await t('unasked').allInnerTexts()).join(' ')), 'what was filed is not listed as "not in the note"');
       // typed meanwhile: never overwritten, and that eye is not offered any more
-      await page.locator('#exam-all').click(); await field('anterior_chamber_od').fill('1+ cell'); await field('anterior_chamber_od').blur();
+      await page.getByTestId('exam-menu').click(); await page.locator('#exam-all').click(); await field('anterior_chamber_od').fill('1+ cell'); await field('anterior_chamber_od').blur();
       await page.waitForFunction(() => { const b = [...document.querySelectorAll('li[data-structure=anterior_chamber] button')]; return b.length === 1 && b[0].textContent === 'Left' && !b[0].disabled; });
       check(await file.isDisabled() && /Choose the eye/.test(await file.innerText()), 'with nothing picked there is nothing to press');
       check(true, 'an eye that was typed in is not offered any more');
       await row('anterior_chamber').getByRole('button', { name: 'Left' }).click(); await file.click(); await page.waitForFunction(() => document.querySelector('#f-anterior_chamber_os')?.value); await steady();
       check(await val('anterior_chamber_od') === '1+ cell' && await val('anterior_chamber_os') === 'deep and quiet', 'the other eye was filed, the typed one stands');
       // ---- 4. the rest by hand
-      await page.locator('#exam-all').click(); await card.getByTestId('edit-item').click(); await page.waitForTimeout(100);
-      check(await page.locator('#exam-all').getAttribute('aria-pressed') === 'true' && await field('optic_nerve_od').count() === 1, '"Write it yourself" opens the whole exam');
+      await page.getByTestId('exam-menu').click(); await page.locator('#exam-all').click(); await card.getByTestId('edit-item').click(); await page.waitForTimeout(100);
+      check((await menuItems(page, 'exam-menu')).some((x) => /every exam field/.test(x.text) && x.on === 'true') && await field('optic_nerve_od').count() === 1, '"Write it yourself" opens the whole exam');
       check(await page.evaluate(() => !/^f-/.test(document.activeElement?.id ?? '')), 'the cursor stands in no field while the eye is not known');
       for (const e of ['od', 'os']) { await field('optic_nerve_' + e).fill('0.3, pink and sharp'); await field('optic_nerve_' + e).blur(); }
       await steady().catch(() => {}); await shot('after');

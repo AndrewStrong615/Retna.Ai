@@ -186,14 +186,14 @@ const FAKE_EARS = () => {
     await item.waitFor(); check(/timolol/.test(await item.innerText()) && await page.locator('[data-testid=review-sign]').isDisabled(), 'the dictated note was replaced by one from a conversation: its words are asked about, not gone');
     // the conversation's words never go into a note made by /process: the server could not erase that one
     check(!await page.locator('[data-testid=more-again]').count() && /write into it/.test(await item.innerText()), 'a note from a conversation is not made again from the box: the words are written in by hand');
-    await page.click('[data-testid=amb-dictate]'); await page.waitForSelector('[data-testid=from-recording]');
+    await page.click('[data-testid=amb-dictate]'); await page.waitForSelector('[data-testid=from-recording]'); await page.focus('#tx');
     check(!await page.locator('[data-testid=structure]').count(), 'nor from the dictation panel'); check(!await page.locator('#tx').isEditable(), 'what was said in the conversation is not edited there either: corrections belong in the note'); await page.click('[data-testid=amb-back]');
     await page.waitForTimeout(1000); await page.goto(`${WEB}/visit?id=${K}&view=classic`); const again = page.locator('button.big:has-text("structure")'); await again.waitFor(); await page.waitForSelector('text=Draft note');
     check(await again.isDisabled(), 'nor on the old visit screen');
     await page.goto(`${WEB}/visit?id=${K}`); await page.waitForSelector('[data-testid=amb-withdraw]');
     await page.click('[data-testid=amb-withdraw]'); await page.click('[data-testid=amb-end-confirm]'); await page.waitForSelector('[data-testid=amb-ended]'); await page.waitForTimeout(1500);
     check(sql(`SELECT count(*) FROM notes WHERE encounter_id = '${K}' AND kind = 'ai_draft' AND (transcript ~ 'Cornea' OR content::text ~* 'cornea clear')`) === '0', 'consent withdrawn: no draft on the server holds the conversation');
-    await page.click('[data-testid=amb-dictate]'); await page.waitForSelector('[data-testid=structure]');
+    await page.click('[data-testid=amb-dictate]'); await page.waitForSelector('#tx:not([readonly])');      // "Make the note again" comes with the cursor in the words
     await page.fill('#tx', 'Lens clear OU. Assessment: cataract OU.'); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=from-recording]', { state: 'detached' });
     check(await page.locator('[data-testid=structure]').isEnabled(), 'and a note can be made by dictation again');
 

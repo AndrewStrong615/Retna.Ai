@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ASSISTANT_PATIENT } from "@/lib/demo";
 import { ASSISTANT_ENABLED, WORKSPACE_ENABLED } from "@/lib/encounter/flag";
+import { Menu, MenuItem } from "@/components/encounter/Menu";
 import { engineState, kept, NOT_HERE, NOT_KEPT } from "@/lib/demo_engine";
 
 // Everything a visitor could look for and not find. A part that is added to the demo leaves this sentence.
@@ -26,14 +27,14 @@ export const READY: [string, string][] = [
 const FOR_ASSISTANT: [string, string] = ["For the assistant: differs from the chart",
   "Glaucoma follow-up. No known allergies. Cornea clear both eyes. Lens OS 2+ nuclear sclerosis. Optic nerve OD 0.6 cup, OS 0.55 cup. Assessment: mild open angle glaucoma both eyes. Plan: start timolol 0.5% both eyes twice daily."];
 export function ReadyDictations({ onPick, patient }: { onPick: (text: string) => void; patient?: string }) {
-  return <p className="small ready" data-testid="ready-dictations">Or try one that is ready: {[...(patient === ASSISTANT_PATIENT ? [FOR_ASSISTANT] : []), ...READY].map(([name, text]) => <button key={name} type="button" className="mini" onClick={() => onPick(text)}>{name}</button>)}</p>;
+  return <div className="ready"><Menu label="Dictations to try" text="Try an example" left testId="ready-dictations">{[...(patient === ASSISTANT_PATIENT ? [FOR_ASSISTANT] : []), ...READY].map(([name, text]) => <MenuItem key={name} onClick={() => onPick(text)}>{name}</MenuItem>)}</Menu></div>;
 }
 
 // The visit assistant without a microphone: the same questions as spoken ones. Which patient it knows most about stands in lib/demo.ts (ASSISTANT_PATIENT).
 const ASK = ["last pressure, right eye?", "allergies?", "last injection?", "last visit?", "why was timolol stopped?", "can she take Diamox?", "which pressure drops are left?", "show the patient the pressure"];
 /** Where to try it. */
 export const AssistantHint = () => ASSISTANT_ENABLED && WORKSPACE_ENABLED
-  ? <p className="muted sm" data-testid="assistant-hint">New here: the visit assistant. Open Nora Examplewood and press “Turn on the assistant”.</p> : null;
+  ? <p className="muted sm" data-testid="assistant-hint">New here: the visit assistant. Open Nora Examplewood and press “Start”.</p> : null;
 export function AskByPress({ a, live }: { a: { press: (words: string, live: boolean) => void }; live: boolean }) {
-  return <p className="small ready" data-testid="ask-by-press">Or press a question: {ASK.map((q) => <button key={q} type="button" className="mini" onClick={() => a.press(`Chart, ${q}`, live)}>{q[0].toUpperCase() + q.slice(1)}</button>)}</p>;
+  return <p className="small ready" data-testid="ask-by-press">{ASK.map((q) => <button key={q} type="button" className="mini" onClick={() => a.press(`Chart, ${q}`, live)}>{q[0].toUpperCase() + q.slice(1)}</button>)}</p>;
 }

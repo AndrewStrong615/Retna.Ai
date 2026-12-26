@@ -21,7 +21,7 @@ const SAID: Record<string, RegExp> = { OD: /\bright\b|\bOD\b/i, OS: /\bleft\b|\b
 // the eye after a name, unless the name says exactly that eye already ("Exudative AMD left eye"; "right greater than left" keeps its mark)
 const eyeOf = (x: any, text: string) => x.eye && x.eye !== "NA" && Object.keys(SAID).filter((e) => SAID[e].test(text)).join() !== x.eye ? <> <EyeB eye={x.eye} /></> : null;
 
-export function Header({ enc, open, secs, provider, refresh }: { enc: any; open: boolean; secs: number; provider: boolean; refresh: (background?: boolean) => unknown }) {
+export function Header({ enc, open, secs, provider, refresh, menu }: { enc: any; open: boolean; secs: number; provider: boolean; /** what is needed rarely: one small button beside the name */ menu: React.ReactNode; refresh: (background?: boolean) => unknown }) {
   const ctx = enc.context, age = ageOn(enc.dob), none = saidNone(ctx, "allergies"), noMeds = saidNone(ctx, "medications");
   const status = enc.status === "cancelled" ? "Cancelled" : !open ? (enc.status === "billed" ? "Signed · billed" : "Signed") : enc.intake_done_at ? null : "Intake not finished";
   const born = enc.dob ? new Date(enc.dob + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : null;
@@ -36,6 +36,7 @@ export function Header({ enc, open, secs, provider, refresh }: { enc: any; open:
           <p className="reason">{day !== today && <b className={open ? "warn" : ""} data-testid="visit-day">Visit of {dateWords(day)} · </b>}<span className="sr">Reason for visit: </span>{enc.chief_complaint ?? <i className="missing">no reason given</i>}</p></div>
         {status && <span className={"pill " + (open ? "warn" : "")} data-testid="status">{status}</span>}
         {open && provider && <span className="tmr" title="Your active time on this visit, counted only while this page is visible and in use">{mmss(secs)}</span>}
+        {menu}
       </div>
       {open && <UrgentLine enc={enc} provider={provider} refresh={refresh} />}
       <div className={"allergy " + (ctx.allergies.length ? "bad" : none ? "calm" : "warn")} data-testid="allergies">

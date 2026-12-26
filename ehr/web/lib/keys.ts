@@ -16,8 +16,8 @@ export function typingIn(t: EventTarget | null): boolean {
 /** A held key gives one answer: for the buttons of a dialog. */
 export const noRepeat = (e: { repeat: boolean; key: string; preventDefault: () => void }) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); };
 
-// An open modal dialog anywhere on the page (portals included).
-export const dialogOpen = () => typeof document !== "undefined" && !!document.querySelector("[aria-modal=true]");
+// An open modal dialog anywhere on the page (portals included), or an open menu (components/encounter/Menu.tsx).
+export const dialogOpen = () => typeof document !== "undefined" && !!document.querySelector("[aria-modal=true],[data-menu]");
 
 type Opts = { allowTyping?: boolean; allowModifiers?: boolean };
 // true = leave the key alone. allowTyping: the shortcut also works from inside a field (Ctrl/Cmd K, Ctrl/Cmd Enter).

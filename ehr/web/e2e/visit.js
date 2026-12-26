@@ -30,13 +30,13 @@ async function pressSign(page) {
 }
 
 // The visit assistant (built in only with NEXT_PUBLIC_ASSISTANT=1) and the dictation are one thing: one button turns it on and opens the one microphone, which is closed again here
-// (a script that dictates presses `dict-toggle` itself). The loudspeaker beside the line says whether answers are read aloud.
+// (a script that dictates presses `dict-toggle` itself). Whether answers are read aloud is an item of the menu in its line.
 async function assistant(page, want) {
   const at = page.getByTestId('assistant'), mode = () => at.getAttribute('data-mode'), mic = page.getByTestId('dict-toggle'); await at.waitFor();
-  if (want === 'off') { if (await mode() !== 'off') { await page.getByTestId('assistant-off').click(); await page.waitForTimeout(500); } }      // (a second press within half a second is a double click)
+  if (want === 'off') { if (await mode() !== 'off') { await inMenu(page, 'assistant-menu', 'assistant-off'); await page.waitForTimeout(500); } }      // (a second press within half a second is a double click)
   else {
     if (await mode() === 'off') { const was = /^Stop/.test(await mic.innerText()); await page.getByTestId('assistant-on').click(); if (!was) await micOff(page); }
-    if (await mode() !== want) await page.getByTestId('assistant-sound').click(); await page.keyboard.press('Escape'); }
+    if (await mode() !== want) await inMenu(page, 'assistant-menu', 'assistant-sound'); await page.keyboard.press('Escape'); }
   if (await mode() !== want) throw new Error(`FAILED: the assistant is ${await mode()}, not ${want}`);
 }
 async function micOff(page) {
@@ -46,6 +46,14 @@ async function micOff(page) {
   await page.waitForTimeout(500);      // Start pressed right behind Stop would be the second half of a double click
 }
 // The part below its line: questions to press, the last answer, what was asked before.
-async function assistantOpen(page) { if (!await page.getByTestId('ask-drop').count()) await page.getByTestId('ask-box').click(); await page.getByTestId('ask-drop').waitFor(); }
+async function assistantOpen(page) { if (!await page.locator('.askdrop .quick').count()) await page.getByTestId('ask-box').click(); await page.locator('.askdrop .quick').waitFor(); }
+// What is needed rarely stands in a menu (components/encounter/Menu.tsx): press the menu's button, then the item. On the old visit screen the same button stands on the page itself.
+async function inMenu(page, name, item) {
+  await page.locator(`[data-testid=${name}], [data-testid=${item}]`).first().waitFor();
+  if (!await page.getByTestId(item).count()) await page.getByTestId(name).click();
+  await page.getByTestId(item).click();
+}
+// what stands in a menu, without pressing any of it
+async function menuItems(page, name) { await page.getByTestId(name).click(); const all = await page.locator('[data-menu] [role^=menuitem]').evaluateAll((e) => e.map((x) => ({ id: x.dataset.testid, text: x.innerText, off: !!x.disabled, on: x.getAttribute('aria-checked') }))); await page.keyboard.press('Escape'); return all; }
 
-module.exports = { visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen, micOff };
+module.exports = { visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen, micOff, inMenu, menuItems };

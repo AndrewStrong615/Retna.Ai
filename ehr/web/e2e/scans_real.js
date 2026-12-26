@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { inMenu } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -270,7 +271,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await page.locator('[data-testid=dictation] textarea').fill('');
   const E9 = await visit(), cL = await scan('oct_macula', 'OS', E9);
   await page.goto(`${WEB}/visit?id=${E9}`); await pictures(page, cL);
-  await box(page, cL).fill('typed'); await page.getByTestId('cancel-open').click();
+  await box(page, cL).fill('typed'); await inMenu(page, 'visit-menu', 'cancel-open');
   check(/not saved will be lost/.test(await page.getByTestId('cancel-visit').innerText()), 'cancelling the visit says that typed words are lost');
   await box(page, cL).fill('');
   const E8 = await visit();

@@ -11,7 +11,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { visitScreen, pressSign } = require('./visit');
+const { visitScreen, pressSign, inMenu } = require('./visit');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
@@ -144,7 +144,7 @@ async function apiLogin(seeded) {
     await box().fill('Lens OS clear. Assessment: cataract OD. Plan: return 1 year.'); await other().waitFor(); await other().getByRole('button').click();
     await until(async () => /year\.$/.test(await kept(D)), 'the first one brings it in'); await box().fill('Lens OS clear. Assessment: cataract OD. Plan: return 1 year. Vitreous syneresis OD.');
     await page.route('**/process', (r) => r.abort()); await make().click(); await page.waitForTimeout(600); check(await kept(D) === await box().inputValue(), 'the note is asked for: the latest wording is kept first'); await page.unroute('**/process');
-    if (isNew) await page.getByTestId('structure').waitFor(); await make().click(); await noted();
+    if (isNew) { await page.waitForFunction(() => !document.querySelector('[data-testid=structure]')?.disabled, null, { timeout: 40000 }); if (await make().count()) await make().click(); } else await make().click(); await noted();      // the page may have asked again by itself meanwhile, and the note is there
     await box(two).fill('Vitreous syneresis OD. PVD OD.'); await until(async () => /PVD/.test(await kept(D)), 'the second window has no note yet and says more'); await two.close();
     await crash(D); await more().waitFor(); check(/Vitreous syneresis OD\.\nPVD OD\.$/.test(await box().inputValue()), 'opened again: only what is not in the note stands behind it');
     const three = await tab(D); await box(three).fill(await box(three).inputValue() + ' Drusen OS.'); await until(async () => /Drusen/.test(await kept(D)), 'a third window adds to it');
@@ -158,7 +158,7 @@ async function apiLogin(seeded) {
 
     // ---- cancelling names them
     await page.close({ runBeforeUnload: false }); page = await tab(B);
-    await page.getByTestId('cancel-open').click(); await page.click('button:has-text("Duplicate visit")'); await page.getByTestId('cancel-confirm').click();
+    await inMenu(page, 'visit-menu', 'cancel-open'); await page.click('button:has-text("Duplicate visit")'); await page.getByTestId('cancel-confirm').click();
     check(/dictated words/.test(await page.getByTestId('cancel-has').innerText()), 'cancelling the visit names the dictated words before it goes through');
     check(!errs.length, 'no page errors ' + errs.join('; '));
   } catch (e) { await page.screenshot({ path: `${SHOTS}/words_saved_failed.png`, fullPage: true }).catch(() => {}); throw e; } finally { await browser.close(); }

@@ -71,7 +71,7 @@ async function confirmAll(p) {
   };
   const tasks = async (E) => (await api('/tasks', { token: desk })).filter((t) => t.encounter_id === E && t.kind === 'letter');
   const doc = await signIn(browser, 'provider@demo.example');
-  const openVisit = async (E) => { await doc.goto(`${WEB}/visit?id=${E}`); await doc.locator('[data-testid=review-sign]').waitFor(); await confirmAll(doc); await doc.locator('[data-testid=review-sign]:not([disabled])').waitFor(); };
+  const openVisit = async (E) => { await doc.goto(`${WEB}/visit?id=${E}`); await doc.locator('[data-testid=review-sign]').waitFor({ state: 'attached' }); await confirmAll(doc); await doc.locator('[data-testid=review-sign]:not([disabled])').waitFor(); };
   const SAID = 'IOP 14 OD, 15 OS. Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor, letter to primary care, return in 1 year.';
 
   // ---- dictated: two presses sign it, as without a letter

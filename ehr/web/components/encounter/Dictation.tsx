@@ -53,13 +53,16 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
   // Words that are in no note yet and still need a decision (a passage without words, a name that may be a drug): first answered, then the note is made.
   const from = w.note && w.transcript.startsWith(w.made) ? w.made.length : 0, unclear = !w.fromRecording && dict.asks(w.transcript, from).length > 0;
   const run = () => { if (unclear && !dict.pending) { setConfirm(false); return; } if (w.note && w.corrections > 0 && !confirm) { setConfirm(true); return; } setConfirm(false); if (dict.pending) onFinish(); else w.structure(); };
+  // Making the note anew replaces it, so once there is a note its button waits until somebody has gone to the dictated words (new words are added in the review instead).
+  // From then on the box also keeps its larger size: if it shrank when the cursor left it, everything below would jump away under the press that made it leave.
+  const [at, setAt] = useState<string | null>(null), anew = !w.note || at === w.made || confirm || busy || !w.transcript.startsWith(w.made), went = () => setAt(w.made);
   const lost = !!w.gen.unknown;
   const words = w.transcript.trim() ? w.transcript.trim().split(/\s+/).length : 0;
   const state = <span className={"rec-state" + (TELL.includes(phase) ? "" : " sr")} role="status" aria-live="polite"><span className={"dot" + (phase === "recording" ? " live" : "")} /> <span data-testid="phase">{PHASE_TEXT[phase]}</span>{phase === "recording" && !panel && ` ${mmss(recSecs)}`}</span>;
-  const make = !w.fromRecording && (words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || !!onSkip || unclear} title={unclear ? "First answer the questions under the text" : undefined} data-testid="structure">
+  const make = !w.fromRecording && anew && (words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || !!onSkip || unclear} title={unclear ? "First answer the questions under the text" : undefined} data-testid="structure">
     {busy ? "Making the note…" : w.note ? "Make the note again" : "Make the note"}</button>;
   return (
-    <section className={"dict" + (compact ? " compact" : "") + (panel ? " joined" : "")} aria-label="Dictation" data-testid="dictation" data-phase={phase}>
+    <section className={"dict" + (compact ? " compact" : "") + (panel ? " joined" : "") + (at === w.made ? " went" : "") + (panel && !live && !words && !dict.pending ? " slim" : "")} aria-label="Dictation" data-testid="dictation" data-phase={phase}>
       {!panel && <><div className="dhead">
         <h2>{compact ? "Dictated" : "Dictate"}{compact && <span className="muted"> · {words} words</span>}</h2>{state}
       </div>
@@ -73,8 +76,8 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
       {!panel && <SpeechLoading dict={dict} />}
       <label htmlFor="tx" className="sr">Dictation text</label>
-      <div className={panel ? "wordrow" : undefined}><textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
-        placeholder={panel ? "What you say is written here, for example: Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: return in 6 months." + (helper.mode === "off" ? "" : "\nA question is answered and not written: “What was her last pressure?”") : "Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months."} />
+      <div className={panel ? "wordrow" : undefined}><textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onFocus={went} onChange={(e) => { went(); w.setText(e.target.value); }}
+        placeholder={panel ? !live ? "Your words appear here, or type." : helper.mode === "off" ? "What you say is written here." : "What you say is written here. A question like “What was her last pressure?” is answered instead." : "Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months."} />
         {panel && <div className="wside">{state}{make}</div>}</div>
       {panel && <SpeechLoading dict={dict} />}
       <WordsKept words={w.words} off={busy || signing} />

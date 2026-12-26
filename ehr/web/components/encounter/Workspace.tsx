@@ -20,6 +20,7 @@ import { EncounterImaging } from "./Imaging";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
 import { startWriting } from "./WriteRx";
+import { Menu, MenuItem, MenuLink } from "./Menu";
 import { CancelVisit, CancelledView } from "@/components/CancelVisit";
 import { saidAll, type Writing } from "@/lib/encounter/model";
 import { askBeforeLeaving } from "@/lib/keys";
@@ -57,6 +58,7 @@ function ConflictBanner({ w }: { w: ReturnType<typeof useEncounter> }) {
 function Inner({ id }: { id: string }) {
   const w = useEncounter(id);
   const helper = useAssistant(w), dict = useDictation(w.onCommit, helper.can ? helper.assist : undefined);
+  const [cancelling, setCancelling] = useState(false);
   const [finishing, setFinishing] = useState<false | "make" | "add" | "auto">(false);   // what happens once the last words are written down
   // Ambient conversation capture (flag + server capability). Its blockers join the ONE readiness answer, listed first.
   const amb = useAmbient({ enabled: AMBIENT_ENABLED, encounterId: id, open: w.open, provider: w.provider, note: w.note, edits: w.corrections, finalizeBasis: w.finalizeBasis, structure: w.structure, reloadLatest: w.reloadLatest, loadDraft: () => w.load() });
@@ -127,9 +129,12 @@ function Inner({ id }: { id: string }) {
   const side = w.open && (joined ? draft || amb.phase !== "off" : w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const review = <NoteReview w={w} writing={writing} setWriting={setWriting} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
-  const footer =
-      <footer className="quiet">{w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={dict.pending || w.gen.status === "processing" || w.sign.status === "submitting"} />}
-        <a className="btn" href={link(`/visit?id=${id}&view=classic`)}>Use the old visit screen</a></footer>;
+  const waits = dict.pending || w.gen.status === "processing" || w.sign.status === "submitting";
+  const menu = <Menu label="More for this visit" testId="visit-menu">
+    <MenuLink href={link(`/patient?id=${enc.patient_id}`)}>Open full chart</MenuLink>
+    {draft && <SaveExit w={w} />}
+    {w.open && w.provider && <MenuItem onClick={() => setCancelling(true)} disabled={waits} hint="Opened by mistake, or the patient was not seen" data-testid="cancel-open">Cancel this visit</MenuItem>}
+    <MenuLink href={link(`/visit?id=${id}&view=classic`)}>Use the old visit screen</MenuLink></Menu>;
   const center = (
     <div className="col-note">
       {w.open && amb.phase !== "off" && <IdentityBanner a={amb} enc={enc} />}
@@ -153,7 +158,7 @@ function Inner({ id }: { id: string }) {
       {(draft ? !mid : !w.open) && before}
     </div>);
   return (
-    <Shell wide right={draft ? <><SaveState w={w} /><SaveExit w={w} /></>
+    <Shell wide right={draft ? <SaveState w={w} />
       : w.open && w.dirty && w.words.trouble ? <span className="warn" role="status" data-testid="unsaved">Not saved on the server until you make the note.</span> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}>
       <div className="ws" data-testid="workspace" data-encounter={enc.encounter_id} data-patient={enc.patient_id} data-stage={!w.open ? "closed" : draft ? "note" : "before"}>
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
@@ -161,14 +166,15 @@ function Inner({ id }: { id: string }) {
         {joined && <Assistant a={helper} enc={enc} live={live} off={phase === "processing" || w.sign.status === "submitting"} mic={dict} beside={mid && side} made={!!w.note} words={dictation} start={start} once={once}
           button={(first, plain) => <MicButton w={w} dict={dict} phase={phase} onStart={() => once() && start()} onStop={() => once() && stopped()} secs={recSecs} first={first} plain={plain} />} />}
         <div className={mid ? "paperlay" + (side ? "" : joined ? " open" : " closed") : "onecol"}>
-          <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} />
+          <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} menu={menu} />
             {!mid && w.open && !joined && (!w.note || ambientOn) && dictation}{!mid && w.open && review}{!mid && evidence}
             {center}
-            {!mid && w.open && w.note && !joined && !ambientOn && dictation}{footer}</div>
+            {!mid && w.open && w.note && !joined && !ambientOn && dictation}</div>
           {mid && side && <aside className="margin" aria-label={joined ? "Review" : "Dictation and review"}>{!joined && dictation}{review}{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
         </div>
         {helper.shield && <div className="shield" />}{helper.facing && <ForPatient key={helper.facing.n} a={helper} enc={enc} f={helper.facing} />}
-        <ActionBar w={w} mic={!joined || (helper.mode === "off" && (live || !!w.note || !!w.transcript.trim()))} facts={helper.current} reminders={helper.reminders} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
+        {w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={waits} shown={cancelling} onClose={() => setCancelling(false)} />}
+        <ActionBar w={w} joined={joined} mic={!joined || (helper.mode === "off" && (live || !!w.note || !!w.transcript.trim()))} facts={helper.current} reminders={helper.reminders} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>
   );
