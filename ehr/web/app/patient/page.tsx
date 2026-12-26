@@ -69,7 +69,7 @@ export default function Chart() {
     .map((q: any) => [10 + (580 * q.i) / Math.max(iop.length - 1, 1), 110 - (Math.min(Math.max(q.v, 5), 35) - 5) * 3.3]);
   // the physician sees what is open and due with the medical story (DoctorChart); the biller's items and what is over stay in the boxes
   const doctor = role() === "provider", recalls = (p.recalls ?? []).filter((r: any) => !doctor || !["due", "scheduled"].includes(r.status));
-  const form = edit && <PatientDetails p={p} reload={load} close={() => setEdit(false)} done={(said) => { setEdit(false); setMsg(said); load(); }} />;
+  const form = edit && <PatientDetails p={p} reload={load} close={() => setEdit(false)} done={(said) => { setMsg(said); load().finally(() => setEdit(false)); }} />;      // it closes with the new details on the page: opened again a moment earlier, it showed the old ones
   const both = <><OtherChart pid={id} rows={p.other_charts} mixed={p.mixed_up} /><Before p={p} /><Joined p={p} reload={load} /></>;
   const contact = <p className="muted" style={{ margin: "0 0 16px" }}>{[...CONTACT, ...SHOWN, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${words(p[k])}`).join(" · ") || "No contact details yet."}</p>;
   const timeline = <div className="qlist">

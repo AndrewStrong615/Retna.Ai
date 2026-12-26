@@ -10,7 +10,7 @@ export type Eye = "OD" | "OS" | "OU" | null;                       // null: none
 export type Ask = { what: What; eye: Eye; ask?: string; patient?: true; quiet?: true };      // quiet: what is said aloud could be heard as the answer (the last injection, when somebody asks which eye is next)
 export type Found = Ask & { start: number; end: number; words: string };
 
-const HEY = "(?:(?:hey|ok|okay|hi)[ ,]+)?", WAKE = `${HEY}(?:charts?|charte|char|charred|chard|chart's|charge|shark)`;
+const HEY = "(?:(?:hey|ok|okay|hi)[ ,]+)?", WAKE = `${HEY}(?:charts?|charte|char|charred|charque|chard|chart's|charge|shark)`;
 const EYES: [RegExp, Eye][] = [
   [/\b(?:(?:in|of|for|on|from) )?(?:the )?(?:both eyes?|o ?u|each eye)\b/, "OU"],
   [/\b(?:(?:in|of|for|on|from) )?(?:the )?(?:(?:right|write|rite|ride|rate|wright) (?:eyes?|i|ey|hi)|o ?d)\b/, "OD"],   // how the speech engine writes "right eye"
@@ -167,8 +167,8 @@ const THINGS = new Set("pressure pressures iop iops tmax vision visions acuity o
 const SMALL = new Set("know get dilated dilate inject injected compare ratio cup disc let let's see say what when who why how did does do has have had was were is are we she he they i me my her his him their them the a an any in of for at on to from since before after until and or please show pull bring up open can could would will you last latest previous prior highest lowest target first ever next history trend file changed many long ago much far apart time times been still it done given treated start started stop stopped stopping starting switch switched put both right left eye eyes ou od os visual retinal macular fundus eyeball cataract glaucoma corneal nerve optic outside intravitreal steroid pressure's above below over under than write plan say measure measured take taken got get miss missed there one two three four five years year months month weeks week today yet".split(" "));
 SMALL.delete("one"); for (const w of ["take", "taken", "got", "yet", "put", "eyeball", "today", "still"]) SMALL.delete(w);      // "is there still ...", "what does she take": asked of the patient
 const known = (w: string) => SMALL.has(w) || THINGS.has(w) || PARTS.has(w);
-// "When did she stop timololol?": a slip of the engine in a long drug name. The answer then asks which drug was meant (Found.tsx)
-const meant = (t: string) => { const [p, more] = findNames(t); return p && !more && /^[a-z]{7,}$/i.test(p.heard) && p.options[0] && edits(p.heard.toLowerCase(), p.options[0].toLowerCase()) <= 2 ? p.heard.toLowerCase() : null; };
+// "When did she stop timololol?", "... timilaw?" (the engine writes it so about once in five times): a slip in a long drug name, a larger one only right behind "start" or "stop". The answer then asks which drug was meant (Found.tsx)
+const meant = (t: string) => { const [p, more] = findNames(t); return p && !more && /^[a-z]{7,}$/i.test(p.heard) && p.options[0] && edits(p.heard.toLowerCase(), p.options[0].toLowerCase()) <= (p.heard.slice(0, 3).toLowerCase() === p.options[0].slice(0, 3).toLowerCase() && /\b(?:start|stop)(?:p?ed|p?ing)? $/i.test(t.slice(0, p.start)) ? 3 : 2) ? p.heard.toLowerCase() : null; };
 /** The last sentence as a question to the assistant, though nobody said "chart". */
 export function plainly(text: string): Found | null {
   const m = /(?:^|[.?!\n\]]\s*)([^.?!\n\]]{8,160}[?.!])\s*$/.exec(titles(text)); if (!m) return null;
