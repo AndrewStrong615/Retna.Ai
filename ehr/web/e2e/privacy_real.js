@@ -68,6 +68,9 @@ function filesWith(dir, text) {
       window.fetch = async (...a) => { if (String(a[0]).endsWith('/auth/me')) { window.__asked = true; await answered; } return real(...a); };
     });
     const answer = () => page.evaluate(() => window.__answer?.()).catch(() => {});   // or the page has gone to sign-in by itself
+    // Putting a kept page back is reported as two navigations a millisecond apart. A question asked in between is lost ("Execution context was
+    // destroyed") although the page is there, so only then it is asked once more. The answer itself is never asked for twice.
+    const ask = async (fn) => { for (let i = 0; ; i++) try { return await page.evaluate(fn); } catch (e) { if (i >= 5 || !/context was destroyed/.test(e.message)) throw e; await page.waitForTimeout(50); } };
     await hold();
 
     await page.click('button:has-text("Sign out")');
@@ -80,7 +83,7 @@ function filesWith(dir, text) {
     // The next person presses Back, and the server has not answered yet who is signed in.
     const seen = () => page.locator('body').innerText().catch(() => '');   // innerText leaves out what is hidden
     await page.goBack({ waitUntil: 'commit' }).catch(() => {});
-    check(await page.evaluate(() => window.__same === true), 'Back after signing out: the browser put the old page back from memory');
+    check(await ask(() => window.__same === true), 'Back after signing out: the browser put the old page back from memory');
     let shown = false;
     for (let i = 0; i < 25 && !page.url().endsWith('/?ended=1'); i++) { if ((await seen()).includes(last)) shown = true; await page.waitForTimeout(100); }
     check(!shown, 'the patient was never on the screen');
@@ -102,8 +105,9 @@ function filesWith(dir, text) {
     await page.click('nav a:has-text("Tasks")');
     await page.waitForURL(/tasks/);
     await page.goBack({ waitUntil: 'commit' });
+    check(await ask(() => window.__same === true), 'Back while signed in: the browser put the old page back from memory');
     await page.keyboard.press('Control+k');   // shortcuts must not work on a page nobody can see yet
-    check(await page.evaluate(() => !!document.documentElement.dataset.covered && !document.querySelector('.palette')), 'covered: the keyboard does nothing');
+    check(await ask(() => !!document.documentElement.dataset.covered && !document.querySelector('.palette')), 'covered: the keyboard does nothing');
     await page.waitForFunction(() => window.__asked);
     check(!(await seen()).includes(last), 'and nothing shows until the server has said who is signed in');
     await answer();
