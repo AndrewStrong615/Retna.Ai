@@ -268,9 +268,15 @@ def random_chart(r: random.Random) -> dict:
     return db
 
 
-def test_random_charts(charts):
-    kinds = set()
-    for n in range(int(os.environ.get("CHARTS", 60))):
+# in parts of ten: one test with all of them ran past the two minutes after which a stuck test is reported (run_tests.sh)
+CHARTS, PART = int(os.environ.get("CHARTS", 60)), 10
+KINDS, RAN = set(), set()
+
+
+@pytest.mark.parametrize("first", range(0, CHARTS, PART))
+def test_random_charts(charts, first):
+    kinds = KINDS
+    for n in range(first, min(first + PART, CHARTS)):
         db = random_chart(random.Random(n + int(os.environ.get("SEED", 0))))
         charts.load(db)
         e, name = db["encounters"][-1]["encounter_id"], f"chart {n + int(os.environ.get('SEED', 0))}"
@@ -283,6 +289,13 @@ def test_random_charts(charts):
         # once there is a note, it is what counts (both have one, the same)
         body, _ = (notes_of(a, e, SAYS[1 + n % 3]) for a in (charts.real, charts.demo))
         kinds |= {f"note: {f.get('kind') or f['about']}" for f in charts.same(f"{name}: with a note", "POST", f"/encounters/{e}/listen", body)["facts"]}
+    RAN.add(first)
+
+
+def test_the_random_charts_held_every_kind_of_line():
+    if len(RAN) < len(range(0, CHARTS, PART)):
+        pytest.skip("only after all parts of test_random_charts")
+    kinds = KINDS
     assert {"watch", "added", "pressure", "missed", "Allergies", "Drug check", " lens", " last pressure", "Last injection", "note: leaving"} <= kinds, kinds
 
 
