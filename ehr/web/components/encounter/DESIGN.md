@@ -43,6 +43,11 @@ number, the intake banner (the pill and one line say it). The dark bar is hidden
 the first value named, this visit the large dot, a hairline for a treatment, a gap for a visit without the measurement. Nothing to press, no colour that judges, no line with fewer than three values, and one line of
 words under the cards that says how to read it. The same in words for a screen reader and on hover.
 
+**One next step (2026-12-26, "too many buttons").** The page shows the button for the next step and nothing else beside it; everything needed rarely stands behind one small button with three dots (`Menu.tsx`), one
+per place: beside the patient's name (full chart, save and leave, cancel this visit, the old screen), in the assistant's line (read aloud, ask by voice, turn off), at the exam (every field, the words it came from).
+"Review & sign" is not shown while something is open: "Go to first" stands in its place. "Make the note" is dark only while words wait, and the microphone steps back then. Warnings, differences from the chart, open
+questions and Stop are never folded away.
+
 **Measurements** (`e2e/encounter_ux.js`, same synthetic encounter, before = old build, after = this build; automation, NOT physician time):
 
 | | before | after |

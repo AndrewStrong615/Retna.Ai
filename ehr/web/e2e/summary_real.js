@@ -74,7 +74,7 @@ async function confirmAll(p) {
 
   // ---- the doctor signs as always: nothing about this page is asked
   const doc = await signIn(browser, 'provider@demo.example');
-  await doc.goto(`${WEB}/visit?id=${E}`); await doc.locator('[data-testid=review-sign]').waitFor();
+  await doc.goto(`${WEB}/visit?id=${E}`); await doc.locator('[data-testid=review-sign]').waitFor({ state: 'attached' });
   await doc.getByRole('button', { name: /^Prescribe timolol/ }).click(); await confirmAll(doc);
   await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await doc.getByTestId('sign-dialog').waitFor();
   check(!/take.?home|summary for the patient/i.test(await doc.getByTestId('sign-dialog').innerText()), 'the doctor is asked nothing about it');

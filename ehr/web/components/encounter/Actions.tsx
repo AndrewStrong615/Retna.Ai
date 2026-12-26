@@ -8,6 +8,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { dialogOpen, noRepeat, setBusy } from "@/lib/keys";
+import { MenuItem } from "./Menu";
 import { OtherChart } from "../JoinCharts";
 import { doneToday, drugsOpen, warnsOf } from "@/lib/encounter/treatments";
 import { claimCodes, type Write } from "@/lib/encounter/model";
@@ -58,8 +59,8 @@ function goToFirst(w: E) {
 // "Save & exit": shown at the right end of the top bar (beside the save state), not in the dark sign bar.
 export function SaveExit({ w }: { w: E }) {
   if (!w.open) return null;
-  return <button className="mini" disabled={w.mode !== "on" || !w.note || !!w.conflict || w.sign.status === "submitting" || !w.provider} onClick={() => w.saveAndExit()} data-testid="save-exit"
-    title={w.mode === "on" ? "" : "The server cannot keep a draft yet. Sign, or leave and unsaved edits are lost (you will be asked)."}>{w.status === "saving" ? "Saving…" : "Save & exit"}</button>;
+  return <MenuItem disabled={w.mode !== "on" || !w.note || !!w.conflict || w.sign.status === "submitting" || !w.provider} onClick={() => w.saveAndExit()} data-testid="save-exit"
+    title={w.mode === "on" ? "" : "The server cannot keep a draft yet. Sign, or leave and unsaved edits are lost (you will be asked)."}>Save and leave</MenuItem>;
 }
 
 // One coloured dot per thing left before signing: amber = review questions, blue = billing, red = clinical or server problems.
@@ -90,7 +91,7 @@ function dueNow(w: E): Due[] {
   return [...out.values()];
 }
 
-export function ActionBar({ w, mic, facts, reminders, onOpenNext, onWrite }: { w: E; /** its own way to the microphone: not where the one button stands in sight anyway */ mic: boolean; reminders: Reminder[]; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
+export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrite }: { w: E; /** its own way to the microphone: not where the one button stands in sight anyway */ mic: boolean; /** the assistant's line stands there: before there is a note this bar has nothing to add */ joined: boolean; reminders: Reminder[]; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
   const [dlg, setDlgState] = useState(false);
   // Injections without a drug when the dialog opened: they stay in the questions after the answer, so a wrong press can be put right there.
   const [drugAsks, setDrugAsks] = useState<number[]>([]), [answered, setAnswered] = useState(false), [words, setWords] = useState(false);
@@ -193,7 +194,7 @@ export function ActionBar({ w, mic, facts, reminders, onOpenNext, onWrite }: { w
   const fu = (w.enc.context?.recalls ?? []).filter((x: any) => w.fulfil?.has(x.recall_id));
   const [one, rest] = r.headline.split(/(?<=to resolve before signing)(?=:)/);   // one row: which kinds they are is said by the dots beside it, and read aloud
   return (
-    <div className="actions" role="region" aria-label="Encounter actions" data-testid="actions">
+    <div className={"actions" + (joined && w.open && !n && !mic ? " none" : "")} role="region" aria-label="Encounter actions" data-testid="actions">
       <div className="why2" aria-live="polite">
         {signed ? <b className="ok" data-testid="action-signed">Signed. This record is read-only.</b>
           : <>{w.provider && mic && <button className="mic" onClick={() => { const t = document.querySelector<HTMLButtonElement>("[data-testid=amb-pause],[data-testid=amb-resume],[data-testid=amb-start],[data-testid=dict-toggle]"); t?.scrollIntoView({ block: "center" }); t?.click(); }}
@@ -201,11 +202,12 @@ export function ActionBar({ w, mic, facts, reminders, onOpenNext, onWrite }: { w
             {work > 0 && <span className="dots" aria-hidden="true">{r.blockers.filter((b) => b.group !== "state").slice(0, 6).map((b, i) => <i key={i} className={b.group === "review" ? KIND_DOT[w.rows.find((x) => "review:" + x.id === b.id)?.kind ?? ""] ?? "" : DOT[b.group] ?? "r"} />)}</span>}
             {!r.ready && <span className={work ? "warn" : ""} data-testid="blocked-reason">{one}{rest && <span className="sr">{rest}</span>}</span>}
             {r.ready && <span className="ok" data-testid="ready">Ready to sign.</span>}
-            {work > 0 && <button className="link" onClick={() => goToFirst(w)} data-testid="next-blocker">Go to first</button>}
+            {work > 0 && <button className="link go" onClick={() => goToFirst(w)} data-testid="next-blocker">Go to first</button>}
             {n && <><span className="g" aria-hidden="true">·</span><span className="g codes" title="Codes on the claim">{[...claimCodes(n.billing), ...n.billing.icd10_codes.map((d) => d.code)].filter(Boolean).join(" · ")}{!r.blockers.some((b) => b.group === "billing") && " ✓"}</span></>}</>}
       </div>
+      {/* one button at a time: while something is open, the way to it; then Sign */}
       {!signed && <>
-        <button className="primary" disabled={!r.ready || submitting} onClick={() => { setDlg(true); void w.refreshChart(); }} onKeyDown={noRepeat} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
+        <button className={"primary" + (work > 0 && !submitting ? " later" : "")} disabled={!r.ready || submitting} onClick={() => { setDlg(true); void w.refreshChart(); }} onKeyDown={noRepeat} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
         {!r.ready && <span id="sign-why" className="sr">{r.headline}</span>}
       </>}
       {signed && w.next && <button className="primary" onClick={onOpenNext}>Open next patient</button>}

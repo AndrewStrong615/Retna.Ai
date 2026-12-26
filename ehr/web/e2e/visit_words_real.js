@@ -10,7 +10,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { visitScreen, pressSign } = require('./visit');
+const { visitScreen, pressSign, inMenu } = require('./visit');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
 // The microphone is Chromium's pretend one; only the speech model is replaced, by a worker that answers when the test says so (window.__hear).
@@ -78,7 +78,8 @@ async function apiLogin(seeded) {
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
     const open = async (id) => { await page.goto(`${WEB}/visit?id=${id}`); return await visitScreen(page) === 'workspace'; };
     const isNew = await open(E);
-    const box = page.locator(isNew ? '#tx' : 'textarea[aria-label="Dictation"]'), make = page.locator(isNew ? '[data-testid=structure]' : 'button:has-text("tructure")');
+    const box = page.locator(isNew ? '#tx' : 'textarea[aria-label="Dictation"]'), makeIt = page.locator(isNew ? '[data-testid=structure]' : 'button:has-text("tructure")'),
+      make = { click: async () => { if (isNew && !await makeIt.count()) await box.focus(); await makeIt.click(); } };      // once there is a note, "Make the note again" stands beside the words as soon as the cursor is in them
     const sign = page.locator(isNew ? '[data-testid=review-sign]' : 'button:has-text("Review & Sign")'), more = page.locator(isNew ? '[data-testid=requirement][data-fix=dictation]' : '[data-testid=more]'), out = page.getByTestId('more-out');
     const today = () => page.locator('a:visible', { hasText: /^Today$/ }).last();      // an ordinary link off the page
     const signable = () => page.waitForFunction((n) => { const b = n ? document.querySelector('[data-testid=review-sign]') : [...document.querySelectorAll('button')].find((x) => /Review & Sign/.test(x.textContent)); return b && !b.disabled; }, isNew);
@@ -142,7 +143,7 @@ async function apiLogin(seeded) {
     asked.length = 0; await page.click('button:has-text("Sign out")'); await page.waitForTimeout(600);
     check(asked.length === 1 && page.url().includes(E) && /cane/.test(await box.inputValue()), '"Sign out" asks before it signs out, and a no keeps the words');
     check((await page.evaluate(() => fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('token') } }).then((r) => r.status))) === 200, 'and the session');
-    leave = true; asked.length = 0; await page.locator('a', { hasText: isNew ? 'Open full chart' : 'Full chart' }).first().click(); await page.waitForURL('**/patient?**');
+    leave = true; asked.length = 0; if (isNew) await page.getByTestId('visit-menu').click(); await page.locator('a', { hasText: isNew ? 'Open full chart' : 'Full chart' }).first().click(); await page.waitForURL('**/patient?**');
     check(asked.length === 1, 'a yes: one question, not two');
     leave = false; await page.goBack(); await page.waitForFunction(() => !document.documentElement.dataset.covered); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note');
     await box.fill(await box.inputValue() + ' Uses a stick.'); await more.waitFor();
@@ -190,7 +191,7 @@ async function apiLogin(seeded) {
       await page.getByTestId('gen-failed').locator('button').click(); await page.locator('[role=alertdialog]').waitFor();
       check(await assessment.inputValue() === 'typed after the failure', '"Try again" after a failed draft asks before it replaces what was typed since');
       await page.click('button:has-text("Keep my draft")'); await assessment.fill(before); await box.fill(await box.inputValue() + ' Uses a cane.'); await more.waitFor();
-      leave = false; asked.length = 0; await page.click('[data-testid=save-exit]'); await page.waitForTimeout(1500);
+      leave = false; asked.length = 0; await inMenu(page, 'visit-menu', 'save-exit'); await page.waitForTimeout(1500);
       check(asked.join() === 'confirm' && page.url().includes(E), '"Save & exit" with words that no note holds asks, on an iPad too');
       await out.click();
     }

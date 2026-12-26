@@ -20,6 +20,7 @@ import { startWriting, WriteRx } from "./WriteRx";
 import { NotOffered, withDays } from "./Unchanged";
 import { sameDrops } from "@/lib/encounter/unchanged";
 import { AddService, DxPick, useBillingCodes, VisitCode } from "./Codes";
+import { Menu, MenuItem } from "./Menu";
 import { EyeB } from "./Header";
 import "./signing.css";
 
@@ -101,8 +102,8 @@ export function NoteColumn({ w }: { w: E }) {
   return (
     <div className="note" data-testid="note">
       <section className="sec" aria-labelledby="ex-h" data-testid="exam">
-        <div className="sechead"><h2 id="ex-h">Exam</h2><span className="tools"><button className="link" aria-pressed={sources} onClick={() => setSources(!sources)} data-testid="toggle-sources">{sources ? "Hide sources" : "Show sources"}</button>
-          <button className="link" aria-pressed={all} onClick={() => setAll(!all)} id="exam-all">{all ? "Dictated fields only" : "Show all exam fields"}</button></span></div>
+        <div className="sechead"><h2 id="ex-h">Exam</h2><Menu label="Exam: what is shown" testId="exam-menu"><MenuItem on={all} onClick={() => setAll(!all)} id="exam-all">Show every exam field</MenuItem>
+          <MenuItem on={sources} onClick={() => setSources(!sources)} data-testid="toggle-sources">Show the words it came from</MenuItem></Menu></div>
         {exam.length === 0 && <p className="muted">No exam findings in this note yet.</p>}
         {(exam.length > 0 || measured) && <table className="exam"><thead><tr><th scope="col"><span className="sr">Structure</span></th><th scope="col">Right · <EyeB eye="OD" /></th><th scope="col">Left · <EyeB eye="OS" /></th></tr></thead>
           <tbody>{vision}{iopRow}{exam.map(([k, lab, seg], n) => (<Fragment key={k}>

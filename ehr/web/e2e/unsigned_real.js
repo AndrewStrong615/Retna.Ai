@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { inMenu, menuItems } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -83,7 +84,7 @@ async function apiLogin(seeded) {
   // opened by mistake: the technician measured something meanwhile, so the physician is told before it is cancelled
   const M = (await api('/encounters', { token: prov, body: { patient_id: P.patient_id, chief_complaint: 'opened twice' } })).encounter_id;
   await page.goto(WEB + '/visit?id=' + M);
-  await page.click('[data-testid=cancel-open]');
+  await inMenu(page, 'visit-menu', 'cancel-open');
   check(await page.locator('[data-testid=cancel-confirm]').isDisabled(), 'cancelling needs a reason');
   await api(`/encounters/${M}/findings`, { method: 'PUT', token: await apiLogin('technician@demo.example'), body: { iop_od: 18 } });
   await page.click('button:has-text("Duplicate visit")'); await page.click('[data-testid=cancel-confirm]');
@@ -94,7 +95,7 @@ async function apiLogin(seeded) {
   await page.waitForURL((u) => u.pathname.startsWith('/worklist')); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]');
   check(await page.locator('[data-testid=wl-row]', { hasText: 'opened twice' }).count() === 0, 'cancelled: it is off the day list');
   await page.goto(WEB + '/visit?id=' + M); await page.waitForSelector('[data-testid=cancelled-visit]');
-  check(/Duplicate visit/.test(await page.innerText('[data-testid=cancelled-visit]')) && await page.locator('[data-testid=cancel-open], button:has-text("Add amendment")').count() === 0, 'the visit itself still opens, read-only, with the reason');
+  check(/Duplicate visit/.test(await page.innerText('[data-testid=cancelled-visit]')) && !(await menuItems(page, 'visit-menu')).some((x) => x.id === 'cancel-open') && await page.locator('[data-testid=cancel-open], button:has-text("Add amendment")').count() === 0, 'the visit itself still opens, read-only, with the reason');
   if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-cancelled.png'), fullPage: true });
 
   // the physician of a visit has left the clinic: the others see it, and can only cancel it
@@ -106,7 +107,7 @@ async function apiLogin(seeded) {
   const left = page.locator('[data-testid=unsigned-row]', { hasText: 'left behind' }); await left.waitFor();
   check(/Dr. Gone can no longer sign: you can only cancel it/.test(await left.innerText()), 'a visit of a physician who left is listed for the others, with that name');
   if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-gone.png') });
-  await left.click(); await page.click('[data-testid=cancel-open]'); await page.click('button:has-text("Patient was not seen")'); await page.click('[data-testid=cancel-confirm]');
+  await left.click(); await inMenu(page, 'visit-menu', 'cancel-open'); await page.click('button:has-text("Patient was not seen")'); await page.click('[data-testid=cancel-confirm]');
   await page.waitForURL((u) => u.pathname.startsWith('/worklist')); await page.waitForTimeout(1500);
   check(await left.count() === 0, 'cancelled with a reason, it is gone');
   await browser.close(); console.log(`${count} checks passed`);

@@ -93,7 +93,7 @@ async function apiLogin(seeded) {
     const NOTE = 'Lens OD clear, posterior chamber implant centered. Lens OS 3+ nuclear sclerosis. Assessment: cataract OS. Plan: observe.';
     f = await said(NOTE); check(f.some((x) => /Right eye, lens/.test(x) && /On file/.test(x)), 'eyes that are the other way round: ' + f.join(' | ')); await shot('listen_eyes');
     await page.getByRole('button', { name: 'Show that exam' }).first().click(); check(/3\+ nuclear sclerosis/.test(await page.getByTestId('record-sheet').innerText()), 'the exam on file opens beside it'); await page.getByTestId('record-close').click();
-    await page.click('button:has-text("Make the note")'); await page.getByTestId('review-sign').waitFor(); await page.waitForTimeout(2500);
+    await page.click('button:has-text("Make the note")'); await page.getByTestId('review-sign').waitFor({ state: 'attached' }); await page.waitForTimeout(2500);
     f = await facts(); check(f.some((x) => /Right eye, lens/.test(x)), 'the line still stands beside the note'); check(asked.at(-1).findings, 'which is compared now');
     await page.waitForFunction(() => !document.querySelector('[data-testid=review-sign]').disabled, null, { timeout: 15000 }).catch(() => { throw new Error('FAILED: it holds the signature up'); });
     await page.getByTestId('review-sign').click(); await page.getByTestId('sum-facts').waitFor(); check(/Right eye, lens/.test(await page.getByTestId('sum-facts').innerText()), 'and in the signing window'); await shot('listen_signing');
@@ -115,7 +115,7 @@ async function apiLogin(seeded) {
     await page.fill('#f-assessment_text', 'Cataract OS'); await page.locator('#f-assessment_text').blur(); await page.waitForTimeout(2500); await page.getByTestId('dict-toggle').click();
     await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
 
-    await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('review-sign').waitFor(); await page.waitForFunction(() => !document.querySelector('[data-testid=review-sign]').disabled, null, { timeout: 15000 });
+    await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('review-sign').waitFor({ state: 'attached' }); await page.waitForFunction(() => !document.querySelector('[data-testid=review-sign]').disabled, null, { timeout: 15000 });
     await page.getByTestId('review-sign').click(); await page.getByTestId('sum-codes').waitFor(); await page.waitForTimeout(1500); await page.getByRole('dialog').getByRole('button', { name: /^Sign/ }).click(); await page.getByTestId('signed-banner').waitFor({ timeout: 20000 });
     const note = JSON.stringify((await api(`/encounters/${E}`, { token: prov })).notes); check(!/On file|last pressure|Differs/i.test(note), 'signed all the same, and nothing of it is in the note');
     check(!errs.length, 'no page error ' + errs.join('; '));

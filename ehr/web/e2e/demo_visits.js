@@ -56,7 +56,7 @@ const draft = (p, id) => p.evaluate((id) => JSON.parse(localStorage.getItem('aet
     await signIn(p);
     for (let i = 0; i < 3; i++) await add(p, { name: 'ready', base: { iop_od: 15, iop_os: 15 }, chart: {} }, 100 + i);
     const ready = async (i) => {
-      await p.goto(`${B}/visit/?id=e${100 + i}`); await p.locator('[data-testid=ready-dictations] button').nth(i).click(); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=review-title]'); return draft(p, 'e' + (100 + i));
+      await p.goto(`${B}/visit/?id=e${100 + i}`); await p.getByTestId('ready-dictations').click(); await p.locator('[data-menu] [role=menuitem]').nth(i).click(); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=review-title]'); return draft(p, 'e' + (100 + i));
     };
     const dry = await ready(0);
     ok(!dry.review.length && !dry.alerts.length && dry.medications.length === 1 && dry.billing.icd10_codes[0]?.code === 'H04.123', 'ready dictation 1: a complete note without a question');

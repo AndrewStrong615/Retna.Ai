@@ -14,7 +14,7 @@ type E = ReturnType<typeof useEncounter>;
  *  code, another press gives it back. The rows cannot be pressed while they are being replaced, so a press never lands on a row that just moved. */
 export function DxPick({ w, id }: { w: E; id: string }) {
   const { note, editable } = w, said = note?.findings.assessment_text ?? "";
-  const [q, setQ] = useState(""), [got, setGot] = useState<{ key: string; codes: Diagnosis[]; named: number; on_list?: string[] } | null>(null), [failed, setFailed] = useState(false), [again, setAgain] = useState(0);
+  const [q, setQ] = useState(""), [got, setGot] = useState<{ key: string; codes: Diagnosis[]; named: number; on_list?: string[] } | null>(null), [failed, setFailed] = useState(false), [again, setAgain] = useState(0), [all, setAll] = useState("");
   const problems: Diagnosis[] = (w.enc?.context?.problems ?? []).filter((p: any) => p.code && icdFormatOk(p.code)).slice(0, 60).map((p: any) => ({ code: p.code, description: p.description ?? "", eye: p.eye ?? "NA" }));
   const key = JSON.stringify([q.trim(), said.trim(), problems.map((p) => p.code)]), empty = !q.trim() && !said.trim();
   useEffect(() => {
@@ -36,16 +36,17 @@ export function DxPick({ w, id }: { w: E; id: string }) {
     <span className="tick" aria-hidden="true">{has(d) ? "✓" : "+"}</span><span className="what"><b className="code">{d.code}</b> {d.description}{got?.on_list?.includes(d.code) && <span className="muted small"> · on the problem list</span>}</span>{d.eye !== "NA" && <EyeB eye={d.eye} />}</button></li>;
   // Enter takes a code only when there is no doubt which one: a code of the list was typed, or one row is left. Typed faster than the list answers, it waits for it.
   const exact = !fresh || !q.trim() ? undefined : rows.find((r) => r.code.replace(".", "") === q.trim().toUpperCase().replace(".", "")), sure = exact ?? (fresh && q.trim() && rows.length === 1 && !mine ? rows[0] : null);
-  const enter = useRef("");
+  const enter = useRef(""), box = useRef<HTMLDivElement>(null);
   useEffect(() => { if (fresh && enter.current === key && exact && !has(exact)) press(exact); if (fresh) enter.current = ""; }, [fresh, key]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="dxpick" data-testid="dx-pick">
+    <div className="dxpick" data-testid="dx-pick" ref={box}>
       <input id={id} type="search" autoComplete="off" value={q} disabled={!editable} placeholder="Search words or a code" aria-label="Search a diagnosis in words, or a code" data-testid="dx-search"
         onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key !== "Enter" || e.nativeEvent.isComposing) return; e.preventDefault(); if (e.repeat) return; if (!fresh) enter.current = key; else if (sure && !has(sure)) press(sure); }} />
       <ul className={fresh || mine ? "" : "old"} aria-label={q.trim() ? "Codes found" : "Codes for today's assessment"} aria-busy={!fresh && !empty}>
         {mine && row(mine)}
         {rows.slice(0, got?.named).map(row)}
-        {got && rows.length > got.named && <>{got.named > 0 && <li className="near muted small">More codes</li>}{rows.slice(got.named).map(row)}</>}
+        {got && rows.length > got.named && <>{/* what the assessment names comes first; the others are a press away, or found by typing */}
+          {got.named > 0 && !q.trim() && all !== said ? <li className="near"><button className="link" aria-expanded={false} onClick={() => { const next = rows[got.named].code; setAll(said); requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(`[data-code="${next}"]`)?.focus()); }} data-testid="dx-more">{rows.length - got.named} more codes</button></li> : rows.slice(got.named).map(row)}</>}
       </ul>
       {failed && !fresh && !empty ? <p className="bad small" role="alert">The code list could not be reached.{!mine && " A code typed with its name can still be used."} <button className="link" onClick={() => { setFailed(false); setAgain(again + 1); }}>Try again</button></p>
         : <p className="muted small" role="status">{empty ? "Write the assessment, or search." : fresh && !rows.length && !mine ? (q.trim() ? (icdFormatOk(q.trim().toUpperCase()) ? <>Not in the list of eye codes. To use it anyway, type its name after it.</> : "Nothing found. Try other words.") : "No match for this assessment. Search in words.") : ""}</p>}

@@ -5,7 +5,7 @@
 //  8. a browser that opened the demo today before Nora existed gets her, and keeps what it made. What the lines must say is held against the server in backend/tests/test_demo_assistant.py.
 // Run: node e2e/demo_assistant.js (site served at E2E_BASE, default :8765/Retna.Ai)
 const { chromium } = require('playwright');
-const { assistant, assistantOpen, micOff } = require('./visit');
+const { assistant, assistantOpen, micOff, menuItems } = require('./visit');
 const fs = require('fs');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai', SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -28,7 +28,8 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
   const signIn = async (p) => { await p.goto(B + '/'); await p.fill('input[autocomplete=username]', 'provider@demo.example'); await p.fill('input[type=password]', 'x'); await p.click('button:has-text("Continue")');
     await p.fill('input[autocomplete=one-time-code]', '123456'); await p.click('button:has-text("Sign in")'); await p.waitForURL(/worklist/); };
   const open = async (name) => { await page.goto(B + '/worklist/'); await page.locator(`button:has-text("${name}")`).first().click(); await page.waitForURL(/\/visit\//); await box.waitFor(); };
-  const press = async (q) => { await assistantOpen(page); await page.getByTestId('ask-by-press').getByRole('button', { name: q, exact: true }).click(); };
+  const examples = async (p) => { await assistantOpen(p); if (!await p.getByTestId('ask-by-press').isVisible()) await p.locator('.askdrop summary:has-text("More examples")').click(); };
+  const press = async (q) => { await examples(page); await page.getByTestId('ask-by-press').getByRole('button', { name: q, exact: true }).click(); };
   const answered = (rx) => page.waitForFunction((s) => new RegExp(s, 'i').test([...document.querySelectorAll('[data-testid=answer]')].map((x) => x.innerText).join(' ')), rx.source);
   try {
     await signIn(page);
@@ -45,11 +46,12 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !await page.getByTestId('ask-box').count(), 'it waits behind one button'); await page.screenshot({ path: SHOTS + '/demo_assistant_0.png' }); ok(await page.locator('main button:has-text("Start")').count() === 1, 'one button to start'); await page.getByTestId('assistant-on').click(); await page.getByTestId('ask-box').waitFor(); await page.locator('.rec-state', { hasText: 'Recording' }).waitFor({ timeout: 90000 });
     await page.keyboard.type('kla'); ok(await page.getByTestId('ask-box').inputValue() === 'kla', 'who just types, asks: no letter is a shortcut'); await page.getByTestId('ask-box').fill(''); await page.keyboard.press('Escape');
     ok(/^Stop/.test(await page.getByTestId('dict-toggle').innerText()), 'the same press opened the one microphone: what is said is written, what is asked is answered'); await page.screenshot({ path: SHOTS + '/demo_assistant_live.png' }); await micOff(page);
-    ok(!await page.getByTestId('ask-drop').count() && await page.getByTestId('since-button').isVisible(), 'turned on, it covers nothing, and the questions to press stand below the line');
+    ok(!await page.getByTestId('ask-drop').count(), 'turned on, it covers nothing');
+    { const n = await page.locator('main button:visible').count(); ok(n <= 5, `and the page stays quiet: ${n} buttons`); await page.getByTestId('ask-box').click(); ok(await page.getByTestId('since-button').isVisible() && await page.getByTestId('still-open-button').isVisible(), 'the questions to press come with a press on the line'); await page.keyboard.press('Escape'); ok(!await page.getByTestId('ask-drop').count() && !await page.getByTestId('since-button').count(), 'and go with Escape'); }
     const recap = page.getByTestId('recap'); await recap.waitFor({ timeout: 60000 });
     const lines = await recap.innerText();
     ok(/Pressure 28, was 16 .*prednisolone acetate 1% \(steroid\) added/.test(lines) && /Appointment missed/.test(lines) && /hydroxychloroquine 200 mg on the medication list at least since/.test(lines), 'what is new since her last visit stands there before a word is said');
-    ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'aloud', 'one press turned it on, and answers are read aloud');
+    ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'aloud' && (await menuItems(page, 'assistant-menu')).some((x) => x.id === 'assistant-sound' && x.on === 'true'), 'one press turned it on, and answers are read aloud');
     await page.screenshot({ path: SHOTS + '/demo_assistant_1.png' });
 
     await press('Last pressure, right eye?'); await answered(/\b16\b/);
@@ -83,7 +85,7 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     await press('Why was timolol stopped?'); await page.waitForFunction(() => /Stopped on .*: /.test(document.querySelector('[data-testid=record-sheet]')?.textContent ?? '')); ok(true, 'why a drop was stopped, by a press'); await page.getByTestId('record-close').click();
     await press('Last visit?'); await page.getByTestId('record-sheet').waitFor(); ok(/continue latanoprost/.test(await page.getByTestId('record-sheet').innerText()), 'the last visit opens'); await page.getByTestId('record-close').click();
 
-    await page.locator('button:has-text("For the assistant")').click();
+    await page.getByTestId('ready-dictations').click(); await page.locator('[role=menuitem]:has-text("For the assistant")').click();
     await page.waitForFunction(() => document.querySelectorAll('[data-testid=fact]').length >= 3, null, { timeout: 60000 });
     const said = (await facts()).join('\n');
     ok(/Left eye, lens.*implant/s.test(said) && /Allergies.*penicillin/s.test(said) && /timolol 0.5%.*burning/s.test(said), 'the ready dictation: every difference from the chart is one line');
@@ -147,7 +149,7 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     { const mic = page.getByTestId('dict-toggle'), rec = () => page.evaluate(() => /recording|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase)); await mic.dblclick(); await page.waitForTimeout(700); ok(await rec(), 'a double click starts it once');
       for (const [w, h] of [[1440, 1000], [1280, 480], [834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await page.evaluate(() => scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(300); ok(await seen('[data-testid=dict-toggle]') && /^Stop/.test(await mic.innerText()) && await page.locator('[data-testid=dock-mic]').count() === 0, `${w} x ${h}, scrolled down: Stop is in sight, and it is the only microphone`); }
       await page.setViewportSize({ width: 1440, height: 1000 }); await micOff(page); await page.waitForTimeout(500); }
-    await page.getByTestId('assistant-off').dblclick(); await page.waitForTimeout(700); ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !/^Stop/.test(await page.getByTestId('dict-toggle').innerText()) && await page.evaluate(() => document.activeElement?.dataset.testid === 'assistant-on'), 'a double click on Turn off turns it off, starts nothing, and the cursor stands on the way back');
+    await page.getByTestId('assistant-menu').click(); await page.getByTestId('assistant-off').dblclick(); await page.waitForTimeout(700); ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !/^Stop/.test(await page.getByTestId('dict-toggle').innerText()) && await page.evaluate(() => document.activeElement?.dataset.testid === 'assistant-on'), 'a double click on Turn off turns it off, starts nothing, and the cursor stands on the way back');
     await page.setViewportSize({ width: 1440, height: 1000 });
     await assistant(page, 'off'); await page.getByTestId('asked-before').locator('summary').click(); ok(await page.getByTestId('not-asked').count() > 0, 'turned off: words that were taken for a question can still be put back');
     await assistant(page, 'aloud');
@@ -165,7 +167,7 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     const slow = await (await browser.newContext({ permissions: ['microphone'], serviceWorkers: 'block' })).newPage(); slow.setDefaultTimeout(60000); await slow.addInitScript(ROOM, fs.readFileSync(__dirname + '/speech/ask_pressure.ogg').toString('base64'));
     let asked = 0; await slow.route('**/voice.mp3', async (r) => { asked++; await new Promise((f) => setTimeout(f, 3000)); await r.continue(); });
     await signIn(slow); await slow.locator('button:has-text("Examplewood")').first().click(); await slow.locator('#tx').waitFor(); await slow.getByTestId('assistant-on').click(); await micOff(slow);
-    const ask = async () => { await assistantOpen(slow); await slow.getByTestId('ask-by-press').locator('button:has-text("Last pressure")').click(); }, spoken = () => slow.evaluate(() => window.__played.length), t0 = Date.now();
+    const ask = async () => { await examples(slow); await slow.getByTestId('ask-by-press').locator('button:has-text("Last pressure")').click(); }, spoken = () => slow.evaluate(() => window.__played.length), t0 = Date.now();
     await ask(); await slow.getByTestId('answer').first().waitFor(); ok(Date.now() - t0 < 2000 && asked === 1 && !await spoken(), 'a slow line: the answer stands there before its voice is loaded');
     await slow.waitForFunction(() => window.__played.length > 0); ok(true, 'and is said when the voice comes');
     await slow.reload(); await slow.locator('#tx').waitFor(); await ask(); await slow.getByTestId('answer').first().waitFor(); await slow.getByTestId('dict-toggle').click(); await slow.waitForTimeout(5000);

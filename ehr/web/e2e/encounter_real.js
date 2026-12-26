@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { freshCode } = require('./totp');
-const { pressSign } = require('./visit');
+const { pressSign, inMenu, menuItems } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -163,7 +163,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await page.setViewportSize({ width: 1000, height: 900 }); await page.waitForSelector('[data-testid=blocked-reason]');   // where the bar stands before a note
   check(await page.isDisabled('[data-testid=review-sign]') && /press “Make the note”/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
   await page.setViewportSize(size0); await page.waitForSelector('.margin #tx');
-  if (!DRAFTS) check(await page.locator('[data-testid=save-exit]:not([disabled])').count() === 0, 'Save & exit is not offered (the server cannot keep a physician draft) rather than pretending to save');
+  if (!DRAFTS) check(!(await menuItems(page, 'visit-menu')).some((x) => x.id === 'save-exit' && !x.off), 'Save & exit is not offered (the server cannot keep a physician draft) rather than pretending to save');
   await page.route('**/spoken-words', (r) => r.abort());   // no connection: these words cannot be kept (words_saved_real.js: when they can)
   await page.fill('#tx', HEDGED);
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'paused', 'dictation: text present, not recording = Paused');
@@ -227,7 +227,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   check(posts('/sign') - before === 1, 'double-clicking Sign sends ONE signature request');
   const s = status(E1);
   check(s.status === 'signed' && s.claims == 1 && s.signed_notes == 1, 'the server signed once: one signed note, one claim');
-  check(await page.locator('#f-assessment_text').count() === 0 && await page.locator('[data-testid=signed-note]').count() === 1 && await page.locator('[data-testid=save-exit]').count() === 0, 'signed record is read-only, no Save & exit');
+  check(await page.locator('#f-assessment_text').count() === 0 && await page.locator('[data-testid=signed-note]').count() === 1 && !(await menuItems(page, 'visit-menu')).some((x) => x.id === 'save-exit'), 'signed record is read-only, no Save & exit');
   await shot(page, '6_signed_encounter');
   await page.reload(); await page.waitForSelector('[data-testid=signed-note]');
   check(await page.locator('#f-assessment_text').count() === 0 && /Signed/.test(await page.innerText('[data-testid=actions]')), 'reload: still signed, read-only, from the server');
@@ -280,7 +280,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await p4.goto(`${WEB}/visit?id=${E3}&view=classic`); await p4.waitForSelector('.card.banner'); await p4.waitForSelector('.signbar');   // the stored draft arrives after the banner
   check(await p4.locator('[data-testid=workspace]').count() === 0 && await p4.locator('text=Full chart').count() === 1 && await p4.locator('.signbar').count() === 1, 'classic view still opens with &view=classic, with its stored draft and Review & Sign');
   await p4.click('[data-testid=to-workspace]'); await p4.waitForSelector('[data-testid=note]');
-  await p4.click('text=Use the old visit screen'); await p4.waitForSelector('.signbar');
+  await p4.getByTestId('visit-menu').click(); await p4.click('text=Use the old visit screen'); await p4.waitForSelector('.signbar');
   check(sql(`SELECT count(*) AS n FROM notes WHERE encounter_id = '${E3}' AND kind = 'ai_draft'`)[0].n == 1 && p4.url().includes(E3), 'one press to the new screen and one press back, the same visit with the same draft');
   await p4.close();
 

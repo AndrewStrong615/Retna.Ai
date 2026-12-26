@@ -11,7 +11,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { visitScreen, pressSign } = require('./visit');
+const { visitScreen, pressSign, inMenu } = require('./visit');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
@@ -158,7 +158,7 @@ async function apiLogin(seeded) {
 
     // ---- cancelling names them
     await page.close({ runBeforeUnload: false }); page = await tab(B);
-    await page.getByTestId('cancel-open').click(); await page.click('button:has-text("Duplicate visit")'); await page.getByTestId('cancel-confirm').click();
+    await inMenu(page, 'visit-menu', 'cancel-open'); await page.click('button:has-text("Duplicate visit")'); await page.getByTestId('cancel-confirm').click();
     check(/dictated words/.test(await page.getByTestId('cancel-has').innerText()), 'cancelling the visit names the dictated words before it goes through');
     check(!errs.length, 'no page errors ' + errs.join('; '));
   } catch (e) { await page.screenshot({ path: `${SHOTS}/words_saved_failed.png`, fullPage: true }).catch(() => {}); throw e; } finally { await browser.close(); }
