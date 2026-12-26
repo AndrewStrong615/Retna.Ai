@@ -46,7 +46,7 @@ const Listed = ({ k }: { k: Kind }) => <section className="worked" data-testid="
   {k.rows.length > 0 && <ul data-testid="kind-rows">{k.rows.map((r, i) => <li key={i}>{r.on && <span className="day">{dateWords(r.on)}</span>} <b>{r.title}</b><br />{r.text}</li>)}</ul>}{k.more > 0 && <p className="warn">and {k.more} more, not shown</p>}
   {k.notes.map((x) => <p key={x} className="muted small">{x}</p>)}</section>;
 /** Kinds whose rows are the whole answer: below the others stands what the notes say in the same words. */
-const WHOLE = ["ahead", "calls", "orders", "dilated", "drops", "treated", "reasons", "refills", "billed", "letters"];
+const WHOLE = ["ahead", "calls", "orders", "dilated", "drops", "treated", "reasons", "refills", "billed", "letters", "planned", "lens", "disc", "keeping"];
 /** The whole chart on one page, by eye and by day. Every line is an entry of the record or a count of entries; nothing is judged. */
 const Story = ({ s, ask }: { s: Told; ask: (q: string) => void }) => {
   const open = <Lines title="Still open" of={s.open} id="story-open" />, r = s.rest;

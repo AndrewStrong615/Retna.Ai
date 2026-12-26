@@ -164,7 +164,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     if (SIDED[q.what]) { sided.current = q.what; sidedFace.current = !!q.patient; }
     if (q.what === "repeat" && !was) return { id, words: q.words, what: q.what, lines: ["Nothing was asked before."] };
     if (q.what !== "repeat" && q.what !== "close") { last.current = { ...q, id }; at.current = Date.now(); }
-    const ask = q.what === "repeat" ? { ...q, what: was!.what, eye: was!.eye, ...(faced.current && was!.patient && { patient: true as const }), ...(was!.what === "free" && { words: was!.words, ask: was!.ask }) } : q;
+    const ask = q.what === "repeat" ? { ...q, what: was!.what, eye: was!.eye, ...(faced.current && was!.patient && { patient: true as const }), ...(was!.what === "free" && { words: was!.words, ask: was!.ask }), ...(was!.quiet && { quiet: true as const }) } : q;
     return { id, words: q.words, what: ask.what, lines: reply(ask, fresh, id, before) };
   };
   /** Public demo: a question that is pressed, for visitors without a microphone. While somebody dictates it is answered like a spoken one: aloud only when nobody speaks. */

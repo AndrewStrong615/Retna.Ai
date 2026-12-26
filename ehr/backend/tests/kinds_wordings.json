@@ -32,7 +32,15 @@
   "Was she referred?",
   "What did the retina specialist say?",
   "Is there a letter from her PCP?",
-  "what tests did we order"
+  "what tests did we order",
+  "Did she see the retina specialist?",
+  "Did he go to the cornea doctor?",
+  "Is the referral done?",
+  "Was the referral sent?",
+  "What happened with the biopsy?",
+  "Has she seen the retina doctor yet?",
+  "Did pathology come back?",
+  "Is the pathology back?"
  ],
  "stopped": [
   "What drops has she failed?",
@@ -48,7 +56,11 @@
   "Did the glasses prescription change?",
   "When did she last get new glasses?",
   "Last refraction?",
-  "Does she wear glasses?"
+  "Does she wear glasses?",
+  "What is her add?",
+  "Does she use contact lenses?",
+  "Does she need glasses?",
+  "Did we prescribe glasses last time?"
  ],
  "dilated": [
   "When was her last dilated exam?",
@@ -70,7 +82,9 @@
   "How many OCTs has she had?",
   "Does she have an OCT?",
   "Any OCTs?",
-  "Did she have an OCT last time?"
+  "Did she have an OCT last time?",
+  "Was the OCT done?",
+  "Did she get the OCT?"
  ],
  "scan:oct_macula": [
   "Is there an OCT of the macula?",
@@ -79,7 +93,9 @@
  "scan:visual_field": [
   "Has she ever had a visual field?",
   "Any visual fields?",
-  "When was her last visual field?"
+  "When was her last visual field?",
+  "Did she do the visual field I ordered?",
+  "Was the visual field done?"
  ],
  "scan:fundus_photo": [
   "Do we have fundus photos?"
@@ -182,6 +198,87 @@
   "did we refill latanoprost",
   "what is the code of the door",
   "letter to PCP",
-  "did she have surgery on the left knee"
+  "did she have surgery on the left knee",
+  "Is the cataract surgery billed?",
+  "Did we do what the lawyer wanted?",
+  "Does she take her drops?",
+  "Did she see double?",
+  "Has she seen the letter?",
+  "Is the plan working?",
+  "Did she see the light?",
+  "Does she have a facial nerve palsy?",
+  "How is her third nerve palsy?",
+  "Does she have disc edema?",
+  "Is the patch clear?",
+  "Is she taking the latanoprost?",
+  "What was the plan for the cataract?",
+  "What is the plan?",
+  "Can she afford the surgery?",
+  "Is she using eye makeup?"
+ ],
+ "planned": [
+  "Did we do what I planned?",
+  "Did we do everything I planned last time?",
+  "Did she do what I asked?",
+  "Was the plan followed?",
+  "What happened with the plan?",
+  "Did we do what we planned at the last visit?",
+  "Have we done everything I ordered?",
+  "What did we plan last time?",
+  "Was my plan followed?",
+  "What happened to my plan?",
+  "Did we do what was planned?",
+  "Did anything I ordered get done?",
+  "Has everything we planned been done?"
+ ],
+ "lens": [
+  "Is she phakic?",
+  "Is he pseudophakic?",
+  "Does she have an implant?",
+  "Does she have cataracts?",
+  "What lens does she have?",
+  "How bad is the cataract?",
+  "Has she had cataract surgery?",
+  "Is the cataract worse?",
+  "lens status",
+  "Which IOL does he have?",
+  "Is the cataract out?",
+  "Is she phakic in the left eye?",
+  "Is the left eye phakic?",
+  "Did she have cataract surgery?"
+ ],
+ "disc": [
+  "What is her cup to disc ratio?",
+  "Did the cup change?",
+  "What was the cup last time?",
+  "How is her optic nerve?",
+  "Has the cupping gotten worse?",
+  "cup to disc",
+  "How does the nerve look?",
+  "C/D ratio",
+  "Is the nerve stable?",
+  "How is the cup today?",
+  "cd ratio",
+  "How is the nerve in the left eye?"
+ ],
+ "keeping": [
+  "Is she compliant?",
+  "Does she miss appointments?",
+  "Any no shows?",
+  "Did she cancel?",
+  "How often does she miss her visits?",
+  "Is she using her drops every day?",
+  "Does she take her drops as prescribed?",
+  "Has she missed any visits?",
+  "missed appointments",
+  "How is her compliance with drops?",
+  "Did she miss any doses?",
+  "Does she forget her drops?",
+  "Does she forget to take her drops?",
+  "Has she been taking her drops?",
+  "Does she show up?",
+  "Is she a no-show patient?",
+  "How many appointments did she miss?",
+  "Can she afford the drops?"
  ]
 }
