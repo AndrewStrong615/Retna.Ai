@@ -71,16 +71,17 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {w.fromRecording && <p className="muted small" data-testid="from-recording">This note was made from the conversation. Correct it and add to it in the note itself; what you dictate now is kept here until it is in the note.</p>}
       {onSkip && <p className="small">Waiting for your last words. <button className="link" onClick={onSkip} data-testid="no-wait">Keep this note for now</button></p>}
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
-      <SpeechLoading dict={dict} />
+      {!panel && <SpeechLoading dict={dict} />}
       <label htmlFor="tx" className="sr">Dictation text</label>
       <div className={panel ? "wordrow" : undefined}><textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
         placeholder={panel ? "What you say is written here, for example: Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: return in 6 months." + (helper.mode === "off" ? "" : "\nA question is answered and not written: “What was her last pressure?”") : "Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months."} />
         {panel && <div className="wside">{state}{make}</div>}</div>
+      {panel && <SpeechLoading dict={dict} />}
       <WordsKept words={w.words} off={busy || signing} />
       {DEMO && !w.note && !words && !live && <ReadyDictations onPick={w.setText} patient={w.enc?.patient_id} />}
       {dict.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
       {dict.silent && <p role="status" data-testid="speech-silent">Nothing heard yet. If you are speaking, check that the microphone is not muted and that the browser uses the right one.</p>}
-      {(dict.partial || (panel && live)) && <p className="partial" aria-live="off">{dict.partial}</p>}
+      {(dict.partial || (panel && live && !dict.fetching)) && <p className="partial" aria-live="off">{dict.partial}</p>}
       {!w.fromRecording && <Heard dict={dict} text={w.transcript} from={from} note={w.note} setText={w.setText} box={() => box.current} off={busy || signing} />}
       {!panel && helper.can && !w.fromRecording && <Differs a={helper} exam={w.enc?.context?.last_exam?.on} />}
       {!compact && !(panel && helper.mode !== "off") && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}

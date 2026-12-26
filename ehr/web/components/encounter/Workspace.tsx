@@ -80,6 +80,7 @@ function Inner({ id }: { id: string }) {
   useEffect(() => { setListening(listening); if (listening) { const c = tm.current; if (c.startAt && c.startMs == null) c.startMs = Math.round(performance.now() - c.startAt); const t = setInterval(() => setRecSecs((s) => s + 1), 1000); return () => clearInterval(t); } }, [listening]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const c = tm.current; if (dict.partial && c.startAt && c.partialMs == null) c.partialMs = Math.round(performance.now() - c.startAt); }, [dict.partial]);   // eslint-disable-line react-hooks/exhaustive-deps
   const begun = useRef({ text: "", typed: 0 });   // the box when the microphone went on, and how often it was typed into when it went off
+  const hit = useRef(-1e9), once = () => { const t = performance.now(); if (t - hit.current < 450) return false; hit.current = t; return true; };      // a double click on the one button is one press
   const start = () => { begun.current.text = w.transcript; Object.assign(tm.current, { startAt: performance.now(), startMs: null, partialMs: null, stopAt: 0, finalMs: null }); setFinishing(false); dict.start(); };
   const stop = () => { tm.current.stopAt = performance.now(); dict.stop(); };
   // The first note makes itself after Stop (model.saidAll). Not when nothing new was heard, somebody stands in the text to correct it, or there is a recorded
@@ -157,8 +158,8 @@ function Inner({ id }: { id: string }) {
       <div className="ws" data-testid="workspace" data-encounter={enc.encounter_id} data-patient={enc.patient_id} data-stage={!w.open ? "closed" : draft ? "note" : "before"}>
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
-        {joined && <Assistant a={helper} enc={enc} live={live} off={phase === "processing" || w.sign.status === "submitting"} mic={dict} beside={mid && side} made={!!w.note} words={dictation} start={start}
-          button={(first, plain) => <MicButton w={w} dict={dict} phase={phase} onStart={start} onStop={stopped} secs={recSecs} first={first} plain={plain} />} />}
+        {joined && <Assistant a={helper} enc={enc} live={live} off={phase === "processing" || w.sign.status === "submitting"} mic={dict} beside={mid && side} made={!!w.note} words={dictation} start={start} once={once}
+          button={(first, plain) => <MicButton w={w} dict={dict} phase={phase} onStart={() => once() && start()} onStop={() => once() && stopped()} secs={recSecs} first={first} plain={plain} />} />}
         <div className={mid ? "paperlay" + (side ? "" : joined ? " open" : " closed") : "onecol"}>
           <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} />
             {!mid && w.open && !joined && (!w.note || ambientOn) && dictation}{!mid && w.open && review}{!mid && evidence}

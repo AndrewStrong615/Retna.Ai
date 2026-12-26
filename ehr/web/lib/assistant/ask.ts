@@ -2,7 +2,7 @@
 // A question is taken out of the dictated text, so the rule is strict: it begins with the word "chart" at the start of a sentence, EVERY word behind it belongs
 // to one of the wordings below, and NOTHING is said behind it, because who asks waits for the answer ("Chart, last pressure right eye. 18." is dictated). Anything
 // else stays in the text, word for word: a finding must never disappear, nor lose its heading or its eye, because it sounded like a question.
-import { PARTS } from "../speech/names.ts";
+import { edits, findNames, PARTS } from "../speech/names.ts";
 export type What = "pressure" | "highest" | "target" | "vision" | "injection" | "thickness" | "allergies" | "medicines" | "visit" | "missing" | "repeat" | "close"
   | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions" | "today" | "patient" | "remind";      // remind: words of the doctor to be shown again before the patient leaves (remind.ts); patient: what is on the screen, large and in plain words for the patient; before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
 export type Eye = "OD" | "OS" | "OU" | null;                       // null: none was named, so both are answered, each by its name
@@ -131,7 +131,7 @@ export function valueFirst(text: string, asked: What = "pressure", before = "", 
   return !labelled(before, asked, eye);
 }
 /** An eye and nothing else, right after a question that named none: whose it is, nobody can tell. It stays in the text and the page says so. */
-export const eyeAlone = (text: string): string | null => new RegExp(`^\\s*(?:(?:in|of|for) )?${EYE}\\s*[.?!]*\\s*$`, "i").test(text) ? text.trim() : null;
+export const eyeAlone = (text: string): string | null => new RegExp(`^\\s*(?:and |(?:in|of|for) )?${EYE}\\s*[.?!]*\\s*$`, "i").test(text) ? text.trim() : null;
 /** Does this passage end with a question (then it is answered at once), and with nothing dictated behind it? */
 export const endsAsking = (text: string): boolean => { const q = asksIn(text).at(-1); return !!q && !text.slice(q.end).trim(); };
 // "Chart, why did she stop timolol?": no wording of ours, but surely a question: "chart" at the start of a sentence, then the order of words that only a question has ("did she", "was the last"; a
@@ -157,25 +157,45 @@ export function freely(text: string): Found | null {
   return { what: "free", eye: null, start, end: start + m[1].length, words: words.trim() };
 }
 // One microphone for the note and for questions: "What was her last pressure?" needs no "chart" in front. The strictest rule of all, because nobody was addressed: a sentence of its own at the very end,
-// said as a question to somebody who has the record (it asks for what was last, first, ever, highest, or when and why something was done), in one of our wordings or in the order of words that only a
-// question has. What may be asked of the patient or of whoever came along ("Is there any pain?", "Does she take her drops?") stays in the text.
-const TURNS = /^(?:(?:and|so|okay|ok|now)[ ,]+)?(?:what|when|which|who|why|how|did|does|do we|has|had|have we|was|were|is|are|show me|pull up|bring up|remind me what|tell me)\b/i, RECORD = /\b(?:last|latest|previous|prior|highest|target|goal|first|ever|history|trend|on file|changed since|how many (?:injections|shots|visits|treatments|lasers)|when (?:did|was|were)|why (?:did|was|were)|(?:did|have|had) we|next (?:appointment|visit)|(?:before|after|since) (?:the|her|his|their) \w+|thickness|did i (?:plan|say|write|do))\b/i;
-const THEIRS = /\b(?:you|your|yours|you're|i|me|my|mom|dad|mother|father|wife|husband|daughter|son|hurt|pain|symptoms?|notice[ds]?|feel|felt|read|lines?|letters?|happen(?:ed|ing)?|this|these|it|start(?:ed)? (?:hurting|itching|seeing|burning))\b/i;
+// in the order of words that only a question has, that asks for what a record knows (last, first, ever, when, why, how many), and EVERY word of it is one of the words below, with a thing of the record
+// among them. Without that list "When did she last eat?", "Has she ever smoked?" and "When did the flashes begin?" were taken from the patient's own story (review). To allow a wording add its words.
+const OPENS = "(?:(?:and|so|okay|ok|now)[ ,]+)*", TO_US = new RegExp(`^${OPENS}(?:(?:can|could|would|will) you (?:please )?)?(?:please )?(?:show|pull up|bring up|open|let me see|let[’']s see|can i see)\\b`, "i");
+const TURNS = new RegExp(`^${OPENS}(?:what|when|who|why|how (?:many|long|far|much)|did|does|do we|has|had|have we|was|were|is|are)\\b`, "i");
+const INVERTED = new RegExp(`^${OPENS}(?:(?:what|when|why) (?:was|were|is) (?:her|his|the|their|my)|(?:when|why|what|who|how many [\\w-]+) (?:did|has|have|had) (?:she|he|we|they|i)|who saw|(?:did|has|have|had) (?:she|he|we|they))\\b`, "i");      // these are questions also when the engine writes a full stop
+const RECORD = /\b(?:last|latest|previous|prior|highest|lowest|target|first|ever|history|trend|on file|changed since|how many|when (?:did|was|were)|why (?:did|was|were)|(?:did|have|had) we|next|(?:before|after|since) (?:the|her|his|their|we|she|he) \w+|thickness|did i)\b/i;
+const THINGS = new Set("pressure pressures iop iops tmax vision visions acuity oct octs scan scans field fields photo photos injection injections shot shots laser lasers slt lpi prp yag surgery surgeries operation operations treatment treatments dilated cup procedure procedures visit visits appointment appointments exam exams thickness pachymetry cct drops medication medications refraction glasses letter referral tear detachment biopsy culture plan note seen saw here cornea macula".split(" "));
+const SMALL = new Set("know get dilated dilate inject injected compare ratio cup disc let let's see say what when who why how did does do has have had was were is are we she he they i me my her his him their them the a an any in of for at on to from since before after until and or please show pull bring up open can could would will you last latest previous prior highest lowest target first ever next history trend file changed many long ago much far apart time times been still it done given treated start started stop stopped stopping starting switch switched put both right left eye eyes ou od os visual retinal macular fundus eyeball cataract glaucoma corneal nerve optic outside intravitreal steroid pressure's above below over under than write plan say measure measured take taken got get miss missed there one two three four five years year months month weeks week today yet".split(" "));
+SMALL.delete("one"); for (const w of ["take", "taken", "got", "yet", "put", "eyeball", "today", "still"]) SMALL.delete(w);      // "is there still ...", "what does she take": asked of the patient
+const known = (w: string) => SMALL.has(w) || THINGS.has(w) || PARTS.has(w);
+// "When did she stop timololol?": a slip of the engine in a long drug name. The answer then asks which drug was meant (Found.tsx)
+const meant = (t: string) => { const [p, more] = findNames(t); return p && !more && /^[a-z]{7,}$/i.test(p.heard) && p.options[0] && edits(p.heard.toLowerCase(), p.options[0].toLowerCase()) <= 2 ? p.heard.toLowerCase() : null; };
+/** The last sentence as a question to the assistant, though nobody said "chart". */
 export function plainly(text: string): Found | null {
-  if (questions(text).length) return null;
-  const m = /(?:^|[.?!\n]\s*)([^.?!\n]{8,160}[?.!])\s*$/.exec(titles(text)); if (!m) return null;
-  const start = m.index + m[0].indexOf(m[1]), end = start + m[1].length, words = text.slice(start, end), orders = /^(?:(?:and|so|okay|ok|now)[ ,]+)?(?:show me|pull up|bring up)\b/i.test(words);
-  if (!TURNS.test(words) || !RECORD.test(words) || (!orders && !words.endsWith("?")) || new RegExp(`^${WAKE}\\b`, "i").test(words)) return null;
-  const asked = words.replace(/^(?:okay|ok|now)[ ,]+/i, "");
-  if (THEIRS.test(asked.replace(/^(?:(?:and|so)[ ,]+)?(?:show|tell|remind) me|\bdid i(?= (?:plan|say|write|do)\b)/i, ""))) return null;
-  const known = read(asked), free = known || orders ? null : freely(`Chart, ${asked}`);
-  if (known ? ["repeat", "close", "same", "patient", "today", "missing", "allergies", "medicines", "before"].includes(known.what) : !free) return null;
-  return { ...(known ?? { what: "free" as const, eye: null }), start, end, words: words.trim() };
+  const m = /(?:^|[.?!\n\]]\s*)([^.?!\n\]]{8,160}[?.!])\s*$/.exec(titles(text)); if (!m) return null;
+  const start = m.index + m[0].indexOf(m[1]), end = start + m[1].length, words = text.slice(start, end), orders = TO_US.test(words), t = words.replace(new RegExp(`^${OPENS}(?:(?:can|could|would|will) you (?:please )?)?`, "i"), ""), filed = /\bon file\b/i.test(t);
+  const all = read(t); if (all?.ask && all.ask !== "what is still open" && !/^what/.test(all.ask)) return { ...all, start, end, words: words.trim() };      // "Catch me up.", "Summarize the last three visits.": nobody says that to a patient
+  if (new RegExp(`^${WAKE}\\b`, "i").test(words) || (!orders && (!TURNS.test(words) || !RECORD.test(words) || (!words.endsWith("?") && !INVERTED.test(words))))) return null;
+  const parts = t.toLowerCase().replace(/\bdr_ [a-z'-]+/g, " ").replace(/[’']s\b/g, "").replace(/\b(?:above|over|below|under) \d{1,2}\b/g, "above").split(/[^a-z0-9'-]+/).filter(Boolean);
+  const strange = parts.filter((w) => !known(w)); if (strange.length === 1 && strange[0] === meant(t)) parts[parts.indexOf(strange[0])] = "timolol";
+  if (!filed && (!parts.every(known) || !(parts.some((w) => THINGS.has(w) || PARTS.has(w)) || /\b(?:did (?:we|i|dr_ [\w-]+) (?:do|plan|say|write|inject) (?:last time|at the last visit)|what changed since last time)\b/i.test(t))) || /\b(?:before|after) the drops\b/i.test(t) || /\byou\b/i.test(t) || /^(?:has|have|is|was|are|were)\b.*\bchanged\b/i.test(t)) return null;
+  const wording = read(t), free = wording || orders ? null : freely(`Chart, ${t.replace(/[.!]$/, "?")}`);
+  if (wording ? ["repeat", "close", "same", "patient", "today", "missing", "allergies", "medicines", "before"].includes(wording.what) : !free) return null;
+  return { ...(wording ?? { what: "free" as const, eye: null }), start, end, words: words.trim() };
 }
-/** Everything a passage ends with that is asked of the assistant, addressed or not. */
-export const asksIn = (text: string): Found[] => { const qs = questions(text), one = qs.length ? null : freely(text) ?? plainly(text); return one ? [one] : qs; };
-/** Said right after a question that nobody was named in: somebody in the room has answered it, so it was asked of them. */
-export const answered = (text: string): boolean => /^\s*(?:yes|yeah|yep|yup|no|nope|nah|not|none|never|sometimes|always|about|around|every|once|twice|since|maybe|i|we|she (?:said|says)|he (?:said|says)|they said)\b/i.test(text);
+/** Everything a passage ends with that is asked of the assistant, addressed or not, in order. */
+export function asksIn(text: string): Found[] {
+  const out: Found[] = []; let rest = text;
+  for (;;) { const qs = questions(rest), one = qs.length ? null : freely(rest) ?? plainly(rest), all = one ? [one] : qs; if (!all.length) return out; out.unshift(...all); rest = rest.slice(0, all[0].start); }
+}
+/** Plain questions with something said behind them: they stay in the text, and the page says so. */
+export const plainPassed = (text: string): Found[] => { const last = asksIn(text), upto = last[0]?.start ?? text.length; return [...text.slice(0, upto).matchAll(/[.?!]+(?=\s|$)/g)].flatMap((m) => { const end = m.index + m[0].length, q = text.slice(end).trim() ? plainly(text.slice(0, end)) : null; return q ? [q] : []; }); };
+/** Said right after a question that nobody was named in: somebody in the room has answered it, so it was asked of them. The whole passage must be a bare reply: "No edema." is a finding. */
+const SPAN = "(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a couple(?: of)?|a few|several|\\d{1,2})", MONTH = "(?:january|february|march|april|may|june|july|august|september|october|november|december)";
+const WHENCE = `(?:(?:about|around|maybe|probably|roughly|over|almost|like|it was|that was|just|i think) )*(?:${SPAN} (?:days?|weeks?|months?|years?)(?: ago)?|(?:last|this|early this|late last) (?:week|month|year|spring|summer|fall|winter|${MONTH})|(?:back )?in (?:early |late )?(?:${MONTH}|the (?:spring|summer|fall|winter))(?:(?: of)? (?:19|20)\\d\\d)?|(?:back )?in (?:19|20)\\d\\d|(?:last|this|on|since|before|after|around) (?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|christmas|easter|thanksgiving|new year s?|labor day)|last night|yesterday|today|this morning|a (?:long )?while ago|long ago|years ago|months ago|weeks ago|days ago|recently|${MONTH}(?: (?:19|20)\\d\\d)?)`;
+const REPLY = new RegExp(`^(?:(?:um|uh|oh|well|hmm|so) )*(?:(?:yes|yeah|yep|yup)\\b.*|(?:no|nope|nah|never|not yet|not really|no never|no not yet|not that (?:i|we) (?:know|remember)(?: of)?|none|once|twice|(?:just )?once or twice|maybe|sometimes)|(?:no )?(?:i|we) (?:think|guess|believe|don t|do not|didn t|haven t|can t|m not|am not|forgot|remember)\\b.*|(?:she|he|they) (?:said|says|told|thinks|never|did|didn t|had|has|hasn t)\\b.*|because\\b.*|${WHENCE})$`);
+export const replied = (text: string): boolean => { const t = flat(text); return !!t && t.length < 160 && REPLY.test(t); };
+/** "What about the left eye?", right after an answer (the caller knows that): the same question once more. */
+export const other = (text: string): Found | null => { const m = new RegExp(`^\\s*(?:and )?(?:what|how) about (?:the |her |his )?(right|left) eye\\s*[?.]\\s*$`, "i").exec(text); return m && { what: "same", eye: /right/i.test(m[1]) ? "OD" : "OS", start: 0, end: text.length, words: text.trim() }; };
 /** What is looked for: the question without its "chart". */
 export const bare = (words: string) => words.replace(new RegExp(`^\\s*${WAKE}\\b[,.:]?\\s*`, "i"), "").trim() || words.trim();
 /** The passage without its questions. */

@@ -41,7 +41,7 @@ const SOUND = "M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12", 
 
 /** One button, one microphone, one place: the line with the microphone and the question box stands across the page and stays there while the page is scrolled; `words` (the dictation) stands
  *  right below it. What is said is written there, what is asked is answered: answers and records open below the words, or, once these are scrolled away, below the line. */
-export function Assistant({ a, enc, live, off, mic, beside, made, words, button, start }: { a: Helper; enc: any; live: boolean; off: boolean; mic: Mic; beside: boolean; made: boolean; words: React.ReactNode; button: (first?: string, plain?: boolean) => React.ReactNode; start: () => void }) {
+export function Assistant({ a, enc, live, off, mic, beside, made, words, button, start, once }: { a: Helper; enc: any; live: boolean; off: boolean; mic: Mic; beside: boolean; made: boolean; words: React.ReactNode; button: (first?: string, plain?: boolean) => React.ReactNode; start: () => void; /** the second press of a double click must not undo the first: what lies under the finger has changed meanwhile */ once: () => boolean }) {
   const [q, setQ] = useState(""), [shut, setShut] = useState(true), shown = useRef(""), now = useRef({ mic, on: false, open: false }), root = useRef<HTMLDivElement>(null), box = useRef<HTMLInputElement>(null), drop = useRef<HTMLDivElement>(null), line = useRef<HTMLDivElement>(null);
   // what was asked by voice stands in the box, where a misheard word can be corrected; what somebody is typing there stays
   useEffect(() => { const was = shown.current; if (a.said) { setQ((old) => (!old || old === was ? a.said : old)); shown.current = a.said; } }, [a.said]);
@@ -69,7 +69,9 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
     let later = 0;
     const under = (t: Element) => { const r = t.getBoundingClientRect(), d = drop.current?.getBoundingClientRect(); if (d && t.isConnected && r.left < d.right && r.right > d.left && r.top < d.bottom && r.bottom > d.top - 80) clear.current(); };
     const f = (e: FocusEvent) => { const t = e.target as Element; clearTimeout(later); if (!now.current.open || !t.closest || root.current?.contains(t) || !t.closest(".paper, .margin, .onecol") || dialogOpen()) return; under(t); later = window.setTimeout(() => { if (document.activeElement === t) under(t); }, 450); };
-    addEventListener("focusin", f); return () => { clearTimeout(later); removeEventListener("focusin", f); };
+    // an answer that was asked for aloud came down over the field somebody is typing in: the first letter puts it away
+    const typed = (e: Event) => { const t = e.target as Element; if (now.current.open && t.closest?.(".paper, .margin, .onecol") && !root.current?.contains(t) && !dialogOpen()) under(t); };
+    addEventListener("focusin", f); addEventListener("input", typed, true); return () => { clearTimeout(later); removeEventListener("focusin", f); removeEventListener("input", typed, true); };
   }, []);
   useEffect(() => { drop.current?.scrollTo(0, 0); }, [a.sheet?.show, a.sheet?.asked, last?.id]);
   // a press on the page behind it puts it away, unless a record is open or a word of the doctor still needs a decision. Beside the dictation it stays
@@ -78,7 +80,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
   // words that were taken for a question can be put back, also after it was turned off
   const back = (x: (typeof a.asked)[number]) => x.pressed ? null : x.back ? <span className="muted"> put {x.voice ? "" : "back "}at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words {x.voice ? "into the text" : "back"}</button>;
   const earlier = (rows: typeof before) => rows.length > 0 && <details data-testid="asked-before"><summary>Asked before ({rows.length})</summary><ul>{rows.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>;
-  const on = () => { a.setMode(a.first()); if (!live && !made) start(); if (!matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => box.current?.focus()); };
+  const on = () => { if (!once()) return; a.setMode(a.first()); if (!live && !made) start(); if (!matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => box.current?.focus()); };
   if (a.mode === "off") return <div className="helper off" data-testid="assistant" data-mode="off" ref={root}>
     <div className="askrow"><div className="askbar">{live && button()}
       <button className={live ? "" : "primary micb"} onClick={on} disabled={off} data-testid="assistant-on"><Svg d={live || made ? SPARK : MIC} /> {live || made ? "Turn on the assistant" : "Start the assistant"}</button>
@@ -99,12 +101,14 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
         {q.trim() && q !== shown.current && !hears ? <button className="primary" data-testid="ask-go">Ask</button>
           : <button type="button" className={"voice" + (hears ? " rec" : "")} aria-pressed={hears} onClick={(e) => { if (e.detail < 2) mic.question(); }} disabled={off || mic.asking === "opening"} aria-label="Ask by voice" title="Your next words are a question, not dictated. Key A. F9 works while you type, too: set a foot pedal to it." data-testid="ask-voice" data-asking={mic.asking}>{hears ? "Listening…" : mic.asking === "opening" ? "Opening…" : mic.asking === "reading" ? "Reading…" : "Ask"}</button>}</span>
         <button type="button" className="ic" aria-pressed={a.mode === "aloud"} onClick={() => a.setMode(a.mode === "aloud" ? "screen" : "aloud")} title={a.mode === "aloud" ? "Answers are read aloud, and the patient hears them. Press for silent answers." : "Answers stay on the screen. Press to have them read aloud."} aria-label="Read answers aloud" data-testid="assistant-sound"><Svg d={a.mode === "aloud" ? SOUND : QUIET} /><span aria-hidden="true">{a.mode === "aloud" ? "Aloud" : "Silent"}</span></button>
-        <button type="button" className="ic txt" onClick={() => { mic.unask(); a.setMode("off"); setQ(""); }} title={live ? "Questions are not answered any more. The dictation goes on." : undefined} data-testid="assistant-off">Turn off</button>
+        <button type="button" className="ic txt" onClick={() => { if (!once()) return; mic.unask(); a.setMode("off"); if (q === shown.current) setQ(""); requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>("[data-testid=assistant-on]")?.focus()); }} title={live ? "Questions are not answered any more. The dictation goes on." : undefined} data-testid="assistant-off">Turn off</button>
       </form></div>
       {words}
+      {/* above the answers, never under one: what differs from the chart must be read before "Seen" is pressed. The buttons stand before it, so that a new line moves none of them */}
+      <div className="askmore">{!made && <div className="quick">{quicks}</div>}<Differs a={a} exam={enc.context?.last_exam?.on} /></div>
       <div className={"askzone" + (beside ? " beside" : "")}>
       {open && <div className="askdrop" id="ask-drop" role="region" aria-label="The assistant’s answer" ref={drop} data-testid="ask-drop">
-        <div className="quick">{quicks}
+        <div className="quick">{made && quicks}
           {!a.sheet && <button className="shutit" onClick={(e) => { a.close(); setShut(true); if (!e.detail) box.current?.focus(); }} data-testid="ask-close">Close</button>}</div>
         {(hears || mic.asking === "reading") && <p className="hearing" role="status">{hears ? <>Listening. Ask, then pause. {live && "This is not dictated; the dictation goes on afterwards. "}<button className="mini" onClick={mic.unask} data-testid="ask-never">Never mind</button></> : "Reading your question…"}</p>}
         {last ? <div aria-live={a.mode === "screen" || last.pressed ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className={"ans" + (a.sheet && l.startsWith("On the screen") ? " sr" : "")} data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>
@@ -117,8 +121,6 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
         {!a.sheet && <details><summary>What it understands</summary><p>Any question about this patient, typed above, asked after a press on Ask (A, or F9 while the cursor is in a text box: a foot pedal can be set to F9), or said while you dictate (“When did she stop timolol?”, or beginning with “Chart”): it shows the entries of the record that hold those words. Answered aloud:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing into the note and sends nothing.</p></details>}
       </div>}
       </div>
-      {/* in the page, not over it: turned on, it covers nothing. The panel brings the same buttons at the same place */}
-      <div className="askmore">{!made && <div className="quick" aria-hidden={open || undefined}>{!open && quicks}</div>}<Differs a={a} exam={enc.context?.last_exam?.on} /></div>
     </div>);
 }
 
