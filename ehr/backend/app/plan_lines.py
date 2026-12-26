@@ -486,7 +486,7 @@ _SCRAPED = re.compile(r"\W*(?:the )?(?:(?:corneal|conjunctival) )?(?:scrap(?:es?
 
 
 # "Tell the front desk to call her daughter", said in the middle of the exam: it stands in no plan, so nobody would be told
-TOLD = re.compile(r"\W*(?:please )?(?:(?:tell|ask|have|remind|let) (?:the )?(?:front desk|front office|reception(?:ist)?|staff|office|technicians?|techs?|nurse|scheduler|billers?) (?:(?:not )?to |know |that |get |call |book |schedule |send |obtain |order |fax )|(?:tell|remind|advise|instruct) (?:her|him|them|the patient|patient|pt) (?:not )?to (?!(?:look|blink|read|close|open|follow|cover|relax|sit|lean|squeeze|fixate|stop|start|continue|hold|switch|increase|decrease|resume)\b))\S", I)
+TOLD = re.compile(r"\W*(?:please )?(?:(?:tell|ask|have|remind|let) (?:the )?(?:front desk|front office|reception(?:ist)?|staff|office|technicians?|techs?|nurse|scheduler|billers?) (?:(?:not )?to (?!(?:turn|dim|close|open|wait|hold|step|hurry|stop)\b)|know |that |get |call |book |schedule |send |obtain |order |fax )|(?:tell|remind|advise|instruct) (?:her|him|them|the patient|patient|pt) (?:not to (?!(?:blink|look|move|squeeze|close|open|talk|breathe|worry)\b)|to (?=(?:use|wear|take(?! (?:her|his|their|off))|bring|call|come(?= (?:back|in|right|to|if|immediately|when))|avoid|apply|rinse|wash|clean|get|see|check|make|rub|sleep|schedule|book|finish|buy|order|pick|watch for)\b)))\S", I)
 
 
 def lines(text: str, draft_plan: str | None, plan: str | None, orders, billing, items=()) -> list[str]:

@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, plan_lines, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, order_eye, plan_lines, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
 
 PROMPT_VERSION = "scribe-prompt 2026-12-24.2"   # stored with every draft; bump when PROMPT changes
 
@@ -472,35 +472,6 @@ _NOT_GIVEN = re.compile(r"\b(?:refus\w*|declin\w*|stopped|deferred|cancel\w*|hol
                         r"every|prior auth\w*|order\w*|sample|elsewhere|did not help|respond\w*|failed|improved|resolved after|on (?:eylea|avastin|lucentis|vabysmo)|after (?:her|his|the|their) last|after \w+ injections|(?:from|near the|at the) intravitreal|(?:mon|tues|wednes|thurs|fri|satur|sun)day|in (?:january|february|march|april|may|june|july|august|september|october|november|december)|gets|return \w+ for|tomorrow|to be (?:given|injected|done)|on \d+/\d+|post\W+(?:\w+\W+)?(?:injection|eylea|avastin|lucentis|vabysmo)|lids?)\b", re.IGNORECASE)
 
 
-# The eye of an order in words ("Order an OCT of the nerve, both eyes."). "Schedule surgery two weeks after the right eye", "Order an OCT and patch the left eye" and "Order an OCT today and phaco right eye" name one
-# that is not (only) the order's, so the whole sentence must be one of this form, with EVERY word known: one request, what for, the eye, when. Any other wording asks, as before; to allow one, add its words.
-_ORDER_WORDS = frozenset("""please also we will order get obtain schedule book repeat do an a the another new of for in on and refer referral her him them patient to retina cornea glaucoma oculoplastics specialist
-    oct octa octs macula macular nerve nerves optic disc rnfl gcl ganglion cell cells analysis visual field fields vf hvf humphrey goldmann 24-2 10-2 30-2 test tests testing fundus photo photos photograph photographs color colour
-    autofluorescence faf fluorescein angiogram angiography icg indocyanine green b-scan a-scan b scan scans ultrasound ubm topography tomography pentacam pachymetry gonioscopy biometry iol master iolmaster specular microscopy
-    endothelial count anterior segment external corneal retinal""".split())
-_ORDER_CARE = frozenset("cataract surgery phaco yag laser capsulotomy slt lpi prp iridotomy peripheral trabeculectomy vitrectomy injection".split())      # never behind an "and": two things, one eye
-_EYE_PART = re.compile(r"\b(?:right|left|both) eyes?\b", re.IGNORECASE)
-_ORDER_WHEN = re.compile(r"[\s,]*(?:(?:today|tonight|tomorrow|now|stat|asap|urgently|please|(?:at |by )?(?:the |her |his |their )?next visit|(?:next|this) (?:week|month|year)|in (?:\d{1,2}|an?|one|two|three|four|six|eight|twelve) (?:day|week|month|year)s?)[\s,]*)*[.\s]*", re.IGNORECASE)
-# what is said behind the order may take its eye back ("Nope, left eye.", "He wants the left done first.", "Never mind the OCT."). Every eye named there counts, except in a sentence of the exam, of a drug or of another request
-_ANY_EYE = re.compile(r"\b(?:right|left|both|other|wrong|eyes?|sides?|o\.?[dsu])\b", re.IGNORECASE)
-_TAKEN_BACK = re.compile(r"\b(?:never ?mind|forget|skip|cancel\w*|scratch|hold off|instead|no need|rather|not (?:the|that|an?) (?:oct|field|scan|photo|surgery|laser|one))\b", re.IGNORECASE)
-_OWN_TOPIC = re.compile(r"^\W*(?:assessment|impression|plan|follow[- ]?up|return|start|continue|stop|refill|prescribe|order|schedule|refer|get|obtain|iop|pressures?|tensions?|vision|va|visual acuity|exam)\b", re.IGNORECASE)
-
-
-def _order_eye(sent: str, behind: list[str]) -> str:
-    """That eye, named once and surely the order's own; else none, and the review asks. behind: all sentences said after it."""
-    m = _EYE_PART.search(sent)
-    if not m or len(scribe_review.SIDE.findall(sent)) != 1 or not _ORDER_WHEN.fullmatch(sent[m.end():]) or len(ORDER.findall(sent)) != 1:
-        return "NA"
-    words = re.findall(r"[a-z0-9][a-z0-9'-]*", sent[:m.start()].lower())
-    if not all(w in _ORDER_WORDS or w in _ORDER_CARE for w in words) or ("and" in words and _ORDER_CARE & set(words)):
-        return "NA"
-    for b in behind:
-        if _TAKEN_BACK.search(b) or said_findings.SAID_WRONG.search(b) or said_findings.REVERSED.search(b) or (_ANY_EYE.search(b) and not _OWN_TOPIC.search(b) and not said_findings.STRUCTURE.search(b)):
-            return "NA"
-    return _side(m[0])
-
-
 def _needle_side(sent: str, side: str | None) -> str | None:
     """The eye named with the treatment. Beside a red eye ("OD 3 plus injection, Avastin given") the eye of the redness is not taken for it."""
     pieces = [sent[a:b] for a, b in scribe_review.clauses(sent)]
@@ -544,7 +515,7 @@ def _mock(text):
             continue
         if ORDER.search(s):
             kind = "referral" if re.search(r"\brefer", low) else "imaging" if re.search(r"oct|photo|field|topograph", low) else "test"
-            orders.append(Order(kind=kind, title=s, eye=side or _order_eye(s, said[n + 1:])))
+            orders.append(Order(kind=kind, title=s, eye=side or order_eye.named(s, said[n + 1:], said[:n])))
             continue
         if redness.into_the_eye(s) and not _NOT_GIVEN.search(s) and (side := _needle_side(s, side)):          # not "conjunctiva OD 3 plus injection": that is a red eye
             shot = Code(code="67028", description="Intravitreal injection", modifiers=[{"OD": "RT", "OS": "LT", "OU": "50"}[side]])

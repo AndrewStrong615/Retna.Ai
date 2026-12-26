@@ -19,7 +19,7 @@ PATTERNS = [
     (r"\b\d{4}-\d{2}-\d{2}\b", "[DATE]"),
     (rf"\b{MONTHS}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}\b", "[DATE]"),
     (rf"\b\d{{1,2}}\s+{MONTHS}\s+\d{{4}}\b", "[DATE]"),
-    (r"\b\d+\s+(?!(?:more )?(?:days?|weeks?|wks?|months?|mos?|hours?|hrs?|years?|yrs?|minutes?) (?:with|to|by|for|and|at|in|from|after|before)\b)(?:[A-Z][a-z]+\s+){1,3}(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd|way|court|ct)\b\.?",
+    (r"\b\d+\s+(?!(?:more )?(?:days?|weeks?|wks?|months?|mos?|hours?|hrs?|years?|yrs?|minutes?) (?:with|to|by|for|and|at|in|from|after|before)\b)(?!(?:more )?(?:days?|weeks?|wks?|months?|mos?|hours?|hrs?|years?|yrs?|minutes?|drops?)\s+(?:[A-Z][a-z]+\s+){0,2}(?:dr|ct|st|way)\b)(?!(?:more )?(?:days?|weeks?|wks?|months?|mos?|years?|yrs?) (?:[A-Z][a-z]+ ){1,2}drive\b)(?:[A-Z][a-z]+\s+){1,3}(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd|way|court|ct)\b\.?",
      "[ADDRESS]"),
     (r"\b(?:9\d|1[0-4]\d)[\s-]?(?:year|yr)s?[\s-]?old\b", "[AGE 90+]"),
     (r"\b(?:MRN|member|policy|account|acct)\s*(?:id|number|no\.?|#)?\s*:?\s*[\w-]*\d[\w-]*", "[ID]"),
