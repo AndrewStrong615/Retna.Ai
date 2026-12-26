@@ -1,4 +1,4 @@
-"""Mask identifiers in dictation before it leaves for the cloud LLM.
+"""Mask identifiers in dictation before it leaves for the cloud LLM. Every reader of a dictation gets it from here, so this is also where "Chart," is taken off an instruction.
 
 Removes the patient's own name and date of birth (we know them exactly), plus
 pattern-based identifiers from the HIPAA Safe Harbor list that turn up in speech:
@@ -19,7 +19,7 @@ PATTERNS = [
     (r"\b\d{4}-\d{2}-\d{2}\b", "[DATE]"),
     (rf"\b{MONTHS}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}\b", "[DATE]"),
     (rf"\b\d{{1,2}}\s+{MONTHS}\s+\d{{4}}\b", "[DATE]"),
-    (r"\b\d+\s+(?:[A-Z][a-z]+\s+){1,3}(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd|way|court|ct)\b\.?",
+    (r"\b\d+\s+(?!(?:more )?(?:days?|weeks?|wks?|months?|mos?|hours?|hrs?|years?|yrs?|minutes?) (?:with|to|by|for|and|at|in|from|after|before)\b)(?:[A-Z][a-z]+\s+){1,3}(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd|way|court|ct)\b\.?",
      "[ADDRESS]"),
     (r"\b(?:9\d|1[0-4]\d)[\s-]?(?:year|yr)s?[\s-]?old\b", "[AGE 90+]"),
     (r"\b(?:MRN|member|policy|account|acct)\s*(?:id|number|no\.?|#)?\s*:?\s*[\w-]*\d[\w-]*", "[ID]"),
@@ -93,8 +93,16 @@ def _spellings(names: str) -> tuple[set[str], set[str]]:
     return whole, parts
 
 
+# "Chart, order an OCT of the nerve, both eyes.": the first word speaks to the visit assistant (web/lib/assistant/ask.ts). It is no part of the instruction: "Chart, order an OCT" became the
+# name of the order. Only in front of an instruction, at the beginning of a sentence; without a pause behind it, the instruction must go on like one ("Chart order an OCT", not "Chart order reviewed").
+# What was done earlier is history and stays as it was said ("Chart: stop timolol 2022 because of asthma.", "Chart, order OCT was not done.").
+_DO = (r"(?:order|refer|refill|renew|prescribe|start|begin|stop|discontinue|continue|resume|switch|change|increase|decrease|taper|schedule|book|see (?:her|him|them|the patient|patient|pt)|return|follow|recheck|repeat|get|obtain|do (?:an?|another)|send|"
+       r"write|draft|prepare|letter|tell|ask(?! (?:her|him|them|the patient))|remind|call|have|let|give|bring|add|request|arrange|note)")
+_ADDRESSED = re.compile(rf"(^|[.?!;\n]\s*)(?:(?:hey|ok|okay)[ ,]+)?charts?(?!\W*(?!\W|tell\b)(?:(?!\b(?:because|since|that|for)\b)[^.?!;,\n])*(?:\b(?:was|were|did|had|has been|stopped|started|missed|(?:19|20)\d\d)\b)|\s*[,.:]*\s*refer to [^?!;\n]{{0,40}}(?:[\'’]s (?:note|letter|report)))(?:\s*(?:[,.]+|:(?!\s*(?:start|begin|stop|discontinue|continue|resume|switch|change|increase|decrease|taper|refill|renew)\b))\s*(?=(?:(?:please|can you|could you|also|and|now|then)[ ,]+)*{_DO}\b)|\s+(?=(?:please )?{_DO} (?:an?|the|her|him|them|his|this|to|both|oct|visual|back)\b))(\w)", re.IGNORECASE)
+
+
 def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
-    out = unicodedata.normalize("NFC", text)
+    out = _ADDRESSED.sub(lambda m: m[1] + m[2].upper(), unicodedata.normalize("NFC", text))
     for pat, tag in PATTERNS[:2]:  # e-mails/URLs first, before a name inside them is masked
         out = re.sub(pat, tag, out, flags=re.IGNORECASE)
     (first, first_parts), (last, last_parts) = _spellings(first_name), _spellings(last_name)

@@ -10,7 +10,7 @@ export type Eye = "OD" | "OS" | "OU" | null;                       // null: none
 export type Ask = { what: What; eye: Eye; ask?: string; patient?: true; quiet?: true };      // quiet: what is said aloud could be heard as the answer (the last injection, when somebody asks which eye is next)
 export type Found = Ask & { start: number; end: number; words: string };
 
-const HEY = "(?:(?:hey|ok|okay|hi)[ ,]+)?", WAKE = `${HEY}(?:charts?|charte|char|charred|charque|chard|chart's|charge|shark)`;
+const HEY = "(?:(?:hey|ok|okay|hi)[ ,]+)?"; export const WAKE = `${HEY}(?:charts?|charte|char|charred|charque|chard|chart's|charge|shark)`;
 const EYES: [RegExp, Eye][] = [
   [/\b(?:(?:in|of|for|on|from) )?(?:the )?(?:both eyes?|o ?u|each eye)\b/, "OU"],
   [/\b(?:(?:in|of|for|on|from) )?(?:the )?(?:(?:right|write|rite|ride|rate|wright) (?:eyes?|i|ey|hi)|o ?d)\b/, "OD"],   // how the speech engine writes "right eye"
@@ -110,7 +110,7 @@ export const passed = (text: string): Found | null => allPassed(text).at(-1) ?? 
 export const allPassed = (text: string): Found[] => { const last = questions(text); return readable(text).filter((q) => text.slice(q.end).trim() && !last.some((x) => x.start === q.start)); };
 // "I reviewed the patient's" / "chart, medications.": the sentence began in the passage before. The engine likes to end a passage with a full stop, so these words hang even with one
 const HANGS = /(?:\b(?:the|a|an|his|her|their|this|that|of|with|and|or|per|from|to|by|in|on|old|outside|paper|eye)|['’]s)\s*$|(?:\b(?:the|an?|his|her|their|of|with|and|or|per|from|by|old|outside)|['’]s)[,.]\s*$|\b(?:review\w*|see|records?|notes?|images?)[ ,]*$/i;
-export const hangs = (before: string, text: string, q: Found) => !text.slice(0, q.start).trim() && HANGS.test(before) && !/\b(?:right|left|both|each|dry|red) eye\s*$/i.test(before);
+export const hangs = (before: string, text: string, q: Pick<Found, "start">) => !text.slice(0, q.start).trim() && HANGS.test(before) && !/\b(?:right|left|both|each|dry|red) eye\s*$/i.test(before);
 // a value and nothing else, said right after a question about one: then that was its label, and no question ("Chart, last pressure right eye." / "18 today.")
 const LABELS: What[] = ["pressure", "highest", "target", "vision", "injection", "thickness"];
 const EYE = "(?:(?:the )?(?:right|left) eye|both eyes|o\\.?\\s?[dsu]\\b\\.?)", UNITS = "one|two|three|four|five|six|seven|eight|nine", SPOKEN = `(?:${UNITS}|ten|eleven|twelve|\\w+teen|(?:twenty|thirty|forty|fifty|sixty)(?:[ -](?:(?:one|two|three|four) hundred|${UNITS}|\\w+teen|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty))*)`;
