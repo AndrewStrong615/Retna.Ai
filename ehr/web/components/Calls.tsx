@@ -7,6 +7,7 @@ import { api, claim, errText, link, role } from "@/lib/api";
 import { askBeforeLeaving } from "@/lib/keys";
 import { clock, dateWords, minsSince, span } from "@/lib/time";
 import { whenFree } from "@/lib/urgent";
+import { AskChart } from "./encounter/AskChart";
 import { LanguageChip } from "./Language";
 import { TryAgain } from "@/components/TryAgain";
 
@@ -162,7 +163,7 @@ type Sent = { answer_id: string; answer: string; answer_words: string | null; re
 /** again: an answered call of this chart, to be answered anew (from the history below). */
 export function DoctorCalls({ patient, answered, hold, again }: { patient?: string; answered?: () => unknown; hold?: boolean; again?: Call | null }) {
   const text = useRef<Record<string, string>>({});   // what is typed and not sent, by call
-  const at = useRef<Record<string, "pick" | "sent" | undefined>>({});    // cards in the middle of something: a refill being chosen; an answer on its way or not known to have arrived
+  const at = useRef<Record<string, "pick" | "sent" | "ask" | undefined>>({});    // cards in the middle of something: a refill being chosen; an answer on its way or not known to have arrived
   const busy = () => !!hold || Object.values(at.current).some(Boolean) || Object.values(text.current).some((t) => t.trim());
   const { rows, fresh, show, err, load, patch, shown } = useCalls("/calls" + (patient ? `?patient_id=${patient}` : ""), busy);
   const lostIds = useRef<Record<string, string[]>>({});    // answers of this page that got no reply, by call
@@ -262,11 +263,12 @@ function Answered({ c, now, change, busy }: { c: Call; now: Sent; change: () => 
 
 const first = (number: string) => (number.match(/\+?\d[\d\s().-]{5,}/)?.[0] ?? number).replace(/[^\d+]/g, "");   // "555-0142, after 5 555-0199": the first one is dialled
 type Done = (now?: any, what?: { failed?: string; only?: "refill" }) => Promise<void>;
-function Card({ c, was, unsure, keep, chart, twin, text, at: working, lostIds, done }: { unsure: () => void; lostIds: Record<string, string[]>; c: Call; was?: Sent; keep?: () => void; chart: boolean; twin: boolean; text: Record<string, string>; at: Record<string, "pick" | "sent" | undefined>; done: Done }) {
+function Card({ c, was, unsure, keep, chart, twin, text, at: working, lostIds, done }: { unsure: () => void; lostIds: Record<string, string[]>; c: Call; was?: Sent; keep?: () => void; chart: boolean; twin: boolean; text: Record<string, string>; at: Record<string, "pick" | "sent" | "ask" | undefined>; done: Done }) {
   const [words, setWords] = useState(text[c.call_id] ?? ""), [pick, setPick] = useState<string[] | null>(null), [busy, setBusy] = useState(""), [err, setErr] = useState("");
   const last = useRef({ what: "", id: "" }), top = useRef<HTMLElement>(null), pressed = useRef(false);
   useEffect(() => { if (was) top.current?.focus(); }, []);
   useEffect(() => { if (pressed.current && !busy) focusOn(top.current); pressed.current = !!busy; }, [busy]);
+  const asks = `ask ${c.call_id}`;      // the question box of this card is in use: nothing moves, as with a refill being chosen
   const b = c.beside, name = `${c.first_name} ${c.last_name}` + (twin ? `, “${c.said}”` : ""), stops = (m: Med) => m.alerts.filter((a) => a.severity === "stop").map((a) => a.message);
   const listed = b?.medicines ?? [], coming = (m: Med) => c.ordered?.some((o) => o.med_id === m.med_id || o.line === m.line), meds = listed.filter((m) => !coming(m));
   const choose = (p: string[] | null) => { if (!p !== !pick) moved(); setPick(p); if (working[c.call_id] !== "sent") working[c.call_id] = p ? "pick" : undefined; };      // an answer that may have arrived stays "sent" until that is known
@@ -332,6 +334,8 @@ function Card({ c, was, unsure, keep, chart, twin, text, at: working, lostIds, d
         </>}
       </div>
       {err && <p className="bad" role="alert">{err}</p>}
+      {/* last, so that an answer never moves the buttons above it */}
+      {!chart && <AskChart patient={c.patient_id} name={c.first_name} busy={(b) => { if (!!working[asks] !== b) moved(); working[asks] = b ? "ask" : undefined; }} />}
     </article>);
 }
 

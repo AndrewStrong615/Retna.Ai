@@ -8,6 +8,7 @@ import { ageOf, clock, dateWords } from "@/lib/time";
 import { daysBetween, EYE_WORDS, span, what, type Given } from "@/lib/encounter/treatments";
 import { CallHistory, DoctorCalls } from "./Calls";
 import { ChartLists } from "./ChartLists";
+import { AskChart } from "./encounter/AskChart";
 import { FollowUps, LastVisit } from "./encounter/Context";
 import { notPrinted, rxLine } from "./encounter/Glasses";
 import { EyeB, Measurements } from "./encounter/Header";
@@ -80,6 +81,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
         <LanguageChip p={p} ask /></header>
       {top}
       {p.calls && !DEMO && <DoctorCalls patient={id} answered={load} again={again} />}
+      <AskChart patient={id} name={p.first_name} />
       <section className="known3" aria-label="Allergies, medications, problems"><Editable name="allergies, medications and problems">{(edit) => <ChartLists pid={id} lists={p} edit={edit} onChange={load} />}</Editable></section>
       {now ? <section aria-label="Measurements" data-testid="measurements">
         <Measurements chart edit={{ pid: id, done: load }} enc={{ findings: now, encounter_id: now.encounter_id, date_of_service: now.date_of_service, notes: now.amended ? [{ kind: "amendment" }] : [], context: { trend: measured.slice(1), treatments: given, pressure: p.pressure } }} />

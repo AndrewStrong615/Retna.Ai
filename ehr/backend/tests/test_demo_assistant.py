@@ -106,6 +106,11 @@ def test_the_demos_own_patients(charts):
         if who == "Nora":
             assert len(over["OD"]["visits"]) > 1 and {d["name"].split()[0] for d in over["OD"]["drops"]} == {"timolol", "latanoprost", "prednisolone"}, over
         found = {q: charts.same(f"{who}: {q}", "POST", f"{at}/look-up", {"question": q}) for q in ASKS}
+        # the same questions on the patient's chart, where no visit is open
+        chart = f"/patients/{e['patient_id']}"
+        for q in ASKS:
+            charts.same(f"{who}, chart: {q}", "POST", f"{chart}/look-up", {"question": q})
+        assert charts.same(f"{who}, chart: over time", "GET", f"{chart}/over-time") == over
         if who == "Nora":
             assert "burning" in found[ASKS[0]]["chart"][0]["text"] and found[ASKS[1]]["chart"][0]["text"].startswith("prednisolone") and found[ASKS[7]]["chart"][0]["title"].startswith("Missed"), found
             story = found["catch me up"]["story"]

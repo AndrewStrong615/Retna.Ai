@@ -19,7 +19,7 @@ import { engine, notKept, warm } from "./demo_engine";
 import { uuid } from "./encounter/drafts";
 import { find, near } from "./demo_patients";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -319,7 +319,7 @@ const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointm
 // ---- the endpoints ----
 const checking = new Set<string>(), failed = new Map<string, string>();
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
-  if (!/\/(process|listen|recap|look-up|over-time|add-words|check-meds|medication-list|physician-draft|sign)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
+  if (!/\/(process|listen|recap|look-up|over-time|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
   let db = load();
   const url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
   const done = <T,>(x: T) => (save(db), x);
@@ -359,9 +359,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   });
   const drugAsk = (t: Row) => `Which drug was given? ${t.name}, ${t.eye === "OD" ? "right eye" : t.eye === "OS" ? "left eye" : "eye not recorded"}, ${t.done_on}`;
   // The server's own code answers; what it stores is stored here. It takes a moment, so everything is read again afterwards.
-  const ask = async (name: string, data: unknown, eid?: string, about: Row = {}) => {
-    const visit = eid ? visitOf(db, enc(eid), me.sub) : null;
-    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap", "look-up", "over-time"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, enc(eid!), lists(enc(eid!).patient_id).asked) }) } : { today: today(), user: me.sub, ...about }, data);
+  // `none`: a question about a patient with no visit open (backend/app/ask_chart.py): asked as a visit of today would, which is in no list.
+  const ask = async (name: string, data: unknown, eid?: string, about: Row = {}, none?: Row) => {
+    const at = none ?? (eid ? enc(eid) : null), visit = at ? visitOf(db, at, me.sub) : null;
+    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap", "look-up", "over-time"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, at!, lists(at!.patient_id).asked) }) } : { today: today(), user: me.sub, ...about }, data);
     db = load();
     const at_once = now();   // one answer, one time: rows a moment apart would change places in a list
     if (r.status) fail(detailText(r.detail), r.status, r.detail);
@@ -392,6 +393,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const oneLine = (s: string) => s.replace(/\s+/g, " ").trim(), isIn = (words: string, note: string) => `${oneLine(note)} `.startsWith(`${oneLine(words)} `);
   const kept = (eid: string) => { const k = db.words?.[eid]; return k?.words && Date.parse(k.saved_at!) > Date.now() - 864e5 ? k : { words: "", draft_version: 0, revision: k?.revision ?? 0, saved_at: null }; };
   const keep = (eid: string, words: string, draft_version = 0) => { const k = db.words?.[eid]; if (words || k?.words) (db.words ??= {})[eid] = { words, draft_version, revision: (k?.revision ?? 0) + 1, saved_at: now() }; };
+  // what the assistant keeps with an open visit, for a day
+  const held = (eid: string, kind: "reminder" | "seen") => (db.kept?.[eid] ?? []).filter((x) => x.kind === kind && !x.done && Date.parse(x.saved_at) > Date.now() - 864e5);
+  const remindersOf = (e: Row) => (e.provider_id === me.sub ? held(e.encounter_id, "reminder").length : 0);
   const noted = (eid: string, transcript: string) => { if (kept(eid).words && isIn(kept(eid).words, transcript)) { keep(eid, ""); save(db); } };
 
   if (path === "/providers") return USERS.filter((u) => u.role === "provider");
@@ -617,15 +621,15 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     db.encounters.push(e); return done(e);
   }
   const leftUnseen = (e: Row) => db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left") && !db.notes.some((n) => n.encounter_id === e.encounter_id);
-  const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id] && !db.words?.[e.encounter_id]?.words;   // as the API: measured, a physician still has to look
-  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e) }));
+  const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id] && !db.words?.[e.encounter_id]?.words && !held(e.encounter_id, "reminder").length;   // as the API: measured, a physician still has to look
+  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e) }));
   if (path === "/diagnosis-codes") return ask("diagnosis-codes", body);
   if (path === "/billing-codes") return ask("billing-codes", {});
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
     && !gone(e))
-    .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
-  if (p[0] === "encounters" && p.length === 2) {
-    const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
+    .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
+  const contextOf = (e: Row, none?: Row): Row => {      // main.context
+    const pid = e.patient_id, l = lists(pid, true);
     const earlier = earlierVisits(db, e)
       .map((x) => ({ ...x, provider: "Dr. Demo Provider", ...(db.findings[x.encounter_id] ?? {}),
         amendments: amendedBy(db, x.encounter_id).map((n) => ({ text: n.content.text, at: n.created_at })) })) as Row[];
@@ -634,30 +638,34 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const last_exam = exam ? { encounter_id: exam.encounter_id, on: exam.date_of_service, provider: exam.provider, findings: held, since: signedNote(db, exam.encounter_id)?.unchanged ?? {}, amended: amendedBy(db, exam.encounter_id).filter((n) => !n.content.glasses).map((n) => n.content.text) } : null;
     const glasses = earlier.find((x) => x.refraction_od || x.refraction_os);
     const el = [...db.eligibility].reverse().find((x) => x.patient_id === pid) ?? null;
-    if (role === "provider" && ["queued", "in-progress"].includes(e.status)) warm();
     // The chart's own warnings, by the server's code. While that is still loading the page opens without them, says so, and reads the chart again when they are there.
     const about = visitOf(db, e, me.sub), key = JSON.stringify([about.today, e.date_of_service, about.patient.dob, about.allergies, about.medications, about.problems, about.recalls]);
     const known = db.checked?.[pid]?.key === key ? db.checked[pid].found : null;
     if (!known && !checking.has(key) && !failed.has(key)) {
       checking.add(key);
-      ask("alerts", {}, p[1]).then((found) => { (db.checked ??= {})[pid] = { key, found }; save(db); })
+      ask("alerts", {}, none ? undefined : e.encounter_id, {}, none).then((found) => { (db.checked ??= {})[pid] = { key, found }; save(db); })
         .catch((x) => failed.set(key, x.message)).finally(() => { checking.delete(key); dispatchEvent(new Event("demo-checked")); });   // a failure is said too; a reload tries again
     }
     const al: Row[] = known?.alerts ?? [failed.has(key) ? { id: "demo:failed", severity: "warn", message: `This chart was not checked. ${failed.get(key)}`, source: "demo" }
       : { id: "demo:loading", severity: "info", message: "The demo is loading the checks of this chart (about 10 MB, once).", source: "demo" }];
     const stopped = db.medications.filter((m) => m.patient_id === pid && m.status === "stopped" && !m.replaced_by && (!previous.length || m.stopped_at.slice(0, 10) >= (previous[0] as Row).date_of_service));
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
+    return { ...l, newer_visit: db.encounters.filter((x) => x.patient_id === pid && ["signed", "billed"].includes(x.status) && x.date_of_service > e.date_of_service).map((x) => x.date_of_service).sort().pop() ?? null, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, last_exam, last_refraction: glasses ? { on: glasses.date_of_service, od: glasses.refraction_od ?? null, os: glasses.refraction_os ?? null, amended: glasses.amendments.length > 0 } : null, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
+        open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: known?.rules_version ?? null };
+  };
+  if (p[0] === "encounters" && p.length === 2) {
+    const e = enc(p[1]);
+    if (role === "provider" && ["queued", "in-progress"].includes(e.status)) warm();
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: { ...l, newer_visit: db.encounters.filter((x) => x.patient_id === pid && ["signed", "billed"].includes(x.status) && x.date_of_service > e.date_of_service).map((x) => x.date_of_service).sort().pop() ?? null, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, last_exam, last_refraction: glasses ? { on: glasses.date_of_service, od: glasses.refraction_od ?? null, os: glasses.refraction_os ?? null, amended: glasses.amendments.length > 0 } : null, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
-        open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: known?.rules_version ?? null } };
+      context: contextOf(e) };
   }
   if (p[2] === "cancel") {
     openEnc(p[1]);
     const e = db.encounters.find((x) => x.encounter_id === p[1])!, seen: string[] = body.seen ?? [], reason = String(body.reason ?? "").trim();
     if (reason.length < 3) fail("a reason is needed", 422);
-    const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : []), ...(kept(p[1]).words ? ["dictated words"] : [])];
+    const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : []), ...(kept(p[1]).words ? ["dictated words"] : []), ...((n) => (n ? [n === 1 ? "a reminder" : `${n} reminders`] : []))(held(p[1], "reminder").length)];
     if (has.some((h) => !seen.includes(h))) { const message = `This visit already has ${has.join(", ")}.`; fail(message, 409, { code: "has_content", message, has }); }
-    keep(p[1], "");
+    keep(p[1], ""); delete db.kept?.[p[1]];
     Object.assign(e, { status: "cancelled", cancelled_at: now(), cancel_reason: reason, cancelled_by_name: "Dr. Demo Provider" });
     const a = db.appointments.find((x) => x.encounter_id === p[1] && x.status === "checked-in");
     if (a) Object.assign(a, { status: "scheduled", encounter_id: null });
@@ -698,7 +706,22 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (p[2] === "process") { openEnc(p[1]); const preview = q.get("provisional") === "true", a = await ask(preview ? "preview" : "process", body, p[1]); if (!preview) noted(p[1], body.transcript); return a; }
   if (p[2] === "check-meds" || p[2] === "medication-list" || p[2] === "add-words") { openEnc(p[1]); const a = await ask(p[2], body, p[1]); if (p[2] === "add-words") noted(p[1], body.transcript); return a; }
   if (p[0] === "patients" && p[2] === "imaging" && method === "GET") { need(role, "provider", "technician"); return { patient: { patient_id: p[1] }, studies: [] }; }      // no scans in the demo
+  if (p[0] === "patients" && ["ask", "look-up", "over-time"].includes(p[2])) {      // the same questions where no visit is open (backend/app/ask_chart.py)
+    need(role, "provider");
+    const { patient_id, first_name, last_name, dob } = pat(p[1]), none: Row = { encounter_id: "none", patient_id, first_name, last_name, dob, provider_id: me.sub, date_of_service: today(), status: "queued", chief_complaint: null, signed_at: null, intake_done_at: null, created_at: now() };
+    if (p[2] !== "ask") return ask(p[2], body, undefined, {}, none);
+    return { patient_id, first_name, last_name, dob, encounter_id: null, date_of_service: today(), findings: null, context: contextOf(none, none),
+      unsigned: [...new Set(db.encounters.filter((x) => x.patient_id === patient_id && ["queued", "in-progress"].includes(x.status)).map((x) => x.date_of_service as string))].sort() };
+  }
   if (p[2] === "listen" || p[2] === "recap" || p[2] === "look-up" || p[2] === "over-time") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
+  if (p[2] === "assistant-kept") {      // reminders and lines that were seen (backend/app/assistant_kept.py)
+    openEnc(p[1]);
+    if (method === "GET") return { reminders: held(p[1], "reminder").map(({ item, text }) => ({ item, text })), seen: held(p[1], "seen").map((x) => x.item).sort() };
+    const all = ((db.kept ??= {})[p[1]] ??= []), was = all.find((x) => x.item === body.item);
+    if (was && was.kind === "reminder" && body.done) Object.assign(was, { text: null, done: true });
+    if (!was) all.push({ item: body.item, kind: body.kind, text: body.kind === "reminder" && !body.done ? String(body.text).trim() : null, done: body.kind === "reminder" && !!body.done, saved_at: now() });
+    return done({ kept: body.kind === "seen" || !(body.done || was?.done) });
+  }
   if (p[2] === "spoken-words") {
     openEnc(p[1]);
     const k = kept(p[1]), d = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
@@ -787,6 +810,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     db.claims.unshift(claim);
     if (reasons.length) task(db, pid, p[1], "claim-review", "Review claim: " + reasons.join("; "), null, "biller", null, "Approve on the Claims page if the codes look right, or correct them there: the physician is asked about any code they did not sign.");
     keep(p[1], "");
+    delete db.kept?.[p[1]];
     Object.assign(db.encounters.find((x) => x.encounter_id === p[1])!, { status: "signed", signed_at: now(), physician_seconds: body.telemetry?.active_seconds ?? null,
       edits: body.telemetry?.edits ?? null, uncertain_count: x.acknowledged.length, telemetry: body.telemetry ?? null });
     return done({ status: "signed", note_version: version, claim, ncci_flags: b.ncci_flags, claim_review: reasons, recall_due: due, recalls_due: x.returns, recalls_fulfilled: fulfilled, corrections: x.corrections });

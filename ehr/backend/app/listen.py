@@ -48,7 +48,7 @@ def _q(words) -> str:
 
 def _fact(about: str, said: str, file: str, on=None, key: str | None = None) -> dict:
     """about: the eye and the thing; said: today's words; file: what the chart says; on: its day. The id leaves today's words out (key: what stays the same while a drug's name grows):
-    a line that was put away stays away while the sentence goes on."""
+    a line that was put away stays away while the sentence goes on. A number said today is in it: "Seen" is kept for the visit (assistant_kept.py), and another number is news."""
     return {"id": hashlib.sha256("\x1f".join((about, key or file, str(on))).encode()).hexdigest()[:16], "about": about, "said": said, "file": file, "on": str(on) if on else None}
 
 
@@ -225,12 +225,12 @@ def last_pressure(text: str, chart: Chart, unfinished: bool = False) -> list[dic
         out = []
         for e in EYES:
             if len(got[e]) == 1 and e in chart.pressures and abs(got[e][0] - chart.pressures[e][0]) >= 3:
-                out.append(_fact(f"{EYES[e]}, last pressure", _q(s), f"{chart.pressures[e][0]:g}", chart.pressures[e][1]))
+                out.append(_fact(f"{EYES[e]}, last pressure", _q(s), f"{chart.pressures[e][0]:g}", chart.pressures[e][1], key=f"{chart.pressures[e][0]:g} not {got[e][0]:g}"))
         if free and not any(got.values()) and len(chart.pressures) == 2 and len(side) != 1:
             file = [v for v, _ in chart.pressures.values()]
             off = all(abs(free[0] - v) >= 3 for v in file) if len(free) == 1 else all(any(abs(a - b) >= 3 for a, b in zip(free, order)) for order in (file, file[::-1]))      # two numbers and no eye: neither way round
             if off:
-                out.append(_fact("Last pressure", _q(s), ", ".join(f"{EYES[e].lower()} {v:g}" for e, (v, _) in sorted(chart.pressures.items())), next(iter(chart.pressures.values()))[1]))
+                out.append(_fact("Last pressure", _q(s), ", ".join(f"{EYES[e].lower()} {v:g}" for e, (v, _) in sorted(chart.pressures.items())), next(iter(chart.pressures.values()))[1], key=f"{sorted(file)} not {free}"))
     return out
 
 
@@ -257,7 +257,7 @@ def last_injection(text: str, chart: Chart, unfinished: bool = False) -> list[di
         out = []                                               # of several such sentences the last one counts
         if differs:
             file = dict.fromkeys(f"{EYES[g['eye']].lower() if g['eye'] in EYES else 'both eyes'} {g['on']:%b %-d, %Y}{' ' + g['drug'] if g['drug'] else ''}" for g in sorted(mine, key=lambda g: (g["on"], g["eye"] or ""), reverse=True))
-            out = [_fact("Last injection", _q(p), ", ".join(file))]
+            out = [_fact("Last injection", _q(p), ", ".join(file), key=f"{', '.join(file)} not {drug} {long and m['n']} {long and m['unit']}".lower())]
     return out
 
 
@@ -403,7 +403,7 @@ def _good_eye(assessment: str | None) -> bool:
 
 
 def _of_an_eye(facts: list[dict]) -> list[dict]:
-    return [_fact(f"{x['eye']}, {x['what']}", x["now"], x["then"], x["on"]) for x in facts]
+    return [_fact(f"{x['eye']}, {x['what']}", x["now"], x["then"], x["on"], key=x["then"] + (f" not {x['now']}" if re.fullmatch(r"[\d.]+", x["now"]) else "")) for x in facts]
 
 
 @app.post("/encounters/{encounter_id}/listen")

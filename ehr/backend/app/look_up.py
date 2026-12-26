@@ -672,15 +672,20 @@ SECTIONS = ("encounters", "asked", "notes", "medications", "problems", "allergie
 def look_up(encounter_id: UUID, body: Ask, user=Depends(auth.require_role("provider")), conn=conn_for):
     """Reads only. A person asks, so every record that was looked through is in the access log each time."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
-    sections = main._chart(conn, e["patient_id"])
-    targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (e["patient_id"],)).fetchall(), "target_id")
+    return of_patient(conn, e["patient_id"], e["dob"], user, body)
+
+
+def of_patient(conn, pid, dob, user, body: Ask) -> dict:
+    """The same answer in a visit and beside it (ask_chart.py): it comes from the patient's record, never from the visit that is open."""
+    sections = main._chart(conn, pid)
+    targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (pid,)).fetchall(), "target_id")
     more = {}
     from . import who
     if who.understand(body.question):      # these are read, and logged, only when somebody asks for them
-        p = conn.execute("SELECT * FROM patients WHERE patient_id = %s", (e["patient_id"],)).fetchone()
+        p = conn.execute("SELECT * FROM patients WHERE patient_id = %s", (pid,)).fetchone()
         audit.read(conn, "patients", [p], "patient_id")
-        came = conn.execute("SELECT min(b.brought_at)::date AS on FROM bring_overs b JOIN brought_rows r USING (bring_id) WHERE r.chart = %s AND r.tab = 'patients' AND r.made", (e["patient_id"],)).fetchone()
+        came = conn.execute("SELECT min(b.brought_at)::date AS on FROM bring_overs b JOIN brought_rows r USING (bring_id) WHERE r.chart = %s AND r.tab = 'patients' AND r.made", (pid,)).fetchone()
         more = {"brought": came["on"], "patient": {k: p[k] for k in who.PATIENT}, "eligibility": sections["eligibility"](),
-                "doctors": {str(u["user_id"]): u["full_name"] for u in conn.execute("SELECT user_id, full_name FROM users WHERE user_id IN (SELECT provider_id FROM encounters WHERE patient_id = %s)", (e["patient_id"],))}}
-    off = audit.read(conn, "allergies", conn.execute("SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NOT NULL ORDER BY removed_at DESC, substance", (e["patient_id"],)).fetchall(), "allergy_id")
-    return search(body.question, {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": e["dob"]}, db.today(conn))
+                "doctors": {str(u["user_id"]): u["full_name"] for u in conn.execute("SELECT user_id, full_name FROM users WHERE user_id IN (SELECT provider_id FROM encounters WHERE patient_id = %s)", (pid,))}}
+    off = audit.read(conn, "allergies", conn.execute("SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NOT NULL ORDER BY removed_at DESC, substance", (pid,)).fetchall(), "allergy_id")
+    return search(body.question, {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": dob}, db.today(conn))

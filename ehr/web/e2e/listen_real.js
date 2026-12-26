@@ -111,6 +111,9 @@ async function apiLogin(seeded) {
     await page.waitForTimeout(6000); check(await page.evaluate(() => window.__played) === 0, 'while somebody speaks it waits');
     await page.evaluate(() => { window.__talks = false; }); await page.waitForFunction(() => window.__played > 0, null, { timeout: 12000 }); const once = await page.evaluate(() => window.__played); await page.waitForTimeout(6000);
     check(await page.evaluate(() => window.__played) === once && once === 1, 'then it says "please look at the screen", once');
+    // "Seen" is kept for the visit, across the reload; with another allergy on file since then the same words are news
+    await page.fill('#f-assessment_text', 'Cataract OS. No known drug allergies.'); await page.locator('#f-assessment_text').blur(); await page.waitForTimeout(3000); check(!(await facts()).some((x) => /sulfa/.test(x)), 'the allergy line that was put away before the reload stays away');
+    await page.fill('#f-assessment_text', 'Cataract OS'); await page.locator('#f-assessment_text').blur(); await api(`/patients/${p.patient_id}/allergies`, { token: tech, body: { substance: 'penicillin', reaction: 'rash' } }); await page.waitForTimeout(3000);
     await page.fill('#f-assessment_text', 'Cataract OS. No known drug allergies.'); await page.locator('#f-assessment_text').blur(); await page.waitForFunction(() => window.__played === 2, null, { timeout: 20000 }); check(true, 'a new line later is announced too');
     await page.fill('#f-assessment_text', 'Cataract OS'); await page.locator('#f-assessment_text').blur(); await page.waitForTimeout(2500); await page.getByTestId('dict-toggle').click();
     await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });

@@ -64,7 +64,7 @@ export function span(days: number): string {
   return s(Math.floor(days / 7), "week") + (days % 7 ? ` ${s(days % 7, "day")}` : "");
 }
 // Per eye, newest first, as it stood at a visit: what that visit itself did, and anything later, is not history for it.
-export function byEye(rows: Given[] | undefined, visit?: { encounter_id: string; date_of_service: string }) {
-  const past = (rows ?? []).filter((t) => !t.removed_at && (!visit || (t.encounter_id !== visit.encounter_id && t.done_on <= visit.date_of_service)));
+export function byEye(rows: Given[] | undefined, visit?: { encounter_id: string; date_of_service: string }) {   // on the chart itself there is no visit (null), and one typed in by hand belongs to none either
+  const past = (rows ?? []).filter((t) => !t.removed_at && (!visit || ((!t.encounter_id || t.encounter_id !== visit.encounter_id) && t.done_on <= visit.date_of_service)));
   return ["OD", "OS", "NA"].map((eye) => ({ eye, rows: past.filter((t) => t.eye === eye) })).filter((g) => g.rows.length);
 }

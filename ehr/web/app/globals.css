@@ -453,3 +453,4 @@ html:has(.urgnow) { scroll-padding-bottom: 260px; }
 .answered > span { min-width: 0; overflow-wrap: anywhere; } .answered { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; margin: 0 0 12px; border-radius: 12px; background: var(--ok-bg); color: #24533a; font-size: 14px; }
 .pastcall { padding: 6px 0; font-size: 14px; overflow-wrap: anywhere; } .pastcall + .pastcall { border-top: 1px solid var(--line2); }
 @media (pointer: coarse) { .call .acts button, .takecall button, .news button, .call .ordered button, .call .refill .row { min-height: 44px; } .call header a, .calls .waitcall .nmlink { display: inline-flex; align-items: center; min-height: 40px; } }
+.told { color: var(--ink); font-weight: 600; white-space: nowrap; }
