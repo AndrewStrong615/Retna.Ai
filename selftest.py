@@ -862,6 +862,9 @@ def test_rig():
     import aetheris_ui
     for name, ok in aetheris_ui.checks().items():
         check(f"rig/aetheris_ui.py: {name}", ok)
+    import device_test
+    for name, ok in device_test._checks().items():
+        check(f"rig/device_test.py: {name}", ok)
     import results_web
     for name, ok in results_web.checks().items():
         check(f"rig/results_web.py: {name}", ok)
