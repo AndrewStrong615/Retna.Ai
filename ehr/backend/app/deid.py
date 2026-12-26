@@ -102,12 +102,15 @@ _ADDRESSED = re.compile(rf"(^|[.?!;\n]\s*)(?:(?:hey|ok|okay)[ ,]+)?charts?(?!\W*
 
 
 # "Return in 7 weeks with Dr. Kim" is a time, no street. Only behind a visit or an order, and never where somebody lives
-_IN_WEEKS = re.compile(r"\b(?:return|rtc|recheck|follow[- ]?up|see|back|book|schedule|appointment|visit|repeat|order|refer|oct|fields?|photos)\b(?:(?!\b(?:liv\w+|address|home|house|apt|apartment|moved|resid\w+|staying)\b)[^.?!;\n])*?\b(?:in|for|after|within) $", re.IGNORECASE)
+_IN_WEEKS = re.compile(r"\b(?:return|rtc|recheck|follow[- ]?up|see|back|book|schedule|appointment|visit|repeat|order|refer|oct|fields?|photos)\b(?:(?!\b(?:liv\w+|address|home|house|apt|apartment|moved|resid\w+|staying)\b)[^.?!;\n])*$", re.IGNORECASE)
 _WEEKS = re.compile(r"\d{1,2} (?:more )?(?:days?|weeks?|wks?|months?|mos?|hours?|hrs?|years?|yrs?)\b", re.IGNORECASE)
 
 
 def _address(m: re.Match) -> str:
-    return m[0] if _WEEKS.match(m[0]) and _IN_WEEKS.search(m.string[:m.start()]) and not re.match(r"[^.?!\n]*\b(?:apt|apartment|unit|suite)\b", m.string[m.end():], re.IGNORECASE) else "[ADDRESS]"
+    """Behind the weeks only a doctor's name, a CT scan or "okay to drive" makes it no street."""
+    behind = m.string[m.end():]
+    other = re.search(r"\bdr\.?$", m[0], re.IGNORECASE) and re.match(r"\.? [A-Z][a-z]+", behind) or re.search(r"\bct$", m[0], re.IGNORECASE) and re.match(r" (?:scans?|of|head|brain|orbits?|sinus\w*)\b", behind) or re.search(r" to drive\.?$", m[0], re.IGNORECASE)
+    return m[0] if other and _WEEKS.match(m[0]) and _IN_WEEKS.search(m.string[:m.start()]) else "[ADDRESS]"
 
 
 def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:

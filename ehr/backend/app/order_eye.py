@@ -3,7 +3,7 @@
 An order for the wrong eye is worse than one more question, and five reviews walked past every looser rule ("Nope, left eye.", "He wants the left done first.", "Both eyes please.", "Assessment: macular hole O.S."). So the eye counts only when
 - EVERY word of the request is known and it asks for one thing; an operation or a laser is never taken from words, it always asks;
 - NOTHING else in the dictation, before or after it, speaks of an eye or a side in any other way (`_EYEISH`, all the ways to say it: L, lt, O.S., contralateral, "the eyes reversed"), except beside a measured number or, for both eyes, in a plain finding or drug;
-- every sentence said behind it is one of a few known kinds that surely are not about it (a pressure, a plain exam finding, a drug, another whole request, a letter, a word to the staff or the patient, a return visit, a disease in the assessment).
+- every sentence said behind it is one of a few known kinds that surely are not about it (a pressure, a plain exam finding, a drug, another whole request, a letter to a doctor, a return visit, a disease in the assessment).
 Anything else: no eye, and the review asks, as it always did. To ask less often add words to the known kinds, never relax these."""
 import re
 
@@ -31,16 +31,16 @@ _VISIT = _NUMBERS | frozenset("""plan please return rtc follow follow-up up rech
     pressure iop check oct visual field fields photos refraction sooner if needed as worse any change changes vision""".split())
 _WAIT = frozenset("plan observe observation monitor for now continue current treatment drops all the same warm compresses artificial tears reassurance discussed".split())
 _DRUG = re.compile(r"\W*(?:plan\W+)?(?:please )?(?:start|begin|continue|refill|prescribe|renew|stop|discontinue|resume|increase|decrease|taper)\b\W*", I)
-_SENT = re.compile(r"\W*(?:please |and |also )*(?:(?:send |write )?(?:an? |the )?letter to|(?:tell|ask|remind) (?:(?:the |her |his |their )?(?:front desk|staff|tech|technician|nurse|patient|family)|her|him|them))\b", I)
+_SENT = re.compile(r"\W*(?:please |and |also )*(?:(?:send |write )?(?:an? |the )?letter to )(?:(?:the |her |his |their )?(?:pcp|gp|primary care(?: doctor| physician| provider)?|(?:family |referring |primary )(?:doctor|physician))|dr\.? [a-z'-]+)\W*", I)
 _DOSES = _NUMBERS | _SIDES | frozenset("""twice once daily day days times time per every hour hours at night bedtime morning evening week weeks month months then stop taper to drop drops ointment as needed mg percent for until gone her his
     prednisolone acetate timolol""".split())
 _ASSESSED = re.compile(r"\W*(?:assessment|impression|diagnos[ie]s)\b", I)
 _PLANNED = re.compile(r"\W*plan\b", I)
 _FOUND = frozenset("trace mild moderate severe plus ns nuclear sclerosis cortical cataract cataracts has shows is are".split())
-_EYEISH = re.compile(r"\b(?:right|left|both|either|neither|each|\w*lateral\w*|ocul(?:us|i)|dexter|sinister|(?:right|left)eye|eyes?|eyed|sides?|sided|other|others|opposite|fellow|(?:the|an?|her|his|good|bad|better|worse|first|second|last|wrong|which) one|o\.? ?[dsu]\d*|0[dsu]|[lr]t|[lr]e(?!-)|"
+_EYEISH = re.compile(r"\b(?:right|left|both|either|neither|each|\w*lateral\w*|ocul(?:us|i)|dexter|sinister|(?:right|left)eye|eyes?|eyed|sides?|sided|other|others|opposite|fellow|(?:the|an?|this|that|her|his|which)(?: [\w-]+)? one|globes?|lefty|righty|anophthalm\w*|prosthe\w*|phthisi\w*|enucleat\w*|sockets?|[lr][ul]l|lft|rgt|o-[dsu]|oh ess|which|where|[a-z]\d\d\.\w+|transpos\w*|invert\w*|vice|mirror\w*|monocular|location|unsure|uncertain|not (?:sure|certain)|o\.? ?[dsu]\d*|0[dsu]|[lr]t|[lr]e(?!-)|"
                      r"revers\w*|swap\w*|switch\w*|flip\w*|confus\w*|mix\w*|backwards?|wrong|(?-i:[LR]))\b", I)
-_NO_SIDE = re.compile(r"\b(?:dry|red|pink|watery|itchy) eyes?\b|\beyes?[ -](?:drops?|exams?|pressures?|pain|clinic|doctors?|surgeons?|care|strain|irritation)\b|\bright (?:away|now)\b", I)
-_SAME = {"OD": re.compile(r"\b(?:right(?: eye)?|od)\b", I), "OS": re.compile(r"\b(?:left(?: eye)?|os)\b", I), "OU": re.compile(r"\b(?:both(?: eyes)?|ou|bilateral(?:ly)?|each eye)\b", I)}
+_NO_SIDE = re.compile(r"(?<!\bthe )(?<!\bher )(?<!\bhis )(?<!\bthat )\b(?:dry|red|pink|watery|itchy) eyes?\b|\beyes?[ -](?:drops?|exams?|pressures?|pain|clinic|doctors?|surgeons?|care|strain|irritation)\b|\bright (?:away|now)\b", I)
+_SAME = {"OD": re.compile(r"\b(?:right(?: eye)?|od|r[ul]l)\b", I), "OS": re.compile(r"\b(?:left(?: eye)?|os|l[ul]l)\b", I), "OU": re.compile(r"\b(?:both(?: eyes)?|ou|bilateral(?:ly)?|each eye)\b", I)}
 _GONE = re.compile(r"\b(?:done|remov\w*|prosthe\w*|enucleat\w*|eviscerat\w*|phthis\w*|absent|missing|blind|declin\w*|refus\w*|last|previous\w*|already|no longer|suffic\w*)\b", I)
 _ABOUT_IT = re.compile(r"\b(?:please|only|just|start|switch|prefers?|go|oops|mistake|change|before|let|it|that|this|those|these|one|ones|same|other|opposite|fellow|wrong|mixed|swap\w*|first|instead|rather|actually|sorry|correction|mean|meant|no|not|never|cancel\w*|forget|skip|drop|undo|scratch|scrap|hold|wait|do|done|want\w*|need\w*|order\w*|oct|scans?|fields?|photos?|surger\w+|laser|"
                        r"schedul\w+|refer\w*|test\w*|get|imag\w+|includ\w+|make|disregard|ignore|strike|postpone\w*)\b", I)
@@ -87,7 +87,7 @@ def _measured(words: list[str]) -> bool:
 
 def _harmless(sent: str, things: frozenset, eye: str) -> bool:
     words = _words(sent)
-    if not words or _measured(words) or _drug(sent) or (_SENT.match(sent) and not _ABOUT_IT.search(sent) and not _EYEISH.search(sent)):
+    if not words or _measured(words) or _drug(sent) or _SENT.fullmatch(sent):
         return True
     if _BACK.match(sent) and not _SIDE.search(sent) and all(w[0].isdigit() or w in _VISIT for w in words) and re.search(r"\d|week|month|year|day", sent, I):
         return True
@@ -99,8 +99,16 @@ def _harmless(sent: str, things: frozenset, eye: str) -> bool:
     return False
 
 
+_HOW = frozenset("suspect suspected early late stage stable improving improved worsening controlled well with without and type new chronic acute recurrent primary secondary open angle age related senile visually significant syndrome disease high low risk likely old".split())
+
+
 def _ill(clause: str) -> bool:
-    return not _ABOUT_IT.search(clause) and any(c[1].search(clause) for c in CONCEPTS)
+    """A disease and nothing else: every other word of it is known."""
+    if _ABOUT_IT.search(clause) or len(_SIDE.findall(clause)) > 1 or not any(c[1].search(clause) for c in CONCEPTS):
+        return False
+    for c in CONCEPTS:
+        clause = c[1].sub(" ", clause)
+    return all(w[0].isdigit() or w in sf.KNOWN or w in _SIDES or w in _FOUND or w in _HOW for w in _words(clause))
 
 
 def _another(sent: str, things: frozenset, eye: str, assessing: bool) -> bool:

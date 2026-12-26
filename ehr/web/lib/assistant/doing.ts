@@ -41,7 +41,8 @@ const whole = (s: string) => { const t = s.replace(/[\s,;:.!]+$/, ""); return `$
 export const withEye = (say: string, eye: Side) => `${say.replace(/[\s.]+$/, "")}, ${EYES[eye]}.`;
 /** "Both eyes." by itself, behind an instruction that needs an eye. */
 export const onlyEye = (s: string): Side | null => { const m = /^\s*(?:(?:in|for|on|of) )?(?:the )?(?:(right|left)(?: eye)?|(both)(?: eyes)?|(OD|OS|OU))(?:,? (?:only|please|again|too|as well))*\s*[.!]*\s*$/i.exec(s), w = (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").toLowerCase(); return !w ? null : w === "right" || w === "od" ? "OD" : w === "left" || w === "os" ? "OS" : "OU"; };
-const ALSO = new RegExp(`^\\W*(?:and |also |plus )*(?:an? |the )?${TEST}(?:,? (?:of the \\w+|(?:for |of |in )?(?:the )?(?:right eye|left eye|both eyes)))?\\W*$`, "i");      // "Order an OCT, both eyes. And a visual field.": the second test belongs to it
+const PART_OF = "(?:(?:optic )?nerves?|macula|disc|retina|rnfl|cornea|angle)";
+const ALSO = new RegExp(`^\\W*(?:and |also |plus )*(?:an? |the )?(?:${PART_OF} )?(?:${TEST}|injections?|laser)(?:,? (?:of the )?${PART_OF})?(?:,? (?:for |of |in )?(?:the )?(?:right eye|left eye|both eyes))?(?:,? please)?\\W*$`, "i");      // "Order an OCT, both eyes. And a visual field.": the second test belongs to it
 const FILLER = /^\s*(?:right|both)\W*$/i;      // "Right. See her in 2 weeks.", "An OCT or a field. Both.": no eye for sure
 
 // something else in the same breath, "book her in 2 weeks and order an OCT": two sentences, or the note maker files only one of them
@@ -54,7 +55,8 @@ export function doing(sentence: string): Doing | null {
   const is = (say: string, eye = false): Doing => ({ say: whole(say), eye: !eye ? "none" : SIDE_WORD.test(say.replace(/\bod\b/g, "")) ? "said" : "ask" });
   let m: RegExpExecArray | null;
   // the next visit. "Book him in 7 weeks" is written as the note maker knows it
-  if ((m = new RegExp(`^(?:book|schedule|make|set up|arrange)(?: (?:${PT}|an?|the|another|her|his))*(?: (?:back|follow[ -]?up|return|recheck|appointment|visit|check|for|to come back))*,? (${TIME})(?=$|[ ,])(.*)$`, "i").exec(s)) && !/^\s*(?:before|prior|ago|of|from(?! now))\b/i.test(m[2]) && !ANY.test(s.slice(0, s.length - m[1].length - m[2].length))) {
+  if ((m = new RegExp(`^(?:book|schedule|make|set up|arrange)(?: (?:${PT}|an?|the|another|her|his))*(?: (?:back|follow[ -]?up|return|recheck|appointment|visit|check|for|to come back))*,? (${TIME})(?=$|[ ,])(.*)$`, "i").exec(s)) && !/^\s*(?:ago|of)\b/i.test(m[2]) && !ANY.test(s.slice(0, s.length - m[1].length - m[2].length))) {
+    if (/^\s*(?:before|prior|from(?! now))\b/i.test(m[2])) return is(s);      // "1 week before surgery" is no "return in 1 week"
     const more = MORE.exec(m[2]), d: Doing | null = more && !/\bwith\b/i.test(more[1]) ? doing(more[2]) : null, tail = d ? more![1] : m[2], visit = `Return ${m[1].replace(/^for /i, "in ").replace(/^(?!in |tomorrow|next )/i, "in ")}`;
     if (!(/\bfor\b/i.test(tail) && (ANY.test(tail) || drugIn(tail)))) return d ? { ...d, say: `${whole(visit + tail)} ${d.say}` } : is(visit + tail);
   }
@@ -91,15 +93,16 @@ const CALL = new RegExp(`^\\s*${WAKE}\\s*[,.:?]\\s*(?=\\S)`, "i");      // "Char
 export function instructions(text: string): { does: Doing[]; rest: string } {
   const does: Doing[] = [], rest: string[] = [], before: string[] = []; let open = false, asked = false;
   const all = sentences(text.replace(CALL, "")), last = all.at(-1);
+  const also = (raw: string, s: string) => !!does.length && !/\?/.test(raw) && ALSO.test(s);
   for (const x of all) {
     const { s, raw } = x, lost = /[\ue000-\uf8ff]/.test(raw), eye: Side | null = open && !lost && !(FILLER.test(s) && (x !== last || /\b(?:and|or)\b/i.test(does.at(-1)!.say))) ? onlyEye(s) : null, then = /^\W*(?:and )?then\b/i.test(s) && !!(does.length || before.length),      // "Then start ketorolac.": the order in time stays
       known: Doing | null = s && !eye && !lost ? doing(bare(s)) : null, d: Doing | null = known && then ? { ...known, say: `Then ${known.say[0].toLowerCase()}${known.say.slice(1)}` } : known;      // words are missing in it: the text shows that, a line to press would not
     if (eye) { const x = does.pop()!; does.push({ ...x, say: withEye(x.say, eye), eye: "said" }); } else if (d) does.push(d);
-    else if (!s || lost || (asks(s) && !(does.length && !asked && !/\?/.test(raw) && ALSO.test(s)))) { rest.push(raw.trim()); if (!s) continue; }
+    else if (!s || lost || (asks(s) && !also(raw, s))) { rest.push(raw.trim()); if (!s) continue; }
     else if (asked && /^\W*(?:and )?if (?:so\b|(?:not|yes|no)\s*,|(?:she|he) (?:did|has|had)\b)/i.test(s)) return { does: [], rest: text.trim() };      // "Did she have one last year? If so, skip it."
     else if (!does.length) before.push(end(s));
     else does.splice(0, does.length, { say: [...does.map((x) => x.say), end(s)].join(" "), eye: "none" });
-    open = !!d && d.eye === "ask"; asked = !!s && !d && !eye && asks(s);
+    open = !!d && d.eye === "ask"; asked = !!s && !d && !eye && asks(s) && !also(raw, s);
   }
   if (!does.length) return { does, rest: text.trim() };
   if (before.length) does[0] = { ...does[0], say: [...before, does[0].say].join(" ") };
