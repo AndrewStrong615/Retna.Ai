@@ -704,11 +704,11 @@ FAMILIES = (_page, _may, _open, _today, _said, _ahead, _call, _missed, _target, 
 
 
 def answer(question: str, chart: dict, today: dt.date, out: dict) -> dict | None:
-    """{"lines": the answer, "say": clips or None, "today": which of today's own numbers the page adds (iop | va | both), "first": they come first, "over": {"title", "rows"}: one box over the visits, "open": what was found stays open below it}, or None: only what was found."""
-    if out.get("dropped") or out.get("since") or out.get("who"):
-        return None                          # a limit nobody applied; and these two begin with a line of their own
+    """{"lines": the answer, "say": clips or None, "today": which of today's own numbers the page adds (iop | va | both), of which "eye", "first": they come first, "over": {"title", "rows"}: one box over the visits, "open": what was found stays open below it}, or None: only what was found."""
+    if out.get("dropped") or out.get("who"):
+        return None                          # a limit nobody applied; and the card of the patient begins with a line of its own
     q, c = _Q(question, out, today), _Chart(chart, today)
-    for family in (_may,) if out.get("may") else FAMILIES:
+    for family in (_may,) if out.get("may") else (_since_then,) if out.get("since") else FAMILIES:
         c.used = []
         if not (found := family(q, c, out)):
             continue
@@ -719,5 +719,5 @@ def answer(question: str, chart: dict, today: dt.date, out: dict) -> dict | None
             lines = [*plain, f"Corrected later, too long to stand here: the note{'s' if len(days) > 1 else ''} of {_days(days)}. Please read the correction{'s' if len(days) > 1 else ''} there."]
         if lines is None or not page and (len(lines) > 5 or _words(lines) > MOST_WORDS + 20):
             return None
-        return {"lines": lines, "say": None if c.used and any(str(v["encounter_id"]) in c.said() and f for v, _, f in c.pages) else say, "today": now, "first": q.today, "over": over, "open": family in (_page, _nothing)}
+        return {"lines": lines, "say": None if c.used and any(str(v["encounter_id"]) in c.said() and f for v, _, f in c.pages) else say, "today": now, "eye": q.eye if q.eye in ("OD", "OS") else None, "first": q.today, "over": over, "open": family in (_page, _nothing) or bool(out.get("since"))}
     return None

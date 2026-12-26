@@ -252,3 +252,16 @@ def test_words_thrown_together_are_quick_and_harmless():
         q = " ".join(r.choices(bag, k=r.randint(1, 8)))
         a = full(q, chart)
         assert not a or (len(a["lines"]) <= 7 and all(x[-1] in ".”" for x in a["lines"])), (q, a)
+
+
+def test_since_a_treatment_begins_with_the_numbers_around_it():
+    """The page asks "Did the SLT work?" as "what changed since the slt"; the list of what changed stays open below the line."""
+    short = look_up.search("what changed since the slt", walter(), TODAY)["short"]
+    assert short["lines"] == [SLT] and short["open"]
+    assert look_up.search("what changed since the last visit", walter(), TODAY)["short"] is None
+    assert look_up.search("what changed since the last injection", walter(), TODAY)["short"] is None      # the numbers would begin at the first one
+
+
+def test_the_eye_asked_about_is_named_for_the_numbers_of_today():
+    assert look_up.search("tell me about the right eye", walter(), TODAY)["short"]["eye"] == "OD"
+    assert look_up.search("Is the pressure going up?", walter(), TODAY)["short"]["eye"] is None

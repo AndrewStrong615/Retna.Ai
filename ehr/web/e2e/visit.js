@@ -47,6 +47,8 @@ async function micOff(page) {
 }
 // The part below its line: questions to press, the last answer, what was asked before.
 async function assistantOpen(page) { if (!await page.locator('.askdrop .quick').count()) await page.getByTestId('ask-box').click(); await page.locator('.askdrop .quick').waitFor(); }
+// A question that has a short answer: the entries below it stand behind "Show where this stands".
+async function unfold(page) { const at = page.locator('[data-testid=found-more]:not([open]) > summary'); if (await at.count()) await at.click(); }
 // What is needed rarely stands in a menu (components/encounter/Menu.tsx): press the menu's button, then the item. On the old visit screen the same button stands on the page itself.
 async function inMenu(page, name, item) {
   await page.locator(`[data-testid=${name}], [data-testid=${item}]`).first().waitFor();
@@ -56,4 +58,4 @@ async function inMenu(page, name, item) {
 // what stands in a menu, without pressing any of it
 async function menuItems(page, name) { await page.getByTestId(name).click(); const all = await page.locator('[data-menu] [role^=menuitem]').evaluateAll((e) => e.map((x) => ({ id: x.dataset.testid, text: x.innerText, off: !!x.disabled, on: x.getAttribute('aria-checked') }))); await page.keyboard.press('Escape'); return all; }
 
-module.exports = { visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen, micOff, inMenu, menuItems };
+module.exports = { visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen, micOff, inMenu, menuItems, unfold };
