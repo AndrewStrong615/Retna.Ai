@@ -12,6 +12,7 @@ physician sees; a test result had none, and 19 of 35 dictated ones were neither 
 """
 import logging
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -156,10 +157,15 @@ def _words(t: str) -> list[str]:
 
 
 def _tests(t: str) -> list[str]:
+    return list(_named_in(t))
+
+
+@lru_cache(256)
+def _named_in(t: str) -> tuple[str, ...]:
     found = [k for k, rx in RX.items() if rx.search(t)]
     if "OCT" in found and "pachymetry" in found and not re.search(r"\bpach|\bcorneal thick|\bccts?\b", t, I):      # "OCT macula shows central thickness 380"
         found.remove("pachymetry")
-    return found
+    return tuple(found)
 
 
 STARTS_WITH = re.compile(rf"\W*(?:(?:the|her|his|on|right|left|both|eyes?|od|os|ou)\W+)*(?:{ANY.pattern})", I)
@@ -409,6 +415,7 @@ def pieces(text: str) -> tuple[Piece, ...]:
     taken, side = [bool(TAKEN_BACK.search(x)) for x in spoken], [sr.sides(x) for x in spoken]
     bare_word = [bool(re.search(r"[a-z]", x, I)) and not (_subject(x[:LONG]) or TALK.search(x) or SECTION.search(x)) for x in spoken]      # "Different patient.", said later: of whom, or of what?
     restarts = [j for j, x in enumerate(spoken) if RESTARTS.search(x)]
+    speaks, same_test = {}, {}      # which sentences of the visit may belong beside a result: worked out once per kind of result, or a long dictation takes seconds
     for k, whole in enumerate(spoken):
         s = HEADING.sub("", whole)
         if not ANY.search(s[:LONG]) or TEACHES.search(s) and not sr.sides(s):
@@ -459,10 +466,16 @@ def pieces(text: str) -> tuple[Piece, ...]:
                 also += [whole, *([spoken[k - 1]] if k and alone and sr.sides(spoken[k - 1]) else [])]
             also += [whole] if not clear and own != s else []
             also += [spoken[opened[k]]] if k in opened else []
-            others = [j for j in range(len(spoken)) if not k <= j <= k + joined_on]
-            also += [spoken[j] for j in (k - 1, next_) if j in others and (_elsewhen(spoken[j]) or not _subject(spoken[j]) and not (sections[j] and SECTION.search(spoken[j])) and not TALK.search(spoken[j]))]
-            also += [spoken[j] for j in others if named[j] & set(tests) and (taken[j] or not (eyes and side[j] and not side[j] & eyes))]
-            also += [spoken[j] for j in others if _may_speak(spoken[j][:LONG], tests, narrow) or j > k and bare_word[j]]
+            if (tests, narrow) not in speaks:
+                may = [_may_speak(x[:LONG], tests, narrow) for x in spoken]
+                speaks[tests, narrow] = [j for j, x in enumerate(may) if x], [j for j, x in enumerate(may) if x or bare_word[j]]
+            if (tests, eyes) not in same_test:
+                same_test[tests, eyes] = [j for j in range(len(spoken)) if named[j] & set(tests) and (taken[j] or not (eyes and side[j] and not side[j] & eyes))]
+            before_it, behind_it = speaks[tests, narrow]
+            told, said = same_test[tests, eyes], behind_it[bisect_left(behind_it, next_):]
+            also += [spoken[j] for j in (k - 1, next_) if 0 <= j < len(spoken) and (_elsewhen(spoken[j]) or not _subject(spoken[j]) and not (sections[j] and SECTION.search(spoken[j])) and not TALK.search(spoken[j]))]
+            also += [spoken[j] for j in told[:bisect_left(told, k)] + told[bisect_left(told, next_):]]
+            also += [spoken[j] for j in before_it[:bisect_left(before_it, k)] + said]
             if next_ < len(spoken) and EYE_FIRST.match(n := spoken[next_]) and INSIDE & set(tests) and eyes and not eyes & sr.sides(n):      # "B scan right eye retina attached. Left eye vitreous hemorrhage."
                 also.append(n)
             rest = _parts(s[s.find(own) + len(own):].lstrip(" ,;")) if own in s else []
