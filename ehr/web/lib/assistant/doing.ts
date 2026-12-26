@@ -24,14 +24,17 @@ const START = /^(?:refill|renew|prescribe|start|restart|begin|continue|resume|st
 const NOT_THERE = /^(?:(?:the|her|his|my|our|this|that) )?(?:last|latest|previous|prior|old|note|notes|chart|image|picture|photo|scan|oct|report|above|below|visit|exam|(?:outside )?(?:records?|imaging|images?)|fundus|photos?|figure|table|page|it)\b/i;
 
 // about the record, or taken back in the same breath: "referral to retina status", "stop timolol 2022 because of asthma", "start timolol but she refuses". Only in the words before a reason: "refer to retina, she had a tear last year"
-const PAST = /\b(?:was|were|did|had|has been|stopped|started|missed|(?:19|20)\d\d|shows?|showed|showing|ago|cancell?ed|completed|not needed|by (?:her|his|dr|an? outside|outside|another|the outside)|from (?:january|february|march|april|may|june|july|august|september|october|november|december))\b|(?<!\b(?:if|when|once|unless|until)\b.*)\b(?:stable|unchanged|improved|normal)\b|\b(?:status|results?|reports?|when|why|sent|kept|done|yet|already|pending|open|scheduled|requests?|requested|called in|expired|booked|history|notes?|last (?:visit|time|week|month|year)|because of what)$/i;
+const PAST = /\b(?:was|were|did|had|has been|stopped|started|missed|(?:19|20)\d\d)\b|\b(?:status|results?|reports?|when|why|sent|kept|done|yet|already|pending|open|scheduled|requests?|requested|called in|expired|booked|history|notes?|last (?:visit|time|week|month|year)|because of what)$/i;
+// said right behind the thing itself: "repeat OCT stable", "refer to retina is not needed", "stop timolol 2 weeks ago". Not in "letter to PCP about stable glaucoma"
+const RESULT = /\b(?:shows?|showed|showing|stable|unchanged|improved|normal|ago|cancell?ed|completed|not needed|by (?:her|his|dr|an? outside|outside|another)|from (?:january|february|march|april|may|june|july|august|september|october|november|december))\b/i;
+const thing = (s: string) => head(s).replace(/^refer(?:ral)?(?: \w+)?(?: back)? to /i, "").split(/\b(?:to|about|saying|as|with|if|when|after|until|unless)\b/i)[0];
 const NOT_SO = /\b(?:but|refus\w*|declin\w*|(?:does not|doesn['\u2019]t) want|should (?:i|we)|whether)\b|['\u2019]s (?:notes?|letter|report)\b/i, REASON = /[,;]|\b(?:because(?! of what)|since|that|for)\b/i;
 const head = (s: string) => s.split(REASON)[0].trim();
 // a test of another part of the body: "CT angiogram", "carotid ultrasound". Not "OCT of the optic nerve head"
 const ELSEWHERE = /\b(?:ct|mr|cerebral|coronary|cardiac|carotid|temporal artery|neck|thyroid|renal|abdominal|chest)\W+(?:\w+ )?(?:angiogra\w+|ultrasounds?|scans?|photos?)|\b(?:angiogra\w+|ultrasounds?|scans?) of (?:the |her |his )?(?:head|neck|brain|carotid\w*|temporal arter\w+|chest|abdomen|thyroid|kidneys?)\b/gi;
 const eyed = (s: string) => EYED.test(s.replace(ELSEWHERE, "")) || (drugIn(s) && !word(BODY).test(s));
 const drugIn = (s: string) => s.toLowerCase().split(/[\s,]+/).some((w) => PARTS.has(w));
-const SIDES = /\b(?:right|left(?! (?:it|them|at|over|for|behind)\b)|both(?= (?:the |her |his |of )?(?:\w+ )?(?:eyes?|sides?)\b|\W*$)|bilateral|either|(?:other|second|fellow) eye|od|os|ou)\b/i, SIDE_WORD = { test: (s: string) => SIDES.test(s.replace(/\bright (?:away|now|after|before)\b|\ball right\b|\b(?:\d+|one|two|three|bottles?|drops?|refills?|any|nothing|none|some|few|much|many|weeks?|days?) left\b/gi, "")) };
+const SIDES = /\b(?:right|left(?! (?:it|them|over|behind)\b)|both(?= (?:the |her |his |of )?(?:\w+ )?(?:eyes?|sides?)\b|\W*$)|bilateral|either|(?:other|second|fellow) eye|od|os|ou)\b/i, SIDE_WORD = { test: (s: string) => SIDES.test(s.replace(/\bright (?:away|now|after|before)\b|\ball right\b|\b(?:\d+|one|two|three|bottles?|drops?|refills?|any|nothing|none|some|few|much|many|weeks?|days?) left\b/gi, "")) };
 const upper = (s: string) => drugIn(s) ? s : s.replace(/\b(?:od|os|ou)(?=\s*$)/, (x) => x.toUpperCase());      // typed "oct macula od"; behind a drug it is "once a day"
 const end = (s: string) => { const t = s.trim(); return `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? "" : "."}`; };
 const whole = (s: string) => { const t = s.replace(/[\s,;:.!]+$/, ""); return `${t[0].toUpperCase()}${t.slice(1)}.`; };
@@ -40,17 +43,20 @@ export const withEye = (say: string, eye: Side) => `${say.replace(/[\s.]+$/, "")
 export const onlyEye = (s: string): Side | null => { const m = /^\s*(?:(?:in|for|on|of) )?(?:the )?(?:(right|left)(?: eye)?|(both)(?: eyes)?|(OD|OS|OU))(?:,? (?:only|please|again|too|as well))*\s*[.!]*\s*$/i.exec(s), w = (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").toLowerCase(); return !w ? null : w === "right" || w === "od" ? "OD" : w === "left" || w === "os" ? "OS" : "OU"; };
 const FILLER = /^\s*(?:right|both)\W*$/i;      // "Right. See her in 2 weeks.", "An OCT or a field. Both.": no eye for sure
 
-// something else is asked for in the same breath: "book her in 2 weeks and order an OCT" is no plain return visit
-const MORE = new RegExp(`(?:[,;]|\\b(?:and|then|also|plus)\\b)\\W*(?:(?:then|also|please|a|an|the) )*(?:order|get|obtain|refer|start|stop|refill|renew|prescribe|continue|schedule|book|repeat|do|tell|ask|send|call|write|letter|${ANY.source})\\b`, "i");
+// something else in the same breath, "book her in 2 weeks and order an OCT": two sentences, or the note maker files only one of them
+const MORE = /^(.*?)(?:[,;]\s*(?:and |then |also )*|\s+(?:and|then|also)\s+(?:then |also )*)(\S.*)$/i;
 /** One sentence, without "Chart". Null: no instruction that is known. */
 export function doing(sentence: string): Doing | null {
   const asked = /\?\s*$/.test(sentence), t = sentence.trim().replace(/[\s?.!]+$/, "").replace(/[\s,]+(?:please|thanks|thank you)$/i, ""), polite = /^(?:please |ok(?:ay)?,? )?(?:(?:can|could|would|will) you|(?:can|could) we)\b/i.test(t), s = t.replace(LEAD, "").replace(/^(get|order|book) (?:me|us) (?=an?\b)/i, "$1 ");
-  if (!asked && new RegExp(`^(?:tell|ask|remind) ${STAFF} (?:to|not to|that|about|she|he|they) \\S|^have ${STAFF} (?:call|book|schedule|reschedule|get|send|obtain|order|fax|check|recheck|dilate|measure|repeat|take|print|make|find|set|do|give|ask|tell|let|put|bring|help|arrange|request|remind)\\b|^let ${STAFF} know(?: that| about)? \\S`, "i").test(s)) return { say: whole(s), eye: "none" };
-  if (!s || (asked && (!polite || (START.test(s) && !/^(?:refill|renew|prescribe)\b/i.test(s)))) || reminder(sentence) || PAST.test(head(s)) || /\b(?:when|why|because of what)$/i.test(s) || NOT_SO.test(s) || /^add\b.*\b(?:allerg\w*|list|chart|problems?|medications?|medicines?)\b/i.test(s)) return null;
+  if (!asked && new RegExp(`^(?:tell|ask|remind) ${STAFF} (?:to|not to|that|about|she|he|they) \\S|^have ${STAFF} (?!(?:been|sent|done|left|told|seen|gone|got|gotten|made|any|already|not|questions?|\\w+ed)\\b)\\w|^let ${STAFF} know(?: that| about)? \\S`, "i").test(s)) return { say: whole(s), eye: "none" };
+  if (!s || (asked && (!polite || (START.test(s) && !/^(?:refill|renew|prescribe)\b/i.test(s)))) || reminder(sentence) || PAST.test(head(s)) || RESULT.test(thing(s)) || /\b(?:when|why|because of what)$/i.test(s) || NOT_SO.test(s) || /^add\b.*\b(?:allerg\w*|list|chart|problems?|medications?|medicines?)\b/i.test(s)) return null;
   const is = (say: string, eye = false): Doing => ({ say: whole(say), eye: !eye ? "none" : SIDE_WORD.test(say.replace(/\bod\b/g, "")) ? "said" : "ask" });
   let m: RegExpExecArray | null;
   // the next visit. "Book him in 7 weeks" is written as the note maker knows it
-  if ((m = new RegExp(`^(?:book|schedule|make|set up|arrange)(?: (?:${PT}|an?|the|another|her|his))*(?: (?:back|follow[ -]?up|return|recheck|appointment|visit|check|for|to come back))*,? (${TIME})(?=$|[ ,])(.*)$`, "i").exec(s)) && !MORE.test(m[2]) && !ANY.test(s.slice(0, s.length - m[1].length - m[2].length)) && !(/\bfor\b/i.test(m[2]) && (ANY.test(m[2]) || drugIn(m[2])))) return is(`Return ${m[1].replace(/^for /i, "in ").replace(/^(?!in |tomorrow|next )/i, "in ")}${m[2]}`);
+  if ((m = new RegExp(`^(?:book|schedule|make|set up|arrange)(?: (?:${PT}|an?|the|another|her|his))*(?: (?:back|follow[ -]?up|return|recheck|appointment|visit|check|for|to come back))*,? (${TIME})(?=$|[ ,])(.*)$`, "i").exec(s)) && !ANY.test(s.slice(0, s.length - m[1].length - m[2].length))) {
+    const more = MORE.exec(m[2]), d: Doing | null = more && !/\bwith\b/i.test(more[1]) ? doing(more[2]) : null, tail = d ? more![1] : m[2], visit = `Return ${m[1].replace(/^for /i, "in ").replace(/^(?!in |tomorrow|next )/i, "in ")}`;
+    if (!(/\bfor\b/i.test(tail) && (ANY.test(tail) || drugIn(tail)))) return d ? { ...d, say: `${whole(visit + tail)} ${d.say}` } : is(visit + tail);
+  }
   if (new RegExp(`^(?:(?:see|bring|have|get|want|recheck) ${PT}(?: come| follow[ -]?up| return)?(?: back)?(?: here)?|(?:return|rtc|follow[ -]?up|recheck|come back)(?: visit)?(?: to (?:the )?clinic)?),? (?:${TIME})(?=$|[ ,])`, "i").test(s)) return is(s);
   if (/^(?:(?:draft|write|send|prepare|do|dictate|make) )?(?:an? |the |another )?(?:(?:short|brief|quick|thank[- ]you|referral|consult|follow[ -]?up) )*letter to \S/i.test(s)) return is(s.replace(/^.*?\bletter to /i, "Letter to "));
   if ((m = new RegExp(`^(?:refer(?: ${PT})?(?: back| out| urgently)*|(?:send|make|place|write) (?:an? |the )?(?:urgent )?referral|referral|send ${PT}(?: back)?(?: urgently)?) to (.+)$`, "i").exec(s)) && !NOT_THERE.test(m[1]) && !new RegExp(`^${STAFF}\\b`, "i").test(m[1])) return is(s);
@@ -82,17 +88,17 @@ const CALL = new RegExp(`^\\s*${WAKE}\\s*[,.:?]\\s*(?=\\S)`, "i");      // "Char
 /** The sentences of a text that are instructions, and the questions in it. "Order an OCT. Both eyes." is one. Everything else that is said with an instruction stays with it, in its place: "Sorry, right eye.",
  *  "Unless the culture is positive.", "She is allergic to sulfa." Behind several it may mean any of them, so they become one line. Nothing is dropped. */
 export function instructions(text: string): { does: Doing[]; rest: string } {
-  const does: Doing[] = [], rest: string[] = [], before: string[] = []; let open = false;
+  const does: Doing[] = [], rest: string[] = [], before: string[] = []; let open = false, asked = false;
   const all = sentences(text.replace(CALL, "")), last = all.at(-1);
   for (const x of all) {
     const { s, raw } = x, lost = /[\ue000-\uf8ff]/.test(raw), eye: Side | null = open && !lost && !(FILLER.test(s) && (x !== last || /\b(?:and|or)\b/i.test(does.at(-1)!.say))) ? onlyEye(s) : null, then = /^\W*(?:and )?then\b/i.test(s) && !!(does.length || before.length),      // "Then start ketorolac.": the order in time stays
-      d: Doing | null = s && !eye && !lost && !then ? doing(bare(s)) : null;      // words are missing in it: the text shows that, a line to press would not
+      known: Doing | null = s && !eye && !lost ? doing(bare(s)) : null, d: Doing | null = known && then ? { ...known, say: `Then ${known.say[0].toLowerCase()}${known.say.slice(1)}` } : known;      // words are missing in it: the text shows that, a line to press would not
     if (eye) { const x = does.pop()!; does.push({ ...x, say: withEye(x.say, eye), eye: "said" }); } else if (d) does.push(d);
     else if (!s || lost || asks(s)) { rest.push(raw.trim()); if (!s) continue; }
-    else if (rest.length && /^\W*(?:and )?if (?:so|not|yes|no|she|he) ?(?:did|has|had)?\b/i.test(s)) return { does: [], rest: text.trim() };      // "Did she have one last year? If so, skip it."
+    else if (asked && /^\W*(?:and )?if (?:so\b|(?:not|yes|no)\s*,|(?:she|he) (?:did|has|had)\b)/i.test(s)) return { does: [], rest: text.trim() };      // "Did she have one last year? If so, skip it."
     else if (!does.length) before.push(end(s));
     else does.splice(0, does.length, { say: [...does.map((x) => x.say), end(s)].join(" "), eye: "none" });
-    open = !!d && d.eye === "ask";
+    open = !!d && d.eye === "ask"; asked = !!s && !d && !eye && asks(s);
   }
   if (!does.length) return { does, rest: text.trim() };
   if (before.length) does[0] = { ...does[0], say: [...before, does[0].say].join(" ") };
