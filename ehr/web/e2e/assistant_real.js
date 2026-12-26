@@ -72,9 +72,17 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   const text = () => page.locator('#tx').inputValue(), answers = () => page.getByTestId('answer').allInnerTexts();
   const played = () => page.evaluate(() => window.__played.length), silence = (ms) => page.waitForTimeout(ms);
   const asked = async (clip, want, msg) => {      // speaks a clip; the answer, and how long it took from the end of the question
-    const had = await played(), end = await page.evaluate((c) => window.__say(c), clip);
-    await page.waitForFunction((w) => [...document.querySelectorAll('[data-testid=answer]')].some((e) => new RegExp(w).test(e.textContent)), want, { timeout: 30000 }).catch(async () => { throw new Error(`FAILED: ${msg}. Answers: ${(await answers()).join(' | ')} Text: ${await text()}`); });
+    const count = () => { const b = document.querySelector('[data-testid=asked-before] summary'); return (b ? Number(/\d+/.exec(b.textContent)[0]) : 0) + (document.querySelector('[data-testid=answer]') ? 1 : 0); };      // the same question gives the same words: a new answer, not the one before
+    const had = await played(), old = await page.evaluate(count), end = await page.evaluate((c) => window.__say(c), clip);
+    await page.waitForFunction(`(${count})() > ${old} && [...document.querySelectorAll('[data-testid=answer]')].some((e) => new RegExp(${JSON.stringify(want)}).test(e.textContent))`, null, { timeout: 30000 }).catch(async () => { throw new Error(`FAILED: ${msg}. Answers: ${(await answers()).join(' | ')} Text: ${await text()}`); });
     const seen = await page.evaluate((e) => performance.now() - e, end); return { seen, spoken: await page.evaluate(([h, e]) => (window.__played[h] ? window.__played[h].at - e : null), [had, end]) };
+  };
+  // An answer that comes more than six seconds after the question is not said aloud (useDictation.ts): on a busy machine it is asked again, and the silence must have had that reason.
+  const aloud = async (clip, want, msg) => {
+    for (let i = 1; ; i++) {
+      const r = await asked(clip, want, msg); if (r.spoken !== null) return r;
+      check(r.seen > 5000 && i < 6, `${msg}: not aloud, because the answer came late, ${(r.seen / 1000).toFixed(1)} s after the question`); await silence(1500);
+    }
   };
   try {
     await page.addInitScript(ROOM, CLIPS);
@@ -128,7 +136,8 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     await page.evaluate(() => { window.__echo = 0.8; });
     check(await mode() === 'aloud', 'the choice is kept on this device');
     await mic.click(); await listening(); await silence(1200);
-    await asked('pressure', 'Right eye: 17 today, 18 on', 'answered again'); await page.getByTestId('assistant-note').waitFor({ timeout: 40000 });
+    await aloud('pressure', 'Right eye: 17 today, 18 on', 'answered again');
+    await page.getByTestId('assistant-note').waitFor({ timeout: 40000 });
     now = await text(); check(!/today|18|17|november|december|october|right eye/i.test(now.replace(/\[.*?\]/g, '')), 'its own voice is not in the text: ' + now); check((now.match(/words missing/g) ?? []).length === 1, 'as nobody can tell whether the doctor spoke, too, the sound is kept once');
     const had = await played(); await silence(1000); await asked('pressure', 'Right eye: 17 today, 18 on', 'still answered on the screen'); await silence(6000);
     check(await played() === had, 'but the voice stays silent for the rest of the visit'); await stopped();

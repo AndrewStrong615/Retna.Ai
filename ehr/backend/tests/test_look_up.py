@@ -232,7 +232,7 @@ def test_what_was_taken_off_as_a_mistake_stands_beside_the_note_that_says_it():
     for q in ("has she had a retinal detachment", "is she on pilocarpine"):
         r = ask(q, c)
         assert not r["chart"] and [x["text"] for x in r["visits"][0]["corrections"]] == ["Taken off the medication list as a mistake: pilocarpine 1%, right eye", "Taken off the problem list as a mistake: Retinal detachment, right eye",
-                                                                                          "Taken off the list of treatments as a mistake: YAG capsulotomy, left eye", "The codes of the bill were changed later", "x"], (q, r)      # by their days
+                                                                                          "Taken off the list of treatments as a mistake: YAG capsulotomy, left eye", "The codes of the bill were changed later to 92014", "x"], (q, r)      # by their days
 
 
 def test_targets_and_glasses_are_searched():

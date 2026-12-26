@@ -144,6 +144,97 @@ def test_nothing_found_shows_the_lists():
     assert ask("Does she smoke?", EMPTY)["at_hand"]["allergies"] == ["none recorded, which is not the same as no known allergies"]
 
 
+def test_operations_with_the_days_since():
+    x = ask("How long since the surgery?")["kind"]
+    assert [(r["on"], r["text"]) for r in x["rows"][:3]] == [("2026-07-05", "Intravitreal injection: aflibercept 2 mg (Eylea) (5 months ago, 173 days)"), ("2026-06-05", "Intravitreal injection: aflibercept 2 mg (Eylea) (6 months ago, 203 days)"), ("2026-05-05", "Intravitreal injection: aflibercept 2 mg (Eylea) (7 months ago, 234 days)")]
+    assert "report is back: treated with laser" in x["rows"][3]["text"]      # done elsewhere, it stands in words alone
+    assert [r["title"] for r in x["rows"][4:]] == ["Plan", "Correction of the note of Sep 12, 2026"]      # "SLT discussed", and what was corrected in that note
+    one = {**EMPTY, "treatments": [dict(name="Cataract surgery", drug=None, note=None, done_on=TODAY - dt.timedelta(days=d), eye="OD", removed_at=None) for d in (0, 1, 7, 59)]}
+    assert [r["text"] for r in ask("What day post op is she?", one)["kind"]["rows"]] == [f"Cataract surgery ({x})" for x in ("today", "yesterday", "7 days ago", "59 days ago")]
+    assert rows("Any surgeries?", EMPTY).startswith("Nothing found: no operation, laser or injection is on the list")
+
+
+OPS = ("s/p CE IOL OD 2019 | pseudophakic both eyes | POD 1 | POW#1 phaco | trabeculectomy 2015 | LASIK in 2003 | Had cataract surgery at another clinic | Vitrectomy OS | Post op week 1 | LPI both eyes | corneal transplant | PKP | had crosslinking | CEIOL OD 2019 | ACIOL OD | cataract sx OD 2018 | cat ext OD '19 | "
+         "Had both cataracts removed in Mexico | lens exchange OS | RD repair OD 2015 | pneumatic retinopexy | TPPV OS | vitrectomised eye | silicone oil OD | cryo OD | DSEK OD | DALK OD | LASEK | pterygium removed OS | iStent OS | trab OS 2010 | Ahmed valve OS | Xen gel OS | Peripheral iridotomies OU | LPIs OU | PI OU | trabeculectomies | "
+         "DCR OS | eye removed as a child, prosthesis OS | strabismus corrected as a child | punctal plugs placed | Avastin x3 in Dallas last spring | had shots in both eyes in Dallas | Injection OS last week elsewhere").split(" | ")
+
+
+@pytest.mark.parametrize("words", OPS)
+def test_an_operation_that_stands_in_words_only(words):
+    chart = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V3, {"assessment_text": words})]}
+    assert rows("Has she had any eye surgery?", chart) == [words]
+
+
+@pytest.mark.parametrize("words", ["2+ injection", "1+ conjunctival injection OD", "Mild POAG, continue drops", "Lens clear", "No holes or tears"])
+def test_a_red_eye_is_no_injection(words):
+    assert rows("Any surgeries?", {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V3, {"assessment_text": words})]}).startswith("Nothing found")
+
+
+TODAYS = dict(encounter_id=uuid.uuid4(), date_of_service=TODAY, status="queued", chief_complaint="1 day post op cataract surgery right eye")
+
+
+@pytest.mark.parametrize("more, title", [
+    ({"encounters": [TODAYS]}, "Reason of today's visit"), ({"encounters": [dict(TODAYS, date_of_service=D(2026, 11, 2))]}, "Reason of a visit that is not signed yet"),
+    ({"recalls": [dict(due_on=D(2027, 1, 1), reason="1 week post op, cataract OD", status="due")]}, "Return visit, not booked"), ({"appointments": [dict(starts_at=T(2026, 12, 1), status="checked-in", reason="1 week post op")]}, "Appointment"),
+    ({"tasks": [dict(ORDER, kind="clinical", title="Cataract surgery OD is planned for Jan 5")]}, "Task, right eye"), ({"tasks": [dict(ORDER, kind="referral", title="Cataract surgery OS", status="done", done_at=T(2026, 10, 1))]}, "Referral, right eye"),
+    ({"medications": [med("prednisolone 1%", "4 times a day after cataract surgery")]}, "Medication list, both eyes"), ({"imaging": [scan("oct_macula", "OD", T(2026, 9, 12), "Flat after vitrectomy")]}, "OCT of the macula, right eye"),
+    ({"calls": [dict(said="eye hurts since surgery", answers=[], taken_at=T(2026, 12, 24), appointment_id=None, state="waiting")]}, "Phone call"),
+    ({"encounters": CHART["encounters"], "notes": [note(V1, {}, billing={"procedures": [{"code": "66984", "description": "Cataract surgery with lens implant"}]})]}, "Code of the visit")])
+def test_an_operation_is_found_wherever_it_stands(more, title):
+    """"No entry speaks of one" was said on the very day after the operation."""
+    assert [r["title"] for r in ask("What day post op is she?", {**EMPTY, **more})["kind"]["rows"]] == [title]
+
+
+def test_the_operation_that_was_asked_for_comes_first():
+    t = lambda name, day, eye, drug=None: dict(name=name, drug=drug, note=None, done_on=day, eye=eye, removed_at=None)      # noqa: E731
+    chart = {**EMPTY, "treatments": [t("Intravitreal injection", D(2026, 12, 20), "OD", "Eylea"), t("Laser trabeculoplasty (SLT)", D(2026, 12, 18), "OS"), t("Cataract surgery with lens implant", D(2026, 6, 1), "OD")]}
+    x = ask("How many days since the cataract surgery?", chart)["kind"]
+    assert [r["text"].split(" (")[0] for r in x["rows"]] == ["Cataract surgery with lens implant", "Laser trabeculoplasty", "Intravitreal injection: Eylea"] and x["notes"][0] == "All operations, lasers and injections are listed, not only those that are “cataract”."
+    assert [r["text"].split(" (")[0] for r in ask("How long since the surgery?", chart)["kind"]["rows"]][-1] == "Intravitreal injection: Eylea"
+
+
+def test_refills_and_letters_that_stand_in_words_only():
+    call = dict(said="ran out of latanoprost 3 days ago, asks for a refill", answers=[], taken_at=T(2026, 12, 24), appointment_id=None, state="waiting")
+    assert rows("Is she out of drops?", {**EMPTY, "calls": [call]}) == ["ran out of latanoprost 3 days ago, asks for a refill (not answered yet)"]
+    plan = lambda text: {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V3, {"plan_text": text})]}      # noqa: E731
+    for q, text in (("Did we refill anything last time?", "Refilled timolol both eyes. Gave samples of Lumigan."), ("Did the letter go out?", "Letter to PCP about her diabetes.")):
+        assert rows(q, plan(text)) == [text]
+    assert rows("Did the letter go out?", {**EMPTY, "tasks": [dict(ORDER, title="Fax letter to DMV", eye="NA", status="done", done_at=T(2026, 12, 1), resolution="faxed")]}) == ["Fax letter to DMV. Done on Dec 1, 2026: faxed"]
+    many = [dict(ORDER, kind="rx", title=f"Refill latanoprost {i}", eye="NA", created_at=T(2026, 1, 1)) for i in range(40)]
+    got = ask("What did we prescribe last time?", {**EMPTY, "encounters": CHART["encounters"], "tasks": many, "notes": [note(V3, {}, medications=[{"name": "prednisolone 1%", "sig": "4 times a day", "eye": "OD"}]), note(V3, {"text": "left eye"}, "amendment", 2, T(2026, 9, 13))]})["kind"]
+    assert [r["text"] for r in got["rows"][:2]] == ["prednisolone 1%, 4 times a day (that note was corrected later)", "left eye"] and len(got["rows"]) == 42 and not got["more"]      # the newest first, its correction beside it
+
+
+def test_the_last_visit_is_not_mistaken_for_the_one_before():
+    chart = {**EMPTY, "encounters": [dict(CHART["encounters"][0], chief_complaint="itching"), dict(CHART["encounters"][2], chief_complaint=None)]}
+    x = ask("Why was she here last time?", chart)["kind"]
+    assert x["notes"][0] == "At the last signed visit, Sep 12, 2026, nothing of this kind is written." and [r["text"] for r in x["rows"]] == ["itching"]
+
+
+def test_codes_that_were_changed_are_named():
+    v = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V3, {}, billing={"procedures": [{"code": "67028-RT", "description": "Intravitreal injection"}]}), note(V3, {"text": "Yes, the left eye.", "billing_codes": ["67028-LT", "92014"]}, "amendment", 2, T(2026, 9, 14))]}
+    assert rows("What did we bill last time?", v) == ["Intravitreal injection (67028-RT) (that note was corrected later)", "The codes of the bill were changed later to 67028-LT, 92014", "Yes, the left eye."]
+
+
+def test_why_they_came():
+    assert rows("What did she complain about last time?") == ["itching", "flashes right eye (that note was corrected later)", "The hole is in the LEFT eye.", "burning with drops", "glaucoma follow-up", "right eye itchy since new drop. Answered: cold compresses"]
+    x = ask("What did she complain about last time?")["kind"]
+    assert x["notes"][0] == "All of them are listed, not only those of “last time”." and x["rows"][0]["title"] == "Reason of a visit that is not signed yet"
+
+
+def test_refills_codes_and_letters():
+    rx = lambda title, status="done", **x: dict(ORDER, kind="rx", title=title, eye="NA", status=status, done_at=T(2026, 9, 13) if status != "open" else None, **x)      # noqa: E731
+    chart = {**CHART, "tasks": [rx("Refill latanoprost 0.005%: at bedtime", resolution="sent to the pharmacy"), rx("Refill timolol", "open", refill_off="is at the pharmacy, but from now on it is only for: timolol OS"), rx("Send prescription: ketorolac", "cancelled", resolution="pharmacy closed"),
+                                dict(ORDER, kind="letter", title="Letter to primary care", eye="NA", status="done", done_at=T(2026, 9, 20), resolution="mailed"), dict(ORDER, kind="letter", title="Letter to Dr. Kim", eye="NA", created_at=T(2026, 9, 14))],
+             "notes": [*CHART["notes"], note(V2, {}, medications=[{"name": "latanoprost 0.005%", "sig": "at bedtime", "eye": "OU"}])]}
+    x = ask("When was the last refill?", chart)["kind"]
+    assert [(r["title"], r["text"]) for r in x["rows"]] == [("Refill", "Refill timolol. Still open. Later: is at the pharmacy, but from now on it is only for: timolol OS"), ("Refill", "Refill latanoprost 0.005%: at bedtime. Done on Sep 13, 2026: sent to the pharmacy"), ("For the pharmacy", "Send prescription: ketorolac. Not done on Sep 13, 2026: pharmacy closed"), ("Prescribed, both eyes", "latanoprost 0.005%, at bedtime")]
+    assert rows("Did the letter go out?", chart) == ["Letter to Dr. Kim. Still open", "Letter to primary care. Done on Sep 20, 2026: mailed"]
+    assert rows("What did we bill last time?") == ["Primary open-angle glaucoma, bilateral, mild stage (H40.1131)", "Visual field, extended (92083)"]
+    for q in ("Any refills?", "Did the letter go out?", "diagnosis codes", "last chief complaint"):
+        assert rows(q, EMPTY).startswith(("No ", "Nothing found: no ")), q
+
+
 def test_random_charts_lose_no_row():
     """A second count: every order, call, booking ahead and stopped medicine of a random chart stands in its answer once, and no other."""
     r = random.Random(7)

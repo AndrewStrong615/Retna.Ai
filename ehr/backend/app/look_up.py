@@ -383,7 +383,7 @@ def _of_visit(v: dict, notes: list[dict], chart: dict) -> tuple[list[Entry], lis
     out += [one("Ordered", o["title"], o.get("eye")) for o in c.get("orders") or [] if o.get("title")]
     out += [one("Next visit", c["follow_up"])] if c.get("follow_up") else []
     fixes = [{"on": _day(n["created_at"]), "text": str(n["content"].get("text") or "")} for n in sorted(notes, key=lambda n: n["version"]) if n["kind"] == "amendment" and n["content"].get("text")]
-    fixes += [{"on": _day(n["created_at"]), "text": "The codes of the bill were changed later"} for n in notes if n["kind"] == "amendment" and n["content"].get("billing_codes")]
+    fixes += [{"on": _day(n["created_at"]), "text": f"The codes of the bill were changed later to {', '.join(map(str, n['content']['billing_codes']))}"} for n in notes if n["kind"] == "amendment" and n["content"].get("billing_codes")]
     # the note stays as it was signed when an entry of it is taken off the chart as a mistake; so that has to stand beside it
     mine = lambda rows, wrong: [x for x in rows if x.get("encounter_id") == vid and wrong(x)]      # noqa: E731
     for name, rows, at in (("problem list", mine(chart["problems"], lambda p: p["status"] == "mistake"), "ended_at"), ("list of treatments", mine(chart["treatments"], lambda t: t.get("removed_at")), "removed_at"),

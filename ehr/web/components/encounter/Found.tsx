@@ -46,7 +46,7 @@ const Listed = ({ k }: { k: Kind }) => <section className="worked" data-testid="
   {k.rows.length > 0 && <ul data-testid="kind-rows">{k.rows.map((r, i) => <li key={i}>{r.on && <span className="day">{dateWords(r.on)}</span>} <b>{r.title}</b><br />{r.text}</li>)}</ul>}{k.more > 0 && <p className="warn">and {k.more} more, not shown</p>}
   {k.notes.map((x) => <p key={x} className="muted small">{x}</p>)}</section>;
 /** Kinds whose rows are the whole answer: below the others stands what the notes say in the same words. */
-const WHOLE = ["ahead", "calls", "orders", "dilated", "drops"];
+const WHOLE = ["ahead", "calls", "orders", "dilated", "drops", "treated", "reasons", "refills", "billed", "letters"];
 /** The whole chart on one page, by eye and by day. Every line is an entry of the record or a count of entries; nothing is judged. */
 const Story = ({ s, ask }: { s: Told; ask: (q: string) => void }) => {
   const open = <Lines title="Still open" of={s.open} id="story-open" />, r = s.rest;
@@ -105,6 +105,6 @@ export function Found({ asked, look: l, now, ask, chart, above }: { asked: strin
       {l.visits.length > 0 && !(l.kind && WHOLE.includes(l.kind.key)) && <>{l.since ? <h3>What the signed notes of that time say</h3> : !l.last && <h3>In the signed notes</h3>}{l.visits.map((v) => <section key={v.encounter_id} data-testid="found-visit"><h4>{dateWords(v.on)}</h4><ul>{v.lines.map((e, i) => <Row key={i} e={e} />)}</ul>
         {v.corrections.map((c, i) => <p key={i} className="warn"><b>Corrected {dateWords(c.on)}:</b> <Marks e={c} /></p>)}</section>)}{l.more.visits > 0 && <p className="muted small">and {l.more.visits} more visits</p>}</>}
       {!l.kind && !l.apart && !nothing && l.partly > 0 && <p className="muted small" data-testid="found-partly">{l.partly} other {l.partly === 1 ? "entry holds" : "entries hold"} only a part of these words. Ask for {list(l.looked_for)} one by one to see them.</p>}
-      {(!own || l.kind) && <p className="muted small" data-testid="found-searched">Searched: the lists of this chart and {s.visits ? `${s.visits} signed visit${s.visits === 1 ? "" : "s"} since ${dateWords(s.since!)}` : "no signed visit, there is none"}. Not searched: pictures, letters, bills, today's note{s.unsigned.length > 0 && `, the unsigned visit${s.unsigned.length === 1 ? "" : "s"} of ${s.unsigned.map(dateWords).join(", ")}`}.</p>}
+      {(!own || l.kind) && <p className="muted small" data-testid="found-searched">Searched: the lists of this chart and {s.visits ? `${s.visits} signed visit${s.visits === 1 ? "" : "s"} since ${dateWords(s.since!)}` : "no signed visit, there is none"}. Not searched: pictures, the text of letters, bills, today's note{s.unsigned.length > 0 && `, the unsigned visit${s.unsigned.length === 1 ? "" : "s"} of ${s.unsigned.map(dateWords).join(", ")}`}.</p>}
     </div>);
 }
