@@ -4,6 +4,7 @@
 //  3. switched off, there is none, and nothing of it is in the signed note.
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=leaving_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
+const { assistant, assistantOpen } = require('./visit');
 const crypto = require('crypto');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -50,7 +51,7 @@ async function apiLogin(seeded) {
   try {
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', PROV); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
-    await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor(); await page.getByTestId('assistant-mode').selectOption('screen');
+    await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor(); await assistant(page, 'screen');
     const compared = page.waitForResponse((r) => /\/listen$/.test(r.url()));
     await page.locator('#tx').fill('Cornea clear both eyes. Lens OD 3+ nuclear sclerosis. Assessment: cataract OD. Plan: new glasses.'); await compared; await page.waitForTimeout(400);
     check(!(await line.count()), 'before there is a note: nothing'); await page.getByTestId('structure').click(); await page.locator('[data-stage=note]').waitFor();
@@ -67,7 +68,7 @@ async function apiLogin(seeded) {
     await page.keyboard.press('Escape'); await page.getByTestId('sum-leaving').waitFor({ state: 'detached' });
 
     // done meanwhile: the line goes
-    await page.getByTestId('assistant-mode').selectOption('off'); await until(0, 'switched off: none'); await page.getByTestId('assistant-mode').selectOption('screen'); await until(2, 'on again: they are back');
+    await assistant(page, 'off'); await until(0, 'switched off: none'); await assistant(page, 'screen'); await until(2, 'on again: they are back');
     // somebody else reads the letter, no word of this note changes: the line goes from the signing window at once, and from the page when the doctor comes back to it
     await api(`/imaging/${letter}`, { method: 'PUT', token: prov, body: { interpretation: 'Read.', image_revision: (await api(`/imaging/${letter}`, { token: prov })).image_revision } });
     await answer(); await page.getByTestId('review-sign').click(); await page.getByTestId('confirm-sign').waitFor(); await page.waitForTimeout(2500); check(!/neurologist/.test(await page.getByTestId('sum-leaving').innerText()), 'read meanwhile: not in the signing window'); await page.keyboard.press('Escape');

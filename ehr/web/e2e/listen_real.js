@@ -5,6 +5,7 @@
 //  4. aloud there is only "please look at the screen", once, and only while the microphone hears nobody.
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=listen_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
+const { assistant, assistantOpen } = require('./visit');
 const crypto = require('crypto');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -66,9 +67,9 @@ async function apiLogin(seeded) {
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', PROV); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
     await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor();
-    const mode = page.getByTestId('assistant-mode');
+    const mode = () => page.getByTestId('assistant').getAttribute('data-mode');
     await box.fill('Last pressure was 12 in the right eye.'); await page.waitForTimeout(2500); check(!asked.length, 'off: nothing is compared');
-    await mode.selectOption('screen'); await page.getByTestId('fact').waitFor();
+    await assistant(page, 'screen'); await page.getByTestId('fact').waitFor();
     let f = await facts(); check(f.length === 1 && /Right eye, last pressure/.test(f[0]) && /12/.test(f[0]) && /On file: 24/.test(f[0]), 'what differs from the chart is one line: ' + f[0]); await shot('listen_line');
     check((await said('Last pressure was 24 in the right eye.')).length === 0, 'corrected: the line is gone');
     check((await said('Last pressure was 12 in the right eye. Sorry, 24.')).length === 0, 'corrected in the next words: no line');
@@ -105,7 +106,7 @@ async function apiLogin(seeded) {
     await page.getByTestId('fact').first().waitFor(); await page.waitForTimeout(2500);
 
     // aloud: one short sentence that says nothing about the patient, in a pause
-    await page.reload(); await page.getByTestId('dictation').waitFor(); await mode.selectOption('aloud'); await page.waitForTimeout(3500); check(await page.evaluate(() => window.__played) === 0, 'with the microphone off it says nothing');
+    await page.reload(); await page.getByTestId('dictation').waitFor(); await assistant(page, 'aloud'); await page.waitForTimeout(3500); check(await page.evaluate(() => window.__played) === 0, 'with the microphone off it says nothing');
     await page.evaluate(() => { window.__talks = true; }); await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 });
     await page.waitForTimeout(6000); check(await page.evaluate(() => window.__played) === 0, 'while somebody speaks it waits');
     await page.evaluate(() => { window.__talks = false; }); await page.waitForFunction(() => window.__played > 0, null, { timeout: 12000 }); const once = await page.evaluate(() => window.__played); await page.waitForTimeout(6000);

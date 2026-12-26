@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 // Keyboard: the dialog owns it while open. Tab / Shift Tab cycle inside it (focus trap), Escape closes, and global
 // shortcuts (J / K patients, Ctrl K search, ...) stay off because lib/keys.ts sees an open aria-modal dialog.
 const FOCUSABLE = "button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1'])";
-export function Modal({ label, onClose, children, testId, narrow, attrs }: { label: string; onClose: () => void; children: React.ReactNode; testId?: string; narrow?: boolean; attrs?: Record<string, string> }) {
+export function Modal({ label, onClose, children, testId, narrow, attrs, className }: { label: string; onClose: () => void; children: React.ReactNode; testId?: string; narrow?: boolean; attrs?: Record<string, string>; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
@@ -27,7 +27,7 @@ export function Modal({ label, onClose, children, testId, narrow, attrs }: { lab
   }, []);
   return createPortal(
     <div className="ws"><div className="scrim2" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} className={"dlg2" + (narrow ? " narrow" : "")} role="dialog" aria-modal="true" aria-label={label} data-testid={testId} tabIndex={-1} {...attrs} onKeyDown={(e) => {
+      <div ref={ref} className={"dlg2" + (narrow ? " narrow" : "") + (className ? ` ${className}` : "")} role="dialog" aria-modal="true" aria-label={label} data-testid={testId} tabIndex={-1} {...attrs} onKeyDown={(e) => {
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); return; }
         if (e.key !== "Tab" || !ref.current) return;
         const f = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];

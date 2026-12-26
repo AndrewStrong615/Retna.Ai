@@ -32,8 +32,8 @@ function Eye({ data, eye, m, now, today, beside }: { data: EyeData; eye: "OD" | 
     </section>);
 }
 
-export function OverTime({ over, eye, first, enc, noted }: { over: Over; eye: "OD" | "OS" | null; first: Measure; enc: any; noted: Record<string, any> | null }) {
-  const [m, setM] = useState(first), eyes = eye ? [eye] : (["OD", "OS"] as const);
+export function OverTime({ over, eye, m, setM, enc, noted }: { over: Over; eye: "OD" | "OS" | null; m: Measure; setM: (m: Measure) => void; enc: any; noted: Record<string, any> | null }) {
+  const eyes = eye ? [eye] : (["OD", "OS"] as const);
   const now = (e: "OD" | "OS") => todays(enc.findings, noted, e, String(enc.date_of_service).slice(0, 10), enc.encounter_id), other = (e: "OD" | "OS") => (eye ? null : { data: over[e === "OD" ? "OS" : "OD"], now: now(e === "OD" ? "OS" : "OD") });
   return (
     <div data-testid="over-time">

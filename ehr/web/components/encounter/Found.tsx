@@ -67,14 +67,14 @@ const Since = ({ s, now }: { s: Changed; now: Now }) => <section className="work
 type Now = (eye: "OD" | "OS", of: "iop" | "va") => string | null;
 const list = (xs: string[]) => xs.map((x) => `“${x}”`).join(", ");
 
-/** `now` = this visit's numbers of an eye: in no signed note yet, so they are named and not counted. */
-export function Found({ asked, look: l, now, ask, chart }: { asked: string; look?: Look; chart: string[]; ask: (q: string) => void; now: Now }) {
+/** `now` = this visit's numbers of an eye: in no signed note yet, so they are named and not counted. `above` = the question stands right above already. */
+export function Found({ asked, look: l, now, ask, chart, above }: { asked: string; above?: boolean; look?: Look; chart: string[]; ask: (q: string) => void; now: Now }) {
   if (!l) return <p className="muted">Looking for: {asked}</p>;
   const nothing = !l.chart.length && !l.visits.length, s = l.searched, [from, to] = l.period ?? [null, null];
   const own = !!(l.story || l.who || l.since || l.last), meant = own ? [] : findNames(asked, chart).filter((p) => !/^(?:summary|carriers?|compliance|compliant)$/i.test(p.heard) && !l.read_as.some((r) => p.heard.includes(r.said)));      // a drug the engine misheard: its name is offered, and only a press asks with it
   return (
-    <div className="found" data-testid="found">
-      <p>You asked: “{asked}”</p>
+    <div className="found" data-testid="found" data-asked={asked}>
+      {!above && <p>You asked: “{asked}”</p>}
       {meant.map((p) => <p key={p.start} className="warn" data-testid="meant">“{p.heard}” may be a misheard drug. Ask with {p.options.map((o) => <button key={o} type="button" className="mini" onClick={() => ask(asked.slice(0, p.start) + o + asked.slice(p.end))}>{o}</button>)}</p>)}
       {l.story && <Story s={l.story} ask={ask} />}
       {l.since && <Since s={l.since} now={now} />}

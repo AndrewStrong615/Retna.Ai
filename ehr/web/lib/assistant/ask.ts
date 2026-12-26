@@ -4,10 +4,10 @@
 // else stays in the text, word for word: a finding must never disappear, nor lose its heading or its eye, because it sounded like a question.
 import { PARTS } from "../speech/names.ts";
 export type What = "pressure" | "highest" | "target" | "vision" | "injection" | "thickness" | "allergies" | "medicines" | "visit" | "missing" | "repeat" | "close"
-  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions";      // before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
+  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions" | "patient";      // patient: what is on the screen, large and in plain words for the patient; before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
 export type Eye = "OD" | "OS" | "OU" | null;                       // null: none was named, so both are answered, each by its name
 /** `ask` = the wording the server is asked with, where the doctor may have said it in many ways. */
-export type Ask = { what: What; eye: Eye; ask?: string };
+export type Ask = { what: What; eye: Eye; ask?: string; patient?: true };
 export type Found = Ask & { start: number; end: number; words: string };
 
 const HEY = "(?:(?:hey|ok|okay|hi)[ ,]+)?", WAKE = `${HEY}(?:charts?|charte|char|charred|chard|chart's|charge|shark)`;
@@ -24,7 +24,7 @@ const WORDINGS: [What, string][] = [
   ["injection", "(?:intravitreal )?(?:injections?|shots?)|(?:eylea|avastin|vabysmo|lucentis|anti vegf)(?: injections?| shots?)?"], ["thickness", "(?:central )?(?:corneal? )?thickness(?:es)?|pachymetry|pachy|c ?c ?t|how thick is the cornea"], ["allergies", "(?:drug |medication )?allerg(?:y|ies)|(?:patient |he |she |they )?allergic(?: to)?(?: anything| what)?"],
   ["medicines", "(?:eye |glaucoma )?(?:medications?|medicines?|meds?|drops)|what is (?:she|he) (?:taking|using)"], ["visit", "(?:visits?|visit notes?|notes?|plans?|visit plan|visit s plan|assessments?)|when was (?:she|he) last seen"],
   ["missing", "(?:what |what is |what s |anything |something )(?:still |else )?(?:is )?(?:missing|left|forgotten)|what did i (?:forget|miss)|what am i (?:missing|forgetting)|am i missing (?:anything|something)|did i (?:forget|miss)(?: anything| something)?|(?:anything|what) else"],
-  ["repeat", "repeat(?: it| that)?|say (?:it|that)|say (?:it |that )?again|again|once more|one more time|(?:please )?say that again please"], ["close", "close(?: it| that| this| the (?:oct|scans?|photos?|pictures?|fields?|chart|records?|window))?|hide(?: it| that| this)?|thank you(?: very much)?|thanks|stop(?: talking)?|quiet|be quiet|never ?mind|cancel"],
+  ["repeat", "repeat(?: it| that)?|say (?:it|that)|say (?:it |that )?again|again|once more|one more time|(?:please )?say that again please"], ["close", "(?:go )?back to (?:the|her|his|their) chart|close(?: it| that| this| the (?:page|screen|oct|scans?|photos?|pictures?|fields?|chart|records?|window))?|hide(?: it| that| this)?|thank you(?: very much)?|thanks|stop(?: talking)?|quiet|be quiet|never ?mind|cancel"],
   ["oct", "(?:(?:macular?|optic nerve|nerve|rnfl) )?(?:o ?c ?t|optical coherence tomography)(?: scans?| macula| (?:optic )?nerve| rnfl)?|rnfl|nerve fiber layer|scans?"], ["photo", "(?:fundus |retinal? )?(?:photos?|pictures?|photographs?|images?)"],
   ["field", "(?:visual )?fields?(?: tests?)?"], ["exam", "(?:eye )?(?:exams?|examinations?|findings)"], ["treatments", "treatments?|(?:treatment|injection) history|lasers?"],
   ["report", "(?:outside )?reports?"]];
@@ -43,6 +43,8 @@ const STORY = new RegExp(`^(?:please )?(?:(?:can|could) you )?(?:(?:catch me up|
 const STANDS = new RegExp(`^(?:please )?(?:(?:what is|what s|is anything|is there anything|is something) (?:still )?${OPEN}${HERS}|(?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for (?:anything|something)|what (?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for)(?: please)?$`);
 // "Chart, what changed since the last visit?" (backend/app/since.py), "Chart, summarize the last three visits.": whole forms only, too
 const CHANGED = /^(?:please )?(?:(?:what|what s|what has|what is) (?:changed|new|different|happened)|(?:has anything|is anything) (?:changed|new|different|happened)) since (?:(?:the|her|his|their) )?last (?:visit|exam|appointment|time)$/, NEWEST = /^(?:please )?(?:summari[sz]e|go over|show me|show) (?:(?:the|her|his|their) )?last (two|three|four|five) visits(?: please)?$/;
+// "Chart, show the patient the last OCT, right eye." "Show her pressure" is a question of the doctor's own: beside "her" it takes a second "the" / "her"
+const SHOW = "^(?:please )?(?:let s |(?:can|could|would) you (?:please )?)?show ", FACING = new RegExp(`${SHOW}(?:(?:(?:the|this) )?patient(?: (?:the|her|his|their))?|(?:her|him|them) (?:the|her|his|their)) (?!s )(.+)$`), TURNED = new RegExp(`${SHOW}(.+) to (?:(?:the|this) patient|her|him|them)$`), FACES: Partial<Record<What, What>> = { pressure: "pressures", pressures: "pressures", vision: "visions", visions: "visions", oct: "oct", photo: "photo", field: "field" };
 /** The words behind "chart" as a question, or null: one word that is not in the wordings, or two eyes, and it is none. */
 export function read(words: string): Ask | null {
   let t = ` ${flat(words)} `.replace(/\bo s c t\b|\bo\.c\.t\b/g, "oct"), eye: Eye = null;
@@ -50,6 +52,9 @@ export function read(words: string): Ask | null {
   t = t.replace(/ (?:uh|um|er) /g, " ");
   if (/^ (?:(?:she|he|they|patient|the patient) |had |do )/.test(t)) return null;                                          // somebody tells, and does not ask
   if (/^ (?:get|check|find) |\b(?:eylea|avastin|vabysmo|lucentis|anti vegf)\b/.test(t) && !/\b(?:last|latest|previous|prior|most recent|when|how long|earlier)\b/.test(t)) return null;      // "get OCT left eye" is an order
+  if (/^(?:please )?(?:let s |(?:can|could|would) you (?:please )?)?show (?:(?:this |it )?to )?(?:the |this )?patient(?: (?:this|that))?(?: please)?$/.test(t.trim())) return { what: "patient", eye: null };
+  const facing = FACING.exec(t.trim()) ?? TURNED.exec(t.trim()), what = facing && read(facing[1]);
+  if (what && FACES[what.what]) return { what: FACES[what.what]!, eye: what.eye, patient: true };
   if (STORY.test(t.trim())) return { what: "free", eye: null, ask: "catch me up" };
   if (STANDS.test(t.trim())) return { what: "free", eye: null, ask: "what is still open" };
   if (CHANGED.test(t.trim())) return { what: "free", eye: null, ask: "what changed since the last visit" };

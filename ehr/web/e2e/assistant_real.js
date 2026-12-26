@@ -6,6 +6,7 @@
 //  5. with a loudspeaker beside the microphone (no echo cancelling at all) not one word of the answer gets into the text, and the voice goes silent for the visit.
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=assistant_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
+const { assistant, assistantOpen } = require('./visit');
 const crypto = require('crypto');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -81,12 +82,12 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
     const visit = async () => { await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor(); };
     await visit();
-    const mic = page.getByTestId('dict-toggle'), mode = page.getByTestId('assistant-mode');
-    check(await mode.inputValue() === 'off', 'it is off until somebody switches it on on this device');
+    const mic = page.getByTestId('dict-toggle'), mode = () => page.getByTestId('assistant').getAttribute('data-mode');
+    check(await mode() === 'off', 'it is off until somebody switches it on on this device');
     const listening = () => page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 });
     const stopped = async () => { await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); };
 
-    await mode.selectOption('aloud');
+    await assistant(page, 'aloud');
     // an answer that comes more than 6 s after the question stays silent on purpose (useDictation.ts): on a machine that slow the question is asked anew, and it must be said aloud once
     let t; for (let tries = 1; ; tries++) {
       await mic.click(); await listening(); await silence(1200); t = await asked('pressure', 'Right eye: 17 today, 18 on', 'the last pressure is answered'); await silence(500);
@@ -104,10 +105,12 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     // a record, by voice, while the dictation goes on
     t = await asked('oct', 'OCT macula, right eye', 'the scan is found'); await page.locator('[data-testid=record-sheet] img').first().waitFor(); await silence(300); await shot('assistant_record');
     check(await page.locator('[data-testid=record-sheet] img').count() === 1, 'only the eye that was asked for');
+    await page.getByTestId('show-patient').click(); await page.locator('[data-testid=for-patient] img').waitFor(); await silence(300); await shot('for_patient_scan');
+    { const f = await page.getByTestId('for-patient').innerText(); check(/^Right eye\s+Scan of the retina, /.test(f) && !/read:|identity|OCT/i.test(f), 'the scan turned to the patient, without the read: ' + f.replace(/\s+/g, ' ')); } await page.getByTestId('pt-back').click();
     await silence(3500); await page.evaluate(() => window.__say('after')); await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 30000 }); check(true, 'dictation goes on beside the open record');
     await silence(1500); await page.evaluate(() => window.__say('close')); await page.waitForFunction(() => !document.querySelector('[data-testid=record-sheet]'), null, { timeout: 30000 }); check(true, 'and closes it');
     await stopped(); let now = await text(); check(!/chart|show me|close/i.test(now), 'no question in the text: ' + now);
-    await page.getByTestId('not-asked').first().click(); check(/char/i.test(await text()), 'what was no question goes back into the text');
+    await assistantOpen(page); await page.getByTestId('not-asked').first().click(); check(/char/i.test(await text()), 'what was no question goes back into the text');
     check(!writes.some((x) => !/listen$|spoken-words|links$|telemetry|scan|check-meds|medication-list|\/draft/.test(x)), 'it wrote nothing: ' + [...new Set(writes)].join(', '));
 
     // an eye on its own after a question about both: it may be the heading of the next finding, so it stays; what is said right after the voice is written, not marked
@@ -117,13 +120,13 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     await page.waitForFunction(() => { const l = window.__played.at(-1); return l && performance.now() > l.at + l.secs * 1000 + 350; }); await page.evaluate(() => window.__say('left')); await silence(1700); await page.evaluate(() => window.__say('after'));
     await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 30000 }); check(/left eye.*macula/is.test(await text()) && !/missing|chart/i.test(await text()), 'the eye said after the answer is in the text, and what follows it: ' + await text());
     await silence(1500); await asked('oct', 'OCT macula, right eye', 'a record on a tablet'); await page.locator('[data-testid=record-sheet] img').first().waitFor(); await silence(300); await shot('assistant_tablet');
-    const [a, b] = await page.evaluate(() => ['dictation', 'record-sheet'].map((t) => { const r = document.querySelector(`[data-testid=${t}]`).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })); check(b.top >= a.bottom, 'the record stands under the dictation');
+    const [a, b] = await page.evaluate(() => ['dictation', 'record-sheet'].map((t) => { const r = document.querySelector(`[data-testid=${t}]`).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })); check(b.top >= 0 && b.top < 500 && a.bottom > 0, 'the record stands where it is seen, however far the page is scrolled'); check(await page.evaluate(() => { const r = document.querySelector('[data-testid=dock-mic]').getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('[data-testid=dock-mic]'); }), 'and the microphone can still be pressed');
     await page.focus('#tx'); await page.keyboard.press('Escape'); check(await page.getByTestId('record-sheet').count() === 0, 'Escape closes it, wherever the cursor is'); await stopped(); await page.setViewportSize({ width: 1440, height: 1000 });
 
     // a loudspeaker right beside the microphone
     await visit(); await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 15000 }); await page.fill('#tx', '');
     await page.evaluate(() => { window.__echo = 0.8; });
-    check(await mode.inputValue() === 'aloud', 'the choice is kept on this device');
+    check(await mode() === 'aloud', 'the choice is kept on this device');
     await mic.click(); await listening(); await silence(1200);
     await asked('pressure', 'Right eye: 17 today, 18 on', 'answered again'); await page.getByTestId('assistant-note').waitFor({ timeout: 40000 });
     now = await text(); check(!/today|18|17|november|december|october|right eye/i.test(now.replace(/\[.*?\]/g, '')), 'its own voice is not in the text: ' + now); check((now.match(/words missing/g) ?? []).length === 1, 'as nobody can tell whether the doctor spoke, too, the sound is kept once');

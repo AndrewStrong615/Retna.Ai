@@ -3,6 +3,7 @@
 //  2. an injection in the eye that had one a short while ago is one quiet line, which goes when the eye is corrected; nothing is held up.
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=injection_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
+const { assistant, assistantOpen } = require('./visit');
 const crypto = require('crypto');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -45,9 +46,9 @@ async function apiLogin(seeded) {
   try {
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', PROV); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
-    await page.goto(`${WEB}/visit?id=${none}`); await page.getByTestId('dictation').waitFor(); await page.getByTestId('assistant-mode').selectOption('screen');
-    check(!(await page.getByTestId('injection-check').count()), 'never had an injection: no button');
-    await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('injection-check').click();
+    await page.goto(`${WEB}/visit?id=${none}`); await page.getByTestId('dictation').waitFor(); await assistant(page, 'screen');
+    await assistantOpen(page); check(!(await page.getByTestId('injection-check').count()), 'never had an injection: no button');
+    await page.goto(`${WEB}/visit?id=${E}`); await assistantOpen(page); await page.getByTestId('injection-check').click();
     const sheet = page.getByTestId('record-sheet'), t = await sheet.innerText(); await shot('injection_check'); console.log('    ' + t.split('\n').slice(0, 14).join('\n    '));
     check(/Needle\w+, Irma/.test(t) && /Allergy: Povidone-iodine \(rash\)/.test(t) && /Right eye: aflibercept \(Eylea\).*6 weeks before/.test(t) && /Left eye: aflibercept \(Eylea\).*13 days before/.test(t), 'who, the allergy, and the last injection of each eye');
     check(/Pressure, right eye: 17 today/.test(t) && /cataract OD[^]*observe\. Return in 2 weeks/i.test(t), "today's pressure and the whole last plan");
