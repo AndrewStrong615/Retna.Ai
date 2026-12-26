@@ -27,6 +27,11 @@ export function dateClips(d: string, visitDay: string): Clip[] {
   const [y, m, n] = day(d).split("-").map(Number);
   return [`m${m}`, `d${n}`, ...(y === Number(visitDay.slice(0, 4)) ? [] : [`n${Math.floor(y / 100)}`, `n${y % 100}`])];
 }
+/** The clips of a short answer (backend/app/short_answer.py). null: a date the voice has no year for. */
+export function shortClips(say: string[], visitDay: string): Clip[] | null {
+  const days = say.filter((c) => c.startsWith("d:")).map((c) => c.slice(2));
+  return days.every(sayable) ? say.flatMap((c) => (c.startsWith("d:") ? dateClips(c.slice(2), visitDay) : [c])) : null;
+}
 /** How long ago, only when it is exactly that: 27 days are not "three weeks" between two injections. The screen has it to the day. */
 export const agoClips = (days: number): Clip[] => (days < 1 ? [] : days < 14 ? [`n${days}`, days === 1 ? "day_ago" : "days_ago"] : days % 7 === 0 && days <= 182 ? [`n${days / 7}`, "weeks_ago"] : []);
 /** "20/25 -2" as clips; null = not a value the voice may say (counting fingers and worse, or written another way). */

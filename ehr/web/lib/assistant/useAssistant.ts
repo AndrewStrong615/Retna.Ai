@@ -7,17 +7,17 @@ import { claim, DEMO, errText } from "@/lib/api";
 import { askBeforeLeaving, dialogOpen } from "@/lib/keys";
 import { getImaging, lookUp, overTime, type Look } from "@/lib/encounter/adapter";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
-import type { Over, Measure } from "@/lib/encounter/overTime";
+import { todaysLine, type Over, type Measure } from "@/lib/encounter/overTime";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { dateWords } from "@/lib/time";
-import { answer, heardSoFar, type Answer, type Clip, unsure } from "./answer";
+import { answer, heardSoFar, shortClips, type Answer, type Clip, unsure } from "./answer";
 import { allPassed, asksIn, bare, eyeAlone, freely, hangs, other, plainly, plainPassed, questions, replied, unclear, valueFirst, without, type Ask, type Found } from "./ask";
 import { findingIn, heard, joined, otherEye } from "./press";
 import { scansFor, type Scan } from "./records";
 import { reminder } from "./remind";
 import { isInjection, type Given } from "../encounter/treatments";
 import { useListening } from "./useListening";
-import { Voice, type Playing } from "./voice";
+import { known, Voice, type Playing } from "./voice";
 
 export type Mode = "off" | "screen" | "aloud";
 // per person: the patient hears an answer, so the next doctor at a shared tablet chooses for themselves
@@ -103,7 +103,10 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
       setSheet({ show: "found", eye: null, asked }); if (/\b(?:remind me|reminder)\b/i.test(q.words)) setNote((n) => [n, "This was looked up, nothing was kept. For a reminder say “Remind me to ...”."].filter(Boolean).join(" "));
       lookUp(w.enc.encounter_id, q.ask ?? asked).then((look) => {
         if (seq.current !== mine) return;
-        setSheet({ show: "found", eye: null, asked, look }); change(id, [foundLine(look)]); speak(look.story || look.who || look.since || look.worked || look.may || look.kind?.rows.length || look.chart.length || look.visits.length ? ["on_screen"] : ["look"], fresh);
+        const { w } = now.current, short = unsure(w.enc) ? null : look.short, own = short?.today ? todaysLine(w.enc, w.note?.findings ?? null, short.today) : "", lines = short ? (short.first ? [own, ...short.lines] : [...short.lines, own]).filter(Boolean) : [];
+        look = { ...look, short: short && lines.length ? { ...short, lines } : null };      // the numbers of today are in no signed note: the page adds them, and says so
+        const say = look.short?.say && !look.short.first ? shortClips(look.short.say, w.enc.date_of_service) : null;
+        setSheet({ show: "found", eye: null, asked, look }); change(id, look.short ? lines : [foundLine(look)]); speak(say && known(say) ? say : look.short || look.story || look.who || look.since || look.worked || look.may || look.kind?.rows.length || look.chart.length || look.visits.length ? ["on_screen"] : ["look"], fresh);
       }).catch((x) => { if (seq.current === mine) { setSheet({ show: "found", eye: null, asked, err: errText(x) }); change(id, ["Could not be looked up."]); speak(["look"], fresh); } });
       return [LOOKING];
     }

@@ -25,6 +25,14 @@ export function todays(findings: Record<string, unknown> | null | undefined, not
   for (const k of ["iop", "va_cc", "va_sc"] as const) { const mine = text(noted, k), first = text(findings, k); v[k] = mine ?? first; if (mine && first && mine !== first) v.intake = { ...v.intake, [k]: first }; }
   return v.iop || v.va_cc || v.va_sc ? v : null;
 }
+/** Today's own numbers in one line; no signed note holds them yet. */
+export function todaysLine(enc: any, noted: Record<string, unknown> | null, of: "iop" | "va" | "both"): string {
+  const eyes = (["OD", "OS"] as const).map((e) => { const v = todays(enc.findings, noted, e, String(enc.date_of_service).slice(0, 10), enc.encounter_id);
+    const tech = (k: Kind) => (v?.intake?.[k] ? ` (technician: ${v.intake[k]})` : "");
+    const said = v ? [of !== "iop" && v.va_cc && `vision ${v.va_cc}${tech("va_cc")}`, of !== "iop" && v.va_sc && `vision without correction ${v.va_sc}${tech("va_sc")}`, of !== "va" && v.iop && `${of === "both" ? "pressure " : ""}${v.iop}${tech("iop")}`].filter(Boolean) : [];
+    return said.length ? `${e === "OD" ? "right" : "left"} eye ${said.join(", ")}` : ""; }).filter(Boolean);
+  return eyes.length ? `Today, not signed yet: ${eyes.join("; ")}.` : `Today: no ${of === "iop" ? "pressure" : of === "va" ? "vision" : "vision or pressure"} written yet.`;
+}
 const all = (data: EyeData, now: Visit | null): Visit[] => (now ? [...data.visits.filter((v) => v.on <= now.on), now, ...data.visits.filter((v) => v.on > now.on)] : data.visits);
 /** With or without correction are never one line: the kind that was measured more often is drawn, the other one stands in the table. */
 export const kindOf = (visits: Visit[]): "va_cc" | "va_sc" => { const n = (k: "va_cc" | "va_sc") => visits.filter((v) => height(k, v[k]) !== null).length; return n("va_sc") > n("va_cc") ? "va_sc" : "va_cc"; };
