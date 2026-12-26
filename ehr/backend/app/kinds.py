@@ -7,7 +7,7 @@ Also `at_hand`: when nothing in the record holds the words of a question, the pr
 import datetime as dt
 import re
 
-from . import cds, look_up, story, urgent
+from . import cds, look_up, redness, story, urgent, who
 
 I = re.I      # noqa: E741
 _SHE, _HER, _ONE = r"(?:she|he|they|the patient|this patient)", r"(?:her|him|them|the patient|this patient)", r"(?:she|he|the patient|this patient)"
@@ -19,6 +19,7 @@ _SCAN = {"oct_macula": r"(?:macular? octs?|octs? (?:of the |of her |of his )?mac
          "visual_field": r"(?:(?:visual )?fields?(?: tests?)?|hvfs?|perimetry)", "fundus_photo": r"(?:(?:fundus |retinal? )?(?:photos?|pictures?|photographs?))", "outside_report": r"(?:outside reports?|reports? from outside)"}
 _TEST = "|".join(_SCAN.values())
 _BACK = r"(?:back|again|in)"
+_OP = r"(?:(?:cataract|eye|glaucoma|retinal?|corneal?|lid) )?(?:surger(?:y|ies)|operations?|procedures?|phaco)"
 FORMS = [(k, re.compile(w, I)) for k, w in [
     ("ahead", rf"{_WHEN} {_THE}(?:next|upcoming|future|coming) {_VISIT}|{_THE}(?:next|upcoming|future|coming) {_VISIT}|when (?:is|are) {_SHE} (?:coming|due|scheduled|booked)(?: to (?:come|be seen))?(?: {_BACK})?(?: next)?|when (?:should|does|do|will|must) {_SHE} (?:need to )?(?:come|return|be seen|follow up)(?: {_BACK})?(?: next)?|"
               rf"(?:is|are) {_SHE} (?:booked|scheduled)(?: (?:for )?(?:anything|{_THE}{_VISIT}|again|to come back))?|(?:does|do|has|have) {_SHE} (?:have|got|an?) ?{_THE}(?:next |upcoming |future )?(?:{_VISIT}|visit booked|appointment booked)(?: (?:booked|scheduled|ahead|coming up|coming))?|(?:is|are) there {_THE}(?:next |upcoming |future ){_VISIT}|"
@@ -33,12 +34,23 @@ FORMS = [(k, re.compile(w, I)) for k, w in [
                 rf"when did {_SHE} (?:last )?(?:get|have) {_THE}(?:new |last )?(?:glasses|glasses prescription|refraction)|when (?:was|were) {_THE}(?:last )?(?:glasses(?: prescription)?|refraction) ?(?:written|prescribed|made|done|changed)?|(?:does|do) {_SHE} (?:have|wear) (?:glasses|contacts?|contact lenses|a glasses prescription)"),
     ("dilated", rf"(?:was|were|has|have|did) {_SHE} (?:ever )?(?:been |get )?dilated?(?: (?:last time|(?:at )?(?:the )?last visit|the last time|before|here|this year))?|when (?:was|were) {_SHE} (?:last )?dilated(?: last)?|when (?:was|is) {_THE}(?:last |latest )?(?:dilated (?:exam|fundus exam|eye exam|retinal exam)|dilation|dfe)|{_THE}last (?:dilated (?:exam|fundus exam|eye exam)|dilation|dfe)|when did (?:i|we) (?:last )?dilate {_HER}(?: last)?"),
     ("drops", rf"(?:can|may|should|could) (?:i|we|you|{_SHE}) (?:be )?dilated?(?: {_HER})?(?: today| now)?|(?:is it |is it ok |is it okay |ok |okay |safe )+to dilate(?: {_HER})?(?: today| now)?|(?:any |is there (?:any|a) )(?:reason|problem|risk)s? (?:not to|with|against|in) dilat(?:e|ing|ion)(?: {_HER})?|(?:does|do) {_SHE} have (?:a )?narrow angles?|narrow angles?|are {_THE}angles? (?:narrow|open)|is {_THE}angle (?:narrow|open)|(?:can|may) (?:i|we) give {_HER} (?:the )?dilating drops"),
+    ("treated", rf"what (?:post[- ]?op day|pod) (?:is|are) {_SHE}|how many (?:days|weeks|months) post[- ]?op(?:erative)?|(?:any |past |previous )?(?:eye |ocular )?(?:surgery|operation)|(?:did {_SHE} have|how many) (?:any |eye )?(?:surger(?:y|ies)|operations?)(?: (?:has {_ONE} had|did {_SHE} have|before|here))?|(?:what|which|how many) (?:day|week|month)s? (?:post[- ]?op(?:erative(?:ly)?)?|after (?:the |her |his )?{_OP}) (?:is|are) (?:{_SHE}|we)(?: (?:today|now|at))?|(?:is|are) {_SHE} (?:still )?post[- ]?op(?:erative)?|how (?:long|many (?:days|weeks|months|years)) (?:ago )?(?:was|since|has it been since|is it since|have passed since|did {_SHE} (?:have|get)) {_THE}(?:last )?{_OP}(?: (?:done|ago))?|"
+                rf"when (?:was|were|did {_SHE} (?:last )?(?:have|get)) {_THE}(?:last |latest |first )?{_OP}(?: done)?|(?:has|have) {_SHE} (?:ever )?had (?:any )?(?:eye |ocular )?(?:surger(?:y|ies)|operations?|procedures?)(?: (?:before|here|done|on (?:her|his|their) eyes?))?|(?:(?:show|list)(?: me)? )?{_THE}(?:past |previous |prior |old )?(?:eye |ocular |surgical )?(?:surgeries|operations|procedures)|{_THE}(?:past |previous )?(?:eye |ocular )?(?:surgical|surgery) history|(?:what|which) (?:eye )?(?:surger(?:y|ies)|operations?|procedures?) (?:has {_ONE}|have they|did {_SHE}) (?:had|have)(?: done)?"),
+    ("reasons", rf"what were {_THE}(?:chief )?complaints|(?:what (?:was|were) )?{_THE}(?:last |previous |past |earlier |old )(?:chief )?complaints?|what (?:did|was) {_SHE} (?:complain(?:ing)?|report(?:ing)?|come (?:in )?for)(?: (?:about|of))?(?: (?:(?:the )?last time|(?:at )?(?:the )?last visit|before))?|(?:why|what) (?:was|did) {_SHE} (?:here|seen|in|come(?: in)?|come here)(?: for)? (?:the )?last(?: time| visit)?|what brought {_HER} (?:in|here) (?:the )?last(?: time| visit)?|"
+                rf"what (?:was|were) {_THE}reasons? (?:for|of) {_THE}(?:last|previous|earlier|past) visits?|what (?:symptoms|complaints) (?:did|has|have|does) {_SHE} (?:have|had|report(?:ed)?)(?: (?:(?:the )?last time|(?:at )?(?:the )?last visit|before|so far))?"),
+    ("refills", rf"{_THE}(?:last |latest )?refills?|when did (?:we|i) last refill(?: anything)?|(?:has|have) {_SHE} (?:run out|asked for a refill)(?: of {_THE}(?:drops?|meds|medications?|medicines?))?|what was prescribed(?: (?:last time|last visit|at the last visit))?|(?:when (?:was|were)|what (?:was|were)) {_THE}(?:last |latest )?refills?(?: (?:given|sent|ordered|done))?|(?:did|have) (?:we|i|you) (?:ever )?refill(?:ed)?(?: (?:anything|something|{_THE}(?:drops?|meds|medications?|medicines?)))?(?: (?:last time|last visit|recently|lately))?|(?:any|how many) refills?(?: (?:left|on file|lately|recently|does {_SHE} have(?: left)?|(?:are|is) (?:there|left)))?|"
+                rf"(?:does|do|did) {_SHE} (?:need|have|want|ask for|get) {_THE}refills?(?: left)?|(?:is|are|did) {_SHE} (?:run(?:ning)? (?:out|low)(?: (?:of|on) {_THE}(?:drops?|meds|medications?|medicines?))?|(?:out|low) (?:of|on) {_THE}(?:drops?|meds|medications?|medicines?))|"
+                rf"what (?:did|have) (?:we|i) (?:last )?prescribed?(?: {_HER})?(?: (?:last time|last visit|at the last visit|so far|the last time))?|(?:did|have) (?:we|i) prescribed? (?:anything|something)(?: (?:last time|last visit))?|when did {_SHE} (?:last )?(?:get|have) {_THE}(?:last )?refills?"),
+    ("billed", rf"what (?:did|have) (?:we|i) (?:bill(?:ed)?|code[d]?|charge[d]?)(?: (?:for )?(?:(?:the )?last time|(?:at )?(?:the )?last visit|{_HER}))?|(?:what|which) (?:was|were|is|are) {_THE}(?:last )?(?:billing |visit |diagnosis |icd(?:[- ]?10)? |cpt )?codes?(?: (?:last time|(?:at |for )?(?:the )?last visit|used|billed))?|"
+               rf"(?:what|which) (?:billing |visit |diagnosis |icd(?:[- ]?10)? |cpt )?codes? (?:did|have) (?:we|i) (?:use[d]?|bill(?:ed)?)(?: (?:last time|(?:at )?(?:the )?last visit))?|what was billed(?: (?:last time|(?:at )?(?:the )?last visit))?|{_THE}(?:last |previous )?(?:billing|diagnosis|cpt|icd(?:[- ]?10)?|visit) codes?"),
+    ("letters", rf"(?:did|was|were|has|have|is|are) {_THE}(?:last )?letters? (?:already |been |yet )*(?:go|gone|went|sent|mailed|faxed|written|printed|finished|ready|done)(?: out)?(?: yet)?|(?:did|have) (?:we|i) (?:ever )?(?:send|sent|write|written|wrote|mail(?:ed)?|fax(?:ed)?) {_THE}letters?(?: to {_THE}(?:doctors?|pcp|primary(?: care)?(?: doctor| physician)?|other doctors?|referring doctor|gp|specialist))?|"
+                rf"(?:(?:show|list)(?: me)? )?(?:any |all |the |her |his )*letters(?: (?:sent|on file|we (?:sent|wrote)))?|(?:when |what )?did (?:we|i) (?:last )?write (?:to )?{_THE}(?:pcp|primary care(?: doctor| physician)?|referring doctor|other doctors?)"),
 ]]
 _NOTHING = {k: [] for k in ("medications", "problems", "allergies", "treatments", "imaging", "calls", "tasks", "appointments", "recalls", "encounters")}
 _SCANS = [(k, re.compile(rf"(?:{_EVER} |when (?:was|were) )?{_THE}(?:(?:last|latest|previous|earlier|old|prior|other) )?{w}(?: (?:done|taken|here|before|on file|with us|ever|made|yet|last time|(?:has|have|did) {_SHE} (?:had|have)|(?:have|did) we (?:done|do|have)))*", I)) for k, w in _SCAN.items()]
 _BARE = re.compile(rf"(?:(?:the|her|his|their|all) )?(?:(?:last|latest|previous|earlier|old|prior|other) )?(?:{_TEST})", I)      # "last OCT", "photos": looked for as before
 _NAMES = {**look_up.KINDS, "oct": "OCT"}
-MOST = 30
+MOST = 300          # a row that is cut off looks as if there were none
 
 
 def understand(question: str) -> str | None:
@@ -62,14 +74,18 @@ def _pages(chart: dict) -> list[tuple]:
     return [(v, *look_up._of_visit(v, [n for n in chart["notes"] if n["encounter_id"] == v["encounter_id"]], chart)) for v in signed]
 
 
-def _boxes(pages, want) -> list[dict]:
-    """The boxes and corrections `want` takes, one row per visit and eye. Whatever is shown of a corrected note has all its corrections right behind it."""
+def _blocks(pages, want) -> list[list[dict]]:
+    """The boxes and corrections `want` takes, one block per visit, one row per box and eye. Whatever is shown of a corrected note has all its corrections right behind it."""
     out = []
     for v, lines, fixes in pages:
         rows = [_row(v["date_of_service"], e.title, e.text + (" (that note was corrected later)" if fixes else ""), e.eye) for e in lines if want(e)]
         if rows or any(want(look_up.Entry("Correction", f["text"])) for f in fixes):
-            out += rows + [_row(f["on"], f"Correction of the note of {look_up._on(v['date_of_service'])}", f["text"]) for f in fixes]
+            out.append(rows + [_row(f["on"], f"Correction of the note of {look_up._on(v['date_of_service'])}", f["text"]) for f in fixes])
     return out
+
+
+def _boxes(pages, want) -> list[dict]:
+    return [r for b in _blocks(pages, want) for r in b]
 
 
 def _ahead(chart, today, entries, pages):
@@ -92,18 +108,99 @@ def _calls(chart, today, entries, pages):
     return "Calls written down here", rows, "No phone call is written down in this record.", []
 
 
+def _task(t: dict, title: str) -> dict:
+    """A piece of work with what became of it."""
+    on, off, why = look_up._day(t.get("created_at")), look_up._day(t.get("done_at")), t.get("resolution") or ""
+    state = "still open" if t["status"] == "open" else f"{'done' if t['status'] == 'done' else 'not done'}{f' on {look_up._on(off)}' if off else ''}{f': {why}' if why else ''}"
+    return _row(on or off, title, f"{t['title']}. {state[0].upper()}{state[1:]}", None if story._EYES.search(t["title"]) else t.get("eye"))
+
+
+def _newest(rows: list[dict]) -> list[dict]:
+    return sorted(rows, key=lambda r: (r["on"] or "", r["title"], r["text"]), reverse=True)
+
+
 def _orders(chart, today, entries, pages):
     rows = []
     for t in chart["tasks"]:
         if t["kind"] == "clinical" and t["status"] == "open" and t["title"].startswith("Read the "):
             rows.append(_row(look_up._day(t["created_at"]), "Waits to be read", t["title"], None if story._EYES.search(t["title"]) else t.get("eye")))
         if t["kind"] in ("order", "referral"):
-            on, off, why = look_up._day(t.get("created_at")), look_up._day(t.get("done_at")), t.get("resolution") or ""
-            state = "still open" if t["status"] == "open" else f"{'done' if t['status'] == 'done' else 'not done'}{f' on {look_up._on(off)}' if off else ''}{f': {why}' if why else ''}"
-            rows.append(_row(on or off, "Order" if t["kind"] == "order" else "Referral", f"{t['title']}. {state[0].upper()}{state[1:]}", None if story._EYES.search(t["title"]) else t.get("eye")))
+            rows.append(_task(t, "Order" if t["kind"] == "order" else "Referral"))
     rows += [_row(e.on, e.title, e.text, e.eye) for e in _of(entries, look_up.KINDS["outside_report"])]
-    rows.sort(key=lambda r: (r["on"] or "", r["title"], r["text"]), reverse=True)
-    return "Orders, referrals and outside reports, newest first", rows, "No order, no referral and no outside report in this record.", []
+    return "Orders, referrals and outside reports, newest first", _newest(rows), "No order, no referral and no outside report in this record.", []
+
+
+# Whatever speaks of an operation, a laser or an injection: one done elsewhere, or only planned, stands in words alone. It only ADDS rows, and no such list is ever whole: an empty answer names what was looked for.
+_SURGERY = re.compile(r"\bsurg|\bsx\b|\boperat(?:ion|ed|ive)|\bpost[- ]?op|\bPOD ?#?\d|\bPO[DWM] ?#?\d|\bphaco|\bpseudophak|\baphak|artificial lens|\b(?:PC|AC|CE)[- /]?IOL|\bIOLs?\b|\bimplant|ectom(?:y|ies|i[sz]ed)\b|otom(?:y|ies)\b|plasty\b|\bLASI?K|\bLASEK|\bPRK\b|\bRK\b|\bCE\b|\bMIGS\b|stents?\b|\bshunt|\btubes?\b|\bblebs?\b|\bbuckle"
+                      r"|\bgraft|\btransplant|cross[- ]?linking|\brepair|\bremoved\b|\bremoval|\bextract|\bcat(?:aract)? ext|retinopexy|\btrabs?\b|\bvalve|\bAhmed|\bBaerveldt|\bXen\b|\bcryo|prosthe|enucleat|eviscerat|silicone oil|\bplugs?\b|lens exchange|\bsutures?\b|corrected as a (?:child|baby)|\blaser|status post|\bs/p\b|\bprocedure"
+                      r"|\b(?:DSA?EK|DMEK|DALK|PKP?|DCR|YAG|SLTs?|ALTs?|LPIs?|PIs?|PRP|CXL|T?PPV|EVP|I-?Stent)\b|\binject(?:ions?|ed)\b|\bshots?\b|\b(?:avastin|eylea|lucentis|vabysmo|beovu|ozurdex|iluvien|aflibercept|bevacizumab|ranibizumab|faricimab|triamcinolone|triesence)\b", I)
+_REFILL = re.compile(r"\brefill|\brenew|\bran out|\brun(?:ning)? (?:out|low)|\bout of (?!town|the |state|pocket|focus|work)|\bsamples?\b|\bprescri|\bno more drops|\b(?:lost|ran through|finished) (?:the |her |his |their )?(?:drops?|bottles?|medic\w+)", I)
+_LETTER = re.compile(r"\bletters?\b(?! (?:chart|size|on the))|\bwrote to\b|\bwrite to\b", I)
+
+
+def _ago(on, today) -> str:
+    n = (today - on).days
+    return "a day still to come" if n < 0 else x if "day" in (x := who._ago(on, today)) else f"{x}, {n} days"
+
+
+def _speaks(rx, chart, today, entries, pages, skip=(), also=lambda e: False) -> list[list[dict]]:
+    """Every place of the record whose words `rx` takes, in blocks that stay together (a box and the corrections of its note). `skip`: names of entries the caller lists itself."""
+    hit = lambda text: bool(rx.search(redness.without(text)))      # noqa: E731
+    rows = [_row(e.on, e.title, e.text, e.eye) for e in entries if not e.title.startswith((*skip, "Phone call", "Reason of a booking", "Order", "Referral")) and hit(e.text)]
+    rows += [r for r in _calls(chart, today, entries, pages)[1] if hit(r["text"])]
+    rows += [_task(t, {"order": "Order", "referral": "Referral"}.get(t["kind"], "Task")) for t in chart["tasks"] if t["kind"] in ("order", "referral", "clinical", "follow-up") and hit(f"{t['title']}. {t.get('resolution') or ''}")]
+    rows += [_row(look_up._day(a["starts_at"]), "Appointment", a["reason"]) for a in chart["appointments"] if a.get("reason") and hit(a["reason"]) and not (a["status"] in ("cancelled", "no-show", "left") or a["status"] == "scheduled" and look_up._day(a["starts_at"]) >= today)]
+    rows += [r for r in _unsigned(chart, today) if hit(r["text"])]
+    return [[r] for r in rows] + _blocks(pages, lambda e: e.title != "Code of the visit" and hit(e.text) or also(e))
+
+
+def _unsigned(chart, today) -> list[dict]:
+    return [_row(v["date_of_service"], "Reason of today's visit" if v["date_of_service"] == today else "Reason of a visit that is not signed yet", v["chief_complaint"]) for v in chart["encounters"] if v["status"] in ("queued", "in-progress") and v.get("chief_complaint")]
+
+
+def _merged(blocks) -> list[dict]:
+    """By day, the newest first; what belongs together stays together."""
+    return [r for b in sorted((b for b in blocks if b), key=lambda b: (b[0]["on"] or "9999", b[0]["title"], b[0]["text"]), reverse=True) for r in b]
+
+
+_KIND_OF_OP = re.compile(r"\b(?:cataract|glaucoma|retinal?|corneal?|lid|phaco)\b", I)
+
+
+def _treated(chart, today, entries, pages, question=""):
+    said = _KIND_OF_OP.search(question)
+    done = _of(entries, "Treatment")
+    done.sort(key=lambda e: ("inject" in e.text.lower(), not (said and said[0].lower()[:6] in e.text.lower())))      # operations and lasers above the injections, the kind that was asked for first
+    days = {(e.on, e.eye) for e in done} | {e.on for e in done}
+    rows = [_row(e.on, e.title, f"{e.text} ({_ago(e.on, today)})" if e.on else e.text, e.eye) for e in done]
+    rows += _merged(_speaks(_SURGERY, chart, today, entries, pages, ("Treatment",), lambda e: e.title == "Code of the visit" and e.on not in days and bool(_SURGERY.search(e.text))))      # visits from before treatments had a list of their own
+    note = [f"All operations, lasers and injections are listed, not only those that are “{said[0].lower()}”."] if said and rows else []
+    return ("Operations, lasers and injections on file, then every entry that speaks of one", rows, "Nothing found: no operation, laser or injection is on the list of treatments, and none of the usual words for one (surgery, laser, implant, injection ...) stands in an entry.",
+            [*note, "Done elsewhere, it is here only if somebody wrote it down. The day beside a problem is the day of that entry, not of the operation."])
+
+
+def _reasons(chart, today, entries, pages):
+    rows = _merged([[r] for r in _unsigned(chart, today)] + _blocks(pages, lambda e: e.title == "Reason for the visit")) + _calls(chart, today, entries, pages)[1]
+    return "Why they came, the newest visit first, then what was said on the phone", rows, "No reason is written down at a visit, and no phone call.", ["What was said during a visit stands in its note, not here."]
+
+
+def _refills(chart, today, entries, pages):
+    blocks = []
+    for t in chart["tasks"]:
+        if t["kind"] == "rx":
+            r = _task(t, "Refill" if t["title"].startswith("Refill") else "For the pharmacy")
+            blocks.append([{**r, "text": r["text"] + (f". Later: {t['refill_off']}" if t.get("refill_off") else "")}])      # its own words: one bottle may stand for one eye only
+    blocks += [[_row(e.on, e.title, e.text)] for e in _of(entries, "Glasses prescription", "Contact lens prescription")]
+    blocks += _speaks(_REFILL, chart, today, entries, pages, ("Glasses", "Contact"), lambda e: e.title == "Prescribed")
+    return "Refills and prescriptions, and every entry that speaks of one, newest first", _merged(blocks), "Nothing found: no refill and no prescription is written down in this record.", ["How many refills are left at the pharmacy, or how much is left in the bottle, is not in this record."]
+
+
+def _billed(chart, today, entries, pages):
+    return "Codes of the signed visits", _boxes(pages, lambda e: e.title in ("Code of the visit", "Diagnosis")), "No code is on file at a signed visit here.", ["These are the codes the physician signed. The claim may have been changed since: it stands in the full chart, with what was paid."]
+
+
+def _letters(chart, today, entries, pages):
+    rows = _newest([_task(t, "Letter") for t in chart["tasks"] if t["kind"] == "letter"]) + _merged(_speaks(_LETTER, chart, today, entries, pages))
+    return "Letters to other doctors, then every entry that speaks of a letter", rows, "Nothing found: no letter is on the front desk's list for this patient, and no entry speaks of one.", ["The clinic prints and sends letters itself. “Done” means that somebody wrote down that it went."]
 
 
 def _stopped(chart, today, entries, pages):
@@ -122,8 +219,7 @@ def _stopped(chart, today, entries, pages):
 
 
 def _glasses(chart, today, entries, pages):
-    rows = [_row(e.on, e.title, e.text) for e in _of(entries, "Glasses prescription", "Contact lens prescription")] + _boxes(pages, lambda e: e.title == "Glasses measurement")
-    rows.sort(key=lambda r: r["on"] or "", reverse=True)
+    rows = _merged([[_row(e.on, e.title, e.text)] for e in _of(entries, "Glasses prescription", "Contact lens prescription")] + _blocks(pages, lambda e: e.title == "Glasses measurement"))
     return "Glasses and contact lenses", rows, "No prescription and no measurement for glasses in the signed visits here.", []
 
 
@@ -166,7 +262,7 @@ def _scan(kind):
     return rows_of
 
 
-_ASK = {"ahead": _ahead, "calls": _calls, "orders": _orders, "stopped": _stopped, "glasses": _glasses, "dilated": _dilated, "drops": _drops, **{f"scan:{k}": _scan(k) for k in _SCAN}}
+_ASK = {"ahead": _ahead, "calls": _calls, "orders": _orders, "stopped": _stopped, "glasses": _glasses, "dilated": _dilated, "drops": _drops, "treated": _treated, "reasons": _reasons, "refills": _refills, "billed": _billed, "letters": _letters, **{f"scan:{k}": _scan(k) for k in _SCAN}}
 
 
 _LIMIT = re.compile(r"\b(?:(?:at |since )?(?:the )?last (?:visit|time)|this year|recently|lately)\b(?! (?:she|he|they|we|you|i)\b)", I)
@@ -188,13 +284,16 @@ def answer(question: str, chart: dict, today: dt.date) -> dict | None:
     if not key:
         return None
     entries = look_up._of_chart(chart, today)
-    title, rows, none, notes, *orders = _ASK[key](chart, today, entries, _pages(chart))
+    pages = _pages(chart)
+    title, rows, none, notes, *orders = _ASK[key](chart, today, entries, pages, *([question] if key == "treated" else []))
     if key == "ahead":      # the orders last: 30 of them must not push out why nothing is booked
         rows = rows + _last_of(question, entries) + orders[0]
     elif rows and (m := _LIMIT.search(question)):
         notes = [f"All of them are listed, not only those of “{m[0]}”.", *notes]
-    most = 300 if key == "drops" else MOST      # an angle must not hide behind "and 5 more"
-    return {"key": key.split(":")[0], "title": title, "rows": rows[:most], "more": max(0, len(rows) - most), "none": none if key == "ahead" or not rows else None, "notes": notes}
+        last = pages[0][0]["date_of_service"] if pages else None
+        if last and key in ("reasons", "refills", "billed") and not any(r["on"] == str(last) for r in rows):      # else the visit before it is taken for the last one
+            notes = [f"At the last signed visit, {look_up._on(last)}, nothing of this kind is written.", *notes]
+    return {"key": key.split(":")[0], "title": title, "rows": rows[:MOST], "more": max(0, len(rows) - MOST), "none": none if key == "ahead" or not rows else None, "notes": notes}
 
 
 def at_hand(chart: dict) -> dict:

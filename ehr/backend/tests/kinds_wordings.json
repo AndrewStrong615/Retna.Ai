@@ -84,6 +84,68 @@
  "scan:fundus_photo": [
   "Do we have fundus photos?"
  ],
+ "treated": [
+  "What day post op is she?",
+  "How long since the surgery?",
+  "How many days since the cataract surgery?",
+  "how many weeks ago was the surgery",
+  "When was the cataract surgery?",
+  "When did she have surgery?",
+  "Has she had any eye surgery?",
+  "Is she post-op?",
+  "surgical history",
+  "What post op day is she?",
+  "What POD is she?",
+  "How many days post op?",
+  "Did she have surgery?",
+  "How many surgeries has she had?",
+  "Any surgeries?",
+  "past ocular surgeries",
+  "what surgeries has she had"
+ ],
+ "reasons": [
+  "What did she complain about last time?",
+  "Why was she here last time?",
+  "What brought her in last time?",
+  "What symptoms did she have?",
+  "last chief complaint",
+  "What were her complaints?",
+  "What did she come in for?",
+  "what was the reason for the last visit",
+  "what was she complaining of last visit"
+ ],
+ "refills": [
+  "When was the last refill?",
+  "Did we refill anything?",
+  "Any refills?",
+  "How many refills are left?",
+  "Is she out of drops?",
+  "Does she need a refill?",
+  "What did we prescribe last time?",
+  "what did I prescribe",
+  "is she running out",
+  "last refill",
+  "Did she ask for a refill?",
+  "Has she run out of drops?",
+  "What was prescribed last time?",
+  "when did we last refill"
+ ],
+ "billed": [
+  "What did we bill last time?",
+  "What was the diagnosis code?",
+  "Which codes did we use last visit?",
+  "what was billed last time",
+  "diagnosis codes"
+ ],
+ "letters": [
+  "Did the letter go out?",
+  "Did we send a letter?",
+  "Have we sent a letter to her PCP?",
+  "letters",
+  "was the letter sent",
+  "Did I write to her PCP?",
+  "Did I write a letter to the referring doctor?"
+ ],
  "none": [
   "Last OCT",
   "photos",
@@ -108,6 +170,18 @@
   "She called.",
   "Narrow angles, dilate with care",
   "Which drops has she tolerated?",
-  "Which drops did she tolerate?"
+  "Which drops did she tolerate?",
+  "When was the last surgery Dr. Kim did?",
+  "What did she complain about in 2024?",
+  "Why did she refill the timolol?",
+  "Is she out of the hospital?",
+  "Is she out?",
+  "How long is the surgery?",
+  "How long since the last SLT?",
+  "is she post menopausal",
+  "did we refill latanoprost",
+  "what is the code of the door",
+  "letter to PCP",
+  "did she have surgery on the left knee"
  ]
 }
