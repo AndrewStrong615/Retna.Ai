@@ -140,6 +140,7 @@ details summary { cursor: pointer; min-height: 40px; display: flex; align-items:
 /* signbar is a dark floating dock: its buttons are light */
 .signbar button { border-color: rgba(255,255,255,.18); background: transparent; color: #f5f6f8; min-height: 40px; border-radius: 999px; }
 .signbar button.primary { background: #f5f6f8; border-color: #f5f6f8; color: var(--ink); }
+.signbar button.primary:hover:not(:disabled) { background: #fff; }      /* not the black of other primary buttons: its words are dark */
 .signbar .muted, .signbar .src { color: #b8bdc7; } .signbar .warn { color: #f0c96a; } .signbar .bad { color: #f19c8a; }
 /* page header (title + one line under it) and summary tiles */
 .sub { color: var(--muted); font-size: 13.5px; margin: -10px 0 18px; }
