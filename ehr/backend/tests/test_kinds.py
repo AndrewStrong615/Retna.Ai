@@ -255,3 +255,165 @@ def test_random_charts_lose_no_row():
                 assert sum(w in row["text"] for row in x["rows"]) == 1, (q, w)
             assert len(x["rows"]) == len(want + missed), q
             assert bool(x["none"]) == (not any(b["status"] == "scheduled" and b["starts_at"].date() >= TODAY for b in books) if q == "next appointment?" else not want), q      # an open order is no booking
+
+
+# ---------- did we do what was planned, the lens, the nerve, keeping to the treatment ----------
+
+def full(q, chart):
+    x = look_up.search(q, chart, TODAY)["kind"]
+    return x, [(r["on"], r["title"], r["text"]) for r in x["rows"]]
+
+
+def test_the_last_plan_and_everything_since():
+    old, new = dict(ORDER, title="Old order", created_at=T(2026, 3, 10), status="done", done_at=T(2026, 5, 1)), dict(ORDER, status="done", resolution="done today", done_at=T(2026, 11, 2))
+    chart = {**CHART, "tasks": [old, new, dict(ORDER, kind="letter", title="Letter to Dr. Lee", eye=None)]}
+    x, got = full("Did we do what I planned?", chart)
+    titles = [t for _, t, _ in got]
+    assert titles[0] == "Plan" and "Correction" in titles[1], "the plan first, with what was corrected in it"
+    assert not any("Old order" in t for *_, t in got), "an order of an earlier visit belongs to another plan"
+    assert any(t == "Order" and "Done on Nov 2, 2026: done today" in w for _, t, w in got) and "Letter" in titles
+    assert "not worked out here" in x["notes"][-1] and x["none"] is None
+    x, got = full("Did we do what I planned?", {**EMPTY})
+    assert x["none"] == "No signed visit here, so no plan." and not got
+    bare = {**CHART, "notes": [note(V3, {"iop_od": "16"}) if n["encounter_id"] == V3 else n for n in CHART["notes"] if n["kind"] != "amendment"]}
+    assert full("Did we do what I planned?", bare)[0]["notes"][0] == "At the last signed visit, Sep 12, 2026, the plan box is empty."
+
+
+def test_the_lens_of_each_eye_wherever_it_stands():
+    chart = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V2, {"lens_od": "2+ NS", "lens_os": "clear", "cornea_od": "contact lens in place"})],
+             "problems": [dict(CHART["problems"][0], code="Z96.1", description="Presence of intraocular lens", eye="OS")], "treatments": [dict(CHART["treatments"][0], name="Cataract surgery", drug=None, eye="OS", done_on=D(2020, 1, 5))]}
+    _, got = full("Is she phakic?", chart)
+    assert sorted(t for _, t, _ in got) == ["Lens, left eye", "Lens, right eye", "Problem list, left eye", "Treatment, left eye"], "a contact lens is none"
+    assert full("Is she phakic?", EMPTY)[0]["none"].startswith("Nothing found: no lens was described")
+
+
+@pytest.mark.parametrize("words", ["S/P phaco OS", "PCIOL OU", "PC/IOL", "Pseudophakic", "aphakic", "Dense NSC", "PSC 2+", "YAG capsulotomy done", "Visually significant cataract", "sulcus lens", "PCO"])
+def test_words_for_a_lens(words):
+    chart = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V2, {"assessment_text": words})]}
+    assert any(words in w for *_, w in full("lens status", chart)[1]), words
+
+
+@pytest.mark.parametrize("words", ["C/D 0.8 OS", "CDR 0.7", "cup 0.6", "Disc hemorrhage", "Cupping OU", "Optic nerve pale", "inferior notch", "rim thinning", "RNFL loss"])
+def test_words_for_the_nerve(words):
+    chart = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V2, {"assessment_text": words, "optic_nerve_od": "0.6"})]}
+    got = full("Did the cup change?", chart)[1]
+    assert any(words in w for *_, w in got) and any(t == "Optic nerve, right eye" for _, t, _ in got), words
+
+
+@pytest.mark.parametrize("words", ["Poor compliance with drops", "nonadherent", "misses the evening dose", "forgets her drops", "not using timolol", "ran out of drops", "cannot afford Vyzulta", "trouble instilling drops", "stopped taking latanoprost", "did not take the drops", "only when it hurts"])
+def test_words_for_keeping_to_the_treatment(words):
+    chart = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V2, {"assessment_text": words})], "appointments": [dict(starts_at=T(2026, 5, 2), status="no-show", reason="x")]}
+    got = full("Is she compliant?", chart)[1]
+    assert any(words in w for *_, w in got) and any(t.startswith("Missed appointment") for _, t, _ in got), words
+
+
+def test_missed_visits_all_of_them():
+    chart = {**EMPTY, "appointments": [dict(starts_at=T(y, 5, 2), status=s, reason="x") for y, s in ((2020, "no-show"), (2021, "cancelled"), (2022, "left"), (2023, "checked-in"), (2024, "scheduled"))]}
+    x, got = full("Does she miss appointments?", chart)
+    assert [t for _, t, _ in got] == ["Left without being seen", "Cancelled appointment", "Missed appointment (no-show)"]
+    assert x["notes"][0] == "What became of the booking of May 2, 2024 is not written down."
+    assert full("Any no shows?", EMPTY)[0]["none"].startswith("Nothing found: no missed or cancelled appointment")
+
+
+# ---------- what the reviewer of these kinds found ----------
+
+BASE = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V3, {"iop_od": "16"})]}
+TASK = dict(ORDER, eye=None, resolution=None)
+
+
+@pytest.mark.parametrize("q, where", [
+    ("Was the biopsy done?", {"calls": [dict(said="biopsy result came back benign", answers=[], taken_at=T(2026, 10, 1), appointment_id=None)]}), ("What happened with the biopsy?", {"treatments": [dict(CHART["treatments"][0], name="Biopsy of the eyelid", drug=None)]}),
+    ("Was the biopsy done?", {"tasks": [dict(TASK, kind="clinical", status="done", title="Read the result: biopsy", resolution="benign, patient told", done_at=T(2026, 10, 1))]}), ("Is the MRI done?", {"notes": [note(V3, {"assessment_text": "MRI brain normal"})]}),
+    ("Did she see the retina specialist?", {"notes": [note(V3, {"assessment_text": "Seen by Dr. Kim last week, laser done"})]}), ("Has she seen the retina doctor yet?", {"calls": [dict(said="saw the retina specialist yesterday", answers=[], taken_at=T(2026, 10, 1), appointment_id=None)]})])
+def test_what_became_of_a_test_stands_often_in_words_alone(q, where):
+    x, got = full(q, {**BASE, **where})
+    assert len(got) == 1 and x["none"] is None, q
+    assert "and no entry speaks of" in full(q, BASE)[0]["none"]
+
+
+def test_planned_holds_an_order_that_was_open_before():
+    old = dict(ORDER, title="Refer to retina", kind="referral", created_at=T(2026, 3, 10)), dict(ORDER, title="OCT nerve", created_at=T(2026, 3, 10), status="done", resolution="done today", done_at=T(2026, 11, 2))
+    got = full("Did we do what I planned?", {**CHART, "tasks": [*old]})[1]
+    assert {t for _, t, _ in got} >= {"Referral, right eye", "Order, right eye"}
+
+
+def test_planned_says_what_stands_only_in_the_correction_or_the_orders():
+    fix = {"encounter_id": V3, "version": 2, "kind": "amendment", "created_at": T(2026, 9, 13), "content": {"text": "Plan was left out: refer to retina urgently."}}
+    x, got = full("Did we do what I planned?", {**BASE, "notes": [note(V3, {"iop_od": "16"}, orders=[{"title": "OCT nerve", "eye": "OD"}], medications=[{"name": "latanoprost", "sig": "at bedtime", "eye": "OU"}]), fix]})
+    assert [t for _, t, _ in got] == ["Prescribed, both eyes", "Ordered, right eye", "Correction of the note of Sep 12, 2026"] and "the plan box is empty" in x["notes"][0]
+
+
+def test_planned_names_what_is_open_or_came_later():
+    late = dict(CHART["imaging"][0], kind="outside_report", study_at=T(2026, 8, 1), created_at=T(2026, 10, 1), interpretation="laser done", eye="OD")
+    chart = {**BASE, "imaging": [late, dict(late, created_at=T(2026, 8, 2), interpretation="an old one")], "encounters": [*CHART["encounters"], dict(CHART["encounters"][0], encounter_id=uuid.uuid4(), date_of_service=D(2026, 12, 20), status="in-progress", chief_complaint="x")],
+             "appointments": [dict(starts_at=T(2026, 12, 10), status="scheduled", reason="field test")], "tasks": [dict(TASK, kind="follow-up", title="Call about the field", created_at=T(2026, 10, 2))],
+             "problems": [dict(CHART["problems"][0], status="resolved", ended_at=T(2026, 10, 3), ended_reason="healed")]}
+    x, got = full("Did we do what I planned?", chart)
+    words = " | ".join(w for *_, w in got)
+    assert "laser done (stored on Oct 1, 2026)" in words and "an old one" not in words and "Call about the field" in words and "healed" in words
+    assert "What became of the booking of Dec 10, 2026 is not written down." in x["notes"] and "The visit of Dec 20, 2026 is not signed: its plan is not here." in x["notes"]
+
+
+@pytest.mark.parametrize("name", ["Primary optic atrophy, right eye", "Unspecified papilledema", "Ischemic optic neuropathy, left eye", "Optic neuritis", "NAION OD"])
+def test_a_disease_of_the_nerve_on_the_problem_list(name):
+    assert len(full("How is her optic nerve?", {**EMPTY, "problems": [dict(CHART["problems"][0], code="H47.9", description=name)]})[1]) == 1
+
+
+@pytest.mark.parametrize("words", ["ONH pink", "NVD OS", "C:D 0.7", "CD 0.8", "cd ratio 0.8", "C/D0.8", "ON pallor", "PPA", "NFL defect", "optic pit", "excavation"])
+def test_more_words_for_the_nerve(words):
+    test_words_for_the_nerve(words)
+
+
+@pytest.mark.parametrize("words", ["has not used her drops for two weeks", "does not take her drops", "doesn't take her drops", "didn\u2019t take drops", "didnt take drops", "hasn't been taking timolol", "isn't using drops", "off drops for 3 weeks", "no drops for a month", "patient stopped it herself", "self-discontinued", "refuses drops",
+                                   "uses drops irregularly", "rarely uses drops", "out of latanoprost", "did not keep appointment", "NCNS", "overdue for follow up"])
+def test_more_words_for_not_using_drops(words):
+    test_words_for_keeping_to_the_treatment(words)
+
+
+def test_keeping_reads_the_pharmacy_tasks_stopped_lines_and_late_returns():
+    chart = {**BASE, "tasks": [dict(TASK, kind="rx", status="not-done", title="Send to the pharmacy: Vyzulta", resolution="cannot afford it, never filled", done_at=T(2026, 10, 1))], "recalls": [dict(CHART["recalls"][0], due_on=D(2025, 6, 1)), dict(CHART["recalls"][0], due_on=D(2027, 6, 1))],
+             "medications": [dict(CHART["medications"][0], stopped_reason="patient stopped it herself")]}
+    assert sorted(t for _, t, _ in full("Is she compliant?", chart)[1]) == ["For the pharmacy", "Medication list, not taken any more, both eyes", "Return visit, not booked"]
+
+
+@pytest.mark.parametrize("words", ["s/p CE OU 2018", "ECCE 1998", "KPE/IOL", "RLE OU", "lensectomy OD", "pseudophakos", "phakodonesis", "ectopia lentis", "Panoptix OU", "SN60WF 21.0", "cortical spokes"])
+def test_more_words_for_a_lens(words):
+    test_words_for_a_lens(words)
+
+
+def test_cataract_surgery_that_stands_only_as_a_code_and_other_implants():
+    coded = {**BASE, "notes": [note(V3, {"iop_od": "16"}, billing={"procedures": [{"code": "66984", "description": "Cataract surgery with lens implant"}], "diagnostics": [], "icd10_codes": []})]}
+    assert "66984" in full("Has she had cataract surgery?", coded)[1][0][2]
+    other = {**BASE, "treatments": [dict(CHART["treatments"][0], drug="Ozurdex"), dict(CHART["treatments"][0], name="Glaucoma surgery", drug=None, note="iStent")]}
+    assert len(full("Does she have an implant?", other)[1]) == 2 and not full("Is she phakic?", other)[1]
+
+
+@pytest.mark.parametrize("state", [dict(status="open"), dict(status="cancelled", resolution="declined", done_at=T(2026, 10, 1)), dict(status="done", done_at=T(2026, 10, 1))])
+def test_the_field_that_was_ordered_and_what_became_of_it(state):
+    x, got = full("Did she do the visual field I ordered?", {**BASE, "tasks": [dict(ORDER, title="Visual field 24-2 both eyes", **state)]})
+    assert len(got) == 1 and got[0][1] == "Order" and "Visual field 24-2 both eyes" in got[0][2]
+
+
+@pytest.mark.parametrize("q, said", [("How often did she cancel last year?", "last year"), ("How many no-shows since last year?", "since last year"), ("Has the cup changed since 2024?", "since 2024"), ("Is she phakic in the left eye?", "in the left eye")])
+def test_a_limit_that_was_not_applied_is_said(q, said):
+    chart = {**CHART, "notes": [*CHART["notes"], note(V1, {"optic_nerve_od": "0.6", "lens_os": "clear"})]}
+    assert any(f"not only those of \u201c{said}\u201d" in n for n in full(q, chart)[0]["notes"]), full(q, chart)[0]["notes"]
+
+
+def test_the_last_plan_is_no_list_of_all():
+    assert not any(n.startswith("All of them") for n in full("What did we plan last time?", CHART)[0]["notes"])
+
+
+def test_an_order_about_something_else_does_not_answer():
+    other = {**BASE, "tasks": [dict(TASK, title="OCT nerve", status="open", done_at=None)]}
+    x, got = full("Was the biopsy done?", other)
+    assert x["notes"] == ["No entry here speaks of a biopsy."] and [w for *_, w in got] == ["OCT nerve. Still open"]
+    x, got = full("Was the biopsy done?", {**other, "calls": [dict(said="asks for the biopsy result", answers=[], taken_at=T(2025, 1, 1), appointment_id=None)]})
+    assert "biopsy" in got[0][2] and "OCT nerve" in got[1][2] and not x["notes"], "what was asked about stands first"
+
+
+@pytest.mark.parametrize("q", ["Is she phakic?", "Does she have an implant?", "How is her optic nerve?", "Is she compliant?", "Was the biopsy done?", "Is the MRI done?", "Were the labs done?", "Did she see the retina specialist?", "How long since the surgery?", "When was the last refill?", "Did the letter go out?"])
+def test_entries_about_other_things_are_no_answer(q):
+    """The first list of words for the nerve held "ON", and every entry says "On the list since"."""
+    plain = {**EMPTY, "medications": [dict(CHART["medications"][0], name="aspirin 81 mg", sig="daily")], "problems": [dict(CHART["problems"][0], code="I10", description="Essential hypertension")], "allergies": [dict(substance="penicillin", reaction="rash", severity="moderate", recorded_at=T(2024, 1, 1))]}
+    assert not full(q, plain)[1]

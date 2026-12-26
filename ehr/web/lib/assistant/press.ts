@@ -2,7 +2,7 @@
 // Two decisions, both pure (e2e/assistant_unit.mjs): when is the question over, and what in it was asked.
 import { FPS, spoken } from "../speech/cut.ts";
 import { EYE as TERMS } from "../speech/eyewords.ts";
-import { bare, questions, type Eye, type Found } from "./ask.ts";
+import { bare, questions, type Ask, type Eye, type Found } from "./ask.ts";
 import { PARTS } from "../speech/names.ts";
 
 /** The longest question. Then it is cut in the quietest moment of the last seconds, never in the middle of a word. */
@@ -30,6 +30,8 @@ const SAME: [RegExp, string][] = [
   [new RegExp(`^(?:(?:is|are) ${SHE} (?:getting |doing |any )?(?:worse|better|stable|progressing|ok|okay|well)|is (?:it|this|the disease|her glaucoma|his glaucoma|the glaucoma|her eye|his eye) (?:getting |any )?(?:worse|better|stable|progressing)|how (?:fast )?(?:is|are) ${SHE} (?:doing|progressing)|how (?:has|have) ${SHE} (?:been|been doing)|(?:which|what) eye is (?:the )?(?:worse|better|bad|good)(?: one| eye)?|what should i (?:worry about|watch(?: for)?|look (?:for|at)|pay attention to)|(?:are there )?any red flags|(?:is there )?anything (?:important|i should know))$`, "i"), "catch me up"],
   [new RegExp(`^(?:what should i do(?: next| now)?|what(?: is|(?:'|\u2019)s) (?:the )?next(?: step)?|what(?: is|(?:'|\u2019)s) next for ${HER}|what do i (?:still )?need to do)$`, "i"), "what is still open"],
   [/^(?:what (?:is|was) the )?highest pressure ever$/i, "highest pressure"],
+  [new RegExp(`^(?:what (?:is|was)|what(?:'|\u2019)s) the highest (?:it|(?:the |her |his )?(?:pressure|iop))(?: has| had)?(?: ever)? (?:been|gotten|got|was)$`, "i"), "highest pressure"],
+  [new RegExp(`^(?:compare (?:both|the(?: two)?|her|his|their) eyes|compare (?:the )?(?:right (?:eye )?(?:and|with|to) (?:the )?left|left (?:eye )?(?:and|with|to) (?:the )?right)(?: eye)?|(?:what is |what(?:'|\u2019)s )?the difference between (?:the|her|his|both) (?:two )?eyes|is (?:the |her |his )?(?:left|right) eye (?:any )?(?:worse|better) than (?:the |her |his )?(?:left|right)(?: eye)?|(?:are|do) (?:both|the) eyes (?:the same|differ))$`, "i"), "catch me up"],
   [new RegExp(`^(?:(?:(?:is |are )?(?:there )?(?:anything|something) (?:else )?(?:new|different|changed)|any(?:thing)? (?:changes|news)|(?:the )?changes|what(?: is|(?:'|\u2019)s| has)? (?:new|different|changed)|what changes)(?: (?:with|for|on|about) ${HER})?(?:,? (?:since|from) (?:(?:the|her|his|their|our) )?last (?:visit|exam|appointment|time)|,? since then)?)$`, "i"), "what changed since the last visit"],
   [/^(?:(?:(?:give|show) me )?(?:a |the )?(?:quick |short |brief )*(?:summary|overview|recap) of|review|walk me through|go through|open|read(?: me)?|pull up|sum up) (?:(?:the|her|his|their) )?last (two|three|four|five) visits$/i, "summarize the last $1 visits"],
   [new RegExp(`^(?:(?:get|bring) me up to (?:speed|date)|(?:(?:show|give) me )?(?:a |the )?(?:quick |short |brief )*(?:summary|overview|recap|timeline|run ?down)(?: (?:on|about|of|for) ${HER})?|(?:her|his|their) (?:whole |full |eye )*(?:story|timeline|summary|overview|background)|(?:what is |what(?:'|\u2019)s )?(?:her|his|their) (?:eye |ocular |whole )?(?:history|story)|(?:tell me )?about ${HER}|who is this(?: patient)?|what (?:do|should) i (?:need to )?know about ${HER}|what(?: is|(?:'|\u2019)s) going on with ${HER}|(?:catch|fill) me (?:up|in)|(?:remind me )?who ${HER} is|catch me up (?:on|for|with) (?:the |her |his )?(?:right|left|both) eyes?)$`, "i"), "catch me up"],
@@ -39,8 +41,17 @@ const HELLO = /^(?:(?:ok(?:ay)?|so|hey|hi|well|um+|uh+|let(?:'|\u2019)?s see|ple
 /** "Wait. Last pressure left eye?" A "no" is not one of these: it may be the last word dictated before the press. */
 const WAIT = /^(?:(?:oh|oops|wait|sorry|actually|hold on|one (?:moment|second))\b[.,!\s]+)+/i;
 const plainly = (s: string) => { const t = bare(s).replace(WAIT, "").replace(HELLO, "").replace(/[,\s]+(?:please|thanks|thank you)(?: very much| so much| a lot)?(?=[\s.?!]*$)/i, "").replace(/[\s.?!]+$/, ""), same = SAME.find(([re]) => re.test(t)); return same ? t.replace(same[0], same[1]) : t.replace(/\b(?:the )?right(?: eye)? and (?:the )?left eye\b|\b(?:the )?left(?: eye)? and (?:the )?right eye\b/i, "both eyes"); };
+// "Did the injection help?": what is on file since then, never whether it helped. "Which eye do we inject today?": the injection sheet, and nothing aloud, because the last eye would sound like the answer.
+const DONE = "(last |first |latest |most recent )?((?:cataract |glaucoma |eye )?surgery|laser|slt|yag|injection|shot)", AN_EYE = "(?:,? (?:(?:in|on|to|of|for) )?(?:(?:the|her|his) )?(right|left) eye)?";
+const HELPED = [new RegExp(`^how (?:well )?did (?:${SHE}|(?:the|her|his) (?:(right|left) )?eyes?) (?:respond|do|react) (?:to|after|with) (?:the |her |his )?${DONE}${AN_EYE}$`, "i"), new RegExp(`^(?:did|has) ()(?:the |her |his )?${DONE}${AN_EYE} (?:help(?:ed)?|work(?:ed)?|do anything|done anything)$`, "i"), new RegExp(`^how (?:well )?did ()(?:the |her |his )?${DONE}${AN_EYE} (?:work|go|do)$`, "i")];
+const TODAY = [new RegExp(`^(?:which|what) eye (?:do|are|should) (?:we|i) inject(?:ing)?(?: today| next| now)?$`, "i"), new RegExp(`^(?:is|are) ${SHE} due for (?:a |an |the |her |his |another )?(?:injection|shot|eylea|avastin|vabysmo|lucentis) today$`, "i"), /^(?:what|which) (?:drug|injection) (?:is it |are we (?:giving|injecting|using) )today$/i];
+function after(t: string): Ask | null {
+  if (TODAY.some((re) => re.test(t))) return { what: "before", eye: null, quiet: true };
+  for (const re of HELPED) { const m = re.exec(t); if (m) { const side = (m[1] || m[4] || "").toLowerCase(), last = /first/i.test(m[2] ?? "") ? "first " : /slt|yag|surgery/i.test(m[3]) && !m[2] ? "" : "last "; return { what: "free", eye: null, ask: `what changed since the ${last}${m[3].toLowerCase()}${side && ` in the ${side} eye`}` }; } }
+  return null;
+}
 /** One of our wordings, whole? "Thank you" is politeness here (and what the engine likes to hear in silence): it closes nothing. */
-const known = (s: string): Found | null => { if (POLITE.test(s)) return null; const q = questions(`Chart, ${plainly(s)}`); return q.length === 1 && q[0].start === 0 ? { ...q[0], words: s, start: 0, end: 0 } : null; };
+const known = (s: string): Found | null => { if (POLITE.test(s)) return null; const own = after(plainly(s)); if (own) return { ...own, words: s, start: 0, end: 0 }; const q = questions(`Chart, ${plainly(s)}`); return q.length === 1 && q[0].start === 0 ? { ...q[0], words: s, start: 0, end: 0 } : null; };
 
 const FILLER = /^(?:[\s.,!?]|\b(?:um+|uh+|hm+|mm+|er|erm|so|okay|ok|and|the|you|thanks?|thank you|very much|please|bye)\b)*$/i, POLITE = /^[\s.,!?]*(?:please|(?:ok(?:ay)?,? )?(?:thanks|thank you)(?: a lot| very much| so much)?)[\s.,!?]*$/i, OFF = /^(?:never ?mind|cancel(?: that)?|stop)[.!]*$/i;
 const ASK = /^(?:what|when|why|who|which|how|where|was|were|did|does|do|has|have|had|is|are|any|show|open (?:the|her|his|up)|find|tell me|give me|pull|bring|compare|list|look|search|check|latest|last|lowest|previous|can you|could you|(?:can|could|may) (?:she|he|they|the patient|this patient) (?:still )?(?:take|use|tolerate))\b/i, MARK = /\?\s*$/;

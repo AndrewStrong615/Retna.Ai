@@ -19,7 +19,7 @@ SAYS = ["", "Glaucoma follow-up. No known allergies. Last pressure was 22 right 
         "NKDA. Last pressure was 16 left eye. Lens OD 3+ cortical cataract. Never had an injection. Last injection was 4 weeks ago. Plan: amoxicillin 500 mg twice a day for a week. Start brimonidine left eye three times a day.",
         "New floaters right eye. Assessment: wet AMD left eye, dry AMD right eye. Eylea injection left eye today. Plan: return in 4 weeks."]
 
-ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye", "what is she taking for glaucoma", "right pressure last 3 visits", "how many injections in the last year", "is she booked in January", "is she on timolol for her glaucoma", "what was the pressure before the last injection", "vision since the first injection", "was the pressure ever above 20", "can she take Diamox?", "is timolol ok for her left eye?", "can she have Iluvien?", "which pressure drops are left?", "how far apart were the injections", "highest pressure since the laser", "catch me up", "what is still open?", "how old is she?", "who saw her last?", "is she insured?", "does she need an interpreter?", "what changed since the last visit?", "what happened since the last injection", "what changed since I last saw her", "what happened last year?", "summarize the last three visits", "everything about the left eye", "when is she due for a visual field?", "did she call?", "did we order anything last time?", "what drops has she failed?", "can I dilate her?", "when was her last dilated exam?", "has she ever had an OCT?", "what is her glasses prescription?", "what is her phone number?", "how long since the surgery?", "what did she complain about last time?", "when was the last refill?", "what did we bill last time?", "did the letter go out?"]
+ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye", "what is she taking for glaucoma", "right pressure last 3 visits", "how many injections in the last year", "is she booked in January", "is she on timolol for her glaucoma", "what was the pressure before the last injection", "vision since the first injection", "was the pressure ever above 20", "can she take Diamox?", "is timolol ok for her left eye?", "can she have Iluvien?", "which pressure drops are left?", "how far apart were the injections", "highest pressure since the laser", "catch me up", "what is still open?", "how old is she?", "who saw her last?", "is she insured?", "does she need an interpreter?", "what changed since the last visit?", "what happened since the last injection", "what changed since I last saw her", "what happened last year?", "summarize the last three visits", "everything about the left eye", "when is she due for a visual field?", "did she call?", "did we order anything last time?", "what drops has she failed?", "can I dilate her?", "when was her last dilated exam?", "has she ever had an OCT?", "what is her glasses prescription?", "what is her phone number?", "how long since the surgery?", "what did she complain about last time?", "when was the last refill?", "what did we bill last time?", "did the letter go out?", "did we do what I planned?", "is she phakic?", "did the cup change?", "does she miss appointments?"]
 
 
 class Charts:
@@ -268,9 +268,15 @@ def random_chart(r: random.Random) -> dict:
     return db
 
 
-def test_random_charts(charts):
-    kinds = set()
-    for n in range(int(os.environ.get("CHARTS", 60))):
+# in parts of ten: one test with all of them ran past the two minutes after which a stuck test is reported (run_tests.sh)
+CHARTS, PART = int(os.environ.get("CHARTS", 60)), 10
+KINDS, RAN = set(), set()
+
+
+@pytest.mark.parametrize("first", range(0, CHARTS, PART))
+def test_random_charts(charts, first):
+    kinds = KINDS
+    for n in range(first, min(first + PART, CHARTS)):
         db = random_chart(random.Random(n + int(os.environ.get("SEED", 0))))
         charts.load(db)
         e, name = db["encounters"][-1]["encounter_id"], f"chart {n + int(os.environ.get('SEED', 0))}"
@@ -283,6 +289,13 @@ def test_random_charts(charts):
         # once there is a note, it is what counts (both have one, the same)
         body, _ = (notes_of(a, e, SAYS[1 + n % 3]) for a in (charts.real, charts.demo))
         kinds |= {f"note: {f.get('kind') or f['about']}" for f in charts.same(f"{name}: with a note", "POST", f"/encounters/{e}/listen", body)["facts"]}
+    RAN.add(first)
+
+
+def test_the_random_charts_held_every_kind_of_line():
+    if len(RAN) < len(range(0, CHARTS, PART)):
+        pytest.skip("only after all parts of test_random_charts")
+    kinds = KINDS
     assert {"watch", "added", "pressure", "missed", "Allergies", "Drug check", " lens", " last pressure", "Last injection", "note: leaving"} <= kinds, kinds
 
 

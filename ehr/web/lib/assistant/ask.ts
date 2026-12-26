@@ -7,7 +7,7 @@ export type What = "pressure" | "highest" | "target" | "vision" | "injection" | 
   | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions" | "today" | "patient";      // patient: what is on the screen, large and in plain words for the patient; before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
 export type Eye = "OD" | "OS" | "OU" | null;                       // null: none was named, so both are answered, each by its name
 /** `ask` = the wording the server is asked with, where the doctor may have said it in many ways. */
-export type Ask = { what: What; eye: Eye; ask?: string; patient?: true };
+export type Ask = { what: What; eye: Eye; ask?: string; patient?: true; quiet?: true };      // quiet: what is said aloud could be heard as the answer (the last injection, when somebody asks which eye is next)
 export type Found = Ask & { start: number; end: number; words: string };
 
 const HEY = "(?:(?:hey|ok|okay|hi)[ ,]+)?", WAKE = `${HEY}(?:charts?|charte|char|charred|chard|chart's|charge|shark)`;

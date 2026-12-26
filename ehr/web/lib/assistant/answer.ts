@@ -91,7 +91,7 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
     // the record beside the needle: aloud only the last injection, then always the screen. It never says that all is well. A chart in doubt hides nothing here: an allergy counts whoever wrote it
     const last = answer({ what: "injection", eye: ask.eye }, enc, heard, dates), now = eyes.map((e) => [e, enc.findings?.[`iop_${e.toLowerCase()}`]]).filter(([, v]) => !blank(v)).map(([e, v]) => `Pressure today, ${e === "OD" ? "right" : "left"} eye: ${v}`);
     const p = doubt ? now : answer({ what: "pressure", eye: ask.eye }, enc, heard, dates).lines.map((l) => `Pressure, ${l[0].toLowerCase()}${l.slice(1)}`);
-    return { say: last.say.at(-1) === "look" ? last.say : [...last.say, "look"], lines: [...allergyLines(ctx, heard, dates), ...last.lines, ...p], show: "before", eye };
+    return { say: ask.quiet ? ["look"] : last.say.at(-1) === "look" ? last.say : [...last.say, "look"], lines: [...allergyLines(ctx, heard, dates), ...last.lines, ...p], show: "before", eye };
   }
   if (ask.what === "today") return { say: ["look"], lines: today(enc), show: null };      // of this visit alone: a doubt about older entries does not touch it
   if (doubt) return { say: ["look"], lines: [`${doubt} Please read it on the page.`], show, eye };
