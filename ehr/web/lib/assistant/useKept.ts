@@ -11,7 +11,7 @@ import { useReturn } from "@/lib/useReturn";
 /** Words of the doctor, to be seen again before the patient leaves. `saved`: the server has them, so that this page may be left. */
 export type Reminder = { item: string; text: string; saved: boolean };
 const AGAIN_MS = [1500, 3000, 6000, 12000, 30000], WAIT_MS = 3000;      // WAIT_MS: so long nothing is shown that may have been put away already
-const NONE = { reminders: [] as Reminder[], seen: new Set<string>(), ready: false };
+const NONE = { reminders: [] as Reminder[], seen: new Set<string>(), ready: false, closed: false };
 
 /** `id`: the visit, undefined where there is none. `on`: open, and this doctor's own. */
 export function useKept(id: string | undefined, on: boolean) {
@@ -42,7 +42,7 @@ export function useKept(id: string | undefined, on: boolean) {
           misses.current = 0;
         }
       } catch (x: any) {
-        if ([403, 404, 409].includes(x?.status)) { off.current = true; if (x.status === 409) show({ reminders: st.current.reminders.map((r) => ({ ...r, saved: true })) }); }      // closed meanwhile: nothing is kept for it any more, here or elsewhere
+        if ([403, 404, 409].includes(x?.status)) { off.current = true; if (x.status === 409) show({ closed: true }); }      // signed or cancelled in another window: nothing is kept for it any more. What the server never had stays unsaved here, and leaving says so
         else if (alive.current) timer.current = setTimeout(() => void round(), AGAIN_MS[Math.min(misses.current++, AGAIN_MS.length - 1)]);
         if (!st.current.ready) show({ ready: true });
       }
@@ -58,7 +58,12 @@ export function useKept(id: string | undefined, on: boolean) {
   }, [id, on, round]);
   useReturn(() => { if (id && on) void round(true); });
   return { ...shown,
-    add: (text: string) => { if (st.current.reminders.some((r) => r.text.toLowerCase() === text.toLowerCase())) return; const item = crypto.randomUUID(); show({ reminders: [...st.current.reminders, { item, text, saved: false }] }, true); queue({ kind: "reminder", item, text }); },
+    /** The same words again: one that the server had may be done meanwhile in another window, or over after a day, so it is replaced by a new one instead of being taken for it. */
+    add: (text: string) => {
+      const was = st.current.reminders.filter((r) => r.text.toLowerCase() === text.toLowerCase()); if (was.some((r) => !r.saved)) { void round(); return; }
+      const item = crypto.randomUUID(); was.forEach((r) => put.current.add(r.item));
+      show({ reminders: [...st.current.reminders.filter((r) => !was.includes(r)), { item, text, saved: false }] }, true); queue({ kind: "reminder", item, text }); was.forEach((r) => queue({ kind: "reminder", item: r.item, done: true }));
+    },
     done: (item: string) => { put.current.add(item); show({ reminders: st.current.reminders.filter((r) => r.item !== item) }, true); queue({ kind: "reminder", item, done: true }); },
     see: (item: string) => { show({ seen: new Set(st.current.seen).add(item) }, true); queue({ kind: "seen", item }); },
     now: () => st.current,

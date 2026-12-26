@@ -333,6 +333,32 @@ def test_a_number_said_today_makes_the_line_a_new_one():
     assert len(a) == 1 and line("Last pressure 26 in the right eye.") == a and line("Last pressure was 28 right eye.") not in ([], a)
 
 
+def test_another_grade_of_an_eye_makes_the_line_a_new_one():
+    """"cup to disc 0.4" was seen, then 0.2 is dictated: another warning. More words around the same value, or a diagnosis said behind it, are not."""
+    from app import listen
+    import datetime as dt
+    fact = lambda now, then="cup to disc 0.8": listen._of_an_eye([{"eye": "Right eye", "what": "cup", "now": now, "then": then, "on": dt.date(2026, 9, 1)}])[0]["id"]      # noqa: E731
+    a = fact('"cup to disc 0.4"')
+    assert fact('"cup to disc 0.2"') != a != fact('"cup to disc 0.4"', "cup to disc 0.9")
+    assert a == fact('"cup to disc 0.4, sharp"') == fact('"cup to disc 0.4" and the diagnosis H40.1131')
+    assert len({fact(f'"{x} nuclear sclerosis"') for x in ("trace", "mild", "severe", "2+", "3+")}) == 5
+
+
+def test_a_drug_warning_is_seen_for_its_own_reason(env, h):  # noqa: F811
+    """Timolol with bradycardia was put away. The heart block that is named a minute later is another warning, though both are one kind of trouble and one bottle."""
+    c = env["client"]
+    eid = empty_visit(c, h)[0]
+    plan = " Assessment: glaucoma both eyes. Plan: start timolol 0.5% twice a day both eyes."
+    def ids(said):
+        r = c.post(f"/encounters/{eid}/listen", headers=h["provider"], json={"transcript": said + plan})
+        assert r.status_code == 200, r.text
+        return {f["id"] for f in r.json()["facts"] if f["about"] == "Drug check"}
+    slow, block, asthma, copd = (ids(f"She has {x}.") for x in ("bradycardia", "heart block", "asthma", "COPD"))
+    assert all(len(x) == 1 for x in (slow, block, asthma, copd)) and len(slow | block | asthma | copd) == 4
+    assert not ids("She has bradycardia. She also has heart block.") & slow                          # more is known now
+    assert ids("Cornea clear both eyes. She has asthma. She comes with her son.") == asthma            # other words around it are no news
+
+
 def test_json_is_all_there_is(env, h):  # noqa: F811
     c = env["client"]
     eid, _ = empty_visit(c, h)

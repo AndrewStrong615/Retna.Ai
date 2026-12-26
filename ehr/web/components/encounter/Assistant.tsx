@@ -134,7 +134,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
 export const REMINDERS = "You asked to be reminded";
 export const LEAVING = "Before the patient leaves";
 /** Until "Done", also when the assistant was turned off or the note is signed: a promise still stands. */
-export const Reminders = ({ a }: { a: Helper }) => !a.reminders.length ? null : <section className="asst facts" aria-labelledby="reminders"><h3 id="reminders">{REMINDERS}</h3><ul>{a.reminders.map((r) => <li key={r.item} data-testid="reminder"><span className="say">{r.text}</span><span className="acts"><button className="mini" onClick={(e) => { if (e.detail < 2) a.reminded(r.item); }} data-testid="reminder-done">Done</button></span></li>)}</ul></section>;
+export const Reminders = ({ a }: { a: Pick<Helper, "reminders" | "reminded" | "closed"> }) => !a.reminders.length ? null : <section className="asst facts" aria-labelledby="reminders"><h3 id="reminders">{REMINDERS}</h3><ul>{a.reminders.map((r) => <li key={r.item} data-testid="reminder"><span className="say">{r.text}</span><span className="acts"><button className="mini" onClick={(e) => { if (e.detail < 2) a.reminded(r.item); }} data-testid="reminder-done">Done</button></span></li>)}</ul>{a.closed && <p className="small warn" data-testid="reminders-closed">This visit was closed in another window. Reminders are not kept any more: they are gone when you leave this page.</p>}</section>;
 /** What was said and the chart says otherwise, and what is still open while the patient is here. It stands below the dictated text: above it, a new line pushed the text box away under the hand. */
 export function Differs({ a, exam }: { a: Helper; exam?: string }) {
   const mine = <Reminders a={a} />;

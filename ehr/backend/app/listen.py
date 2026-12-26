@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, scribe, treatments
+from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, said_risks, scribe, treatments
 from . import scribe_review as sr
 from .treatments import DRUGS, Detail
 from .main import _latest_draft, _own_open_encounter, _plan_words, app, chart_lists, conn_for, scribe_input
@@ -402,8 +402,19 @@ def _good_eye(assessment: str | None) -> bool:
     return False
 
 
+_DEGREE = re.compile(r"\d+(?:\.\d+)?|\b(?:trace|mild|moderate|severe|dense|brunescent|mature|total|end[- ]stage)\b", I)
+
+
 def _of_an_eye(facts: list[dict]) -> list[dict]:
-    return [_fact(f"{x['eye']}, {x['what']}", x["now"], x["then"], x["on"], key=x["then"] + (f" not {x['now']}" if re.fullmatch(r"[\d.]+", x["now"]) else "")) for x in facts]
+    """The numbers and grades of what was said are in the id ("0.4", then "0.2"), its other words and a diagnosis said behind them are not: they come while the sentence goes on."""
+    return [_fact(f"{x['eye']}, {x['what']}", x["now"], x["then"], x["on"], key=f"{x['then']} not {' '.join(_DEGREE.findall(re.sub(r'the diagnosis .*', '', x['now'], flags=re.S).lower()))}") for x in facts]
+
+
+def _why(alert: dict) -> list[str]:
+    """What a warning about a drug rests on: "asthma" put away says nothing about the heart block that is named a minute later."""
+    b = alert.get("bound") or {}
+    r = b.get("record") or {}
+    return [str(x).lower() for x in (r.get("description") or r.get("code") or r.get("substance"), b.get("why")) if x]
 
 
 @app.post("/encounters/{encounter_id}/listen")
@@ -449,7 +460,7 @@ def _facts(e, body: Heard, text: str, lists: dict, tech: dict, chart: Chart, pas
         # what is billed or done nobody has checked yet: "never had injections" would be an injection
         billing = heard.billing.model_copy(update={"icd10_codes": named(note.assessment_text, text), "procedures": []})
         # the note does not exist yet, so nobody has looked at its drugs; afterwards the review says it
-        drugs = [_fact("Drug check", "", a["message"], key="|".join([a["id"].split(":")[1], a["id"].rsplit(":", 1)[-1], *sorted(cds.read(((a.get("bound") or {}).get("med") or {}).get("name") or a["message"]).ingredients)]))
+        drugs = [_fact("Drug check", "", a["message"], key="|".join([a["id"].split(":")[1], a["id"].rsplit(":", 1)[-1], *sorted(cds.read(((a.get("bound") or {}).get("med") or {}).get("name") or a["message"]).ingredients), *_why(a), *said_risks.names_of(text, a["id"].rsplit(":", 1)[-1])]))
                  for a in drug_check.visit(lists, text, meds, [], None, billing.icd10_codes, _plan_words(note), e["dob"], e["date_of_service"]) if a["severity"] == "stop"]
     of_eyes = billing if body.findings or not _good_eye(note.assessment_text) else billing.model_copy(update={"icd10_codes": []})
     eyes = each_eye.today({**tech, **note.model_dump()}, of_eyes, orders, past) if billing and len(text) < LONG else []

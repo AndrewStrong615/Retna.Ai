@@ -502,6 +502,15 @@ def _holds(p: dict, group: str, eye: str | None, words: str = "") -> bool:
     return (group in here or group.endswith((" eye, eased", "ulcer, eased")) and group.removesuffix(", eased") in here or group == "narrow angle" and "narrow angle, eased" in here and not re.search(r"\b(?:again|recurr\w+|closed|occluded|acute)\b", words, I)) and (not dx.DISEASES[group][3] or eye is None or eye in dx.eyes(p))
 
 
+def _said_id(group: str) -> str:
+    return _ID.get(group) or "said" + re.sub(r"\W", "", group)
+
+
+def names_of(text: str, problem_id: str) -> list[str]:
+    """The words of `text` that name the disease of this alert: "bradycardia" and "heart block" warn about the same drugs, but are not the same news."""
+    return sorted({" ".join(text[a:b].lower().split()) for group, a, b in dx.named(text, told=True) if _said_id(group) == problem_id})
+
+
 def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
     """(allergies, problems) said today and not covered by the chart, shaped like its records for cds.alerts."""
     new = [{"allergy_id": "said" + a["substance"].replace(" ", ""), "reaction": None, "severity": None, "said": a["quote"], "substance": a["substance"], "kin": a.get("kin")}
@@ -511,7 +520,7 @@ def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
     for group, (words, eye) in [*own.items(), *((g, (w, None)) for g, w in kin.items() if g in SPOKEN and g not in own)]:
         if not any(_holds(p, group, eye, words) for p in lists["problems"]):
             name, why = SPOKEN[group]
-            found.append({"problem_id": _ID.get(group) or "said" + re.sub(r"\W", "", group), "code": None, "group": group, "description": name, "eye": eye,
+            found.append({"problem_id": _said_id(group), "code": None, "group": group, "description": name, "eye": eye,
                           "status": "active", "said": words, "why": "" if _UNSURE.search(words) or group not in own else why, "kin": group not in own})
     return new, found
 
