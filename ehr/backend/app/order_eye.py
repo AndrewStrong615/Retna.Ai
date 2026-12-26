@@ -1,11 +1,10 @@
 """The eye of an order that names it in words: "Order an OCT of the nerve, both eyes."
 
-An order for the wrong eye is worse than one more question, and four reviews walked past every looser rule ("Nope, left eye.", "He wants the left done first.", "I want the left lens done.", "Scrap that."). So the eye counts only when
+An order for the wrong eye is worse than one more question, and five reviews walked past every looser rule ("Nope, left eye.", "He wants the left done first.", "Both eyes please.", "Assessment: macular hole O.S."). So the eye counts only when
 - EVERY word of the request is known and it asks for one thing; an operation or a laser is never taken from words, it always asks;
-- every sentence said behind it is one of a few known kinds that surely are not about it (a pressure, a plain exam finding, a drug, another whole request, a return visit, the assessment);
-- every sentence in front of it that names one eye is such a kind too, or a complaint;
-- and, for one eye, the other eye is named nowhere in the dictation except beside a measured number.
-Anything else: no eye, and the review asks, as it always did. To ask less often add words, never relax these."""
+- NOTHING else in the dictation, before or after it, speaks of an eye or a side in any other way (`_EYEISH`, all the ways to say it: L, lt, O.S., contralateral, "the eyes reversed"), except beside a measured number or, for both eyes, in a plain finding or drug;
+- every sentence said behind it is one of a few known kinds that surely are not about it (a pressure, a plain exam finding, a drug, another whole request, a letter, a word to the staff or the patient, a return visit, a disease in the assessment).
+Anything else: no eye, and the review asks, as it always did. To ask less often add words to the known kinds, never relax these."""
 import re
 
 from . import said_findings as sf
@@ -32,28 +31,23 @@ _VISIT = _NUMBERS | frozenset("""plan please return rtc follow follow-up up rech
     pressure iop check oct visual field fields photos refraction sooner if needed as worse any change changes vision""".split())
 _WAIT = frozenset("plan observe observation monitor for now continue current treatment drops all the same warm compresses artificial tears reassurance discussed".split())
 _DRUG = re.compile(r"\W*(?:plan\W+)?(?:please )?(?:start|begin|continue|refill|prescribe|renew|stop|discontinue|resume|increase|decrease|taper)\b\W*", I)
+_SENT = re.compile(r"\W*(?:please |and |also )*(?:(?:send |write )?(?:an? |the )?letter to|(?:tell|ask|remind) (?:(?:the |her |his |their )?(?:front desk|staff|tech|technician|nurse|patient|family)|her|him|them))\b", I)
 _DOSES = _NUMBERS | _SIDES | frozenset("""twice once daily day days times time per every hour hours at night bedtime morning evening week weeks month months then stop taper to drop drops ointment as needed mg percent for until gone her his
     prednisolone acetate timolol""".split())
 _ASSESSED = re.compile(r"\W*(?:assessment|impression|diagnos[ie]s)\b", I)
 _PLANNED = re.compile(r"\W*plan\b", I)
 _FOUND = frozenset("trace mild moderate severe plus ns nuclear sclerosis cortical cataract cataracts has shows is are".split())
-_FELT = frozenset("""pain painful blurry blurred blur vision decreased reduced worse redness red floater floaters flashes flash itching itchy tearing irritation irritated burning discharge swelling swollen
-    foreign body sensation new sudden gradual loss of curtain distortion distorted wavy with and for since about x a an few last the her his patient here complains complaining reports reporting has have having is
-    one two three four five six day days week weeks month months yesterday today morning night ago started follow up follow-up visit central""".split())
-_OTHER = re.compile(r"\b(?:other|opposite|fellow|wrong|second|first) (?:eye|side|one)\b", I)
-_ABOUT_IT = re.compile(r"\b(?:only|just|start|switch|prefers?|go|oops|mistake|change|before|let|it|that|this|those|these|one|ones|same|other|opposite|fellow|wrong|mixed|swap\w*|first|instead|rather|actually|sorry|correction|mean|meant|no|not|never|cancel\w*|forget|skip|drop|undo|scratch|scrap|hold|wait|do|done|want\w*|need\w*|order\w*|oct|scans?|fields?|photos?|surger\w+|laser|"
-                       r"schedul\w+|refer\w*|test\w*)\b", I)
+_EYEISH = re.compile(r"\b(?:right|left|both|either|neither|each|\w*lateral\w*|ocul(?:us|i)|dexter|sinister|(?:right|left)eye|eyes?|eyed|sides?|sided|other|others|opposite|fellow|(?:the|an?|her|his|good|bad|better|worse|first|second|last|wrong|which) one|o\.? ?[dsu]\d*|0[dsu]|[lr]t|[lr]e(?!-)|"
+                     r"revers\w*|swap\w*|switch\w*|flip\w*|confus\w*|mix\w*|backwards?|wrong|(?-i:[LR]))\b", I)
+_NO_SIDE = re.compile(r"\b(?:dry|red|pink|watery|itchy) eyes?\b|\beyes?[ -](?:drops?|exams?|pressures?|pain|clinic|doctors?|surgeons?|care|strain|irritation)\b|\bright (?:away|now)\b", I)
+_SAME = {"OD": re.compile(r"\b(?:right(?: eye)?|od)\b", I), "OS": re.compile(r"\b(?:left(?: eye)?|os)\b", I), "OU": re.compile(r"\b(?:both(?: eyes)?|ou|bilateral(?:ly)?|each eye)\b", I)}
+_GONE = re.compile(r"\b(?:done|remov\w*|prosthe\w*|enucleat\w*|eviscerat\w*|phthis\w*|absent|missing|blind|declin\w*|refus\w*|last|previous\w*|already|no longer|suffic\w*)\b", I)
+_ABOUT_IT = re.compile(r"\b(?:please|only|just|start|switch|prefers?|go|oops|mistake|change|before|let|it|that|this|those|these|one|ones|same|other|opposite|fellow|wrong|mixed|swap\w*|first|instead|rather|actually|sorry|correction|mean|meant|no|not|never|cancel\w*|forget|skip|drop|undo|scratch|scrap|hold|wait|do|done|want\w*|need\w*|order\w*|oct|scans?|fields?|photos?|surger\w+|laser|"
+                       r"schedul\w+|refer\w*|test\w*|get|imag\w+|includ\w+|make|disregard|ignore|strike|postpone\w*)\b", I)
 
 
 def _words(s: str) -> list[str]:
     return [w.lower() for w in _WORD.findall(s)]
-
-
-def _sides(s: str) -> set[str]:
-    out = set()
-    for r, l, b in _SIDE.findall(s):
-        out |= {"OD"} if r else {"OS"} if l else {"OD", "OS"}
-    return out
 
 
 def _request(sent: str) -> tuple[frozenset, str] | None:
@@ -93,7 +87,7 @@ def _measured(words: list[str]) -> bool:
 
 def _harmless(sent: str, things: frozenset, eye: str) -> bool:
     words = _words(sent)
-    if not words or _measured(words) or _drug(sent):
+    if not words or _measured(words) or _drug(sent) or (_SENT.match(sent) and not _ABOUT_IT.search(sent) and not _EYEISH.search(sent)):
         return True
     if _BACK.match(sent) and not _SIDE.search(sent) and all(w[0].isdigit() or w in _VISIT for w in words) and re.search(r"\d|week|month|year|day", sent, I):
         return True
@@ -105,26 +99,42 @@ def _harmless(sent: str, things: frozenset, eye: str) -> bool:
     return False
 
 
+def _ill(clause: str) -> bool:
+    return not _ABOUT_IT.search(clause) and any(c[1].search(clause) for c in CONCEPTS)
+
+
+def _another(sent: str, things: frozenset, eye: str, assessing: bool) -> bool:
+    """The sentence speaks of another eye than this one, of an eye it does not name, or says that this one is done or gone."""
+    if _measured(_words(sent)):
+        return False
+    plain = _harmless(sent, things, eye)
+    said = _NO_SIDE.sub(" ", sent)
+
+    def rest(s: str, more: bool) -> str:      # more: "Cornea clear both eyes." beside an order for one; "Lens right eye 2 plus" beside an order for both
+        for e in (eye, *(() if not more else ("OD", "OS") if eye == "OU" else ("OU",))):
+            s = _SAME[e].sub(" ", s)
+        return s
+    left = rest(said, plain)
+    if assessing and not plain:      # "Glaucoma both eyes, moderate."; not "macular edema, image both"
+        left = ", ".join(rest(c, _ill(c)) for c in said.split(","))
+    return bool(_EYEISH.search(left)) or (not plain and bool(_SIDE.search(sent) and _GONE.search(sent)))
+
+
 def named(sent: str, behind: list[str], before: list[str] = ()) -> str:
     """OD | OS | OU, or "NA" = not sure. behind, before: all sentences said after and in front of it."""
     r = _request(sent)
     if not r or not r[1]:
         return "NA"
-    things, eye = r
-    other = {"OD": {"OS"}, "OS": {"OD"}}.get(eye)
-    if other and any(_OTHER.search(b) or any(_sides(x[0]) == other for x in _SIDE.finditer(b)) for b in (*before, *behind) if not _measured(_words(b))):
-        return "NA"
     assessing = planning = False
     for n, b in enumerate((*before, *behind)):
-        front = n < len(before)
         if _ASSESSED.match(b):
             assessing, planning, b = True, False, _ASSESSED.sub("", b, count=1)
         elif _PLANNED.match(b):
             assessing, planning, b = False, True, _PLANNED.sub("", b, count=1)
-        words, single = _words(b), any(len(_sides(x[0])) == 1 for x in _SIDE.finditer(b))
-        if front and not single:
-            continue
-        ill = assessing and not _ABOUT_IT.search(b) and (not single or any(c[1].search(b) for c in CONCEPTS))
-        if not (ill or (planning and all(w in _WAIT for w in words)) or (front and all(w[0].isdigit() or w in _FELT or w in _SIDES for w in words)) or _harmless(b, things, eye)):
+        if _another(b, *r, assessing):
             return "NA"
-    return eye
+        if n < len(before) or _harmless(b, *r):
+            continue
+        if not (assessing and _ill(b)) and not (planning and all(w in _WAIT for w in _words(b))):
+            return "NA"
+    return r[1]

@@ -56,7 +56,8 @@ def test_the_eye_named_in_words_is_the_eye_of_the_order(said, eye):
                                     "The lens on the right is worse, so that one first.", "The surgery is for the left lens.", "I want the left lens done.", "Left lens.", "The lens on the left is the one.", "Vision is better there, so do the right one.", "Pressure is high in the left so do that one.",
                                     "Order it for the left.", "Schedule left first.", "Schedule it for the left lens.", "Plan is for the left eye.", "Stop, left eye.", "Exam was left.", "Start with the left.", "The opposite one.", "Opposite.", "Swap that.", "On second thought no.", "Hmm no.",
                                     "I misspoke.", "Let me rephrase that.", "Let me start over.", "Take that back.", "Scrap that.", "Drop that.", "Omit that.", "Undo that.", "Don't.", "Not needed.", "She does not want it.", "That was for the last patient.", "Order an OCT of the macula, left eye.", "Get RNFL, left eye.", "Order macular scan, left eye.",
-                                    "Observe for now.", "Continue observation.", "Assessment: cataract both eyes. Left to be done.", "Let us go with the left eye.", "Switch to the left.", "He prefers the left.", "Oops, left.", "My mistake, left eye.", "Change of plan, left eye.", "Assessment: cataract both eyes. Start with the left.",
+                                    "Observe for now.", "Continue observation.", "Bilateral.", "Contralateral please.", "L eye.", "Lt eye.", "LE.", "O.S.", "I confused the eyes.", "Laterality uncertain.", "Double check which eye.", "Assessment: macular hole. Disregard the above.",
+                                    "Assessment: macular hole. Image both.", "Assessment: macular hole. Nope.", "Assessment: macular edema, get left eye.", "Assessment: macular hole O.S.", "Assessment: macular hole 0S.", "Assessment: macular edema OS2.", "Assessment: macular hole, lt eye.", "Assessment: cataract, worse on the L.", "Assessment: cataract both eyes. Left to be done.", "Let us go with the left eye.", "Switch to the left.", "He prefers the left.", "Oops, left.", "My mistake, left eye.", "Change of plan, left eye.", "Assessment: cataract both eyes. Start with the left.",
                                     "Return visit for the left eye.", "Continue with the left eye."])
 def test_what_is_said_behind_an_order_may_take_its_eye_back(behind):
     for eye in ("right eye", "both eyes"):
@@ -76,9 +77,10 @@ def test_the_other_eye_named_in_front_of_it_is_asked_about_too(before):
     assert scribe.structure("Refer to retina, right eye. " + before, {}).orders[0].eye == "NA"
 
 
-@pytest.mark.parametrize("before,eye", [("Right eye is prosthetic.", "NA"), ("The right eye was done last year.", "NA"), ("Blurry vision right eye for 2 weeks.", "OD"), ("Here for a follow up.", "OD"), ("Lens OD 3 plus nuclear sclerosis.", "OD")])
-def test_what_is_said_of_the_same_eye_in_front(before, eye):
+@pytest.mark.parametrize("before,eye", [("Right eye is prosthetic.", "NA"), ("I may have the eyes reversed.", "NA"), ("Lt eye is the bad one.", "NA"), ("Not sure which eye.", "NA"), ("Horseshoe tear superotemporal right eye.", "OD"), ("Vision hand motion right eye.", "OD"), ("Dry eye symptoms.", "OD"), ("Letter to her PCP.", "OD"), ("Tell the front desk she needs the left eye.", "NA"), ("Tell the tech the other one.", "NA"), ("Cornea clear both eyes.", "OD"), ("The right eye was done last year.", "NA"), ("Blurry vision right eye for 2 weeks.", "OD"), ("Here for a follow up.", "OD"), ("Lens OD 3 plus nuclear sclerosis.", "OD")])
+def test_what_is_said_of_the_same_eye_elsewhere(before, eye):
     assert scribe.structure(before + " Refer to retina, right eye. Assessment: cataract right eye. Plan: observe.", {}).orders[0].eye == eye
+    assert scribe.structure("Refer to retina, right eye. Assessment: cataract right eye. Plan: observe. " + before, {}).orders[0].eye == (eye if before.startswith(("Letter", "Lens", "Cornea")) else "NA")
 
 
 def test_the_right_eye_is_ordered_and_only_the_left_is_ill():
@@ -92,7 +94,8 @@ def test_weeks_are_no_street():
     """"7 weeks with Dr." was taken for the address of a Drive, and the return visit was gone."""
     assert deid.mask("Return in 7 weeks with Dr. Kim.") == "Return in 7 weeks with Dr. Kim." and deid.mask("Return in 48 hours with Dr. Kim.") == "Return in 48 hours with Dr. Kim."
     assert all(deid.mask(x) == x for x in ("Return in 3 months see Dr. Lee.", "Return in 4 weeks Dr. Kim.", "Return in 2 weeks CT orbits.", "Return in 3 months okay to drive.", "Follow up in 1 week post op Dr. Lee."))
-    assert all(deid.mask(f"She lives at {x}.") == "She lives at [ADDRESS]" for x in ("12 Old Mill Road", "14 Day Street", "5 Month Lane", "9 Days Court", "12 Day Drive", "12 Oak Ct", "7 Kings Way", "22 Day St", "310 Weeks Dr", "18 Day Lily Way", "77 Hour Glass Dr"))
+    assert all(deid.mask(f"She lives at {x}.") == "She lives at [ADDRESS]" for x in ("12 Old Mill Road", "14 Day Street", "5 Month Lane", "9 Days Court", "12 Day Drive", "12 Oak Ct", "7 Kings Way", "22 Day St", "310 Weeks Dr", "18 Day Lily Way", "77 Hour Glass Dr", "14 Day And Night Lane", "15 Minutes From Town Road", "12 Day At Rest Road"))
+    assert deid.mask("She lives in 12 Week Dr with her son. New address: in 30 Day Dr, Apt 4. They live up 9 Day Drive.") == "She lives in [ADDRESS] with her son. New address: in [ADDRESS], Apt 4. They live up [ADDRESS]"
 
 
 def test_said_to_the_assistant_and_made_into_a_note(env, h):

@@ -19,7 +19,7 @@ PATTERNS = [
     (r"\b\d{4}-\d{2}-\d{2}\b", "[DATE]"),
     (rf"\b{MONTHS}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}\b", "[DATE]"),
     (rf"\b\d{{1,2}}\s+{MONTHS}\s+\d{{4}}\b", "[DATE]"),
-    (r"\b(?!(?:(?<=\bin )|(?<=\bup )|(?<=\breturn )|(?<=\brtc )|(?<=\bafter ))\d{1,2} (?:more )?(?:days?|weeks?|wks?|months?|mos?|hours?|hrs?|years?|yrs?) (?:[A-Z][a-z]+ ){0,2}(?:dr|ct|drive|way)\b)\d+\s+(?!(?:more )?(?:days?|weeks?|wks?|months?|mos?|hours?|hrs?|years?|yrs?|minutes?) (?:with|to|by|for|and|at|in|from|after|before)\b)(?:[A-Z][a-z]+\s+){1,3}(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd|way|court|ct)\b\.?",
+    (r"\b\d+\s+(?:[A-Z][a-z]+\s+){1,3}(?:street|st|avenue|ave|road|rd|drive|dr|lane|ln|blvd|way|court|ct)\b\.?",
      "[ADDRESS]"),
     (r"\b(?:9\d|1[0-4]\d)[\s-]?(?:year|yr)s?[\s-]?old\b", "[AGE 90+]"),
     (r"\b(?:MRN|member|policy|account|acct)\s*(?:id|number|no\.?|#)?\s*:?\s*[\w-]*\d[\w-]*", "[ID]"),
@@ -101,6 +101,15 @@ _DO = (r"(?:order|refer|refill|renew|prescribe|start|begin|stop|discontinue|cont
 _ADDRESSED = re.compile(rf"(^|[.?!;\n]\s*)(?:(?:hey|ok|okay)[ ,]+)?charts?(?!\W*(?!\W|tell\b)(?:(?!\b(?:because|since|that|for)\b)[^.?!;,\n])*(?:\b(?:was|were|did|had|has been|stopped|started|missed|(?:19|20)\d\d)\b)|\s*[,.:]*\s*refer to [^?!;\n]{{0,40}}(?:[\'’]s (?:note|letter|report)))(?:\s*(?:[,.]+|:(?!\s*(?:start|begin|stop|discontinue|continue|resume|switch|change|increase|decrease|taper|refill|renew)\b))\s*(?=(?:(?:please|can you|could you|also|and|now|then)[ ,]+)*{_DO}\b)|\s+(?=(?:please )?{_DO} (?:an?|the|her|him|them|his|this|to|both|oct|visual|back)\b))(\w)", re.IGNORECASE)
 
 
+# "Return in 7 weeks with Dr. Kim" is a time, no street. Only behind a visit or an order, and never where somebody lives
+_IN_WEEKS = re.compile(r"\b(?:return|rtc|recheck|follow[- ]?up|see|back|book|schedule|appointment|visit|repeat|order|refer|oct|fields?|photos)\b(?:(?!\b(?:liv\w+|address|home|house|apt|apartment|moved|resid\w+|staying)\b)[^.?!;\n])*?\b(?:in|for|after|within) $", re.IGNORECASE)
+_WEEKS = re.compile(r"\d{1,2} (?:more )?(?:days?|weeks?|wks?|months?|mos?|hours?|hrs?|years?|yrs?)\b", re.IGNORECASE)
+
+
+def _address(m: re.Match) -> str:
+    return m[0] if _WEEKS.match(m[0]) and _IN_WEEKS.search(m.string[:m.start()]) and not re.match(r"[^.?!\n]*\b(?:apt|apartment|unit|suite)\b", m.string[m.end():], re.IGNORECASE) else "[ADDRESS]"
+
+
 def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
     out = _ADDRESSED.sub(lambda m: m[1] + m[2].upper(), unicodedata.normalize("NFC", text))
     for pat, tag in PATTERNS[:2]:  # e-mails/URLs first, before a name inside them is masked
@@ -119,5 +128,5 @@ def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
         for form in dob_forms(dob):
             out = re.sub(r"\b" + re.escape(form) + r"\b", "[DOB]", out, flags=re.IGNORECASE)
     for pat, tag in PATTERNS[2:]:
-        out = re.sub(pat, tag, out, flags=re.IGNORECASE)
+        out = re.sub(pat, _address if tag == "[ADDRESS]" else tag, out, flags=re.IGNORECASE)
     return out
