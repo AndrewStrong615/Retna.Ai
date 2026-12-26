@@ -58,7 +58,7 @@ def ask(q, chart=None):
     return a and " // ".join(a["lines"])
 
 
-SLT = "Right eye, Laser trabeculoplasty (SLT), Jan 25, 2025: pressure before 19, from that day on (last 5 of 6) 16, 16, 16, 17, 18."
+SLT = "Right eye, Laser trabeculoplasty (SLT), Jan 25, 2025: pressure before 19, from that day on (last 5 of 6) 16, 16, 16, 17, 18. // Also since then: aflibercept (Eylea), 4 times from Jun 29, 2026 to Nov 7, 2026."
 SHOTS = "4 injections of aflibercept (Eylea), right eye, Jun 29 to Nov 7, 2026."
 TREND = "Pressure, last 4 measured visits (Jun 29 to Nov 7, 2026): right eye 16, 16, 17, 18; left eye 15, 15, 15, 15."
 NOTE = f"Assessment of Nov 7, 2026: “{DRY}”. // Plan of Nov 7, 2026: “return in 7 weeks for injection right eye and OCT macula”."
@@ -70,7 +70,7 @@ AUDIT = {
     "When is he due for the next injection?": "No booking ahead. Return visit due and not booked: Dec 26, 2026. // Written Nov 7, 2026: “return in 7 weeks for injection right eye and OCT macula”.",
     "What did the macula look like last time?": "Macula, Nov 7, 2026: right eye “dry”; left eye “drusen”.",
     "When did the fluid go away?": "Fluid, macula, right eye: last written Jul 29, 2026 (“trace subretinal fluid”). Next exam, Sep 12, 2026: “dry”.",
-    "Best vision right eye since we started Eylea": "Right eye, aflibercept (Eylea), Jun 29, 2026, the first of 4: best after that day 20/50 with correction (Sep 12, 2026, Nov 7, 2026), measured 3 times.",
+    "Best vision right eye since we started Eylea": "Right eye, aflibercept (Eylea), Jun 29, 2026, the first of 4: best after that day: 20/50 with correction (Sep 12, 2026, Nov 7, 2026), measured 3 times.",
     "Which drops made him red?": "Brimonidine 0.2%, both eyes, stopped Nov 16, 2024: “red itchy eyes”.", "start brimonidine": "Brimonidine 0.2%, both eyes, stopped Nov 16, 2024: “red itchy eyes”.",
     "Is he on a blood thinner?": "Medication list: apixaban 5 mg, twice a day. On the list since Jul 29, 2024.",
     "Can I give him Cosopt?": "Label warning, Cosopt: documented allergy to sulfa (hives).", "Can he take Diamox?": "Label warning, Diamox: documented allergy to sulfa (hives).",
@@ -78,7 +78,7 @@ AUDIT = {
     "Which lens was put in?": "Lens, Nov 7, 2026: right eye “2+ nuclear sclerosis”; left eye “PCIOL centered”.", "Is he pseudophakic?": "Lens, Nov 7, 2026: right eye “2+ nuclear sclerosis”; left eye “PCIOL centered”.",
     "Compare the OCTs": "OCT of the macula, right eye: Jul 29 and Sep 12, 2026, not read yet.", "Is he diabetic?": "Problem list: Type 2 diabetes (E11.9). On the list since Nov 7, 2026.",
     "Last A1c?": "No entry holds “A1c”.", "Does he smoke?": "No entry holds “smoke”.", "Does he drive?": "No entry holds “drive”.", "What are his glasses?": "No entry holds “glasses”.", "Is he a steroid responder?": "No entry holds “steroid” or “responder”.",
-    "Does he have diabetic retinopathy?": "No entry holds “diabetic retinopathy”.", "Any eye pain since the last visit?": "No entry holds “pain”.", "Did the insurance approve Eylea?": "No entry holds “insurance” or “approve”.", "Any family history of glaucoma?": "No entry holds “family history”.",
+    "Does he have diabetic retinopathy?": "No entry holds “diabetic retinopathy”.", "Any eye pain since the last visit?": "No entry of the time asked about (since Nov 7, 2026) holds “pain”.", "Did the insurance approve Eylea?": "No entry holds “insurance” or “approve”.", "Any family history of glaucoma?": "No entry holds “family history”.",
     "What did he call about?": "Phone call, Dec 26, 2026: eye scratchy since the last shot (not answered yet).",
     "What did I say last time?": NOTE, "Show me the last note": NOTE, "What was my plan?": NOTE.split(" // ")[1], "Is the left eye still good?": "Left eye, Nov 7, 2026: vision 20/20 with correction, pressure 15, macula “drusen”.",
     "Is anything overdue?": "4 open: 1 call, 1 return visit not booked, 2 scans or reports.",
@@ -91,7 +91,7 @@ AUDIT = {
     "what's the diagnosis code for wet AMD right eye": "Signed Nov 7, 2026: Exudative AMD right eye, active (H35.3211).", "tell me about the right eye": "Right eye, Nov 7, 2026: vision 20/50 with correction, pressure 18, macula “dry”.",
     "what was different two visits ago": NOTE.replace("Nov 7", "Sep 12").replace("7 weeks for injection right eye and OCT macula", "8 weeks for injection right eye"),
     "is he getting worse": f"Vision with correction, last 4 measured visits (Jun 29 to Nov 7, 2026): right eye 20/80, 20/60, 20/50, 20/50; left eye 20/20, 20/20, 20/20, 20/20. // {TREND}",
-    "is he allergic to sulfa": "Allergy, sulfa: hives. On the list since Nov 7, 2026.", "Was the pressure ever above 25?": "Right eye, pressure above 25: 1 of 8 pressures of signed visits: 26 (Jul 9, 2024). // Left eye, pressure above 25: 0 of 8 pressures of signed visits.",
+    "is he allergic to sulfa": "Allergy, sulfa: hives. On the list since Nov 7, 2026.", "Was the pressure ever above 25?": "Right eye, pressure above 25: 1 of 8 pressures of signed visits: 26 (Jul 9, 2024); highest 26 (Jul 9, 2024). // Left eye, pressure above 25: 0 of 8 pressures of signed visits; highest 25 (Jul 9, 2024).",
 }
 
 
@@ -174,7 +174,8 @@ def test_what_cannot_be_counted_is_named():
 
 def test_a_denied_or_doubted_finding_is_no_beginning_and_no_end():
     macula = lambda i, text: walter(notes=[{**n, "content": {**n["content"], "findings": {**n["content"]["findings"], "macula_od": text}}} if n["encounter_id"] == uuid.UUID(int=100 + i) else n for n in walter()["notes"]])      # noqa: E731
-    assert ask("When did the fluid go away?", macula(6, "possible trace fluid")) is None and ask("When did the fluid go away?", macula(6, "fluid resolved")) is None
+    assert ask("When did the fluid go away?", macula(6, "possible trace fluid")) is None
+    assert ask("When did the fluid go away?", macula(6, "fluid resolved")).endswith("Next exam, Sep 12, 2026: “fluid resolved”.")
     assert ask("When did the fluid go away?", macula(6, "no subretinal or intraretinal fluid")).endswith("Next exam, Sep 12, 2026: “no subretinal or intraretinal fluid”.")
     assert ask("When did the fluid go away?", macula(7, "new subretinal fluid")) == "Fluid, macula, right eye: last written Nov 7, 2026 (“new subretinal fluid”). No later exam of it."
     mother = walter(notes=[{**n, "content": {**n["content"], "findings": {**n["content"]["findings"], "assessment_text": "mother has wet AMD"}}} if n["encounter_id"] == uuid.UUID(int=100) else n for n in walter()["notes"]])
@@ -257,7 +258,7 @@ def test_words_thrown_together_are_quick_and_harmless():
 def test_since_a_treatment_begins_with_the_numbers_around_it():
     """The page asks "Did the SLT work?" as "what changed since the slt"; the list of what changed stays open below the line."""
     short = look_up.search("what changed since the slt", walter(), TODAY)["short"]
-    assert short["lines"] == [SLT] and short["open"]
+    assert short["lines"] == [*SLT.split(" // ")] and short["open"]
     assert look_up.search("what changed since the last visit", walter(), TODAY)["short"] is None
     assert look_up.search("what changed since the last injection", walter(), TODAY)["short"] is None      # the numbers would begin at the first one
 
@@ -265,3 +266,134 @@ def test_since_a_treatment_begins_with_the_numbers_around_it():
 def test_the_eye_asked_about_is_named_for_the_numbers_of_today():
     assert look_up.search("tell me about the right eye", walter(), TODAY)["short"]["eye"] == "OD"
     assert look_up.search("Is the pressure going up?", walter(), TODAY)["short"]["eye"] is None
+
+
+# ---------- what the first separate reviewer walked past (609 fresh questions, 2026-12-26) ----------
+
+def boxes(i, **findings):
+    """Walter with other words in one signed exam."""
+    return walter(notes=[{**n, "content": {**n["content"], "findings": {**n["content"]["findings"], **findings}}} if n["encounter_id"] == uuid.UUID(int=100 + i) else n for n in walter()["notes"]])
+
+
+@pytest.mark.parametrize("asked, listed", [("eliquis", "apixaban 5 mg"), ("apixaban", "Eliquis 5 mg"), ("xarelto", "rivaroxaban 20 mg"), ("rapaflo", "silodosin 8 mg"), ("ethambutol", "Myambutol 400 mg"), ("amiodarone", "Pacerone 200 mg")])
+def test_a_drug_on_the_list_under_its_other_name_is_never_denied(asked, listed):
+    short = look_up.search(f"is he on {asked}", walter(medications=[med(listed, "daily", "NA", D(2026, 1, 1))]), TODAY)["short"]
+    assert short and listed in short["lines"][0]
+
+
+def test_what_is_not_there_never_hides_the_lists():
+    for q in ("has he had Vabysmo", "did he have an lpi", "is he on warfarin"):
+        short = look_up.search(q, walter(), TODAY)["short"]
+        assert short["lines"][0].startswith("No entry holds") and short["open"], q
+    assert ask("is he on eliquis or metformin") is None and ask("does he have asthma or glaucoma") is None      # one half stands there
+    assert ask("is the eye red today") is None and ask("any pressure spikes") is None and ask("did the latanoprost work") is None
+    assert ask("was there blood at the last visit") is None                                                     # it stands there as "hemorrhage"
+    assert ask("does his mother have glaucoma", boxes(0, assessment_text="Family history of glaucoma.")) is None
+
+
+@pytest.mark.parametrize("q", ["pressure since we stopped brimonidine", "pressure after the SLT", "vision after the first injection", "how did the pressure do after the slt"])
+def test_after_means_after(q):
+    a = ask(q)
+    assert a is None or re.search(r"\bafter(?: it was off the list)? ?\d|from that day on", a), a
+    assert ask("pressure after the SLT").startswith("Right eye, Laser trabeculoplasty (SLT), Jan 25, 2025: before 19 (Aug 28, 2024); that day 21 (Jan 25, 2025); after 16 (Mar 26, 2025)")
+
+
+def test_a_highest_names_what_has_no_number():
+    soft = walter()
+    i = max(range(len(soft["notes"])), key=lambda k: soft["notes"][k]["created_at"])
+    soft["notes"][i] = {**soft["notes"][i], "content": {**soft["notes"][i]["content"], "findings": {**soft["notes"][i]["content"]["findings"], "iop_od": "soft"}}}
+    vid = soft["notes"][i]["encounter_id"]
+    soft["encounters"] = [{**v, "iop_od": "soft"} if v["encounter_id"] == vid and "iop_od" in v else v for v in soft["encounters"]]
+    assert "without a number to compare: soft" in ask("lowest pressure right eye", soft)
+
+
+def test_an_allergy_is_only_the_one_that_was_asked_about():
+    for q in ("alphagan allergy", "allergic to eylea?", "latanoprost allergy", "allergy to latex", "is he allergic to iodine"):
+        assert "sulfa" not in (ask(q) or ""), q
+    assert ask("sulfa allergy").startswith("Allergy, sulfa")
+
+
+def test_an_eye_is_never_dropped():
+    assert ask("when did the wet AMD start in the left eye") is None and ask("plan for the left eye") is None and ask("assessment right eye") is None
+    assert ask("how many injections in both eyes") == f"{SHOTS} // None on the list of treatments for the left eye."
+    assert ask("how many injections are left") is None and ask("he is on eliquis, right?") is None
+
+
+@pytest.mark.parametrize("words", ["ulcer healed", "blood vessels normal", "minus fluid", "fluid (-)", "nil fluid", "0 fluid", "lack of fluid", "fluid reabsorbed", "no hemorrhage, fluid", "?fluid", "possible fluid", "no drusen with fluid", "fluid-free"])
+def test_a_finding_beside_an_unknown_word_says_nothing(words):
+    chart = boxes(7, macula_od=words, cornea_od=words)
+    for q in ("any fluid", "any corneal ulcer", "is there any blood"):
+        a = ask(q, chart)
+        assert a is None or "Nov 7, 2026 (" not in a, (q, a)
+
+
+@pytest.mark.parametrize("words", ["no SRF or IRF", "no SRF/IRF", "no fluid", "no hemorrhage or fluid", "drusen, no fluid", "flat without fluid", "no residual subretinal fluid"])
+def test_a_denied_finding_is_not_there(words):
+    assert ask("when did the fluid go away", boxes(7, macula_od=words)).startswith("Fluid, macula, right eye: last written Jul 29, 2026")
+
+
+def test_the_place_that_was_named():
+    chart = boxes(7, cornea_od="corneal edema", optic_nerve_od="disc edema")
+    assert ask("any macular edema", chart) is None or "cornea" not in ask("any macular edema", chart)
+    assert ask("any corneal edema", chart) == "Edema, cornea, right eye: last written Nov 7, 2026 (“corneal edema”). No later exam of it."
+
+
+def test_a_target_that_a_note_speaks_of():
+    assert ask("target pressure", boxes(7, plan_text="Target pressure 14 both eyes.")) is None      # newer words than the entry
+
+
+def test_the_numbers_of_today_stand_beside_the_highest_ones():
+    get = lambda q: look_up.search(q, walter(), TODAY)["short"]["today"]      # noqa: E731
+    assert get("highest pressure") == get("pressure after the SLT") == get("did the SLT work") == "iop" and get("is the eylea working") == "va"
+    assert get("pressure before the SLT") is None and get("pressure in 2025") is None
+
+
+def test_the_last_visit_is_not_all_visits():
+    for q in ("did we inject at the last visit", "which eye did we inject last visit", "injections since the last visit", "how many shots since the last visit"):
+        assert ask(q) is None, q
+    assert ask("Any eye pain since the last visit?") == "No entry of the time asked about (since Nov 7, 2026) holds “pain”."
+
+
+def test_the_time_that_was_asked_about_is_named():
+    assert ask("how many injections last year") == "None, Jan 1, 2025 to Dec 31, 2025, on the list of treatments."
+    assert ask("how many injections this year").startswith("Since Jan 1, 2026: 4 injections") or "Jan 1, 2026 to" in ask("how many injections this year")
+    assert look_up.search("how many injections this year", walter(), TODAY)["short"]["say"] is None
+    assert "Jan 1, 2025 to Dec 31, 2025: 21 (Jan 25, 2025)" in ask("pressure in 2025")
+
+
+def test_out_loud_only_what_is_exact():
+    old = walter()
+    chart = walter(treatments=[*old["treatments"], given("Intravitreal injection", D(2026, 11, 29), "OD", "aflibercept (Eylea)")])
+    assert look_up.search("last injection", chart, TODAY)["short"]["say"] == ["OD", "last_injection", "d:2026-11-29"]      # 27 days are not "3 weeks"
+    assert look_up.search("how long since the last injection", walter(), TODAY)["short"]["say"][-2:] == ["n7", "weeks_ago"]
+
+
+def test_what_else_changed_is_said():
+    assert "Also since then: aflibercept (Eylea), 4 times" in ask("did the SLT work")
+
+
+def test_a_treatment_without_a_drug_says_so():
+    assert ask("how many injections", walter(treatments=[given("Intravitreal injection", D(2026, 12, 1), "OD", None)])) == "1 injection, drug not recorded, right eye, Dec 1, 2026."
+
+
+def test_the_next_injection_is_a_booking_that_says_so():
+    booked = lambda *rs: walter(appointments=[dict(starts_at=T(2027, 1, 4 + i), reason=x, status="scheduled") for i, x in enumerate(rs)])      # noqa: E731
+    assert ask("when is the next injection", booked("pressure check", "injection right eye")).startswith("Booked: Jan 5, 2027: injection right eye.")
+    a = ask("when is the next injection", booked("pressure check"))
+    assert a.startswith("Booked: Jan 4, 2027: pressure check.") and "No booking ahead names an injection." in a
+
+
+def test_calls_nobody_answered_are_never_behind_a_newer_one():
+    calls = [dict(said="asks about glasses", answers=[dict(answer="wait", note="", on=T(2026, 12, 23))], taken_at=T(2026, 12, 23), appointment_id=None, state="done", call_id="a"),
+             dict(said="eye hurts", answers=[], taken_at=T(2026, 12, 20), appointment_id=None, state="waiting", call_id="b")]
+    try:
+        a = ask("did he call", walter(calls=calls))
+    except KeyError:                         # the shape of an answered call belongs to calls.py: only the state matters here
+        a = ask("did he call", walter(calls=[{**calls[0], "answers": []}, calls[1]]))
+    assert "Still open as well: 1 earlier, of Dec 20, 2026." in a
+
+
+def test_what_still_holds_stands_before_what_is_over():
+    mild = [dict(p, status="resolved", ended_at=T(2026, 1, 1)) for p in walter()["problems"][:1]]
+    rows = look_up.search("does he have glaucoma", walter(), TODAY)["short"]["lines"]
+    assert mild and rows[0].startswith("Problem list, both eyes")

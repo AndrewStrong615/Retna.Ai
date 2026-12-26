@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-from . import cds, diagnoses, kinds, look_up, over_time, story, worked_out
+from . import cds, kinds, look_up, over_time, pressure, story, worked_out
 from .look_up import _day, _on
 
 I = re.I
@@ -43,6 +43,8 @@ class _Q:
             if rx.search(t):
                 self.eye, t = eye if self.eye is None else "OU", rx.sub(" ", t)
         self.text = " ".join(re.sub(r"[^a-z0-9%/'.+ -]+", " ", t.lower()).split())
+        self.both = self.eye == "OU"        # "in both eyes": an eye that has none is named as well
+        self.when = _when(self) if self.dated else ""
         self.eyes = [self.eye] if self.eye in ("OD", "OS") else ["OD", "OS"]
 
     def only(self, topic: str | re.Pattern, extra: str = "") -> re.Match | None:
@@ -52,6 +54,11 @@ class _Q:
             return None
         rest = re.findall(r"[a-z0-9][a-z0-9'/.+-]*", rx.sub(" ", self.text))
         return m if all(w in _ASK or w in extra.split() for w in rest) else None
+
+
+def _when(q) -> str:
+    """The stretch of time that was asked about, in days."""
+    return f"{_on(q.since)} to {_on(q.until)}" if q.since and q.until and q.since != q.until else f"since {_on(q.since)}" if q.until is None else f"until {_on(q.until)}" if q.since is None else _on(q.since)
 
 
 class _Chart:
@@ -131,7 +138,7 @@ def _events(c: _Chart, kind: str, drug: str | None, eye: str) -> tuple[list[dict
 
 
 def _named(name: str) -> str:
-    return re.sub(r"^Intravitreal injection: ", "", name)
+    return re.sub(r"^Intravitreal injection: ", "", name) if ": " in name else "drug not recorded" if name.startswith("Intravitreal injection") else name
 
 
 def _told(eye: str, events: list[dict], shots: bool) -> str:
@@ -143,17 +150,18 @@ def _told(eye: str, events: list[dict], shots: bool) -> str:
     if shots:
         what = f"{n} injection{'' if n == 1 else 's'}"
         if len(by) == 1:
-            return f"{what} of {_named(first)}, {EYE[eye]}, {_span(days[0], days[-1])}."
+            return f"{what}{', ' if _named(first) == 'drug not recorded' else ' of '}{_named(first)}, {EYE[eye]}, {_span(days[0], days[-1])}."
         return f"{what}, {EYE[eye]}, {_span(days[0], days[-1])}: {', '.join(f'{len(d)} {_named(k)}' for k, d in by.items())}."
     return " ".join(f"{_cap(k)}, {EYE[eye]}, {_on(d[0]) if len(d) == 1 else f'{len(d)} times: {_days(d)}'}." for k, d in by.items())
 
 
 def _ago(on: dt.date, today: dt.date) -> tuple[str, list[str]]:
+    """In words, and out loud: only what is exact ("3 weeks" for 27 days is not)."""
     n = (today - on).days
     if n < 14:
         return f"{n} day{'' if n == 1 else 's'}", [f"n{n}", "day_ago" if n == 1 else "days_ago"]
     weeks, rest = divmod(n, 7)
-    return f"{weeks} weeks" + (f" and {rest} day{'' if rest == 1 else 's'}" if rest else ""), [f"n{weeks}", "weeks_ago"]
+    return f"{weeks} weeks" + (f" and {rest} day{'' if rest == 1 else 's'}" if rest else ""), [f"n{weeks}", "weeks_ago"] if not rest and n <= 182 else []
 
 
 def _which(q: _Q) -> tuple[str, str | None, str] | None:
@@ -171,18 +179,21 @@ def _treatments(q: _Q, c: _Chart, out: dict):
     long = re.search(r"\bhow long\b|\bhow many (?:days|weeks|months|years)\b", q.text)
     if long and not re.search(r"\b(?:since|ago)\b", q.text) or re.search(r"\b(?:next|before|until)\b", q.text) and not re.search(r"\bbefore$", q.text):
         return None                          # "how long did the injection last", "when is the next one"
+    if re.search(r"\b(?:how many|any|more)\b.*\bleft$|^(?:injections?|shots?|treatments?|lasers?) left$", q.whole):
+        return None                          # "how many injections are left": the left eye, or still to come?
     per, unsure, all_ = {}, [], 0
     for eye in ("OD", "OS"):
         events, maybe = _events(c, kind, drug, eye)
         all_ += len(events) + len(maybe)
         inside = lambda e: (q.since is None or e["on"] >= str(q.since)) and (q.until is None or e["on"] <= str(q.until))      # noqa: E731
-        per[eye], unsure = [e for e in events if inside(e)], unsure + [m for m in maybe if m not in unsure and inside(m)]
+        per[eye] = [e for e in events if inside(e)]
+        unsure += [(eye, m) for m in maybe if eye in q.eyes and inside(m) and not any(m == x for _, x in unsure)]
     if not all_:
         return _none_given(q, c, out, kind, drug)
     if len(unsure) > 2:
         return None
     here = [e for e in q.eyes if per[e]]
-    of_time = (f" from {_on(q.since)}" if q.since else "") + (f" until {_on(q.until)}" if q.until else "")
+    of_time = f", {q.when}," if q.dated else ""
     lines, say = [], []
     if not here:
         lines.append(f"None{of_time} on the list of treatments{f' for the {EYE[q.eye]}' if q.eye in ('OD', 'OS') else ''}.")
@@ -194,20 +205,22 @@ def _treatments(q: _Q, c: _Chart, out: dict):
         if one and not long:
             k = 0 if one[0] == "first" else -1
             on = dt.date.fromisoformat(events[k]["on"])
-            lines.append(f"{'First' if k == 0 else 'Last'}{' injection' if shots else ''}: {EYE[eye]}, {_named(events[k]['name'])}, {_on(on)} ({_ago(on, c.today)[0]} ago){f'. {len(events)} in all' if len(events) > 1 else ''}.")
+            lines.append(f"{'First' if k == 0 else 'Last'}{' injection' if shots else ''}: {EYE[eye]}, {_named(events[k]['name'])}, {_on(on)} ({_ago(on, c.today)[0]} ago){f'. {len(events)} {f"in the time asked about ({q.when})" if q.dated else "in all"}' if len(events) > 1 or q.dated else ''}.")
             say += [eye, "last_injection", f"d:{on}"] if shots and k else [eye, "laser", f"d:{on}"] if kind in _LASERS else ["on_screen"]
         elif long:
             text, clips = _ago(last, c.today)
             lines.append(f"{text} since the last {'injection' if shots else 'one'}: {EYE[eye]}, {_named(events[-1]['name'])}, {_on(last)}.")
             say += [eye, "last_injection", f"d:{last}", *clips] if shots else [eye, "laser", f"d:{last}", *clips] if kind in _LASERS else ["on_screen"]
         else:
-            lines.append(_told(eye, events, shots))
+            lines.append(f"{_cap(q.when)}: {_told(eye, events, shots)}" if q.dated else _told(eye, events, shots))
             if shots:
                 say += [f"n{len(events)}", "injection" if len(events) == 1 else "injections", eye, "last_injection", f"d:{last}"]
             else:
                 say += [x for e in events for x in (eye, "laser", f"d:{e['on']}")] if kind in _LASERS and len(events) < 3 else ["on_screen"]
-    lines += [f"Also on file: {_named(m['name'])}, {_on(dt.date.fromisoformat(m['on']))}." for m in unsure]
-    return lines, None if unsure or "on_screen" in say or not here else say
+    if q.both and len(here) == 1:
+        lines.append(f"None on the list of treatments for the {EYE['OS' if here == ['OD'] else 'OD']}.")
+    lines += [f"Also on file: {_named(m['name'])}{'' if 'eye not recorded' in m['name'] else ', ' + EYE[e]}, {_on(dt.date.fromisoformat(m['on']))}." for e, m in unsure]
+    return lines, None if unsure or "on_screen" in say or not here or q.both or q.dated else say
 
 
 _IMPLANT = re.compile(r"\b(?:PC|AC|SC)?[- ]?IOLs?\b|\bPCIOL|\bpseudophak|\bimplant|\bartificial lens|\bintraocular lens", I)
@@ -304,7 +317,7 @@ def _since_then(q: _Q, c: _Chart, out: dict):
     if re.search(r"\bbefore\b", q.text) and (w := _which(q)) and q.only(w[2], "bad good before first last started treatment treatments worse"):
         said = {"shot": "injection"}.get(w[0], w[1] or w[0])
         text = f"vision before the {'last' if re.search(r'last', q.text) else 'first'} {said}"
-        return _blocks(q, c, worked_out.work_out(text, q.eye, None, None, c.rows, c.today), ("Before", "That day"))
+        return _blocks(q, c, worked_out.work_out(text, q.eye, None, None, c.rows, c.today), True)
     m = re.search(r"\b(?:doing|responding|respond|responded|response)\b.*\b(?:on|to|with|since|after)\b|\b(?:did|does|is|has|are|do)\b.*\b(?:work|works|working|worked|help|helps|helping|helped)\b|\btrend\b.*\bsince\b|\bsince\b", q.text)
     if not m or not (w := _which(q)):
         return None
@@ -312,7 +325,7 @@ def _since_then(q: _Q, c: _Chart, out: dict):
     if not q.only(rf"{w[2]}|{_PRESSURE}|{_VISION}", "doing responding respond responded response work works working worked help helps helping helped trend since after started start first treatment treatments well over time changed change"):
         return None
     kind, drug, _w = w
-    lines, used = [], False
+    lines, used, also = [], False, []
     for eye in q.eyes:
         events, maybe = _events(c, kind, drug, eye)
         if maybe:
@@ -335,29 +348,62 @@ def _since_then(q: _Q, c: _Chart, out: dict):
         c.used += [v["visit"] for v in (*before, *after[-5:])]
         many = f"{'pressure' if iop else 'vision'}{f' before {before[0][key]},' if before else ''} from that day on {f'(last 5 of {len(after)}) ' if len(after) > 5 else ''}{', '.join(str(v[key]) for v in after[-5:])}"
         lines.append(f"{_cap(of)}: {many}.")
+        also += [x for x in worked_out._else(c.data[eye], {**events[0], "until": None}, None) if _named(events[0]["name"]) not in x and x not in also]
         used = True
-    return (lines, None) if used else None
+    if not used or q.both and len(lines) < 2:
+        return None
+    return [*lines, *_also(also)], None, "iop" if iop else "va"
 
 
-def _blocks(q: _Q, c: _Chart, worked: dict | None, begin: tuple = ()):
-    """What worked_out.py counted, its first line for each eye and event."""
-    if not worked or worked["star"]:
+def _also(others: list[str]) -> list[str]:
+    """What else changed in that time: a number never stands there as if one treatment alone had made it."""
+    if not others:
+        return []
+    line = f"Also since then: {'; '.join(re.sub('^Intravitreal injection: ', '', x) for x in others)}."
+    return [line if len(line.split()) <= 25 else f"{len(others)} other changes of treatment since then stand below."]
+
+
+def _label(line: str) -> str:
+    """"Before: 19" -> "before 19"; "Highest after that day: 18" keeps its colon."""
+    return re.sub(r"^([A-Z][A-Za-z ]*)(:| at )", lambda m: m[1].lower() + (m[2] if m[2] != ":" or " " in m[1] and m[1] != "That day" else ""), line)
+
+
+def _blocks(q: _Q, c: _Chart, worked: dict | None, early: bool = False):
+    """What worked_out.py counted, whole: the numbers before, that day and after, and those that have no place in an order ("soft"). Too long for here: no line."""
+    if not worked or worked["star"] or q.both and len(worked["eyes"]) < 2:
         return None                          # a number of a corrected note: with its star below
-    lines = []
+    lines, peak = [], re.search(r"\b(?:highest|lowest|best|worst|max|maximum|min|minimum|peak|how high|how low)\b", q.text)
     for e in worked["eyes"]:
         for b in e["blocks"]:
-            mine = [x for x in b["lines"] if x.startswith(begin)] if begin else b["lines"][:1]
+            mine, also = [x for x in dict.fromkeys(b["lines"]) if not x.startswith("Also ")], [x for x in b["lines"] if x.startswith("Also ")]
+            if any(x.startswith(("Not counted", "When it was begun")) for x in mine):
+                return None
+            if peak:
+                mine = [x for x in mine if re.match(rf"(?:{'|'.join(worked_out._WORDS.values())}|Without a number|Not measured)", x)]
+                word = next((w for w in ("highest", "lowest", "best", "worst") if w[:3] in peak[0].lower()), "highest" if peak[0].lower() in ("peak", "max", "maximum") else "lowest")
+                mine = [x for x in mine if not re.match("|".join(worked_out._WORDS.values()), x) or x.lower().startswith(word)]
+                if mine and re.match("Pressure|Vision", b["title"]) and not any(x.startswith("Without") for x in mine):      # "soft" has no place in an order: named, never left out
+                    m = worked["of"]
+                    seen = [v for v in c.data[e["eye"]]["visits"] if (q.since is None or v["on"] >= str(q.since)) and (q.until is None or v["on"] <= str(q.until))]
+                    mine += [worked_out._no_number(odd)] if (odd := worked_out._odd(worked_out._values(seen, m), m)) else []
+            elif early:
+                mine = [x for x in mine if x.startswith(("Before", "That day", "Without a number"))]
+            if mine and all("not measured" in x for x in mine):
+                return None
             if mine:
-                title = re.sub(r"^Intravitreal injection: |^Pressure of the signed visits$|^Vision of the signed visits$", "", b["title"])
-                lines.append(f"{_cap(EYE[e['eye']])}{', ' + re.sub('^Pressure', 'pressure', title) if title else ''}: {'; '.join(re.sub(r'^([A-Z][A-Za-z ]*):', lambda m: m[1].lower(), x) for x in mine)}.")
-    return (lines, None) if 0 < len(lines) <= 3 else None
+                title = re.sub(r"^Intravitreal injection: |^(?:Pressure|Vision) of the signed visits$", "", b["title"]).replace("of that time", q.when)
+                title = re.sub("^(Pressure|Vision)", lambda m: m[1].lower(), title)
+                lines.append(f"{_cap(EYE[e['eye']])}{', ' + title if title else ''}: {'; '.join(_label(x) for x in mine)}.".replace(" of that time", ""))
+                if also and not early:
+                    lines += [x for x in _also([x for x in also[0].split(": ", 1)[1].split("; ") if b["title"].split(",")[0].split(": ")[-1] not in x]) if x not in lines]
+    return (lines, None, worked["of"] if worked["of"] and not early and (q.until is None or q.until >= c.today) else None) if 0 < len(lines) <= 5 and _words(lines) <= MOST_WORDS else None
 
 
 def _worked(q: _Q, c: _Chart, out: dict):
     if not out.get("worked") or q.today:
         return None
-    form = "apart" if any(re.match(r"\d+ .*into this eye", b["title"]) for e in out["worked"]["eyes"] for b in e["blocks"]) else ""
-    return None if form or re.search(r"\b(?:and|between|during|on|while)\b", q.text) else _blocks(q, c, out["worked"], ("Before", "That day") if re.search(r"\b(?:before|prior)\b", q.text) and not re.search(r"\b(?:best|worst|highest|lowest)\b", q.text) else ())
+    form = "apart" if any(re.match(r"\d+ injections?\b|No injection", b["title"]) for e in out["worked"]["eyes"] for b in e["blocks"]) else ""
+    return None if form or re.search(r"\b(?:and|between)\b", q.text) else _blocks(q, c, out["worked"], bool(re.search(r"\b(?:before|prior|pre)\b", q.text)))
 
 
 # ---------- the boxes of the exam ----------
@@ -398,9 +444,34 @@ def _box(q: _Q, c: _Chart, out: dict):
     return (lines, None, None, {"title": m[0], "rows": rows} if len({r["on"] for r in rows}) > 1 else None) if lines else None
 
 
-_FIND = [("fluid", r"(?:(?:sub-?retinal|intra-?retinal|retinal|macular) )?fluid|srf|irf", r"fluid|SRF|IRF"), ("hemorrhage", r"ha?emorrhages?|bleed(?:ing)?|blood", r"ha?emorrhag\w*|heme|blood\w*|bleed\w*"), ("edema", r"(?:macular |corneal )?(?:edema|swelling)|cme|dme", r"o?edema\w*|CME|DME|swell\w*|swollen"),
-         ("cells", r"cells?", r"cells?"), ("flare", r"flare", r"flare"), ("ulcer", r"(?:corneal )?ulcer", r"ulcer\w*"), ("infiltrate", r"infiltrates?", r"infiltrat\w*"), ("staining", r"stain(?:ing)?", r"stain\w*"), ("dendrite", r"dendrites?", r"dendrit\w*")]
+_FIND = [("fluid", r"(?:(?:retinal|macular) )?fluid", r"(?:(?:sub|intra)-?retinal )?fluid|SRF|IRF"), ("hemorrhage", r"ha?emorrhages?|bleed(?:ing)?|blood", r"ha?emorrhag(?:es?|ic)|heme|blood|bleed(?:ing)?"), ("edema", r"(?:macular |corneal )?(?:edema|swelling)|cme|dme", r"o?edema(?:tous)?|CME|DME|swelling|swollen"),
+         ("cells", r"cells?", r"cells?"), ("flare", r"flare", r"flare"), ("ulcer", r"(?:corneal )?ulcer", r"ulcers?"), ("infiltrate", r"infiltrates?", r"infiltrates?"), ("staining", r"stain(?:ing)?", r"stain(?:ing|s)?"), ("dendrite", r"dendrites?", r"dendrites?")]
+_ANY = "|".join(f[2] for f in _FIND)
+# words that may stand beside a finding and leave it what it is; any other word ("healed", "vessels", "possible", "minus") and nobody can tell
+_BESIDE = r"trace|tr|rare|few|some|mild|moderate|severe|small|large|tiny|dense|scattered|persistent|residual|recurrent|cystoid|macular|corneal|retinal|sub-?retinal|intra-?retinal|foveal|subfoveal|central|paracentral|peripheral|superior|inferior|nasal|temporal|dot|blot|flame|punctate|epithelial|stromal|active|new|increased|decreased|improved|improving|stable|unchanged|less|more|right|left|eye|and|or|with|of|the|in|at|on|od|os|ou|[1-4]\+|[1-9]|x|mm|oct|exam|drusen|exudates?|ped"
+_THERE = re.compile(rf"(?:(?:{_BESIDE}|{_ANY})(?:\s+|/|$))+", I)
+_GONE = re.compile(rf"(?:(?:no|without)\s+(?:(?:{_BESIDE}|{_ANY})(?:\s+|/|$))+|(?:(?:{_BESIDE}|{_ANY})\s+)+(?:resolved|gone|absent))", I)
 _DOUBT = re.compile(r"\b(?:no|not|non|without|w/o|resolv\w*|gone|den(?:y|ies|ied)|negative|absent|free|never|neg|possible|possibly|probable|suspect\w*|question\w*|if|rule|ruled|r/o|risk|watch|versus|vs|history|hx|prior|previous\w*|old|less|clear\w*)\b|\?", I)
+_KIN = re.compile(r"\b(?:mothers?|fathers?|moms?|dads?|parents?|family|brothers?|sisters?|siblings?|aunts?|uncles?|grand\w+|sons?|daughters?|cousins?|relatives?|wife|husband|twin|fhx?|maternal|paternal)\b", I)
+
+
+def _holds(rx: re.Pattern, text: str) -> bool | None:
+    """Does this text say that the finding is there? None: nobody can tell."""
+    found = False
+    for sentence in re.split(r"[.;\n]+(?=\s|$)", text):
+        absent = False
+        for part in re.split(r",|\bbut\b|\s(?=(?:no|without)\s)", sentence):
+            part = part.strip()
+            if not rx.search(part):
+                absent = absent or bool(re.match(r"(?:no|without)\b", part, I))
+                continue
+            if _GONE.fullmatch(part):
+                absent = True
+            elif absent or not _THERE.fullmatch(part):
+                return None
+            else:
+                found = True
+    return found
 
 
 def _finding(q: _Q, c: _Chart, out: dict):
@@ -409,13 +480,14 @@ def _finding(q: _Q, c: _Chart, out: dict):
     if not f or q.dated or not c.pages:
         return None
     name, _, words = f
-    rx, none = re.compile(rf"\b(?:{words})\b", I), re.compile(rf"\bno (?:(?:sub-?retinal|intra-?retinal|retinal|macular|corneal|sub|intra|active|new|more|residual|and|or) |[,/] ?){{0,3}}(?:{words})\b", I)
-    has = lambda text: None if rx.search(rest := none.sub(" ", text)) and _DOUBT.search(rest) else bool(rx.search(rest))      # noqa: E731  # None: nobody can tell
+    rx = re.compile(rf"\b(?:{words})\b", I)
+    has = lambda text: _holds(rx, text)      # noqa: E731
+    place = {"Macula"} if re.search(r"\b(?:macul\w*|cme|dme)\b", q.text) else {"Cornea"} if re.search(r"\b(?:cornea\w*|ulcer|infiltrates?|stain\w*|dendrites?)\b", q.text) else {"Macula", "Vessels", "Periphery"} if re.search(r"\bretinal?\b", q.text) else {"Anterior chamber"} if name == "flare" else None
     exam = {label for _, label in look_up.letters.EXAM}
     elsewhere = [(e.on, has(e.text)) for v, es, fixes in c.pages for e in (*es, *(look_up.Entry("Correction", x["text"], v["date_of_service"]) for x in fixes)) if e.title not in exam] + [(e.on, has(e.text)) for e in look_up._of_chart(c.rows, c.today) if not e.title.startswith("Problem")]
     first, lines = bool(re.search(r"\b(?:first|start\w*|beg[ai]n|appear\w*)\b", q.text)), []
     for eye in q.eyes:
-        for label in sorted(exam):
+        for label in sorted(exam & place if place else exam):
             seen = list(reversed(c.boxes(label, eye)))
             told = [has(text) for _, text, _v in seen]
             if None in told:
@@ -429,7 +501,7 @@ def _finding(q: _Q, c: _Chart, out: dict):
             then = seen[k + 1] if not first and k + 1 < len(seen) else None
             c.used += [vid, *([then[2]] if then else [])]
             lines.append(f"{_cap(name)}, {label.lower()}, {EYE[eye]}: {'first' if first else 'last'} written {_on(on)} (“{text}”)." + ("" if first else f" Next exam, {_on(then[0])}: “{then[1]}”." if then else " No later exam of it."))
-    return (lines, None) if 0 < len(lines) <= 3 else None
+    return (lines, None) if 0 < len(lines) <= 3 and not (q.both and len(lines) < 2) else None
 
 
 def _eye(q: _Q, c: _Chart, out: dict):
@@ -497,10 +569,10 @@ def _medicine(q: _Q, c: _Chart, out: dict):
         if rows and len(rows) <= 3:
             return [f"{r['title']}: {r['text']}." for r in rows], None
     if word in q.text and q.only(re.escape(word), "allergic allergy allergies reaction reactions react reacts reacted") and "allerg" in q.text:
-        rows = [r for r in out["chart"] if r["title"] == "Allergy" and r["marks"]]
+        rows = [r for r in out["chart"] if r["title"] == "Allergy" and any(a < len(re.split(r"[:.]", r["text"])[0]) for a, _ in r["marks"])]      # the substance itself, not the "hives" behind it
         return ([f"Allergy, {r['text']}." for r in rows], None) if rows and len(rows) <= 3 else None
     if word in q.text and q.only(re.escape(word), "a history problem problems list known diagnosed disease") and not re.search(r"\bon\b", q.text):
-        rows = [r for r in out["chart"] if r["title"].startswith("Problem list")]
+        rows = sorted((r for r in out["chart"] if r["title"].startswith("Problem list")), key=lambda r: "over" in r["title"])
         if rows and len(rows) <= 3 and (not out["visits"] or any(not r["other"] for r in rows)):
             return [f"{r['title']}: {r['text']}." for r in rows], None
     return None
@@ -523,12 +595,23 @@ def _may(q: _Q, c: _Chart, out: dict):
 
 # ---------- what is ahead, what was said ----------
 
+_THING = [("an injection", r"injections?|shots?|inject"), ("an OCT", r"octs?"), ("a visual field", r"(?:visual )?fields?(?: tests?)?|hvfs?|vfs?"), ("an operation", r"(?:cataract )?(?:surger(?:y|ies)|operations?)"), ("a laser", r"lasers?|slt|yag|lpi")]
+_COMING = "next upcoming future coming appointment appointments visit visits booking bookings booked scheduled schedule follow follow-up followup up return returning back come due need needs should will must supposed to be seen ahead set recall recalls"
+
+
 def _ahead(q: _Q, c: _Chart, out: dict):
     if (out.get("kind") or {}).get("key") != "ahead":
         return None
+    thing = next((x for x in _THING if re.search(rf"\b(?:{x[1]})\b", q.text, I)), None)
+    if not q.only(re.compile(thing[1] if thing else r"\Z", I), _COMING) or q.eye and not thing:
+        return None
+    names = lambda text: not thing or bool(re.search(rf"\b(?:{thing[1]})\b", text, I))      # noqa: E731
     booked = sorted((_day(a["starts_at"]), a["reason"] or "") for a in c.rows["appointments"] if a["status"] == "scheduled" and _day(a["starts_at"]) >= c.today)
-    due = sorted(r["due_on"] for r in c.rows["recalls"] if r["status"] == "due")
+    due = sorted(r["due_on"] for r in c.rows["recalls"] if r["status"] == "due" and (names(r["reason"] or "") or not booked))
     lines = [f"Booked: {_on(booked[0][0])}{': ' + booked[0][1] if booked[0][1] else ''}{f', and {len(booked) - 1} more' if len(booked) > 1 else ''}."] if booked else ["No booking ahead."]
+    if thing and booked:                     # "the next injection": only a booking that says so is one
+        mine = [b for b in booked if names(b[1])]
+        lines = [f"Booked: {_on(mine[0][0])}: {mine[0][1]}."] if mine else [lines[0], f"No booking ahead names {thing[0]}."]
     if due and len(due) <= 4:
         lines[0] += f" Return visit{'s' if len(due) > 1 else ''} due and not booked: {_days(due)}."
     if c.pages and (said := c.whole("Next visit", c.pages[0])) and len(said.split()) <= 25:
@@ -544,7 +627,8 @@ def _call(q: _Q, c: _Chart, out: dict):
     r, n = k["rows"][0], len(k["rows"])
     if sum(x["on"] == r["on"] for x in k["rows"]) > 1 or len(r["text"].split()) > 40:
         return None
-    return [f"{r['title']}, {_on(dt.date.fromisoformat(r['on']))}{f' (the newest of {n})' if n > 1 else ''}: {r['text']}."], None
+    waiting = [_day(x["taken_at"]) for x in c.rows["calls"] if x.get("state") in ("waiting", "callback") and str(_day(x["taken_at"])) != r["on"]]
+    return [f"{r['title']}, {_on(dt.date.fromisoformat(r['on']))}{f' (the newest of {n})' if n > 1 else ''}: {r['text']}.", *([f"Still open as well: {len(waiting)} earlier, of {_days(sorted(waiting)[-3:])}."] if waiting else [])], None
 
 
 def _missed(q: _Q, c: _Chart, out: dict):
@@ -579,12 +663,14 @@ def _said(q: _Q, c: _Chart, out: dict):
         if n > len(c.pages) or not q.only(r"(?:one|two|three|four|2|3|4) visits (?:ago|back)", "different happened say said write wrote note plan assessment found happen"):
             return None
         page = c.pages[n - 1]
-    elif q.dated or out.get("kind") and out["kind"]["key"] != "planned":
+    elif q.dated or q.eye in ("OD", "OS") or out.get("kind") and out["kind"]["key"] != "planned":
         return None
     elif (out.get("last") or {}).get("asked") == 1 or q.last and q.only(re.compile(r"\Z"), "say said write wrote happened happen different last") and re.search(r"\b(?:say|said|write|wrote|happen(?:ed)?)\b", q.text) or q.only(r"plans?|assessments?|impressions?", "say said write wrote last latest note previous"):
         page = c.pages[0]
     else:
         return None
+    if len({p[0]["date_of_service"] for p in c.pages[:c.pages.index(page) + 2]}) < min(len(c.pages), c.pages.index(page) + 2):
+        return None                          # two visits signed on one day: which one is "the last"?
     want = ("Plan",) if re.search(r"\bplans?\b", q.text) and not re.search(r"\bassess|\bimpression", q.text) else ("Assessment",) if re.search(r"\b(?:assessments?|impressions?)\b", q.text) else ("Assessment", "Plan")
     day, lines = _on(page[0]["date_of_service"]), []
     for label in want:
@@ -598,7 +684,7 @@ def _said(q: _Q, c: _Chart, out: dict):
 
 def _began(q: _Q, c: _Chart, out: dict):
     """"When did the wet AMD start?": the first signed note that names it. When it began nobody here knows."""
-    if q.dated or len(out["looked_for"]) != 1 or out["missing"] or out["more"]["visits"] or out.get("kind") or out.get("worked") or not out["visits"] or _which(q):
+    if q.dated or q.eye in ("OD", "OS") or len(out["looked_for"]) != 1 or out["missing"] or out["more"]["visits"] or out.get("kind") or out.get("worked") or not out["visits"] or _which(q):
         return None
     word = out["looked_for"][0].lower()
     if word not in q.text or not q.only(re.escape(word), "start started begin began first diagnosed diagnose diagnosis develop developed appear appeared notice noticed long") or not re.search(r"\b(?:when|how long)\b", q.text):
@@ -606,7 +692,7 @@ def _began(q: _Q, c: _Chart, out: dict):
     of = sorted(((v["on"], [x for x in v["lines"] if x["marks"]], v) for v in out["visits"]), key=lambda x: x[0])
     on, rows, v = of[0]
     beside = lambda x: " ".join(s for s in re.split(r"(?<=[.;])\s+", x["text"]) if any(x["text"][a:b] in s for a, b in x["marks"]))      # noqa: E731  # the sentences that name it
-    if not any(x["title"].startswith(("Assessment", "Diagnosis")) for x in rows) or any(_DOUBT.search(beside(x)) or re.search(r"\b(?:mother|father|family|brother|sister|parent)\b", x["text"], I) for x in rows) or any(r["on"] and r["on"] < on for r in out["chart"]) or v["corrections"]:
+    if not any(x["title"].startswith(("Assessment", "Diagnosis")) for x in rows) or any(_DOUBT.search(beside(x)) or _KIN.search(x["text"]) for x in rows) or any(r["on"] and r["on"] < on for r in out["chart"]) or v["corrections"]:
         return None
     oldest = c.pages[-1][0]["date_of_service"]
     if str(oldest) == on:
@@ -651,6 +737,10 @@ def _target(q: _Q, c: _Chart, out: dict):
     for t in c.rows.get("targets") or []:
         newest.setdefault(t["eye"], t)
     now = {e: newest[e] for e in q.eyes if e in newest and newest[e]["mmhg"]}
+    # a signed note may say another one: then nobody can tell which holds
+    since = min((_day(newest[e]["set_at"]) if e in newest else dt.date.min for e in q.eyes), default=dt.date.min)
+    if any(e.title in ("Assessment", "Plan") and v["date_of_service"] >= since and pressure.said(e.text) or False for v, es, _ in c.pages for e in es) or any(pressure.said(f["text"]) for _, _, fixes in c.pages for f in fixes if f["on"] >= since):
+        return None
     if not now:
         return ["No target pressure is entered for " + ("either eye" if len(q.eyes) == 2 else f"the {EYE[q.eyes[0]]}") + "."], None
     return [f"Target pressure: {'; '.join(f'{EYE[e]} {now[e]['mmhg']} (entered {_on(_day(now[e]['set_at']))})' if e in now else f'{EYE[e]} none entered' for e in q.eyes)}."], None
@@ -661,15 +751,27 @@ def _today(q: _Q, c: _Chart, out: dict):
     return ([], None, "both") if q.today and q.only(r"technicians?|techs?|workup|work-up", "find found measure measured write wrote numbers today") else None
 
 
-_NO_TOPIC = {*_ASK, *_TREND.split(), *_GIVEN.split(), *_LOOKS.split(), *"away cause caused causing need needs needed thick thin help helps helping helped because due too enough bad really".split()}      # "No entry holds “high”" tells nobody anything
+_NO_TOPIC = {*_ASK, *_TREND.split(), *_GIVEN.split(), *_LOOKS.split(), *"away cause caused causing need needs needed thick thin help helps helping helped because due too enough bad really work works working worked safe unread unsigned pending outstanding overdue results result recalls recall reports report scans scan sees gets spikes spike only chance noticed diagnosed severe severity pill pills drop drops medicine medicines medication medications shot shots injection injections".split()}      # "No entry holds “high”" tells nobody anything
 
 
 def _nothing(q: _Q, c: _Chart, out: dict):
     """Words that stand nowhere. The page keeps everything else open below: "torn" is in no entry, "tear" may be."""
     missing = [w for w in out["missing"] if w.lower() not in _NO_TOPIC]
-    if not missing or out["count"] or any(out.get(k) for k in ("kind", "worked", "story", "last")) or not re.match(r"(?:what|when|where|which|who|how|is|are|was|were|did|does|do|has|have|any|last|latest)\b", q.whole) or re.search(r"\b(?:should|shall|must)\b", q.whole):
+    if not missing or q.today or out["count"] or any(out.get(k) for k in ("kind", "worked", "story", "last")) or not re.match(r"(?:what|when|where|which|who|how|is|are|was|were|did|does|do|has|have|any|last|latest)\b", q.whole) or re.search(r"\b(?:should|shall|must)\b", q.whole):
         return None
-    return [f"No entry{' of that time' if q.dated else ''} holds {_or(missing)}."], None
+    if any(re.search(rf"\b(?:{f[1]})\b", q.text, I) for f in _FIND) and q.last or any(_KIN.search(w) for w in missing) and any(_KIN.search(x) for x in _texts(c)):
+        return None                          # "blood" may stand there as "hemorrhage", a mother as "family history"
+    if len(missing) < len(out["looked_for"]) and re.search(r"\b(?:or|and)\b|/", q.whole):
+        return None                          # "asthma or glaucoma": one half stands there, and a "no" on top would read as the answer
+    since, until = out["period"] or (None, None)
+    if since or until:
+        q.since, q.until = (dt.date.fromisoformat(d) if d else None for d in (since, until))
+        return [f"No entry of the time asked about ({_when(q)}) holds {_or(missing)}."], None
+    return [f"No entry holds {_or(missing)}."], None
+
+
+def _texts(c: _Chart) -> list[str]:
+    return [e.text for _, es, _ in c.pages for e in es] + [f["text"] for _, _, fixes in c.pages for f in fixes] + [e.text for e in look_up._of_chart(c.rows, c.today)]
 
 
 def _page(q: _Q, c: _Chart, out: dict):
@@ -703,13 +805,20 @@ def _page(q: _Q, c: _Chart, out: dict):
 FAMILIES = (_page, _may, _open, _today, _said, _ahead, _call, _missed, _target, _scan, _interval, _code, _finding, _since_then, _treatments, _medicine, _worked, _trend, _box, _began, _eye, _nothing)
 
 
+_OF_THE_LAST_VISIT = (_page, _open, _said, _trend, _box, _missed, _nothing)
+
+
 def answer(question: str, chart: dict, today: dt.date, out: dict) -> dict | None:
     """{"lines": the answer, "say": clips or None, "today": which of today's own numbers the page adds (iop | va | both), of which "eye", "first": they come first, "over": {"title", "rows"}: one box over the visits, "open": what was found stays open below it}, or None: only what was found."""
     if out.get("dropped") or out.get("who"):
         return None                          # a limit nobody applied; and the card of the patient begins with a line of its own
+    if re.search(r"(?:, | (?:that|this|it|all|is|am i|i'm) )right\W*$", question, I):
+        return None                          # "she is on Eliquis, right?" is no eye
     q, c = _Q(question, out, today), _Chart(chart, today)
     for family in (_may,) if out.get("may") else (_since_then,) if out.get("since") else FAMILIES:
         c.used = []
+        if q.last and family not in _OF_THE_LAST_VISIT:
+            continue                         # "last visit" was taken out of the question: only these read it
         if not (found := family(q, c, out)):
             continue
         lines, say, now, over = (*found, None, None)[:4]
@@ -719,5 +828,5 @@ def answer(question: str, chart: dict, today: dt.date, out: dict) -> dict | None
             lines = [*plain, f"Corrected later, too long to stand here: the note{'s' if len(days) > 1 else ''} of {_days(days)}. Please read the correction{'s' if len(days) > 1 else ''} there."]
         if lines is None or not page and (len(lines) > 5 or _words(lines) > MOST_WORDS + 20):
             return None
-        return {"lines": lines, "say": None if c.used and any(str(v["encounter_id"]) in c.said() and f for v, _, f in c.pages) else say, "today": now, "eye": q.eye if q.eye in ("OD", "OS") else None, "first": q.today, "over": over, "open": family in (_page, _nothing) or bool(out.get("since"))}
+        return {"lines": lines, "say": None if c.used and any(str(v["encounter_id"]) in c.said() and f for v, _, f in c.pages) else say, "today": now, "eye": q.eye if q.eye in ("OD", "OS") else None, "first": q.today, "over": over, "open": family is _page or bool(out.get("since")) or any(x.startswith("No entry") for x in plain)}
     return None
