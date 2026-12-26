@@ -72,7 +72,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   const text = () => page.locator('#tx').inputValue(), answers = () => page.getByTestId('answer').allInnerTexts();
   const played = () => page.evaluate(() => window.__played.length), silence = (ms) => page.waitForTimeout(ms);
   const asked = async (clip, want, msg) => {      // speaks a clip; the answer, and how long it took from the end of the question
-    const count = () => { const b = document.querySelector('[data-testid=asked-before] summary'); return (b ? Number(/\d+/.exec(b.textContent)[0]) : 0) + (document.querySelector('[data-testid=answer]') ? 1 : 0); };      // the same question gives the same words: a new answer, not the one before
+    const count = () => Number(document.querySelector('[data-testid=assistant]').dataset.asked);      // the same question gives the same words: a new answer, not the one before
     const had = await played(), old = await page.evaluate(count), end = await page.evaluate((c) => window.__say(c), clip);
     await page.waitForFunction(`(${count})() > ${old} && [...document.querySelectorAll('[data-testid=answer]')].some((e) => new RegExp(${JSON.stringify(want)}).test(e.textContent))`, null, { timeout: 30000 }).catch(async () => { throw new Error(`FAILED: ${msg}. Answers: ${(await answers()).join(' | ')} Text: ${await text()}`); });
     const seen = await page.evaluate((e) => performance.now() - e, end); return { seen, spoken: await page.evaluate(([h, e]) => (window.__played[h] ? window.__played[h].at - e : null), [had, end]) };

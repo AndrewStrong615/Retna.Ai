@@ -95,7 +95,7 @@ async function apiLogin(seeded) {
   await page.waitForURL((u) => u.pathname.startsWith('/worklist')); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]');
   check(await page.locator('[data-testid=wl-row]', { hasText: 'opened twice' }).count() === 0, 'cancelled: it is off the day list');
   await page.goto(WEB + '/visit?id=' + M); await page.waitForSelector('[data-testid=cancelled-visit]');
-  check(/Duplicate visit/.test(await page.innerText('[data-testid=cancelled-visit]')) && !(await menuItems(page, 'visit-menu')).some((x) => x.id === 'cancel-open') && await page.locator('[data-testid=cancel-open], button:has-text("Add amendment")').count() === 0, 'the visit itself still opens, read-only, with the reason');
+  check(/Duplicate visit/.test(await page.innerText('[data-testid=cancelled-visit]')) && !(await page.getByTestId('visit-menu').count() && (await menuItems(page, 'visit-menu')).some((x) => x.id === 'cancel-open')) && await page.locator('[data-testid=cancel-open], button:has-text("Add amendment")').count() === 0, 'the visit itself still opens, read-only, with the reason');
   if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-cancelled.png'), fullPage: true });
 
   // the physician of a visit has left the clinic: the others see it, and can only cancel it
