@@ -17,7 +17,7 @@ import { Found, writtenToday } from "./Found";
 import { OverTime } from "./OverTime";
 import { LastExam } from "./Unchanged";
 import { Menu, MenuItem } from "./Menu";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dialogOpen, shortcutBlocked } from "@/lib/keys";
 import type { useDictation } from "@/lib/useDictation";
 
@@ -76,7 +76,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
     const typed = (e: Event) => { const t = e.target as Element; if (now.current.open && t.closest?.(".paper, .margin, .onecol") && !root.current?.contains(t) && !dialogOpen()) under(t); };
     addEventListener("focusin", f); addEventListener("input", typed, true); return () => { clearTimeout(later); removeEventListener("focusin", f); removeEventListener("input", typed, true); };
   }, []);
-  useEffect(() => { setIdeas(false); drop.current?.scrollTo(0, 0); }, [a.sheet?.show, a.sheet?.asked, last?.id]);      // the questions to press are over once something was asked
+  useLayoutEffect(() => { setIdeas(false); drop.current?.scrollTo(0, 0); }, [a.sheet?.show, a.sheet?.asked, last?.id]);      // the questions to press are over once something was asked, in the same moment as the answer appears: a press meant for one of them must not land on what moves up
   // a press on the page behind it puts it away, unless a record is open or a word of the doctor still needs a decision. Beside the dictation it stays
   const stays = useRef(true); stays.current = !!a.sheet || said || !!mic.asking;
   useEffect(() => { const away = (e: PointerEvent) => { const t = e.target as Element; if (!stays.current && !root.current?.contains(t) && t.closest?.(".paper, .margin")) setShut(true); }; addEventListener("pointerdown", away); return () => removeEventListener("pointerdown", away); }, []);
