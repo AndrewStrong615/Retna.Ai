@@ -43,6 +43,7 @@ async function micOff(page) {
   const mic = page.getByTestId('dict-toggle'); await page.waitForTimeout(600);      // a double click is one press
   if (/^Stop/.test(await mic.innerText())) await mic.click({ timeout: 3000 }).catch(() => {});      // no microphone in this browser: it has gone back by itself
   await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 90000 });
+  await page.waitForTimeout(500);      // Start pressed right behind Stop would be the second half of a double click
 }
 // The part below its line: questions to press, the last answer, what was asked before.
 async function assistantOpen(page) { if (!await page.getByTestId('ask-drop').count()) await page.getByTestId('ask-box').click(); await page.getByTestId('ask-drop').waitFor(); }
