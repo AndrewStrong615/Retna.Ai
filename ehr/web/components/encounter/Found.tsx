@@ -41,12 +41,13 @@ const Part = ({ p, eye }: { p: StoryPart; eye?: boolean }) => <>
   {p.events.length > 0 && <><h3>What happened, newest first</h3><ul data-testid="story-events">{p.events.map((e, i) => <li key={i}><span className="day">{e.until ? `${dateWords(e.on)} to ${dateWords(e.until)}` : dateWords(e.on)}</span> {e.text}</li>)}</ul></>}
   {p.quiet && <p className="small">Also came off the list, no reason written: {p.quiet}.</p>}</>;
 /** Every row of one kind by its day. An empty list is said as what was counted. */
-const Listed = ({ k }: { k: Kind }) => <section className="worked" data-testid="kind"><h3>{k.title}</h3>
+const Listed = ({ k, today }: { k: Kind; today: string }) => <section className="worked" data-testid="kind"><h3>{k.title}</h3>
+  {(k.key === "pupils" || k.key === "back") && <p data-testid="kind-today">Today, not signed yet: {today || (k.key === "pupils" ? "nothing is written for the pupils" : "nothing is written for the vitreous, macula, vessels or periphery")}.</p>}
   {k.none && <p data-testid="kind-none">{k.none}</p>}
   {k.rows.length > 0 && <ul data-testid="kind-rows">{k.rows.map((r, i) => <li key={i}>{r.on && <span className="day">{dateWords(r.on)}</span>} <b>{r.title}</b><br />{r.text}</li>)}</ul>}{k.more > 0 && <p className="warn">and {k.more} more, not shown</p>}
   {k.notes.map((x) => <p key={x} className="muted small">{x}</p>)}</section>;
 /** Kinds whose rows are the whole answer: below the others stands what the notes say in the same words. */
-const WHOLE = ["ahead", "calls", "orders", "dilated", "drops", "treated", "reasons", "refills", "billed", "letters", "planned", "lens", "disc", "keeping"];
+const WHOLE = ["ahead", "calls", "orders", "dilated", "drops", "treated", "reasons", "refills", "billed", "letters", "planned", "lens", "disc", "back", "pupils", "keeping"];
 /** The whole chart on one page, by eye and by day. Every line is an entry of the record or a count of entries; nothing is judged. */
 const Story = ({ s, ask }: { s: Told; ask: (q: string) => void }) => {
   const open = <Lines title="Still open" of={s.open} id="story-open" />, r = s.rest;
@@ -71,7 +72,13 @@ const Since = ({ s, now }: { s: Changed; now: Now }) => <section className="work
   {s.groups.map((g) => <div key={g.title}><h3>{g.title}</h3><ul data-testid="since-rows">{g.rows.map((x, i) => <li key={i}><span className="day">{dateWords(x.on)}</span> {x.text}</li>)}</ul>{g.more > 0 && <p className="warn">and {g.more} more, not shown</p>}</div>)}
   {s.eyes.length > 0 && !s.groups.length && <p data-testid="since-none">No entry of these lists has a day in that time.</p>}
   {s.eyes.length > 0 && <p className="muted small" data-testid="since-limits">Entries of this record by their day: visits, medicines, problems, allergies, treatments, scans, calls, orders, referrals, missed and cancelled appointments, corrected notes, target pressures, prescriptions for glasses. {s.star && "* the note of that day was corrected later. "}Not in it: scans without any picture left, bookings ahead and return visits that are due (ask &ldquo;what is still open&rdquo;){s.last ? ", what the notes say in words" : ""}, and billing.</p>}</section>;
-type Now = (eye: "OD" | "OS", of: "iop" | "va") => string | null;
+/** Boxes of the exam at this visit. The technician's words stand beside the note's when they differ: "PERRL" must not hide "trace APD". */
+export const writtenToday = (boxes: string[], eye: "OD" | "OS", note?: Record<string, unknown> | null, tech?: Record<string, unknown> | null): string => {
+  const of = (x: Record<string, unknown> | null | undefined, k: string) => String(x?.[`${k}_${eye.toLowerCase()}`] ?? "").trim();
+  const said = boxes.map((k) => { const n = of(note, k), t = of(tech, k), both = n && t && n.toLowerCase() !== t.toLowerCase(); return (n || t) && `${boxes.length > 1 ? `${k} ` : ""}${n || t}${both ? ` (technician: ${t})` : ""}`; }).filter(Boolean);
+  return said.length ? `${eye === "OD" ? "right" : "left"} eye ${said.join(", ")}` : "";
+};
+type Now = (eye: "OD" | "OS", of: "iop" | "va" | "pupils" | "back") => string | null;
 const list = (xs: string[]) => xs.map((x) => `“${x}”`).join(", ");
 
 /** `now` = this visit's numbers of an eye: in no signed note yet, so they are named and not counted. `above` = the question stands right above already. */
@@ -85,7 +92,7 @@ export function Found({ asked, look: l, now, ask, chart, above }: { asked: strin
       {meant.map((p) => <p key={p.start} className="warn" data-testid="meant">“{p.heard}” may be a misheard drug. Ask with {p.options.map((o) => <button key={o} type="button" className="mini" onClick={() => ask(asked.slice(0, p.start) + o + asked.slice(p.end))}>{o}</button>)}</p>)}
       {l.story && <Story s={l.story} ask={ask} />}
       {l.since && <Since s={l.since} now={now} />}
-      {l.kind && <Listed k={l.kind} />}
+      {l.kind && <Listed k={l.kind} today={l.kind.key === "pupils" || l.kind.key === "back" ? [now("OD", l.kind.key), now("OS", l.kind.key)].filter(Boolean).join("; ") : ""} />}
       {l.last && <p data-testid="last-visits">{!l.last.of ? "No signed visit here yet." : `The last ${l.visits.length === 1 ? "signed visit" : `${l.visits.length} signed visits`} of ${l.last.of}, newest first.${l.visits.length < l.last.asked ? (l.last.of > l.visits.length ? " More are not shown at once." : " There are no more.") : ""} Without the boxes of the exam.${s.unsigned.length ? ` Not signed, so not among them: ${s.unsigned.map(dateWords).join(", ")}.` : ""}`}</p>}
       {l.who && <section className="worked" data-testid="who"><ul>{l.who.rows.map((r, i) => <li key={r.key} data-testid={i ? "who-row" : "who-asked"}>{i ? <span className="muted">{r.title}: </span> : <b>{r.title}: </b>}{i ? r.text : <b>{r.text}</b>}</li>)}</ul>
         <p className="muted small">From the registration, the front desk&rsquo;s insurance check and the signed visits of this record. Visits elsewhere are not known here.</p></section>}

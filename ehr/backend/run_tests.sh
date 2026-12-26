@@ -42,7 +42,7 @@ for i in "${!pids[@]}"; do
   wait "${pids[$i]}" || bad=1
   echo "::group::tests, group $((i + 1))"; cat "$LOGS/$i.log"; echo "::endgroup::"
 done
-python -m pytest -v -p no:cacheprovider "${TIMED[@]}" >"$LOGS/timed.log" 2>&1 || bad=1
+EHR_TEST_ADMIN_URL=${URLS[0]} python -m pytest -v -p no:cacheprovider "${TIMED[@]}" >"$LOGS/timed.log" 2>&1 || bad=1
 cat "$LOGS/timed.log"
 grep -hE '^(FAILED|ERROR) ' "$LOGS"/*.log
 tail -qn 1 "$LOGS"/*.log

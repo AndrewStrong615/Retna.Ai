@@ -22,6 +22,7 @@ _SCAN = {"oct_macula": r"(?:macular? octs?|octs? (?:of the |of her |of his )?mac
 _TEST = "|".join(_SCAN.values())
 _BACK = r"(?:back|again|in)"
 _OP = r"(?:(?:cataract|eye|glaucoma|retinal?|corneal?|lid) )?(?:surger(?:y|ies)|operations?|procedures?|phaco)"
+_REGION = r"(?:back of (?:the |her |his )?eyes?|fundus|fundi|fundoscopy|funduscopic|retinas?|retinal|maculas?|maculae|macular|(?:retinal )?periphery|peripheral retinas?|vitreous|(?:retinal )?vessels|posterior (?:segments?|poles?))"
 FORMS = [(k, re.compile(w, I)) for k, w in [
     ("ahead", rf"{_WHEN} {_THE}(?:next|upcoming|future|coming) {_VISIT}|{_THE}(?:next|upcoming|future|coming) {_VISIT}|when (?:is|are) {_SHE} (?:coming|due|scheduled|booked)(?: to (?:come|be seen))?(?: {_BACK})?(?: next)?|when (?:should|does|do|will|must) {_SHE} (?:need to )?(?:come|return|be seen|follow up)(?: {_BACK})?(?: next)?|"
               rf"(?:is|are) {_SHE} (?:booked|scheduled)(?: (?:for )?(?:anything|{_THE}{_VISIT}|again|to come back))?|(?:does|do|has|have) {_SHE} (?:have|got|an?) ?{_THE}(?:next |upcoming |future )?(?:{_VISIT}|visit booked|appointment booked)(?: (?:booked|scheduled|ahead|coming up|coming))?|(?:is|are) there {_THE}(?:next |upcoming |future ){_VISIT}|"
@@ -55,6 +56,13 @@ FORMS = [(k, re.compile(w, I)) for k, w in [
              rf"(?:is|are) {_THE}(?:cataracts?|lens(?:es)?) (?:getting )?(?:worse|clear|dense|the same|stable|visually significant)|(?:has|have) {_SHE} (?:ever )?had (?:{_THE})?(?:cataract (?:surgery|operation|extraction)|cataracts? (?:out|removed|done)|lens replaced){_IN_EYE}|did {_SHE} (?:ever )?(?:have|get) {_THE}(?:cataract (?:surgery|operation|extraction)|cataracts? (?:out|removed|done)){_IN_EYE}|(?:is|are|were|was) {_THE}cataracts? (?:out|removed|done)(?: yet)?"),
     ("disc", rf"(?:what(?: is|'s| was| are| were)? |how (?:is|are|was|were) )?{_THE}(?:last |latest |previous )?(?:(?:cup|c)(?: ?/ ?| to | |-to-)(?:disc|disk|d)(?: ratios?)?|cd ratios?|cups?|cupping|optic (?:nerves?|discs?|disks?)|nerves?|discs?|disks?)(?: (?:history|over time|ratios?|last time|look(?:ing|ed)?|doing|now|today))*{_IN_EYE}|how (?:does|do|did) {_THE}(?:cups?|cupping|optic nerves?|nerves?|discs?|disks?) look(?: last time| now| today)?|"
              rf"(?:did|has|have) {_THE}(?:cups?|cupping|optic nerves?|nerves?|discs?|disks?|c/?d)(?: ratios?)? (?:ever )?(?:change[d]?|gotten worse|got worse|worsen(?:ed)?|progress(?:ed)?|grown?)(?: (?:since|over).{{3,30}})?|(?:is|are) {_THE}(?:cups?|cupping|optic nerves?|nerves?|discs?|disks?) (?:getting )?(?:worse|stable|bigger|the same|changing|progressing)"),
+    ("back", rf"(?!(?:how(?: is| has|'s)|did|has|is|what (?:did|does|do)) retina\b(?! (?:look|exam|flat|attached)))(?:(?:what(?: is|'s| was| are| were)? |how (?:is|are|was|were) |(?:show|list)(?: me)? )?{_THE}(?:last |latest |previous )?(?:right |left )?{_REGION}(?: (?:exams?|examinations?|findings?|status))?(?: (?:history|over time|like|look(?:ing|ed)?|doing|now|today|last time|before|(?:at |from )?(?:the )?last visit))*(?:{_IN_EYE}| o[dsu])(?: last time)?|(?:what did|how was|how were|show(?: me)?) {_THE}(?:last |latest )?(?:DFE|dilated (?:eye )?(?:exam|examination))(?: (?:show|look|like|last time))*{_IN_EYE}|(?:are there |is there |does {_SHE} have |has {_SHE} (?:ever )?had )?(?:any |a )(?:problems?|issues?|trouble|disease) (?:with|in|of) {_THE}{_REGION}|"
+             rf"(?:how|what) (?:does|do|did) {_THE}(?:last )?{_REGION}(?: exams?)? (?:look|looked|look like|show|say)(?: like)?(?: (?:last time|now|today|before|at the last visit))?|(?:is|are|was|were) {_THE}(?:right |left )?{_REGION} (?:still )?(?:ok|okay|normal|flat|attached|healthy|stable|dry|wet|clear|worse|better|the same)(?: (?:last time|now|today|before))?|"
+             rf"(?:did|has|have) {_THE}{_REGION} (?:ever )?(?:change[d]?|gotten worse|got worse|worsen(?:ed)?|progress(?:ed)?)(?: since.{{3,30}})?|(?:are there |is there |does {_SHE} have |has {_SHE} (?:ever )?had )?(?:any |a )(?:known )?(?:retinal?|macular?|fundus|vitreous) (?:findings?|disease|problems?|issues?|pathology|trouble|history)|what did (?:we|i) (?:see|find) (?:in|on|at) {_THE}(?:last )?{_REGION}(?: exam)?(?: last time)?)"),
+    ("pupils", rf"(?:which|what) eye (?:has|had) {_THE}(?:r?apd|afferent (?:pupillary )?defect)|(?:is|are|was|were) {_SHE} perr?la?|(?:is|are|was|were) {_THE}pupils? (?:checked|tested|examined|written down)(?: (?:today|last time))?|how (?:big|large|small|wide) (?:is|are|was|were) {_THE}pupils?(?: (?:today|now|last time))?|(?:does|do|did) {_THE}pupils? react(?: to light)?(?: (?:equally|today|now|last time))?|(?:does|did) {_SHE} have (?:equal|unequal|uneven|normal|irregular|small|large) pupils?|"
+               rf"(?:what(?: is|'s| was| are| were)? |how (?:is|are|was|were) |(?:show|list)(?: me)? )?{_THE}(?:last |latest |previous )?pupils?(?: (?:exams?|examinations?|findings?|sizes?|reactions?|status))?(?: (?:history|like|doing|now|today|last time|before|(?:at |from )?(?:the )?last visit))*{_IN_EYE}|"
+               rf"(?:is|are|was|were) {_THE}pupils? (?:ok|okay|normal|equal|round|reactive|fixed|irregular|the same|different|equal and reactive|equal and round|sluggish|large|small|big|uneven|unequal)(?: (?:last time|now|today|before))?|how (?:does|do|did) {_THE}pupils? (?:look|react)(?: (?:last time|now|today|before))?|"
+               rf"(?:(?:is|was) there |(?:does|did|do) {_SHE} (?:ever |still |already )?have |(?:has|have) {_SHE} (?:ever |already )?had |(?:do|did) (?:we|i) (?:ever )?(?:see|note|find) )?(?:any |an? |the |no )?(?:r?apd|(?:relative )?afferent (?:pupil(?:lary)? )?defect|marcus gunn(?: pupil)?|anisocoria)(?: (?:last time|now|today|before|noted|on file|ever))*{_IN_EYE}(?: (?:last time|now|today|before))?"),
     ("keeping", rf"(?:has|have) {_SHE} (?:really |actually )?been (?:taking|using) {_THE}(?:eye )?(?:drops?|meds|medications?|medicines?)(?: (?:every day|daily|regularly|as prescribed|as directed|correctly|right|properly))?|(?:does|do|did) {_SHE} (?:always |usually |ever )?show up(?: for {_THE}{_VISIT})?|(?:is|are) {_SHE} (?:a |an )?(?:frequent |chronic )?no[- ]shows?(?: patient)?|how many {_VISIT} (?:did|has|have) {_SHE} miss(?:ed)?|(?:can|could) {_SHE} afford {_THE}(?:eye )?(?:drops?|meds|medications?|medicines?)|"
                 rf"(?:did|does|do|has|have) {_SHE} (?:ever |often |always |usually )?(?:miss(?:ed)?|skip(?:ped)?|cancel(?:led|ed)?|no[- ]show(?:ed)?|keep|kept)(?: {_THE}(?:last |many |some )?(?:{_VISIT}|drops?|doses?|medications?|medicines?|meds))?(?: (?:often|a lot|ever|before|last time))?|(?:how often|how many times) (?:did|does|do|has|have) {_SHE} (?:miss(?:ed)?|skip(?:ped)?|cancel(?:led|ed)?|not come)(?: .{{3,30}})?|"
                 rf"(?:any|{_THE}|show )?(?:missed|cancelled|canceled|skipped) (?:{_VISIT}|drops?|doses?)|(?:any |all |the )?(?:no[- ]?shows?|cancellations?)|how many (?:no[- ]?shows?|(?:missed|cancelled) {_VISIT})(?: .{{3,30}})?|(?:is|was|are|has|have) {_SHE} (?:been )?(?:not |non-?)?(?:compliant|adherent|noncompliant|reliable)(?: with {_THE}(?:drops?|medications?|meds|treatment|{_VISIT}))?|"
@@ -280,6 +288,44 @@ def _disc(chart, today, entries, pages):
     return "The optic nerve at each signed visit, and every entry that speaks of it, newest first", rows, "Nothing found: no optic nerve was described at a signed visit, and no entry speaks of one.", ["The rows are not compared with each other."]
 
 
+# The back of the eye in the words of a note. It only ADDS rows; the boxes of the exam are listed whatever stands in them.
+# Two reviewers' telegram style: with a first, shorter list "Vit heme OS, macs flat" and an Eylea injection were "nothing found". Words that also belong to the front of the eye are taken out first (`_IN_FRONT`): "VH 4" is an angle.
+class _Behind:
+    IN_FRONT = re.compile(r"\b(?:sub-?conj\w*|conj\w*|discs?|disks?|iris|(?:eye)?lids?|corneal?|splinter|cerebral|brain|intracranial|orbital) (?:hemorrhages?|haemorrhages?|hemes?|nev(?:us|i)|neovasc\w*|exudates?)|\bnevus of the (?:lid|conj\w*|iris)|\bvan herick\W*(?:VH\W*)?(?:grade |gr )?\d?\+?|\bVH\W{0,2}(?:grade |gr |deep|[0-4]\b)|\bhot flash\w*"
+                          r"|\bperipheral(?:ly)? (?:iridot\w+|iridectom\w+|anterior|cornea\w*|ulcer\w*|neuropath\w+|vascular|artery|edema|vision|infiltrat\w*|synech\w+)|\b(?:splinter|pin)hole", I)
+    RX = re.compile(r"\bfund(?:us|i\b|osc)|retinal|retinit|\bretin(?:a|as|o\w+)\b(?!-a)|\bmacul(?!opap)|\bmacs?\b|\bfove|vitr|\bvit\b|\bdrusen|\b(?:posterior|post) (?:pole|segment|uveitis)|\bperipher|vasculitis|\bchor(?:oid|io)|\bnev(?:us|i)\b|\blattice|schisis|\bdetach|\battached|\bhorseshoe|\b(?:retinal|giant|flap|u-shaped|operculated) (?:tear|break|hole)|\btear (?:at|supero|infero)|\bbreaks\b|\bbreak (?:at|supero|infero|nasal|temporal)|\bholes?\b"
+                    r"|\bh[a]?emorrh|\bhemes?\b|\bDBHs?\b|\bdot[- /]?blot|\broth spot|hyaloid|\bexudat|cotton[- ]?wool|\bmicroan|\bmacroan|\btelangiect|\bcircinate|\bgeographic|\bepiretinal|\bneovasc|\b(?:vein|artery|venous|arterial) occl|\bvenous beading|\bhollenhorst|\bA/?V nicking|\battenuat|\btortuo|\bvessels\b|\bangioid|\bcherry red|\bcentral serous"
+                    r"|\bfloaters?\b|\bflash(?:es|ing)?\b|\bphotops|\bcurtain|\bcobweb|\bwavy|\bdistort|\bmetamorph|\bamsler|\bcentral scotoma|toxoplasm|\bhistoplasm|\bPOHS\b|\bbirdshot|\bpucker|\bcellophane|\bpseudohole|\bstaphyloma|\bmyopic degen|\bdisciform|\bstargardt|vitelliform|\bbest(?:'s)? disease|\b(?:pattern|cone|rod|macular) dystroph|\bbear track|\bmelanoma|\bcobblestone|\bpaving ?stone|\bwhite with(?:out| ?/o) pressure"
+                    r"|\bbuckle|\bpan ?retinal|\blaser scars?|\b(?:focal|grid) laser|\bbarri(?:er|cade)|\bcryopexy|\bsilicone oil|\bC3F8|\bSF6\b|\bweiss|\bsyneresis|\basteroid|\bsnow(?:ball|bank|flake)|\bpars plan|\b(?:intermediate|pan) ?uveitis|\bC/?R scar|\bmembrane peel|\bdilated (?:exam|view|fundus)|\bophthalmoscop|\bred reflex|\bB[- ]?scan|\bplaquenil tox|\bbull'?s[- ]eye|\bflat (?:x ?)?360"
+                    r"|\bpigment\w* (?:mottl|clump|chang)|\bbone spicul|\btoxo\b|\bhisto spots|\b(?:HCQ|hydroxychloroquine|retinal|no) toxicity|\b(?:no|poor|hazy|limited) view|\bautofluor|\boptos\b|\bBIO\b|\b(?:78|90) ?D\b|\bcommotio|\bberlin|\bsheathing|\bgas bubble|\bembol(?:i|us)\b|\blacquer|\bfuchs'? spot|\bRT O[DSU]\b|\bARMD\b|\bW/O pressure|\birvine|\bmyopic mac|\b(?:pathologic|degenerative) myopia|\bnew spots|\bcommotio"
+                    r"|\beylea|aflibercept|\banti-?vegf|\bavastin|\bbevacizumab|\blucentis|\branibizumab|\bvabysmo|\bfaricimab|\bozurdex|\biluvien|\bsyfovre|\bizervay|\bAREDS"
+                    r"|\b(?:DFE|PVD|RRD|TRD|HST|N?A?R?AMD|[NW]?V?AMD|DME|CSME|CNVM?|SRNVM?|ERM|VMT|VMA|FTMH|[NP]?PDR|BDR|[CBH]RVO|[CB]RAO|CSCR?|CSR|CHRPE|SRF|IRF|SRH|PRP|PPV|RPE|CWS|IRMA|NVE|NVD|ROP|MacTel|WW(?:OP|P)|M/?V/?P|IV[IT]|FAF|IVFA|ICG|ILM|PDT|CMV|ARN)\b|(?-i:\b(?:RD|MH|GA|PED|VH|CME)\b|\bDR\b(?!\.| [A-Z]{2}))", I)
+
+    @classmethod
+    def search(cls, text: str):
+        return cls.RX.search(cls.IN_FRONT.sub(" ", text))
+
+
+_BEHIND = _Behind
+
+
+def _back(chart, today, entries, pages):
+    boxes = ("Vitreous", "Macula", "Vessels", "Periphery")
+    rows = _merged(_speaks(_BEHIND, chart, today, entries, pages, (), lambda e: e.title in boxes or e.title == "Code of the visit" and bool(_BEHIND.search(e.text)))
+                   + [[_row(e.on, e.title, e.text, e.eye)] for e in _of(entries, look_up.KINDS["oct_macula"], look_up.KINDS["fundus_photo"]) if not _BEHIND.search(e.text)])
+    return ("Vitreous, macula, vessels and periphery at each signed visit, and every entry that speaks of the back of the eye, newest first", rows,
+            "Nothing found: nothing is written for the vitreous, macula, vessels or periphery at a signed visit, and no entry holds the usual words for the back of the eye (retina, macula, vitreous, drusen, bleeding, tear, floaters and the like). A rare word would not be noticed.", ["The optic nerve is not in this list. The rows are not compared with each other."])
+
+
+_PUPIL = re.compile(r"\bpupil(?!lary dist)|\bR?APD\b|\bA\.P\.D|\bafferent|\befferent|\bmarcus[- ]gunn|\bMG ?(?:pupil|\+|neg|pos)|\bswinging (?:flash)?light|\baniso(?:cor|\b)|\bP\.?E+\.?A?R\.?R?\.?L|\bE*RRL\b|\bPRRL\b|\bmio(?:sis|tic)|\bmydria|\b(?:fixed|mid)[- ]*(?:and |, )?dilated|\bhorner|\badie|light[- ]near|\bparinaud|\bhippus|\bposterior synechia|\b(?:third|3rd|III|oculomotor)(?: (?:cranial )?nerve)? palsy|\b(?:third|3rd|oculomotor) (?:cranial )?nerve|\bCN ?(?:III|3)\b"
+                    r"|\bargyll|\bcorectopia|\bpolycoria|\bsphincter|\bcoloboma|\bleu[ck]ocoria|\bIFIS\b|\bfloppy iris|\b(?:round|equal|equally) (?:and )?react|\breactive to light|\bpoor(?:ly)? dilat|\bpeaked|\bbrisk|\bsluggish", I)
+
+
+def _pupils(chart, today, entries, pages):
+    rows = _merged(_speaks(_PUPIL, chart, today, entries, pages, (), lambda e: e.title == "Pupils" or e.title == "Code of the visit" and bool(_PUPIL.search(e.text))))
+    return "The pupils at each signed visit, and every entry that speaks of them, newest first", rows, "No pupils are written at a signed visit here, and no other entry holds the usual words for them (pupil, APD, PERRL, anisocoria and the like).", []
+
+
 _KEEPING = re.compile(r"\b(?:non-?)?(?:complian|adheren)|\b(?:miss|skip|forg[eo]t)\w*|(?:\bnot|n't|\b(?:did|does|do|has|have|is)nt|\bnever) (?:been |really |always |even )?(?:tak|us(?:e|ing)|put|instill|refill|fill|pick|keep|kept|come|came|show|start|buy|bought|get\b|got\b)\w*|\b(?:stopped|quit|stops|quits) (?!on )|\b(?:ran|run|running|runs) (?:out|low)|\bout of (?!town|the |state|pocket|focus|work|range|proportion)"
                        r"|\boff (?:of )?(?:all |her |his |the |their |glaucoma |eye )*(?:drops?|gtts?|meds|medic\w+|treatment)|\bno (?:drops?|gtts?|meds) (?:for|since|x)|\bon (?:her|his|their) own|\b(?:her|him|them)sel(?:f|ves)\b|\bself[- ]?d|\brefus|\bdeclin|\birregular|\brarely|\binconsist|\bintermitt|\bsporadic|\bPRN\b|\bno[- ]?shows?|\bNCNS\b|\bDNKA?\b|\boverdue|lost to follow|\bafford|\bexpensive|\bcosts?\b"
                        r"|\b(?:trouble|difficulty|hard|unable|cannot|can't) .{0,25}(?:drops?|instill|bottle|squeez)|\binstill|\bremind|\bpill ?box|\bonly (?:once|sometimes|when)|\bsometimes\b|\breliab|\bas (?:prescribed|directed)\b", I)
@@ -360,9 +406,10 @@ def _scan(kind):
     return rows_of
 
 
-_ASK = {"ahead": _ahead, "calls": _calls, "orders": _orders, "stopped": _stopped, "glasses": _glasses, "dilated": _dilated, "drops": _drops, "treated": _treated, "reasons": _reasons, "refills": _refills, "billed": _billed, "letters": _letters, "planned": _planned, "lens": _lens, "disc": _disc, "keeping": _keeping, **{f"scan:{k}": _scan(k) for k in _SCAN}}
+_ASK = {"ahead": _ahead, "calls": _calls, "orders": _orders, "stopped": _stopped, "glasses": _glasses, "dilated": _dilated, "drops": _drops, "treated": _treated, "reasons": _reasons, "refills": _refills, "billed": _billed, "letters": _letters, "planned": _planned, "lens": _lens, "disc": _disc, "back": _back, "pupils": _pupils, "keeping": _keeping, **{f"scan:{k}": _scan(k) for k in _SCAN}}
 
 
+_BOXES = {"back": ("Vitreous", "Macula", "Vessels", "Periphery"), "pupils": ("Pupils",), "disc": ("Optic nerve",), "lens": ("Lens",)}      # how an exam of this kind begins its lines
 _LIMIT = re.compile(r"\b(?:(?:at |since )?(?:the )?last (?:visit|time)|this year|recently|lately)\b(?! (?:she|he|they|we|you|i)\b)", I)
 _ALSO = re.compile(r"\b(?:last year|last month|last week|in (?:19|20)\d\d|in (?:january|february|march|april|may|june|july|august|september|october|november|december)(?: (?:19|20)\d\d)?|(?:in |on |of |for )?(?:the |her |his |their )?(?:right|left) eye|(?:since|over the|within the) .+)$", I)
 
@@ -392,6 +439,8 @@ def answer(question: str, chart: dict, today: dt.date) -> dict | None:
         last = pages[0][0]["date_of_service"] if pages else None
         if last and key in ("reasons", "refills", "billed") and not any(r["on"] == str(last) for r in rows):      # else the visit before it is taken for the last one
             notes = [f"At the last signed visit, {look_up._on(last)}, nothing of this kind is written.", *notes]
+        if last and key in _BOXES and not any(r["on"] == str(last) and r["title"].startswith(_BOXES[key]) for r in rows):
+            notes = [f"At the last signed visit, {look_up._on(last)}, these boxes of the exam are empty: {', '.join(_BOXES[key]).lower()}.", *notes]
     return {"key": key.split(":")[0], "title": title, "rows": rows[:MOST], "more": max(0, len(rows) - MOST), "none": none if key == "ahead" or not rows else None, "notes": notes}
 
 

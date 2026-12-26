@@ -18,7 +18,8 @@ import { chosenReads, readsSaving, scansHere, unknownScans } from "@/components/
 import { dateWords, dueWords } from "@/lib/time";
 import "./signing.css";
 import { medList, type Fact, type MedList } from "@/lib/encounter/adapter";
-import { FactLine, LEAVING } from "./Assistant";
+import { FactLine, LEAVING, REMINDERS } from "./Assistant";
+import type { Reminder } from "@/lib/assistant/useAssistant";
 import { GlassesQuestion, REFRACTION, RefractionCode } from "./Glasses";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
@@ -89,7 +90,7 @@ function dueNow(w: E): Due[] {
   return [...out.values()];
 }
 
-export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
+export function ActionBar({ w, facts, reminders, onOpenNext, onWrite }: { w: E; reminders: Reminder[]; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
   const [dlg, setDlgState] = useState(false);
   // Injections without a drug when the dialog opened: they stay in the questions after the answer, so a wrong press can be put right there.
   const [drugAsks, setDrugAsks] = useState<number[]>([]), [answered, setAnswered] = useState(false), [words, setWords] = useState(false);
@@ -231,6 +232,7 @@ export function ActionBar({ w, facts, onOpenNext, onWrite }: { w: E; facts: (ms:
           </section>}
           {(ml || mlErr) && <ScanHint encounterId={w.enc.encounter_id} onGo={() => setDlg(false)} />}
           <dl className="signsum">
+            {reminders.length > 0 && <><dt>{REMINDERS}</dt><dd data-testid="sum-reminders">{reminders.map((r) => <div key={r.id}><b>{r.text}</b></div>)}</dd></>}
             {([["Differs from the chart", "sum-facts", differs.filter((f) => f.kind !== "leaving")], [LEAVING, "sum-leaving", differs.filter((f) => f.kind === "leaving")]] as const).map(([title, id, all]) => all.length > 0 && <Fragment key={id}><dt>{title}</dt><dd data-testid={id}>{all.map((f) => <div key={f.id}><FactLine f={f} /></div>)}</dd></Fragment>)}
             <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
             {rows.length > (asks ? drugs.length : 0) && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !(asks && drugs.includes(i)) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}

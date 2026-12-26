@@ -12,7 +12,7 @@ import { Header } from "./Header";
 import { Context } from "./Context";
 import { NoteColumn, NoteReview } from "./Note";
 import { useAssistant } from "@/lib/assistant/useAssistant";
-import { Assistant } from "./Assistant";
+import { Assistant, Reminders } from "./Assistant";
 import { ForPatient } from "./ForPatient";
 import { Recap } from "./Recap";
 import { Dictation, phaseOf } from "./Dictation";
@@ -135,6 +135,7 @@ function Inner({ id }: { id: string }) {
       {w.staleSource && w.open && <div className="banner2 warn" role="status" data-testid="stale-source"><span><b>An earlier saved draft exists for an older AI version.</b> It was not applied to this newer draft. {w.staleSource.mine.length ? "It differed in: " + w.staleSource.mine.map((d) => `${d.field.replace(/_/g, " ")} (“${d.mine || "empty"}”)`).join("; ") + "." : ""}</span></div>}
       {w.sign.status === "signed" && <div className="banner2 ok" role="status" data-testid="signed-banner"><span><b>Signed.</b> {w.sign.claim} Your active time on this visit: {Math.floor(w.secs / 60)}:{String(w.secs % 60).padStart(2, "0")}.</span>
         {w.next && <button className="primary" onClick={() => leaveTo("/visit?id=" + w.next.encounter_id)}>Open next: {w.next.last_name}</button>}</div>}
+      {(!w.open || ambientOn) && <Reminders a={helper} />}
       {w.sign.status === "rejected" && !w.note && <div className="banner2 bad" role="alert" data-testid="sign-rejected"><span><b>The server did not sign this note.</b><ul style={{ margin: "4px 0 0" }}>{w.sign.problems?.map((p) => <li key={p}>{p}</li>)}</ul></span></div>}
       {w.sign.status === "stale" && <div className="banner2 warn" role="alert" data-testid="sign-stale"><span><b>This draft is no longer the latest.</b> {w.sign.message} Your corrections are not merged: loading the latest draft lists them so you can re-enter them.</span><button className="primary" onClick={w.reloadLatest} data-testid="load-latest">Load latest draft</button></div>}
       {w.sign.status === "failed" && <div className="banner2 bad" role="alert" data-testid="sign-failed"><span>{w.sign.code !== "open" && <b>Not signed.</b>} {w.sign.message}</span></div>}
@@ -163,7 +164,7 @@ function Inner({ id }: { id: string }) {
           {mid && side && <aside className="margin" aria-label="Dictation and review">{dictation}{review}{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
         </div>
         {helper.shield && <div className="shield" />}{helper.facing && <ForPatient key={helper.facing.n} a={helper} enc={enc} f={helper.facing} />}
-        <ActionBar w={w} facts={helper.current} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
+        <ActionBar w={w} facts={helper.current} reminders={helper.reminders} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>
   );

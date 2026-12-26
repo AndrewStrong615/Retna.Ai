@@ -4,7 +4,7 @@
 // else stays in the text, word for word: a finding must never disappear, nor lose its heading or its eye, because it sounded like a question.
 import { PARTS } from "../speech/names.ts";
 export type What = "pressure" | "highest" | "target" | "vision" | "injection" | "thickness" | "allergies" | "medicines" | "visit" | "missing" | "repeat" | "close"
-  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions" | "today" | "patient";      // patient: what is on the screen, large and in plain words for the patient; before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
+  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions" | "today" | "patient" | "remind";      // remind: words of the doctor to be shown again before the patient leaves (remind.ts); patient: what is on the screen, large and in plain words for the patient; before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
 export type Eye = "OD" | "OS" | "OU" | null;                       // null: none was named, so both are answered, each by its name
 /** `ask` = the wording the server is asked with, where the doctor may have said it in many ways. */
 export type Ask = { what: What; eye: Eye; ask?: string; patient?: true; quiet?: true };      // quiet: what is said aloud could be heard as the answer (the last injection, when somebody asks which eye is next)
@@ -164,8 +164,8 @@ export const without = (text: string, qs: Found[]): string =>
 /** Somebody spoke to the assistant and it did not understand: the words stay in the text, and the page says so. */
 export function unclear(text: string): string | null {
   const known = readable(text);
-  for (const m of titles(text).matchAll(new RegExp(`(^|[.?!\\n]\\s*)${WAKE}(?:[,.:?]|\\s+[-\u2013])?\\s+([^.?!\\n]*[.?!]?)`, "gi"))) {
-    const start = m.index + m[1].length, asks = (!/charge|shark/i.test(m[0]) && /^(?:get|find|check|do) /i.test(m[2])) || /^(?:please )?(?:what|when|show|open|pull|which|tell|is there|is any(?:thing)?|are there|did|do we|how|why|who|last|bring|read|catch me|fill me|give me|refresh my|summari[sz]e|anything)\b|\?$/i.test(m[2]);
+  for (const m of titles(text).matchAll(new RegExp(`(^|[.?!\\n]\\s*)${WAKE}(?:[,.:?]|\\s+[-\u2013])?\\s+((?:\\.(?=\\d)|\\b(?:[ap]\\.m|dr|mrs?|ms)\\.(?= )|\\b[ap]\\.(?=m\\.)|[^.?!\\n])*[.?!]?)`, "gi"))) {
+    const start = m.index + m[1].length, asks = (!/charge|shark/i.test(m[0]) && /^(?:get|find|check|do) /i.test(m[2])) || /^(?:please )?(?:what|when|show|open|pull|which|tell|is there|is any(?:thing)?|are there|did|do we|how|why|who|last|bring|read|catch me|fill me|give me|refresh my|summari[sz]e|anything)\b|^(?:(?:please|can you|could you|just|also)[ ,]+)*(?:remind me|do(?:n't|n\u2019t| not) (?:let me )?forget|(?:set|make|add|create)(?: me)? (?:a |another )?reminder)\b|\?$/i.test(m[2]);
     if (asks && !known.some((q) => q.start === start)) return text.slice(start, m.index + m[0].length).trim();
   }
   const bare = new RegExp(`(?:^|[.?!\\n]\\s*)(${HEY}chart)[,.?]*\\s*$`, "i").exec(text); if (bare) return bare[1];                 // "Chart," and a long breath
