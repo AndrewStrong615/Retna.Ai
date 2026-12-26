@@ -254,9 +254,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Since 2026-12-08 every command's lights go through `light_safety.SafeLights` (`open_lights`); `focus` sweeps under the
   dim aiming light, `settings` settles auto exposure over <= 5 flashes of 0.6 s; `--aim-pin 13` = the light-safety board.
 - `rig/device_test.py` (rig arm, 2026-12-26; on the Pi): the one command that tries the REAL parts: `python rig/device_test.py
-  [camera screen ui flash buttons halo buzzer]`. Takes a photo, shows a test picture and the device's own screens (the
+  [camera screen ui flash]` (the v1 bench rig, also the default; `buttons halo buzzer` = the handheld's, only when named). Takes a photo, shows a test picture and the device's own screens (the
   aiming one live), fires the flash twice through `capture.do_shoot` / `SafeLights` and measures it from photos at locked
-  exposure (off / on / off / on, 9 x 16 blocks, so room light or movement does not pass for it), then buttons, halo, buzzer. What it
+  exposure (off / on / off / on, 9 x 16 blocks, so room light or movement does not pass for it). What it
   cannot see it asks. WORKS / BROKEN / NOT CONNECTED / NOT SURE + what to check; exit 0 only if all WORKS; report in
   `~/aetheris_tests/`. Light only after Enter, never at an eye. `check` = pretend parts (also in selftest). NOT yet run on real parts.
 - `rig/light_safety.py` (rig arm, 2026-12-08; MODEL EYE ONLY, clears nothing for human use): `estimate` = retinal exposure of

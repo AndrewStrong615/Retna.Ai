@@ -1,14 +1,15 @@
 """
-Do the real parts work? One command, run ON THE PI, that tries every part of the device in turn:
+Do the real parts work? One command, run ON THE PI. The v1 bench rig has a camera, a screen and a flash:
 
-    python rig/device_test.py                     everything
-    python rig/device_test.py camera flash        only these parts (camera screen ui flash buttons halo buzzer)
+    python rig/device_test.py                     camera, screen, the device's screens (ui), flash
+    python rig/device_test.py camera flash        only these parts
+    python rig/device_test.py buttons halo buzzer the handheld's extra parts, only when named
     python rig/device_test.py --aim-pin 13        a rig with the light-safety board (tests its timers first)
     python rig/device_test.py check               tests THIS script with pretend parts (anywhere; also in selftest.py)
 
 What each test does, and who judges it:
 
-    camera    finds it, takes a full-resolution photo, times the preview, moves the focus motor     the script
+    camera    finds it, takes a full-resolution photo, times the preview                            the script
     screen    a test picture: white frame, TOP, colour bars with their names                        you (y / n)
     ui        the device's own screens with made-up answers, then its aiming screen, live           you
     flash     takes photos with the LED off and on, at the SAME camera settings: is the lit one     the script
@@ -42,13 +43,14 @@ import capture                                              # noqa: E402
 import light_safety                                         # noqa: E402
 from aetheris import aim, beeper, buttons, displays, engines, halo, screens, theme  # noqa: E402
 
-PARTS = ["camera", "screen", "ui", "flash", "buttons", "halo", "buzzer"]
+V1 = ["camera", "screen", "ui", "flash"]    # the bench rig: what is tested when no part is named
+PARTS = V1 + ["buttons", "halo", "buzzer"]  # the handheld has these too
 WORKS, BROKEN, MISSING, UNSURE = "WORKS", "BROKEN", "NOT CONNECTED", "NOT SURE"
 
 MAX_EXPOSURE_US, MAX_GAIN = 30_000, 4.0     # the off/on photos' settings: short enough for a 0.7 s flash
 GRID = (9, 16)                              # the photo is compared in 9 x 16 blocks: the LED may light only a part of it
 MIN_RISE = 4.0                              # grey levels (0-255) a block must gain under the flash
-FOCUS_GAIN = 1.3                            # sharpest / blurriest picture of the focus sweep: the motor really moves
+LENS = 5.0                                  # focus while testing, in dioptres: 1 / 0.2 m (a camera with fixed focus ignores it)
 SUBJECT = "device test (no eye)"            # the name in the light log
 
 
@@ -135,7 +137,6 @@ class DeviceTest:
     def __init__(self, args, out):
         self.args, self.out = args, out
         self.cam = self.lcd = self.held = None
-        self.lens = 1.0                     # focus (dioptres); test_camera finds the sharpest
         self.cleared = False
 
     # --- hardware --------------------------------------------------------------------------------------------
@@ -222,7 +223,7 @@ class DeviceTest:
             for _ in range(20):
                 cam.preview_rgb()
             md = cam.metadata()
-            self.held = {"lens_position": self.lens, "exposure_us": int(min(md["ExposureTime"], MAX_EXPOSURE_US)),
+            self.held = {"lens_position": LENS, "exposure_us": int(min(md["ExposureTime"], MAX_EXPOSURE_US)),
                          "analogue_gain": float(min(md["AnalogueGain"], MAX_GAIN)),
                          "colour_gains": [float(g) for g in md["ColourGains"]]}
             cam.set({"FrameDurationLimits": capture.STILL_FRAME_LIMITS_US}, settle=False)
@@ -233,7 +234,7 @@ class DeviceTest:
 
     def test_camera(self):
         cam = self.camera()
-        cam.set({"AeEnable": True, "AwbEnable": True})
+        cam.set({"AeEnable": True, "AwbEnable": True, "AfMode": "manual", "LensPosition": LENS})
         t0 = time.monotonic()
         for _ in range(20):
             preview = cam.preview_rgb()
@@ -247,22 +248,7 @@ class DeviceTest:
         if grey.mean() < 5 or grey.std() < 1:
             raise Problem(UNSURE, f"{about}, but the picture is {'black' if grey.mean() < 5 else 'one flat colour'}. Take "
                                   "off any cover, point it at something lit, and look at camera.jpg.")
-        # The motor has no position sensor (the camera repeats the number it was asked for), so judge the picture:
-        # between far and near focus it must get sharper and blurrier.
-        rng = cam.lens_range()
-        if rng is None:
-            raise Problem(BROKEN, f"{about}, but no focus motor: the device needs the Camera Module 3.")
-        self.hold()
-        scores = {}
-        for pos in np.linspace(rng[0], min(rng[1], 12.0), 6):
-            cam.set({"AfMode": "manual", "LensPosition": float(pos)})
-            scores[float(pos)] = capture.sharpness(capture.to_gray(cam.preview_rgb()))
-        self.lens = self.held["lens_position"] = max(scores, key=scores.get)
-        cam.set(capture.locked_controls(self.held))
-        if max(scores.values()) < FOCUS_GAIN * min(scores.values()):
-            raise Problem(UNSURE, f"{about}. The camera works, but the picture never got sharper while the focus moved: "
-                                  "point it at something with detail (a printed page) 10 to 50 cm away and try again.")
-        return f"{about}, focus motor moves (sharpest at {self.lens:.1f} dioptres)."
+        return f"{about}."
 
     def test_screen(self):
         self.screen().show(test_picture())
@@ -480,16 +466,13 @@ def report(results, out):
 class _Room:
     """A pretend camera looking at a wall with a pattern, lit by the room and by the (pretend) LED on the left half."""
 
-    def __init__(self, lights, led=100.0, moves=False, motor=True, ignores_settings=False):
-        self.lights, self.led, self.moves, self.motor, self.ignores = lights, led, moves, motor, ignores_settings
+    def __init__(self, lights, led=100.0, moves=False, ignores_settings=False):
+        self.lights, self.led, self.moves, self.ignores = lights, led, moves, ignores_settings
         self.c, self.n, self.rng, self.closed = {}, 0, np.random.default_rng(0), False
         self.wall = np.kron(self.rng.uniform(60, 120, (27, 48)), np.ones((10, 10))).astype(np.float32)
 
     def set(self, controls, settle=True):
         self.c.update(controls)
-
-    def lens_range(self):
-        return (0.0, 15.0)
 
     def metadata(self):
         auto = self.c.get("AeEnable", True)
@@ -500,7 +483,6 @@ class _Room:
         return dict(md, LensPosition=self.c.get("LensPosition", 0.0))
 
     def preview_rgb(self):
-        from PIL import ImageFilter
         self.n += 1
         g = self.wall.copy()
         if self.moves:
@@ -509,8 +491,6 @@ class _Room:
         level = 1.0 if state == "white" else float(state.split()[1][:-1]) / 100 if state else 0.0
         g[:, :240] += self.led * level
         img = Image.fromarray(np.clip(g + self.rng.normal(0, 1, g.shape), 0, 255).astype(np.uint8))
-        if self.motor:
-            img = img.filter(ImageFilter.GaussianBlur(0.5 * abs(self.c.get("LensPosition", 0.0) - 5.0)))
         return np.stack([np.asarray(img)] * 3, axis=-1)
 
     def image(self):
@@ -594,8 +574,10 @@ def _checks():
     results["no camera: NOT CONNECTED, the other parts are still tested, and you judge the flash"] = (
         st["camera"] == MISSING and all(st[p] == WORKS for p in PARTS if p != "camera")
         and len(t.log) == 2)
-    _, st, _ = go(["camera"], motor=False)
-    results["a picture that never gets sharper: the focus motor is NOT SURE"] = st["camera"] == UNSURE
+    _, st, text = go(V1)
+    results["no part named = the v1 bench rig: no word about buttons, halo, buzzer or a focus motor"] = (
+        chosen([]) == V1 and st == {p: WORKS for p in V1}
+        and not any(w in " ".join(text.values()).lower() for w in ("button", "halo", "buzzer", "motor")))
     _, st, _ = go(["screen", "halo", "buzzer"], answers="nx")
     results["your answers: no = BROKEN, x = NOT CONNECTED, nothing = NOT SURE"] = (
         [st[p] for p in ("screen", "halo", "buzzer")] == [BROKEN, MISSING, UNSURE])
@@ -620,9 +602,14 @@ def _checks():
     return results
 
 
+def chosen(named):
+    """The parts to test: the named ones, else those of the v1 bench rig."""
+    return named or V1
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("parts", nargs="*", metavar="part", help=f"{' '.join(PARTS)} (default: all), or `check`")
+    p.add_argument("parts", nargs="*", metavar="part", help=f"{' '.join(PARTS)} (default: {' '.join(V1)}), or `check`")
     p.add_argument("--out", default=None, help="results folder (default: ~/aetheris_tests/<date-time>)")
     p.add_argument("--white-pin", type=int, default=capture.WHITE_PIN, help="BCM pin of the white LED's transistor")
     p.add_argument("--aim-pin", type=int, default=None, help="13 with the light-safety board; leave out without it")
@@ -641,7 +628,7 @@ def main():
         p.error(f"unknown part: {' '.join(unknown)} (choose from {' '.join(PARTS)})")
     out = args.out or os.path.expanduser(time.strftime("~/aetheris_tests/%Y-%m-%d_%H%M%S"))
     os.makedirs(out, exist_ok=True)
-    parts = args.parts or PARTS
+    parts = chosen(args.parts)
     results = DeviceTest(args, out).run(parts)
     report(results, out)
     sys.exit(0 if len(results) == len(parts) and all(s == WORKS for _, s, _ in results) else 1)
