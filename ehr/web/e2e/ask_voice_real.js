@@ -1,6 +1,7 @@
 // Real-stack check of "Ask by voice" (lib/assistant/press.ts, lib/useDictation.ts), built with NEXT_PUBLIC_ASSISTANT=1, with the real speech model and recordings of a computer voice:
 //  1. with the dictation off: a press, a question without "chart", a pause: answered on the screen and aloud, the microphone is closed again, nothing is dictated;
 //  2. in the middle of a dictation: what was said before the press and after the pause is dictated, in order, the question is not; a finding said behind the question without a pause is;
+//     The same without a press: a question that is simply asked in the dictation (ask.ts plainly);
 //  3. never mind, silence, a microphone that is refused, Stop and Start dictation while a question is open: no dictated word is lost, and the page says what happened.
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=ask_voice_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
@@ -11,7 +12,7 @@ const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
-const CLIPS = Object.fromEntries(['press', 'press_eye', 'press_on', 'press_heading', 'press_sorry', 'press_thanks', 'cornea', 'after'].map((n) => [n, fs.readFileSync(`${__dirname}/speech/ask_${n}.ogg`).toString('base64')]));
+const CLIPS = Object.fromEntries(['press', 'press_eye', 'press_on', 'press_heading', 'press_sorry', 'press_thanks', 'plain', 'plain_free', 'plain_room', 'plain_reply', 'cornea', 'after'].map((n) => [n, fs.readFileSync(`${__dirname}/speech/ask_${n}.ogg`).toString('base64')]));
 // The room: one microphone; `__say(name)` = the doctor speaks. Everything the PAGE plays is noted, and heard by the microphone as loud as `__echo` says.
 const ROOM = (clips) => {
   window.__echo = 0; window.__played = [];
@@ -97,6 +98,13 @@ async function apiLogin(seeded) {
     end = await say('press_eye'); await answered('Right eye: 17 today, 18 on'); console.log(`    during a dictation after ${((await page.evaluate((e) => performance.now() - e, end)) / 1000).toFixed(1)} s`);
     await wait(6000); await say('after'); await has('cornea[^]*macula'); check(!/pressure|17|18|november|december|october/i.test(await text()), 'before the press and after the answer: dictated, the question not: ' + await text());
     check(await phase() === 'recording', 'the dictation went on');
+    // one microphone: a question said in the middle of the dictation, without a press and without "chart"
+    await wait(1500); await page.fill('#tx', ''); await page.keyboard.press('Escape'); const asked0 = await page.getByTestId('answer').count(); check(asked0 === 0, 'nothing is open'); await say('cornea'); await wait(1500); end = await say('plain'); await answered('Right eye: 17 today, 18 on');
+    console.log(`    just asked, answered after ${((await page.evaluate((e) => performance.now() - e, end)) / 1000).toFixed(1)} s`); await wait(6000); await say('after'); await has('cornea[^]*macula');
+    check(!/pressure|17|18|november|december|october/i.test(await text()), 'a question that is simply asked is answered, and only the findings are in the text: ' + await text()); await wait(1500);
+    await say('plain_free'); await page.waitForFunction(() => /Stopped on/.test(document.querySelector('[data-testid=found]')?.textContent), null, { timeout: 40000 }); check(!/timolol/i.test(await text()), 'one in own words, too: ' + await text()); await wait(5000);
+    // the same kind of question, asked of somebody in the room: their answer brings both into the text
+    await page.fill('#tx', ''); await say('plain_room'); await page.waitForFunction(() => /injection/i.test(document.querySelector('[data-testid=ask-drop]')?.textContent), null, { timeout: 40000 }); await wait(400); console.log('    ' + (await page.getByTestId('ask-drop').innerText()).split('\n').slice(5, 9).join(' | ')); await page.waitForFunction(() => { const l = window.__played.at(-1); return !l || performance.now() > l.at + l.secs * 1000 + 700; }); await say('plain_reply'); await has('last injection[^]*month ago'); check(/Somebody answered it/.test(await page.getByTestId('assistant').innerText()), 'somebody in the room answered: question and answer are dictated: ' + await text()); await wait(1500);
     await wait(1500); await page.fill('#tx', ''); await button.click(); await wait(400); await say('press_on'); await has('cornea clear'); check(!/pressure/i.test(await text()) && /in your text: .*clear/i.test(await page.getByTestId('assistant-note').innerText()), 'a finding said behind the question without a pause is dictated: ' + await text()); await wait(6000);
     await page.fill('#tx', ''); await button.click(); await wait(400); await say('after'); await page.keyboard.press('Escape'); await has('macula'); check(!(await button.getAttribute('data-asking')), 'never mind: what was said is dictated');
     // what belongs to the question, and what does not

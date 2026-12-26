@@ -8,7 +8,7 @@ import { ReadyDictations } from "@/components/Demo";
 import { Heard, SpeechLoading } from "@/components/Heard";
 import { DEMO } from "@/lib/api";
 import { mmss } from "@/lib/encounter/model";
-import { Differs, type Helper } from "./Assistant";
+import { Differs, Svg, MIC, STOP, type Helper } from "./Assistant";
 import { WordsKept } from "./WordsKept";
 import { chartOf } from "@/lib/speech/open";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -31,12 +31,22 @@ export const PHASE_TEXT: Record<Phase, string> = { ready: "Ready", loading: "Loa
   failed: "Failed", draft: "Draft ready", review: "Awaiting review" };
 const TELL: Phase[] = ["loading", "recording", "finalizing", "processing", "failed"];   // the others are plain from the buttons
 
-export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, recSecs, helper }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; onSkip?: () => void; recSecs: number; helper: Helper }) {
+/** The one microphone button. Beside the assistant it stands in the assistant's line (Assistant.tsx), otherwise in the dictation card. */
+export function MicButton({ w, dict, phase, onStop, onStart, secs, first, plain }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; secs?: number; first?: string; plain?: boolean }) {
+  const listening = dict.status === "listening", live = listening || dict.status === "loading", words = !!w.transcript.trim(), inLine = secs !== undefined;
+  return <button type="button" className={(listening ? "rec" : w.note || words && !inLine || plain ? "" : "primary") + (inLine ? " micb" : "")} onClick={live ? onStop : onStart} disabled={phase === "processing" || w.sign.status === "submitting"} data-testid="dict-toggle">
+    {inLine && !plain && <Svg d={live ? STOP : MIC} />}{live ? "Stop" : first ?? (inLine ? w.note ? "Add more" : words ? "Go on" : "Start" : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation")}{inLine && listening && <span className="secs">{mmss(secs)}</span>}</button>;
+}
+
+/** `panel`: it is a part of the assistant (one microphone, one place): no button and no heading of its own, and what the chart says otherwise stands below the assistant's line. */
+export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, recSecs, helper, panel }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; onSkip?: () => void; recSecs: number; helper: Helper; panel?: boolean }) {
   const [confirm, setConfirm] = useState(false);
   const busy = phase === "processing", signing = w.sign.status === "submitting";   // what is said or typed during a signature would be in no note
   const listening = dict.status === "listening", loading = dict.status === "loading", live = listening || loading;   // the microphone is on while the model loads
   const compact = !!w.note && !listening && !busy && w.gen.status !== "failed";
   const box = useRef<HTMLTextAreaElement>(null);
+  // in the assistant's panel the box keeps its height, so that nothing under it moves while somebody speaks: it shows the newest words
+  useEffect(() => { const b = box.current; if (panel && live && b?.value && b !== document.activeElement) b.scrollTop = b.scrollHeight; }, [panel, live, w.transcript]);
   useEffect(() => { if (compact && box.current && box.current !== document.activeElement) box.current.scrollTop = 0; }, [compact]);   // its two lines show how it begins
   useEffect(() => dict.tell(chartOf(w.enc?.context)), [w.enc?.context]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!w.open || !w.provider) return null;
@@ -45,18 +55,15 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
   const run = () => { if (unclear && !dict.pending) { setConfirm(false); return; } if (w.note && w.corrections > 0 && !confirm) { setConfirm(true); return; } setConfirm(false); if (dict.pending) onFinish(); else w.structure(); };
   const lost = !!w.gen.unknown;
   const words = w.transcript.trim() ? w.transcript.trim().split(/\s+/).length : 0;
+  const state = <span className={"rec-state" + (TELL.includes(phase) ? "" : " sr")} role="status" aria-live="polite"><span className={"dot" + (phase === "recording" ? " live" : "")} /> <span data-testid="phase">{PHASE_TEXT[phase]}</span>{phase === "recording" && !panel && ` ${mmss(recSecs)}`}</span>;
+  const make = !w.fromRecording && (words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || !!onSkip || unclear} title={unclear ? "First answer the questions under the text" : undefined} data-testid="structure">
+    {busy ? "Making the note…" : w.note ? "Make the note again" : "Make the note"}</button>;
   return (
-    <section className={"dict" + (compact ? " compact" : "")} aria-label="Dictation" data-testid="dictation" data-phase={phase}>
-      <div className="dhead">
-        <h2>{compact ? "Dictated" : "Dictate"}{compact && <span className="muted"> · {words} words</span>}</h2>
-        <span className={"rec-state" + (TELL.includes(phase) ? "" : " sr")} role="status" aria-live="polite"><span className={"dot" + (phase === "recording" ? " live" : "")} /> <span data-testid="phase">{PHASE_TEXT[phase]}</span>{phase === "recording" && ` ${mmss(recSecs)}`}</span>
+    <section className={"dict" + (compact ? " compact" : "") + (panel ? " joined" : "")} aria-label="Dictation" data-testid="dictation" data-phase={phase}>
+      {!panel && <><div className="dhead">
+        <h2>{compact ? "Dictated" : "Dictate"}{compact && <span className="muted"> · {words} words</span>}</h2>{state}
       </div>
-      <div className="dctl">
-        <button className={listening ? "rec" : w.note || words ? "" : "primary"} onClick={live ? onStop : onStart} disabled={busy || signing} data-testid="dict-toggle">
-          {live ? "Stop" : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>
-        {!w.fromRecording && (words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || !!onSkip || unclear} title={unclear ? "First answer the questions under the text" : undefined} data-testid="structure">
-          {busy ? "Making the note…" : w.note ? "Make the note again" : "Make the note"}</button>}
-      </div>
+      <div className="dctl"><MicButton w={w} dict={dict} phase={phase} onStop={onStop} onStart={onStart} />{make}</div></>}
       {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.corrections} correction{w.corrections > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
         <button className="primary" onClick={run} disabled={unclear && !dict.pending} data-testid="confirm-restructure">Replace draft</button><button onClick={() => setConfirm(false)}>Keep my draft</button></div>}
       {w.gen.status === "failed" && <div className="banner2 bad" role="alert" data-testid="gen-failed"><span><b>{lost ? "The note has not come back." : "The draft could not be made."}</b> {w.gen.error} Your dictation is kept{lost ? "" : "; nothing was saved"}.</span>
@@ -66,16 +73,17 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
       <SpeechLoading dict={dict} />
       <label htmlFor="tx" className="sr">Dictation text</label>
-      <textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
-        placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
+      <div className={panel ? "wordrow" : undefined}><textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onChange={(e) => w.setText(e.target.value)}
+        placeholder={panel ? "What you say is written here, for example: Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: return in 6 months." + (helper.mode === "off" ? "" : "\nA question is answered and not written: “What was her last pressure?”") : "Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months."} />
+        {panel && <div className="wside">{state}{make}</div>}</div>
       <WordsKept words={w.words} off={busy || signing} />
       {DEMO && !w.note && !words && !live && <ReadyDictations onPick={w.setText} patient={w.enc?.patient_id} />}
       {dict.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
       {dict.silent && <p role="status" data-testid="speech-silent">Nothing heard yet. If you are speaking, check that the microphone is not muted and that the browser uses the right one.</p>}
-      {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}
+      {(dict.partial || (panel && live)) && <p className="partial" aria-live="off">{dict.partial}</p>}
       {!w.fromRecording && <Heard dict={dict} text={w.transcript} from={from} note={w.note} setText={w.setText} box={() => box.current} off={busy || signing} />}
-      {helper.can && !w.fromRecording && <Differs a={helper} exam={w.enc?.context?.last_exam?.on} />}
-      {!compact && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}
+      {!panel && helper.can && !w.fromRecording && <Differs a={helper} exam={w.enc?.context?.last_exam?.on} />}
+      {!compact && !(panel && helper.mode !== "off") && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}
     </section>
   );
 }

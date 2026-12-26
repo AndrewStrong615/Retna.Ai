@@ -15,7 +15,7 @@ import { useAssistant } from "@/lib/assistant/useAssistant";
 import { Assistant, Reminders } from "./Assistant";
 import { ForPatient } from "./ForPatient";
 import { Recap } from "./Recap";
-import { Dictation, phaseOf } from "./Dictation";
+import { Dictation, MicButton, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
@@ -118,10 +118,12 @@ function Inner({ id }: { id: string }) {
   const scanWait = dict.pending || !!finishing || w.gen.status === "processing" ? "What you say about these scans appears here once the note is made."
     : !ambientOn || ["idle", "discarded", "withdrawn"].includes(amb.phase) ? "" : amb.openHolds.length ? "The conversation may be about another patient, so its words are not used here."
     : amb.phase !== "stopped" || (amb.fromThis ? amb.changedSince : (amb.session?.transcript_revision ?? 0) > 0) ? "What was said in the conversation appears here once the note is made from it." : "";
+  // the assistant and the dictation are one thing: one microphone, the words right below it (Assistant.tsx)
+  const joined = helper.can && !ambientOn;
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
-      <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} /></>;
-  const side = w.open && (w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
+      <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} panel={joined} /></>;
+  const side = w.open && (joined ? draft || amb.phase !== "off" : w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const review = <NoteReview w={w} writing={writing} setWriting={setWriting} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
   const footer =
@@ -155,16 +157,17 @@ function Inner({ id }: { id: string }) {
       <div className="ws" data-testid="workspace" data-encounter={enc.encounter_id} data-patient={enc.patient_id} data-stage={!w.open ? "closed" : draft ? "note" : "before"}>
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
-        {helper.can && !ambientOn && <Assistant a={helper} enc={enc} live={["listening", "loading"].includes(dict.status)} off={phase === "processing" || w.sign.status === "submitting"} mic={dict} wide={mid} made={!!w.note} />}
-        <div className={mid ? "paperlay" + (side ? "" : " closed") : "onecol"}>
+        {joined && <Assistant a={helper} enc={enc} live={live} off={phase === "processing" || w.sign.status === "submitting"} mic={dict} beside={mid && side} made={!!w.note} words={dictation} start={start}
+          button={(first, plain) => <MicButton w={w} dict={dict} phase={phase} onStart={start} onStop={stopped} secs={recSecs} first={first} plain={plain} />} />}
+        <div className={mid ? "paperlay" + (side ? "" : joined ? " open" : " closed") : "onecol"}>
           <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} />
-            {!mid && w.open && (!w.note || ambientOn) && dictation}{!mid && w.open && review}{!mid && evidence}
+            {!mid && w.open && !joined && (!w.note || ambientOn) && dictation}{!mid && w.open && review}{!mid && evidence}
             {center}
-            {!mid && w.open && w.note && !ambientOn && dictation}{footer}</div>
-          {mid && side && <aside className="margin" aria-label="Dictation and review">{dictation}{review}{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
+            {!mid && w.open && w.note && !joined && !ambientOn && dictation}{footer}</div>
+          {mid && side && <aside className="margin" aria-label={joined ? "Review" : "Dictation and review"}>{!joined && dictation}{review}{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
         </div>
         {helper.shield && <div className="shield" />}{helper.facing && <ForPatient key={helper.facing.n} a={helper} enc={enc} f={helper.facing} />}
-        <ActionBar w={w} facts={helper.current} reminders={helper.reminders} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
+        <ActionBar w={w} mic={!joined || (helper.mode === "off" && (live || !!w.note || !!w.transcript.trim()))} facts={helper.current} reminders={helper.reminders} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>
   );

@@ -133,7 +133,7 @@ export function valueFirst(text: string, asked: What = "pressure", before = "", 
 /** An eye and nothing else, right after a question that named none: whose it is, nobody can tell. It stays in the text and the page says so. */
 export const eyeAlone = (text: string): string | null => new RegExp(`^\\s*(?:(?:in|of|for) )?${EYE}\\s*[.?!]*\\s*$`, "i").test(text) ? text.trim() : null;
 /** Does this passage end with a question (then it is answered at once), and with nothing dictated behind it? */
-export const endsAsking = (text: string): boolean => { const q = questions(text).at(-1) ?? freely(text); return !!q && !text.slice(q.end).trim(); };
+export const endsAsking = (text: string): boolean => { const q = asksIn(text).at(-1); return !!q && !text.slice(q.end).trim(); };
 // "Chart, why did she stop timolol?": no wording of ours, but surely a question: "chart" at the start of a sentence, then the order of words that only a question has ("did she", "was the last"; a
 // statement read with a rising voice has it the other way round: "Chart, has cataract right eye?"), a question mark, no comma, nobody spoken to, no number that may be a value, and the passage ends
 // there. It is looked up in the whole record; whatever is less plain stays in the text.
@@ -156,6 +156,26 @@ export function freely(text: string): Found | null {
   if (!sure(asked) && (asked.length > 160 || /,|\b(?:you|your|yours|do(?:n't)? we (?:start|stop|try|add|do|switch|change|go|see|give|get|wait|keep|continue))\b/i.test(asked) || TOLD.test(asked) || (asked.match(VERB) ?? []).length > 1 || VALUES.test(asked.replace(NO_VALUE, "")))) return null;
   return { what: "free", eye: null, start, end: start + m[1].length, words: words.trim() };
 }
+// One microphone for the note and for questions: "What was her last pressure?" needs no "chart" in front. The strictest rule of all, because nobody was addressed: a sentence of its own at the very end,
+// said as a question to somebody who has the record (it asks for what was last, first, ever, highest, or when and why something was done), in one of our wordings or in the order of words that only a
+// question has. What may be asked of the patient or of whoever came along ("Is there any pain?", "Does she take her drops?") stays in the text.
+const TURNS = /^(?:(?:and|so|okay|ok|now)[ ,]+)?(?:what|when|which|who|why|how|did|does|do we|has|had|have we|was|were|is|are|show me|pull up|bring up|remind me what|tell me)\b/i, RECORD = /\b(?:last|latest|previous|prior|highest|target|goal|first|ever|history|trend|on file|changed since|how many (?:injections|shots|visits|treatments|lasers)|when (?:did|was|were)|why (?:did|was|were)|(?:did|have|had) we|next (?:appointment|visit)|(?:before|after|since) (?:the|her|his|their) \w+|thickness|did i (?:plan|say|write|do))\b/i;
+const THEIRS = /\b(?:you|your|yours|you're|i|me|my|mom|dad|mother|father|wife|husband|daughter|son|hurt|pain|symptoms?|notice[ds]?|feel|felt|read|lines?|letters?|happen(?:ed|ing)?|this|these|it|start(?:ed)? (?:hurting|itching|seeing|burning))\b/i;
+export function plainly(text: string): Found | null {
+  if (questions(text).length) return null;
+  const m = /(?:^|[.?!\n]\s*)([^.?!\n]{8,160}[?.!])\s*$/.exec(titles(text)); if (!m) return null;
+  const start = m.index + m[0].indexOf(m[1]), end = start + m[1].length, words = text.slice(start, end), orders = /^(?:(?:and|so|okay|ok|now)[ ,]+)?(?:show me|pull up|bring up)\b/i.test(words);
+  if (!TURNS.test(words) || !RECORD.test(words) || (!orders && !words.endsWith("?")) || new RegExp(`^${WAKE}\\b`, "i").test(words)) return null;
+  const asked = words.replace(/^(?:okay|ok|now)[ ,]+/i, "");
+  if (THEIRS.test(asked.replace(/^(?:(?:and|so)[ ,]+)?(?:show|tell|remind) me|\bdid i(?= (?:plan|say|write|do)\b)/i, ""))) return null;
+  const known = read(asked), free = known || orders ? null : freely(`Chart, ${asked}`);
+  if (known ? ["repeat", "close", "same", "patient", "today", "missing", "allergies", "medicines", "before"].includes(known.what) : !free) return null;
+  return { ...(known ?? { what: "free" as const, eye: null }), start, end, words: words.trim() };
+}
+/** Everything a passage ends with that is asked of the assistant, addressed or not. */
+export const asksIn = (text: string): Found[] => { const qs = questions(text), one = qs.length ? null : freely(text) ?? plainly(text); return one ? [one] : qs; };
+/** Said right after a question that nobody was named in: somebody in the room has answered it, so it was asked of them. */
+export const answered = (text: string): boolean => /^\s*(?:yes|yeah|yep|yup|no|nope|nah|not|none|never|sometimes|always|about|around|every|once|twice|since|maybe|i|we|she (?:said|says)|he (?:said|says)|they said)\b/i.test(text);
 /** What is looked for: the question without its "chart". */
 export const bare = (words: string) => words.replace(new RegExp(`^\\s*${WAKE}\\b[,.:]?\\s*`, "i"), "").trim() || words.trim();
 /** The passage without its questions. */

@@ -5,7 +5,7 @@
 //  8. a browser that opened the demo today before Nora existed gets her, and keeps what it made. What the lines must say is held against the server in backend/tests/test_demo_assistant.py.
 // Run: node e2e/demo_assistant.js (site served at E2E_BASE, default :8765/Retna.Ai)
 const { chromium } = require('playwright');
-const { assistant, assistantOpen } = require('./visit');
+const { assistant, assistantOpen, micOff } = require('./visit');
 const fs = require('fs');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai', SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -42,9 +42,10 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(await page.evaluate((n) => { const d = JSON.parse(localStorage[Object.keys(localStorage).find((x) => x.startsWith('aetheris-demo-v'))]); return d.encounters.length === n + 4 && d.patients.find((x) => x.patient_id === 'p0').phone === '214-555-9999' && d.meta.days.length === 1; }, visits),
       'a demo that was opened before gets the new patient once, and keeps what was made in it');
 
-    ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !await page.getByTestId('ask-box').count(), 'it waits behind one button'); await page.screenshot({ path: SHOTS + '/demo_assistant_0.png' }); await page.getByTestId('assistant-on').click(); await page.getByTestId('ask-box').waitFor(); await page.waitForTimeout(100);
-    ok(!await page.getByTestId('ask-drop').count() && await page.getByTestId('since-button').isVisible(), 'turned on, it covers nothing, and the questions to press stand below the line');
+    ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !await page.getByTestId('ask-box').count(), 'it waits behind one button'); await page.screenshot({ path: SHOTS + '/demo_assistant_0.png' }); ok(await page.locator('main button:has-text("Start")').count() === 1, 'one button to start'); await page.getByTestId('assistant-on').click(); await page.getByTestId('ask-box').waitFor(); await page.locator('.rec-state', { hasText: 'Recording' }).waitFor({ timeout: 90000 });
     await page.keyboard.type('kla'); ok(await page.getByTestId('ask-box').inputValue() === 'kla', 'who just types, asks: no letter is a shortcut'); await page.getByTestId('ask-box').fill(''); await page.keyboard.press('Escape');
+    ok(/^Stop/.test(await page.getByTestId('dict-toggle').innerText()), 'the same press opened the one microphone: what is said is written, what is asked is answered'); await page.screenshot({ path: SHOTS + '/demo_assistant_live.png' }); await micOff(page);
+    ok(!await page.getByTestId('ask-drop').count() && await page.getByTestId('since-button').isVisible(), 'turned on, it covers nothing, and the questions to press stand below the line');
     const recap = page.getByTestId('recap'); await recap.waitFor({ timeout: 60000 });
     const lines = await recap.innerText();
     ok(/Pressure 28, was 16 .*prednisolone acetate 1% \(steroid\) added/.test(lines) && /Appointment missed/.test(lines) && /hydroxychloroquine 200 mg on the medication list at least since/.test(lines), 'what is new since her last visit stands there before a word is said');
@@ -150,7 +151,7 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     // the voice on a slow line, in a browser without the page's own helper (it would fetch the file past this script): the answer does not wait for it, and it is never said into a dictation
     const slow = await (await browser.newContext({ permissions: ['microphone'], serviceWorkers: 'block' })).newPage(); slow.setDefaultTimeout(60000); await slow.addInitScript(ROOM, fs.readFileSync(__dirname + '/speech/ask_pressure.ogg').toString('base64'));
     let asked = 0; await slow.route('**/voice.mp3', async (r) => { asked++; await new Promise((f) => setTimeout(f, 3000)); await r.continue(); });
-    await signIn(slow); await slow.locator('button:has-text("Examplewood")').first().click(); await slow.locator('#tx').waitFor(); await slow.getByTestId('assistant-on').click();
+    await signIn(slow); await slow.locator('button:has-text("Examplewood")').first().click(); await slow.locator('#tx').waitFor(); await slow.getByTestId('assistant-on').click(); await micOff(slow);
     const ask = async () => { await assistantOpen(slow); await slow.getByTestId('ask-by-press').locator('button:has-text("Last pressure")').click(); }, spoken = () => slow.evaluate(() => window.__played.length), t0 = Date.now();
     await ask(); await slow.getByTestId('answer').first().waitFor(); ok(Date.now() - t0 < 2000 && asked === 1 && !await spoken(), 'a slow line: the answer stands there before its voice is loaded');
     await slow.waitForFunction(() => window.__played.length > 0); ok(true, 'and is said when the voice comes');
