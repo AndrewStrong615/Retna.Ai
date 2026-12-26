@@ -396,7 +396,7 @@ class SafeLights:
         """
         The eye (on the bench: the print id) the next light goes to. Ends a running light first.
         budgeted=False only for rig/capture.py's `focus` and `settings`, bench steps on the MODEL EYE (they need a
-        print in place): their light is still timed, cut by the watchdogs and logged, but not counted against a budget.
+        print in place), and rig/device_test.py (a wall or a print, two flashes): their light is still timed, cut by the watchdogs and logged, but not counted against a budget.
         """
         with self.lock:
             if subject and subject != self.subject:
