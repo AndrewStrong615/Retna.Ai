@@ -337,11 +337,14 @@ def test_another_grade_of_an_eye_makes_the_line_a_new_one():
     """"cup to disc 0.4" was seen, then 0.2 is dictated: another warning. More words around the same value, or a diagnosis said behind it, are not."""
     from app import listen
     import datetime as dt
-    fact = lambda now, then="cup to disc 0.8": listen._of_an_eye([{"eye": "Right eye", "what": "cup", "now": now, "then": then, "on": dt.date(2026, 9, 1)}])[0]["id"]      # noqa: E731
+    fact = lambda now, then="cup to disc 0.8", what="cup": listen._of_an_eye([{"eye": "Right eye", "what": what, "now": now, "then": then, "on": dt.date(2026, 9, 1)}])[0]["id"]      # noqa: E731
     a = fact('"cup to disc 0.4"')
     assert fact('"cup to disc 0.2"') != a != fact('"cup to disc 0.4"', "cup to disc 0.9")
-    assert a == fact('"cup to disc 0.4, sharp"') == fact('"cup to disc 0.4" and the diagnosis H40.1131')
-    assert len({fact(f'"{x} nuclear sclerosis"') for x in ("trace", "mild", "severe", "2+", "3+")}) == 5
+    assert {fact(f'"cup to disc {x}"') for x in ("0.4, sharp", "0.4, notch at 7 o'clock", "0.4, disc hemorrhage at 5", "0.4, mild pallor", ".4")} == {a}
+    lens = lambda x: fact(f'"{x} nuclear sclerosis"', '"3+ nuclear sclerosis"', "cataract")      # noqa: E731
+    assert len({lens(x) for x in ("trace", "1+", "2+")}) == 3 and lens("2+, trace cortical,") == lens("2+")
+    assert fact('"20/30"', '"NLP"', "vision") != fact('"20/200"', '"NLP"', "vision")
+    assert fact('"cataract"', "an implant", "lens") == fact('"mature cataract"', "an implant", "lens")      # the warning is the implant on file
 
 
 def test_a_drug_warning_is_seen_for_its_own_reason(env, h):  # noqa: F811
@@ -356,7 +359,10 @@ def test_a_drug_warning_is_seen_for_its_own_reason(env, h):  # noqa: F811
     slow, block, asthma, copd = (ids(f"She has {x}.") for x in ("bradycardia", "heart block", "asthma", "COPD"))
     assert all(len(x) == 1 for x in (slow, block, asthma, copd)) and len(slow | block | asthma | copd) == 4
     assert not ids("She has bradycardia. She also has heart block.") & slow                          # more is known now
-    assert ids("Cornea clear both eyes. She has asthma. She comes with her son.") == asthma            # other words around it are no news
+    for more in ("She comes with her son.", "No COPD.", "Denies COPD.", "No emphysema.", "Her mother has COPD.", "It is well controlled."):                 # what is said next, and is no news
+        assert ids(f"Cornea clear both eyes. She has asthma. {more}") == asthma, more
+    for more in ("No heart block.", "Denies heart failure.", "EKG showed no AV block.", "Her father had heart failure."):
+        assert ids(f"She has bradycardia. {more}") == slow, more
 
 
 def test_json_is_all_there_is(env, h):  # noqa: F811

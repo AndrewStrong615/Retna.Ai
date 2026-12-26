@@ -402,12 +402,12 @@ def _good_eye(assessment: str | None) -> bool:
     return False
 
 
-_DEGREE = re.compile(r"\d+(?:\.\d+)?|\b(?:trace|mild|moderate|severe|dense|brunescent|mature|total|end[- ]stage)\b", I)
+# What the comparison rests on: "cup 0.4" was seen, 0.2 is another warning; "0.4, notch at 7 o'clock" is not.
+_VALUE = {"cup": each_eye.cup, "cataract": each_eye.grade, "vision": lambda w: re.findall(r"\d+", w)}
 
 
 def _of_an_eye(facts: list[dict]) -> list[dict]:
-    """The numbers and grades of what was said are in the id ("0.4", then "0.2"), its other words and a diagnosis said behind them are not: they come while the sentence goes on."""
-    return [_fact(f"{x['eye']}, {x['what']}", x["now"], x["then"], x["on"], key=f"{x['then']} not {' '.join(_DEGREE.findall(re.sub(r'the diagnosis .*', '', x['now'], flags=re.S).lower()))}") for x in facts]
+    return [_fact(f"{x['eye']}, {x['what']}", x["now"], x["then"], x["on"], key=f"{x['then']} not {_VALUE[x['what']](x['now']) if x['what'] in _VALUE else ''}") for x in facts]
 
 
 def _why(alert: dict) -> list[str]:

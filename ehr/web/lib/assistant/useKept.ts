@@ -13,6 +13,7 @@ export type Reminder = { item: string; text: string; saved: boolean };
 const AGAIN_MS = [1500, 3000, 6000, 12000, 30000], WAIT_MS = 3000;      // WAIT_MS: so long nothing is shown that may have been put away already
 const NONE = { reminders: [] as Reminder[], seen: new Set<string>(), ready: false, closed: false };
 
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 /** `id`: the visit, undefined where there is none. `on`: open, and this doctor's own. */
 export function useKept(id: string | undefined, on: boolean) {
   const [shown, setShown] = useState(NONE);
@@ -24,6 +25,8 @@ export function useKept(id: string | undefined, on: boolean) {
   const look = async () => {
     const got = await keptThings(now.current.id!), mine = st.current.reminders.filter((r) => !r.saved);
     looked.current = true;
+    // two windows asked for the same words at the same moment: one reminder, the older one, and both windows choose the same
+    got.reminders.forEach((r, i) => { if (!put.current.has(r.item) && got.reminders.slice(0, i).some((x) => !put.current.has(x.item) && same(x.text, r.text))) { put.current.add(r.item); box.current.push({ kind: "reminder", item: r.item, done: true }); } });
     show({ ready: true, reminders: [...got.reminders.filter((r) => !put.current.has(r.item) && !mine.some((m) => m.item === r.item)).map((r) => ({ ...r, saved: true })), ...mine], seen: new Set([...st.current.seen, ...got.seen]) });
   };
   const send = async (t: Thing) => {
@@ -60,7 +63,7 @@ export function useKept(id: string | undefined, on: boolean) {
   return { ...shown,
     /** The same words again: one that the server had may be done meanwhile in another window, or over after a day, so it is replaced by a new one instead of being taken for it. */
     add: (text: string) => {
-      const was = st.current.reminders.filter((r) => r.text.toLowerCase() === text.toLowerCase()); if (was.some((r) => !r.saved)) { void round(); return; }
+      const was = st.current.reminders.filter((r) => same(r.text, text)); if (was.some((r) => !r.saved)) { void round(); return; }
       const item = crypto.randomUUID(); was.forEach((r) => put.current.add(r.item));
       show({ reminders: [...st.current.reminders.filter((r) => !was.includes(r)), { item, text, saved: false }] }, true); queue({ kind: "reminder", item, text }); was.forEach((r) => queue({ kind: "reminder", item: r.item, done: true }));
     },

@@ -93,7 +93,9 @@ def unread(rows: list[dict]) -> list[dict]:
     out = [_line((f"Report: {r['title']}" if r["title"] else r["description"] or KINDS.get(r["kind"], "Scan")) + ("" if r["title"] else _AND_EYE.get(r["eye"], "")), "changed since a doctor read it" if r["outdated"] else "not read by a doctor yet", r["on"],
                  _scan(r)) for r in rows[:UNREAD]]
     if len(rows) > UNREAD:
-        out.append(_line("Also not read", f"{len(rows) - UNREAD} more of this patient, or changed since", None, " ".join(sorted(map(_scan, rows[UNREAD:])))))
+        out.append(_line("Also not read", f"{len(rows) - UNREAD} more of this patient, or changed since", None, "more"))
+        # "Seen" is kept for each of them: a line about fewer of the same ones is no news, a new one among them is
+        out[-1]["parts"] = [_line("Also not read", "", None, _scan(r))["id"] for r in rows[UNREAD:]]
     return out
 
 

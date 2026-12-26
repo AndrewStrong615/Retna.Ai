@@ -26,7 +26,7 @@ function Box({ patient, name, busy }: { patient: string; name: string; busy?: (b
   const [q, setQ] = useState(""), [asked, setAsked] = useState<Asked | null>(null), [open, setOpen] = useState(false), [waits, setWaits] = useState(false), [err, setErr] = useState<{ words: string; why: string } | null>(null), [read, setRead] = useState("");
   const n = useRef(0), root = useRef<HTMLDivElement>(null), box = useRef<HTMLInputElement>(null), tell = useRef(busy); tell.current = busy;
   const ask = async (words: string) => {
-    const t = words.trim(), mine = ++n.current; if (!t) return;
+    const t = words.trim(); if (!t) return; const mine = ++n.current;
     setWaits(true); setErr(null); setRead(""); setOpen(false);      // the answer before does not stand under a new question
     try { const enc = await askChart(patient); if (n.current === mine) { setAsked({ n: mine, words: t, enc }); setOpen(true); setQ((old) => (old.trim() === t ? "" : old)); } }
     catch (x) { if (n.current === mine) { setErr({ words: t, why: errText(x) }); setQ((old) => (old.trim() ? old : t)); } }      // one that was pressed ("the left eye", a drug name) stands in the box now, to be asked again
@@ -36,7 +36,8 @@ function Box({ patient, name, busy }: { patient: string; name: string; busy?: (b
   const holds = !!q.trim() || open || waits;
   useEffect(() => { tell.current?.(holds); return () => tell.current?.(false); }, [holds]);
   // The button that was pressed is gone. With the cursor nowhere the next letter would be a shortcut of the page (K = the next patient), so it goes back into the box; not on a tablet, whose keyboard would cover the answer
-  useEffect(() => { if (!document.activeElement || document.activeElement === document.body) (matchMedia("(pointer: coarse)").matches ? root : box).current?.focus({ preventScroll: true }); }, [open, waits]);
+  const used = useRef(false); if (open || waits) used.current = true;      // never when the page opens: J and K, and the call list, belong to the page until something is asked
+  useEffect(() => { if (used.current && (!document.activeElement || document.activeElement === document.body)) (matchMedia("(pointer: coarse)").matches ? root : box).current?.focus({ preventScroll: true }); }, [open, waits]);
   const shut = useRef(close); shut.current = close; const there = open || waits || !!err;
   useEffect(() => { if (!there) return; const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !dialogOpen()) shut.current(); }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [there]);
   return (

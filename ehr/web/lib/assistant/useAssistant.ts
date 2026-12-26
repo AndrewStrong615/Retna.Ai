@@ -62,12 +62,16 @@ export const takenOn = (s: Scan["s"]) => when(s.study_at) ?? deviceTime(s.study_
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export const titleOf = (x: Scan) => `${KINDS[x.s.kind] ?? x.s.kind}, ${EYE[x.eye]}, ${takenOn(x.s)}`;
 
+const notKept = (text: string) => `Reminder: “${text}”. This visit was closed in another window: it stands on this page only, and is gone when you leave it.`;
+
 export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const can = ASSISTANT_ENABLED && w.open && w.provider && !w.fromRecording;
   const [mode, setModeState] = useState<Mode>("off");
   useEffect(() => { setModeState(modeOf()); }, []);
   const [asked, setAsked] = useState<Asked[]>([]), [left, setLeft] = useState<Left>(null), [sheet, setSheet] = useState<Sheet>(null), [note, setNote] = useState(""), [said, setSaid] = useState("");
   const kept = useKept(w.enc?.encounter_id, ASSISTANT_ENABLED && w.open && w.provider && w.enc?.provider_id === claim("sub"));      // also while it is turned off: a promise still stands
+  // the server says so only when the first one is sent: what was promised a moment ago is taken back
+  useEffect(() => { if (kept.closed) setAsked((a) => a.map((x) => (x.what === "remind" && x.lines[0]?.startsWith("Reminder: “") ? { ...x, lines: [notKept(x.lines[0].slice(11, x.lines[0].indexOf("”")))] } : x))); }, [kept.closed]);
   // what the patient sees: a copy, so that the next question never puts the doctor's page in front of them
   const [facing, setFacing] = useState<Facing>(null), turned = useRef(0), faced = useRef(facing), open = useRef(sheet); faced.current = facing; open.current = sheet;
   const [shield, setShield] = useState(false), leftNow = useRef(left); leftNow.current = left;
@@ -99,7 +103,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
       const keep = reminder(q.ask ?? q.words); speak(["look"], fresh); if (!keep) return ["Not kept as a reminder."];
       if (!again) kept.add(keep.text);
       else if (!kept.now().reminders.some((r) => same(r.text, keep.text))) return [`You asked for this reminder: “${keep.text}”. It was put away.`];
-      if (kept.now().closed) return [`Reminder: “${keep.text}”. This visit was closed in another window: it stands on this page only, and is gone when you leave it.`];
+      if (kept.now().closed) return [notKept(keep.text)];
       return [`Reminder: “${keep.text}”.${keep.timed ? " It does not ring at a time or come back on another day: for that, please put it into the plan." : ""} It stands below the dictation and in the signing window until you press Done, also after you have left this visit, for a day at most. It is not part of the note.`];
     }
     if (q.what === "free") {      // any other question: the entries of this record that hold its words

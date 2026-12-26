@@ -17,6 +17,7 @@ const AGAIN_MS = [3000, 6000, 12000, 30000];     // after no answer; then the ne
 const KNOWN_MS = 250;         // so much longer than for its other lists the signing window waits when what differs is known already
 const GIVE_UP_MS = 30000;     // no such pause: the line on the screen has to do
 
+const put = (f: Fact, seen: Set<string>) => (f.parts ?? [f.id]).every((x) => seen.has(x));
 /** `on`: chosen by this person. `quiet`: the microphone is on and nobody speaks. `look`: says "please look at the screen", where that is wanted.
  *  `kept`: the lines put away with "Seen", also at an earlier look at this visit: none is shown or spoken of before that is known. */
 export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, kept: ReturnType<typeof useKept>, quiet: () => boolean, look: () => void) {
@@ -49,7 +50,7 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, ke
     anew.current = true; failed.current = 0; clearTimeout(timer.current); timer.current = setTimeout(compare, now.current === done.current ? 100 : SETTLE_MS);      // never half a word
     return () => clearTimeout(timer.current);
   }, [chart, compare]);
-  const facts = ready ? all.filter((f) => !seen.has(f.id)) : [];
+  const facts = ready ? all.filter((f) => !put(f, seen)) : [];
   stands.current = facts; away.current = kept;
   const fresh = facts.filter((f) => f.kind !== "leaving" && !said.current.has(f.id)).map((f) => f.id).join(" ");
   useEffect(() => {
@@ -72,7 +73,7 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, ke
     if (!mine || !id) { await again; return []; }
     const same = mine === done.current, old = same ? known.current.filter((f) => f.kind !== "leaving") : [];      // these follow from the words alone; what is still open may be done by now
     const got = await Promise.race([listen(id, mine).then((x) => x.facts, () => old), new Promise<Fact[]>((ok) => { setTimeout(ok, ms, old); if (same) others.catch(() => {}).then(() => setTimeout(ok, KNOWN_MS, old)); })]);
-    await again; return got.filter((f) => !away.current.now().seen.has(f.id));
+    await again; return got.filter((f) => !put(f, away.current.now().seen));
   }, [id]);
-  return { facts, current, dismiss: (f: Fact) => kept.see(f.id) };
+  return { facts, current, dismiss: (f: Fact) => (f.parts ?? [f.id]).forEach(kept.see) };
 }

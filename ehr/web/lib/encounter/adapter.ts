@@ -30,7 +30,7 @@ export type BillingCodes = { visit: Service[]; procedures: Service[]; tests: Ser
 export const billingCodes = () => api<BillingCodes>("/billing-codes");
 // What was said against the chart, while dictating (backend/app/listen.py; lib/assistant/useListening.ts is the only caller). about: the eye and the thing; said: today's words, "" for a drug.
 // kind "leaving": nothing that differs, but still open while the patient is here (backend/app/before_leaving.py)
-export type Fact = { id: string; about: string; said: string; file: string; on: string | null; kind?: "leaving" };
+export type Fact = { id: string; about: string; said: string; file: string; on: string | null; kind?: "leaving"; /** one line about several things: "Seen" is kept for each of them */ parts?: string[] };
 // A question in the doctor's own words, answered with the entries of this patient's own record (backend/app/look_up.py). marks: where the words of the question stand in the text.
 export type Entry = { on: string | null; title: string; text: string; marks: [number, number][]; other: boolean };
 /** Worked out of this patient's own measurements (backend/app/worked_out.py): numbers with their days, above the entries. star: one stands in a note that was corrected later. */

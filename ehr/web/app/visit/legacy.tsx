@@ -329,6 +329,8 @@ export default function Visit() {
   async function sign() {
     if (!note) return;
     setBusy("Signing...");
+    const told = new Set(kept.reminders.map((r) => r.item)); await kept.fresh(3000);      // one more, made in another window: it would end unseen
+    if (kept.now().reminders.some((r) => !told.has(r.item))) { setMsg({ text: "Not signed yet: there is a reminder from another window, above. Press Review & Sign once more when you have seen it.", cls: "warn" }); setBusy(""); return; }
     if (unsure.current) { const s = await afterLostAnswer(id, 1); if (s !== "open") { settle(s); setBusy(""); return; } }
     // Exactly what the physician was looking at when pressing the button. The page is locked while signing; this is the second guard: if the content is
     // not exactly this when the request is about to go, nothing is sent (see below).

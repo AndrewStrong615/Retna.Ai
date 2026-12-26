@@ -508,7 +508,14 @@ def _said_id(group: str) -> str:
 
 def names_of(text: str, problem_id: str) -> list[str]:
     """The words of `text` that name the disease of this alert: "bradycardia" and "heart block" warn about the same drugs, but are not the same news."""
-    return sorted({" ".join(text[a:b].lower().split()) for group, a, b in dx.named(text, told=True) if _said_id(group) == problem_id})
+    if not problem_id.startswith("said"):
+        return []
+    out = set()
+    for a, b in sr.sentences(text):      # one by one: "No COPD.", "Her mother has COPD." name it and say nothing about this patient
+        s = text[a:b]
+        if any(_said_id(g) == problem_id for g in diseases(s)):
+            out |= {" ".join(s[x:y].lower().split()) for group, x, y in dx.named(s, told=True) if _said_id(group) == problem_id}
+    return sorted(out)
 
 
 def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
