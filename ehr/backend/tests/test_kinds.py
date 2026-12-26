@@ -412,8 +412,46 @@ def test_an_order_about_something_else_does_not_answer():
     assert "biopsy" in got[0][2] and "OCT nerve" in got[1][2] and not x["notes"], "what was asked about stands first"
 
 
-@pytest.mark.parametrize("q", ["Is she phakic?", "Does she have an implant?", "How is her optic nerve?", "Is she compliant?", "Was the biopsy done?", "Is the MRI done?", "Were the labs done?", "Did she see the retina specialist?", "How long since the surgery?", "When was the last refill?", "Did the letter go out?"])
+@pytest.mark.parametrize("q", ["Is she phakic?", "Does she have an implant?", "How is her optic nerve?", "Is she compliant?", "How is her macula?", "Is there an APD?", "Was the biopsy done?", "Is the MRI done?", "Were the labs done?", "Did she see the retina specialist?", "How long since the surgery?", "When was the last refill?", "Did the letter go out?"])
 def test_entries_about_other_things_are_no_answer(q):
     """The first list of words for the nerve held "ON", and every entry says "On the list since"."""
     plain = {**EMPTY, "medications": [dict(CHART["medications"][0], name="aspirin 81 mg", sig="daily")], "problems": [dict(CHART["problems"][0], code="I10", description="Essential hypertension")], "allergies": [dict(substance="penicillin", reaction="rash", severity="moderate", recorded_at=T(2024, 1, 1))]}
     assert not full(q, plain)[1]
+
+
+@pytest.mark.parametrize("words", ["DFE deferred", "Drusen OU", "mild DR both eyes", "NPDR", "ERM OS", "PVD OD", "horseshoe tear at 2", "Macula flat OU", "BRVO OS", "new floaters", "lattice OD", "CME after surgery", "choroidal nevus", "vitreous hemorrhage", "retina attached", "Vit heme OS, new curtain", "Macs flat, no breaks", "subretinal fluid", "central serous", "mac-off RD", "WWOP", "C/R scar", "Weiss ring", "pars planitis", "wavy vision", "Eylea OS today", "nvAMD", "D/M/V/P WNL", "flat 360", "PED OS", "mild DR"])
+def test_words_for_the_back_of_the_eye(words):
+    chart = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V2, {"assessment_text": words, "macula_od": "looks well"})]}
+    got = full("What were the fundus findings last time?", chart)[1]
+    assert any(words in w for *_, w in got) and any(t == "Macula, right eye" and w == "looks well" for _, t, w in got), words
+    assert any(words in w for *_, w in full("Any retinal problems?", {**EMPTY, "problems": [dict(CHART["problems"][0], code="X", description=words)]})[1]), words
+
+
+@pytest.mark.parametrize("words", ["APD OD", "1+ RAPD", "no afferent defect", "Marcus Gunn", "anisocoria", "PERRL", "PERRLA", "Horner's", "third nerve palsy", "fixed pupil", "PEARL", "P.E.R.R.L.", "Marcus-Gunn", "MG+", "swinging light test positive", "III palsy", "fixed and dilated", "sphincter tears", "round and reactive"])
+def test_words_for_the_pupils(words):
+    chart = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V2, {"assessment_text": words, "pupils_os": "4 to 2 mm"})]}
+    got = full("Has she ever had an APD?", chart)[1]
+    assert any(words in w for *_, w in got) and any(t == "Pupils, left eye" for _, t, _ in got), words
+
+
+def test_nothing_about_the_back_of_the_eye_or_the_pupils_is_said_as_what_was_looked_for():
+    dry = {**EMPTY, "medications": [dict(CHART["medications"][0], name="artificial tears", sig="as needed")]}
+    assert full("How is her macula?", dry)[0]["none"].startswith("Nothing found: nothing is written for the vitreous")
+    assert full("Is there an APD?", dry)[0]["none"].startswith("No pupils are written")
+
+
+@pytest.mark.parametrize("words", ["VH 4", "van Herick grade 3", "patent peripheral iridotomy", "peripheral anterior synechiae", "subconjunctival hemorrhage", "disc hemorrhage", "iris nevus", "hot flashes", "Lives on Oak Rd.", "DR KIM", "Dr. Smith", "peripheral neuropathy", "maculopapular rash", "Fuchs dystrophy"])
+def test_words_of_the_front_of_the_eye_are_not_the_back(words):
+    chart = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V2, {"assessment_text": words})]}
+    assert not any(words in w for *_, w in full("How is her macula?", chart)[1])
+
+
+def test_an_injection_into_the_eye_speaks_of_the_retina():
+    got = full("Any retinal problems?", {**EMPTY, "treatments": [t for t in CHART["treatments"] if "njection" in t["name"]]})
+    assert got[1] and not got[0]["none"]
+
+
+def test_an_older_exam_of_the_retina_is_not_the_last_one():
+    chart = {**EMPTY, "encounters": CHART["encounters"], "notes": [note(V1, {"macula_od": "flat"}), note(V2, {"assessment_text": "Dry eye."}), note(V3, {"assessment_text": "Dry eye."})]}
+    for q in ("What were the fundus findings last time?",):
+        assert any(n.startswith("At the last signed visit") for n in full(q, chart)[0]["notes"]), q

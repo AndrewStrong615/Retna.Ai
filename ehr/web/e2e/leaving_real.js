@@ -61,12 +61,22 @@ async function apiLogin(seeded) {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await line.nth(2).getByTestId('fact-seen').dblclick(); await until(2, '"Seen" pressed twice puts one away, not two');
 
+    // the doctor's own reminders: below the dictation, not in the text or the note; a time of the clock is kept, and it says that nothing rings
+    const mine = page.getByTestId('reminder'), text = await page.locator('#tx').inputValue(), tell = async (t, want) => { await assistantOpen(page); await page.getByTestId('ask-box').fill(t); await page.getByTestId('ask-box').press('Enter'); await page.getByTestId('answer').filter({ hasText: want }).waitFor(); };
+    await tell('Remind me to look at the angle again, left eye', 'Reminder: “look at the angle again, left eye”'); await tell('remind me to give her samples before she goes', 'give her samples'); await tell('remind me to give her samples before she goes', 'give her samples');
+    await tell('remind me in ten minutes to check the pressure', 'It does not ring at a time'); await page.getByTestId('reminder').last().getByTestId('reminder-done').click();
+    check(await mine.count() === 2 && await page.locator('#tx').inputValue() === text, 'two reminders, each once: ' + (await mine.allInnerTexts()).join(' | ').replace(/\n+/g, ' '));
+    await page.getByTestId('ask-close').click(); await mine.first().scrollIntoViewIfNeeded(); await shot('reminders'); await assistant(page, 'off'); check(await mine.count() === 2, 'turned off: a promise still stands'); await assistant(page, 'screen');
+    // leaving asks once, and staying keeps them
+    { let asked = ''; page.removeAllListeners('dialog'); page.once('dialog', (d) => { asked = d.message(); d.dismiss(); }); await page.locator('a[href*="/patient"]').first().click(); await page.waitForTimeout(700); check(/You asked to be reminded: look at the angle again, left eye; give her samples/.test(asked) && await mine.count() === 2, 'leaving asks: ' + asked); page.on('dialog', (d) => d.accept()); }
+
     // the signing window: the same lines, and Sign is not held up by them
     const answer = async () => { for (let i = 0; i < 8 && await page.getByTestId('review-sign').isDisabled(); i++) { const b = page.locator('[data-testid^=review-item] button, [data-testid=review] button').filter({ hasText: /confirm|as filed|keep|leave/i }).first(); if (await b.count()) await b.click(); await page.waitForTimeout(500); } };
     await answer(); await page.getByTestId('review-sign').click(); await page.getByTestId('sum-leaving').waitFor(); const s = await page.getByTestId('sum-leaving').innerText();
-    check(/floaters/.test(s) && /neurologist/.test(s) && !/Return visit/.test(s), 'in the signing window too, without the one that was seen'); check(!(await page.getByTestId('sum-facts').count()), 'and not as a difference from the chart'); await shot('leaving-sign');
+    check(/floaters/.test(s) && /neurologist/.test(s) && !/Return visit/.test(s), 'in the signing window too, without the one that was seen'); check(/look at the angle again, left eye\s+give her samples/.test(await page.getByTestId('sum-reminders').innerText()), 'and the reminders'); check(!(await page.getByTestId('sum-facts').count()), 'and not as a difference from the chart'); await shot('leaving-sign');
     await page.keyboard.press('Escape'); await page.getByTestId('sum-leaving').waitFor({ state: 'detached' });
 
+    await mine.first().getByTestId('reminder-done').dblclick(); check(await mine.count() === 1 && /samples/.test(await mine.innerText()), '"Done" pressed twice takes one away, not two'); await mine.getByTestId('reminder-done').click();
     // done meanwhile: the line goes
     await assistant(page, 'off'); await until(0, 'switched off: none'); await assistant(page, 'screen'); await until(2, 'on again: they are back');
     // somebody else reads the letter, no word of this note changes: the line goes from the signing window at once, and from the page when the doctor comes back to it
@@ -76,7 +86,9 @@ async function apiLogin(seeded) {
     // (the page reads the chart again at most every 5 s) no answer for a while: what was only just true goes, and it is asked again when the doctor comes back, although no word has changed
     await page.waitForTimeout(5100); await page.route('**/api/encounters/*/listen', (r) => r.fulfill({ status: 503, body: '{}' })); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await until(0, 'no answer: nothing is claimed');
     await page.waitForTimeout(5100); await page.unroute('**/api/encounters/*/listen'); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await until(1, 'the server answers again: the line is back');
-    const note = JSON.stringify((await api(`/encounters/${E}`, { token: prov })).notes); check(!/not read by a doctor|vessels and periphery are empty/.test(note), 'none of it is in the note'); check(!errs.length, 'no page errors ' + errs.join());
+    // signed: what was not done yet still stands there, and goes with the visit
+    await tell('remind me to give her the shield', 'give her the shield'); await page.getByTestId('ask-close').click(); await answer(); await page.getByTestId('review-sign').click(); await page.getByTestId('confirm-sign').click(); await page.getByTestId('signed-banner').waitFor(); check(/give her the shield/.test(await mine.innerText()), 'signed: the reminder still stands there'); await shot('reminders-signed');
+    const note = JSON.stringify((await api(`/encounters/${E}`, { token: prov })).notes); check(!/angle again|samples|shield/.test(note), 'no reminder is in the note'); check(!/not read by a doctor|vessels and periphery are empty/.test(note), 'none of it is in the note'); check(!errs.length, 'no page errors ' + errs.join());
     console.log('ALL PASSED');
   } catch (e) { await shot('leaving-failed'); console.log((await page.locator('body').innerText().catch(() => '')).slice(0, 3000)); throw e; } finally { await browser.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });
