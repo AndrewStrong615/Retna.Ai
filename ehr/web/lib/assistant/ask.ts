@@ -4,7 +4,7 @@
 // else stays in the text, word for word: a finding must never disappear, nor lose its heading or its eye, because it sounded like a question.
 import { PARTS } from "../speech/names.ts";
 export type What = "pressure" | "highest" | "target" | "vision" | "injection" | "thickness" | "allergies" | "medicines" | "visit" | "missing" | "repeat" | "close"
-  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions" | "patient";      // patient: what is on the screen, large and in plain words for the patient; before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
+  | "oct" | "photo" | "field" | "exam" | "treatments" | "report" | "before" | "same" | "free" | "pressures" | "visions" | "today" | "patient";      // patient: what is on the screen, large and in plain words for the patient; before: what is looked at before an injection; same: "what about the left eye?"; free: any other question, looked up in the whole record
 export type Eye = "OD" | "OS" | "OU" | null;                       // null: none was named, so both are answered, each by its name
 /** `ask` = the wording the server is asked with, where the doctor may have said it in many ways. */
 export type Ask = { what: What; eye: Eye; ask?: string; patient?: true };
@@ -27,12 +27,13 @@ const WORDINGS: [What, string][] = [
   ["repeat", "repeat(?: it| that)?|say (?:it|that)|say (?:it |that )?again|again|once more|one more time|(?:please )?say that again please"], ["close", "(?:go )?back to (?:the|her|his|their) chart|close(?: it| that| this| the (?:page|screen|oct|scans?|photos?|pictures?|fields?|chart|records?|window))?|hide(?: it| that| this)?|thank you(?: very much)?|thanks|stop(?: talking)?|quiet|be quiet|never ?mind|cancel"],
   ["oct", "(?:(?:macular?|optic nerve|nerve|rnfl) )?(?:o ?c ?t|optical coherence tomography)(?: scans?| macula| (?:optic )?nerve| rnfl)?|rnfl|nerve fiber layer|scans?"], ["photo", "(?:fundus |retinal? )?(?:photos?|pictures?|photographs?|images?)"],
   ["field", "(?:visual )?fields?(?: tests?)?"], ["exam", "(?:eye )?(?:exams?|examinations?|findings)"], ["treatments", "treatments?|(?:treatment|injection) history|lasers?"],
-  ["report", "(?:outside )?reports?"]];
+  ["report", "(?:outside )?reports?"],
+  ["today", "why (?:is|are|did|has) (?:she|he|they|the patient|this patient) (?:here|coming|come|come in)(?: today)?|what (?:brings|brought) (?:her|him|them|the patient|this patient)(?: in| here)?(?: today)?|what did the tech(?:nician)? (?:write|find|measure|enter|note|do)(?: down)?(?: today)?|is (?:she|he|the patient|this patient) (?:already )?dilated(?: yet| today| already| now)?|has (?:she|he|the patient|this patient) been dilated (?:yet|today|already)"]];
 const PATH = "(?:history|histories|trends?|graph|curve|over time|over (?:the )?years|so far)", PAST = "(?:past|previous|earlier|old|prior)";
 for (const [what, w, many] of [["pressures", "(?:intraocular )?(?:pressures?|iops?|i o p)", "(?:intraocular )?(?:pressures|iops)"], ["visions", "(?:visions?|visual acuity|visual acuities|acuity|acuities|v ?a)", "(?:visions|visual acuities|acuities)"]] as [What, string, string][])      // all of them, drawn over the years, with what was done in between
   WORDINGS.unshift([what, `(?:eye |all )?${w}(?: readings?)? ${PATH}|(?:history|trend|graph|curve) of (?:eye )?${w}|all (?:of )?(?:eye )?${w}|(?:all |${PAST} )(?:eye )?${w} readings|${PAST} (?:eye )?${many}|(?:plot|graph|draw) (?:the |all )?(?:eye )?${many}|(?:(?:how|what) )?(?:has|have) (?:eye )?${w} (?:been|changed)(?: doing| running)?(?: over time| over the years)?|how is (?:eye )?${w} trending`]);
-const ALONE: What[] = ["missing", "repeat", "close", "allergies", "medicines", "visit"];     // an eye behind these is no wording of ours
-const FORMS = WORDINGS.map(([what, w]) => [what, new RegExp(`^${LAST}(?:${w})${TAIL}$`)] as const);
+const ALONE: What[] = ["missing", "repeat", "close", "allergies", "medicines", "visit", "today"];     // an eye behind these is no wording of ours
+const FORMS = WORDINGS.map(([what, w]) => [what, new RegExp(what === "today" ? `^(?:${w})$` : `^${LAST}(?:${w})${TAIL}$`)] as const);
 
 const flat = (s: string) => s.toLowerCase().replace(/[’']/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 // "injection check" and nothing looser: "Chart open. Time out.", "Chart and pre-injection checklist." are dictated on every injection day

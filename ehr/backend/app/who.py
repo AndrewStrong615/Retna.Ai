@@ -18,14 +18,15 @@ WORDINGS = [("age", rf"how old is {_SHE}(?: now| today)?|how old {_SHE} is|what 
             ("first", rf"(?:how long has {_ONE} been (?:a patient|coming|seen|a patient of (?:ours|mine))|how long have we (?:been seeing|seen) {_HIM}|when was {_ONE} first seen|when was {_HERS} first (?:visit|exam|appointment)|when did we first see {_HIM}|when did {_ONE} first come(?: in)?|"
                       rf"since when (?:is|has) {_ONE} (?:been )?(?:a patient|coming)|is {_ONE} (?:a )?new(?: patient)?|(?:is this (?:a )?)?new patient|(?:(?:is|was) this )?{_HERS} first visit|(?:is this (?:the|a) )?first visit|have we seen {_HIM}(?: before)?|has {_ONE} been (?:here|seen here)(?: before)?){_HERE}"),
             ("last", rf"who saw {_HIM}{_LAST}|who (?:last saw|last examined) {_HIM}|who examined {_HIM}{_LAST}|who did {_ONE} (?:last see|see{_LAST})|(?:which|what) (?:doctor|physician|provider) (?:saw {_HIM}{_LAST}|last saw {_HIM}|did {_ONE} (?:last see|see{_LAST}))|who was {_HERS} last (?:doctor|physician|provider)"),
-            ("count", rf"(?:how (?:many times|often) {_SHE_IS}(?: seen| in| here| seen here)?|how many visits(?: (?:has {_ONE}|have they) had)?|how many (?:times|visits) have we seen {_HIM}){_HERE}"),
+            ("count", rf"(?:how often (?:does|do) {_SHE} (?:come|get seen)(?: in| back)?|how (?:many times|often) {_SHE_IS}(?: seen| in| here| seen here)?|how many visits(?: (?:has {_ONE}|have they) had)?|how many (?:times|visits) have we seen {_HIM}){_HERE}"),
+            ("phone", rf"(?:what(?: is|'?s) )?(?:{_HERS} |the )?(?:(?:phone|telephone)(?: number)?|(?:cell|mobile|contact) ?(?:phone|number|phone number))|how (?:can|do) (?:i|we) (?:reach|call|contact) {_HIM}|what number (?:can|do) (?:i|we) (?:reach|call) {_HIM} (?:at|on)"),
             ("language", rf"(?:what|which) language does {_SHE} speak|(?:does|do) {_SHE} (?:need|have) (?:an? )?(?:interpreter|translator)(?: today)?|(?:does|do) {_SHE} speak english|(?:{_HERS} )?language|what(?: is|'?s) {_HERS} (?:first |native |preferred )?language|is an interpreter needed|(?:do we need an )?(?:interpreter|translator)(?: needed)?"),
             ("care", rf"who(?: is|'?s) (?:{_HERS}|the) {_PCP}|(?:{_HERS} )?{_PCP}|(?:does|do) {_SHE} have a {_PCP}"),
             ("referring", rf"(?:who (?:referred|sent) {_HIM}|who was {_ONE} referred by|where was {_ONE} referred from|(?:which|what) doctor (?:referred|sent) {_HIM})(?: here| to us| in)?|(?:who(?: is|'?s) (?:the|{_HERS}) )?referring (?:doctor|physician|provider)"),
             ("insurance", rf"(?:what|which) (?:kind of )?insurance (?:does {_SHE} have|{_SHE} (?:has|have)|is {_SHE} on)|(?:is|are) {_SHE} insured|(?:does|do) {_SHE} have (?:any )?(?:insurance|coverage)|who(?: is|'?s) {_HERS} (?:insurer|insurance)|what(?: is|'?s) {_HERS} (?:secondary |second )?{_COVER}|(?:{_HERS} )?{_COVER}|is (?:{_HERS}|the) (?:insurance|coverage) (?:still )?active")]
 _FORMS = [(k, re.compile(w, I)) for k, w in WORDINGS]
 _POLITE = re.compile(r"^(?:(?:hey|ok|okay|and|so|please|can you|could you|just|tell me|show me|do you know|remind me|i need to know)\b[ ,]*)+|[ ,]*(?:please|again|thanks|thank you)$", I)
-PATIENT = ("dob", "language", "needs_interpreter", "primary_care_name", "referring_name", "insurance_payer_id", "insurance_member_id", "second_payer_id")
+PATIENT = ("dob", "phone", "language", "needs_interpreter", "primary_care_name", "referring_name", "insurance_payer_id", "insurance_member_id", "second_payer_id")
 
 
 def understand(question: str) -> str | None:
@@ -78,6 +79,7 @@ def answer(question: str, chart: dict, today: dt.date) -> dict | None:
             "first": ("First signed visit in this record", (visit(signed[0]) if signed else "none yet") + (f". Chart brought from the old system on {_on(_day(chart['brought']))}: visits before that are not in this record" if chart.get("brought") else "")),
             "last": ("Last signed visit", (visit(signed[-1]) if signed else "none yet") + unsigned),
             "count": ("Signed visits in this record", str(len(signed)) + unsigned),
+            "phone": ("Phone", name(p.get("phone")) or "not on file"),
             "language": ("Language", (name(p.get("language")) or ("nobody asked" if needs is None else "not on file")) + (", needs an interpreter" if needs else ", no interpreter needed" if needs is False else ", nobody asked about an interpreter" if name(p.get("language")) else "")),
             "care": ("Primary care", name(p.get("primary_care_name")) or "not on file"),
             "referring": ("Referred by", name(p.get("referring_name")) or "not on file"),

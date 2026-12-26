@@ -520,12 +520,14 @@ def _out(q: Question, e: Entry) -> dict:
 def search(question: str, chart: dict, today: dt.date) -> dict:
     """`chart`: the rows of main._chart, already read. Pure. `worked`: what could be worked out of this patient's measurements (worked_out.py), above the entries."""
     out = _entries(question, chart, today)
-    from . import may_have, since, story, who, worked_out          # they read over_time, and that one reads this module
+    from . import kinds, may_have, since, story, who, worked_out          # they read over_time, and that one reads this module
     alone = {"looked_for": [], "dropped": [], "missing": [], "period": None, "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
     if one := {k: x for k, f in (("story", story), ("who", who)) if (x := f.answer(question, chart, today))}:      # a question of its own: no entry is looked for
         return out | alone | one | {"read_as": []}
     if n := _last_visits(question):
         return out | alone | {"read_as": []} | _newest(n, chart)
+    if listed := kinds.answer(question, chart, today):      # every row of that kind; below it what the notes say in these words
+        return out | {"kind": listed}
     text = question
     for r in out["read_as"]:
         text = re.sub(rf"\b{re.escape(r['said'])}\b", r["as"], text)
@@ -550,6 +552,8 @@ def search(question: str, chart: dict, today: dt.date) -> dict:
         return out                            # the pressure of one eye after a laser in the other: only the entries
     if worked := worked_out.work_out(text, q.eye, q.since, q.until, chart, today):
         out |= {"worked": worked, "dropped": [], "missing": []}      # every word was understood
+    elif q.since is None and q.until is None and not out["chart"] and not out["visits"] and not out["count"]:
+        out |= {"at_hand": kinds.at_hand(chart)}      # these words stand nowhere: the lists as they are, instead of nothing
     return out
 
 

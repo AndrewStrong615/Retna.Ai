@@ -167,10 +167,29 @@ def _taken(s: dict, days: dict) -> tuple[dt.date, str]:
     return visit or filed, f"with no date, of the visit of {_on(visit)}" if visit else f"with no date, filed {_on(filed)}"
 
 
+CALLS = {"waiting": "not answered yet", "callback": "a doctor said \"I will call\"", "told": "answered, and the patient was not reached yet"}
+
+
+def open_tasks(chart: dict, today: dt.date, kinds: tuple) -> list[str]:
+    """Open tasks of these kinds: the urgent ones first, then by the day they are due."""
+    tasks = []
+    for t in chart["tasks"]:
+        if t["status"] == "open" and t["kind"] in kinds:
+            when = f", {_due(_day(t['due_on']), today)}" if t.get("due_on") else f", since {_on(_day(t['created_at']))}" if t.get("created_at") else ""
+            tasks.append((not t.get("urgent"), str(t.get("due_on") or "9999"), f"{'Urgent: ' if t.get('urgent') else ''}{t['title']}{'' if {x.lower() for x in _EYES.findall(t['title'])} == {SIDES.get(t.get('eye'))} else _eye(t)}{when}"))
+    return [text for *_k, text in sorted(tasks)]
+
+
+def allergies(chart: dict) -> list[str]:
+    """The allergy list in words. An empty one is "none" only when the patient said so."""
+    went = (chart.get("asked") or {}).get("allergies") or {}
+    return sorted(a["substance"] + (f" ({more})" if (more := ", ".join(x for x in (a["reaction"], a["severity"]) if x)) else "") for a in chart["allergies"]) or (
+        ["the patient said there are none" + (f", asked {_on(went['asked_on'])}" if went.get("asked_on") else "")] if went.get("known_none") else ["none recorded, which is not the same as no known allergies"])
+
+
 def _still_open(chart: dict, today: dt.date, days: dict) -> list[str]:
     out = [f"Not signed: the visit of {_on(v['date_of_service'])}" for v in sorted(chart["encounters"], key=lambda v: v["date_of_service"]) if v["status"] in ("queued", "in-progress") and v["date_of_service"] < today]
-    calls = {"waiting": "not answered yet", "callback": "a doctor said \"I will call\"", "told": "answered, and the patient was not reached yet"}
-    out += [f"{'Reason of a booking' if c.get('appointment_id') else 'Phone call'} of {_on(_day(c['taken_at']))}, {calls[c['state']]}: {c['said']}" for c in sorted(chart["calls"], key=lambda c: (str(c["taken_at"]), c["said"])) if c.get("state") in calls]
+    out += [f"{'Reason of a booking' if c.get('appointment_id') else 'Phone call'} of {_on(_day(c['taken_at']))}, {CALLS[c['state']]}: {c['said']}" for c in sorted(chart["calls"], key=lambda c: (str(c["taken_at"]), c["said"])) if c.get("state") in CALLS]
     scans = []
     for s in chart["imaging"]:
         state = ("read, and all its pictures were taken off since" if s.get("no_images_left") else "its pictures changed since it was read") if s.get("read_outdated_at") else None if s.get("interpretation") or s.get("no_images_left") else "no picture stored" if s.get("has_images") is False else "not read yet"
@@ -178,12 +197,7 @@ def _still_open(chart: dict, today: dt.date, days: dict) -> list[str]:
             on, said = _taken(s, days)
             scans.append((on, f"{SCANS.get(s['kind'], s['kind'].replace('_', ' '))}{_eye(s)} {said}: {state}"))
     out += [text for _d, text in sorted(scans)]
-    tasks = []
-    for t in chart["tasks"]:
-        if t["status"] == "open" and t["kind"] in CARE:
-            when = f", {_due(_day(t['due_on']), today)}" if t.get("due_on") else f", since {_on(_day(t['created_at']))}" if t.get("created_at") else ""
-            tasks.append((not t.get("urgent"), str(t.get("due_on") or "9999"), f"{'Urgent: ' if t.get('urgent') else ''}{t['title']}{'' if {x.lower() for x in _EYES.findall(t['title'])} == {SIDES.get(t.get('eye'))} else _eye(t)}{when}"))
-    out += [text for *_k, text in sorted(tasks)]
+    out += open_tasks(chart, today, CARE)
     out += [f"Return visit, not booked: {_due(r['due_on'], today)}{': ' + r['reason'] if r['reason'] else ''}" for r in sorted(chart["recalls"], key=lambda r: (r["due_on"], r["reason"] or "")) if r["status"] == "due"]
     booked = sorted((a for a in chart["appointments"] if a["status"] == "scheduled"), key=lambda a: (str(a["starts_at"]), a["reason"] or ""))
     return out + [f"{'Booked' if (on := _day(a['starts_at'])) >= today else 'Was booked, and what became of it is not written down'}: {_on(on)}{': ' + a['reason'] if a['reason'] else ''}" for a in booked]
@@ -240,10 +254,7 @@ def answer(question: str, chart: dict, today: dt.date) -> dict | None:
                 rest.append({**r, "side": f" (entered for the {SIDES[of[0]]})" if len(of) == 1 else " (no eye recorded)" if r["no_eye"] and (r["kind"] or _FOR_AN_EYE.search(r["name"])) else ""})
     body = _part([p for p in chart["problems"] if not of_an_eye(p["eye"])], rest, [t for t in given if not of_an_eye(t["eye"])], [e for e in sent if not of_an_eye(e["eye"])], days, by_id)
     body["medicines"].sort()
-    went = (chart.get("asked") or {}).get("allergies") or {}
-    said = went.get("known_none")
-    allergies = sorted(a["substance"] + (f" ({more})" if (more := ", ".join(x for x in (a["reaction"], a["severity"]) if x)) else "") for a in chart["allergies"]) or [None if said else "none recorded, which is not the same as no known allergies"]
     if only := (m := _ONE.fullmatch(_plain(question))) and ("OD" if m["eye"].lower() == "right" else "OS"):      # one eye by itself: the page says that the other one is left out
         eyes = [e for e in eyes if e["eye"] == only]
-    return {"only_open": False, "only": only or None, "eyes": eyes, "rest": body, "allergies": [a for a in allergies if a] or ["the patient said there are none" + (f", asked {_on(went['asked_on'])}" if went.get("asked_on") else "")], "visits": _visits(chart), "scans": _scans(chart, days), "open": still,
+    return {"only_open": False, "only": only or None, "eyes": eyes, "rest": body, "allergies": allergies(chart), "visits": _visits(chart), "scans": _scans(chart, days), "open": still,
             "star": any("*" in x for e in eyes for x in e["measured"])}
