@@ -45,14 +45,14 @@ def test_a_question_about_something_else(q):
 
 
 def test_every_line_of_the_card():
-    assert text(card()) == {"age": "67 years, born Dec 26, 1958", "first": "Sep 10, 2025 (15 months ago), Dr. Demo", "last": "Sep 12, 2026 (3 months ago), Dr. Demo. Not signed yet: Nov 2, 2026 (53 days ago), Dr. Demo", "count": "3. Not signed yet: Nov 2, 2026 (53 days ago), Dr. Demo", "language": "Spanish, needs an interpreter", "care": "Dr. Lee", "referring": "not on file",
+    assert text(card()) == {"age": "67 years, born Dec 26, 1958", "first": "Sep 10, 2025 (15 months ago), Dr. Demo", "last": "Sep 12, 2026 (3 months ago), Dr. Demo. Not signed yet: Nov 2, 2026 (53 days ago), Dr. Demo", "count": "3. Not signed yet: Nov 2, 2026 (53 days ago), Dr. Demo", "phone": "not on file", "language": "Spanish, needs an interpreter", "care": "Dr. Lee", "referring": "not on file",
                             "insurance": "MEDICARE. Checked on Dec 20, 2026: active. Second: AETNA, which is not checked here"}
 
 
 def test_what_nobody_wrote_is_said_so():
     none = {k: None for k in who.PATIENT}
     x = text(card(patient={**none, "dob": D(2026, 9, 26)}, encounters=[], eligibility=[]))
-    assert x == {"age": "12 weeks, born Sep 26, 2026", "first": "none yet", "last": "none yet", "count": "0", "language": "nobody asked", "care": "not on file", "referring": "not on file", "insurance": "none on file"}
+    assert x == {"age": "12 weeks, born Sep 26, 2026", "first": "none yet", "last": "none yet", "count": "0", "phone": "not on file", "language": "nobody asked", "care": "not on file", "referring": "not on file", "insurance": "none on file"}
     assert text(card(patient={"language": "English", "needs_interpreter": None}))["language"] == "English, nobody asked about an interpreter" and text(card(patient={"needs_interpreter": False}))["language"] == "Spanish, no interpreter needed" and text(card(patient={"language": " ", "needs_interpreter": False}))["language"] == "not on file, no interpreter needed"
     for other in ({"payer_id": "AETNA"}, {"member_id": "M9"}, {"payer_id": None, "member_id": None}, {"member_id": None}):
         assert text(card(eligibility=[{**CHECK, **other}]))["insurance"] == "MEDICARE. The plan now on file was never checked. Second: AETNA, which is not checked here"

@@ -1,0 +1,113 @@
+{
+ "ahead": [
+  "When is her next appointment?",
+  "next visit?",
+  "When is she coming back?",
+  "when should he come back",
+  "Is she booked?",
+  "Does she have a follow-up?",
+  "When is she due for a visual field?",
+  "is he overdue for a dilated exam",
+  "When do I see her next?",
+  "when is the next injection due",
+  "When is she due back?",
+  "Any upcoming appointments?"
+ ],
+ "calls": [
+  "Did she call?",
+  "Any phone calls?",
+  "When did he last call?",
+  "What did she call about?",
+  "Has she called since the last visit?",
+  "phone calls"
+ ],
+ "orders": [
+  "Did we order anything last time?",
+  "What did we order?",
+  "Any orders?",
+  "Are the lab results back?",
+  "Are her labs back?",
+  "Is the MRI back?",
+  "Did the culture come back?",
+  "Was she referred?",
+  "What did the retina specialist say?",
+  "Is there a letter from her PCP?",
+  "what tests did we order"
+ ],
+ "stopped": [
+  "What drops has she failed?",
+  "Which drops has she stopped?",
+  "Which medications were stopped?",
+  "Past medications?",
+  "What has he failed?",
+  "which drops did she not tolerate",
+  "Stopped drops"
+ ],
+ "glasses": [
+  "What is her glasses prescription?",
+  "Did the glasses prescription change?",
+  "When did she last get new glasses?",
+  "Last refraction?",
+  "Does she wear glasses?"
+ ],
+ "dilated": [
+  "When was her last dilated exam?",
+  "Was she dilated last time?",
+  "Last DFE?",
+  "When was he last dilated?"
+ ],
+ "drops": [
+  "Can I dilate her?",
+  "Is it safe to dilate her?",
+  "Does she have narrow angles?",
+  "Can she be dilated?",
+  "Any reason not to dilate?",
+  "Are her angles narrow?"
+ ],
+ "scan:oct": [
+  "Has she ever had an OCT?",
+  "Have we done an OCT?",
+  "How many OCTs has she had?",
+  "Does she have an OCT?",
+  "Any OCTs?",
+  "Did she have an OCT last time?"
+ ],
+ "scan:oct_macula": [
+  "Is there an OCT of the macula?",
+  "Has she had a macular OCT?"
+ ],
+ "scan:visual_field": [
+  "Has she ever had a visual field?",
+  "Any visual fields?",
+  "When was her last visual field?"
+ ],
+ "scan:fundus_photo": [
+  "Do we have fundus photos?"
+ ],
+ "none": [
+  "Last OCT",
+  "photos",
+  "is she on her drops",
+  "dilated pupils",
+  "Why was timolol stopped?",
+  "when was the injection",
+  "can she take Diamox",
+  "did the prescription change",
+  "What did we say about surgery?",
+  "call",
+  "stop timolol",
+  "orders for her sister",
+  "Did she call her sister?",
+  "Is she due for cataract surgery?",
+  "What drops has she failed in the left eye?",
+  "next",
+  "appointment with Dr. Kim",
+  "Has she ever had an OCT in Dallas?",
+  "Did we order timolol?",
+  "can I dilate her left eye only",
+  "She called.",
+  "Narrow angles, dilate with care",
+  "Which drops has she tolerated?",
+  "Which drops did she tolerate?"
+ ]
+}

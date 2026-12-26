@@ -3,6 +3,7 @@
 // voice does not have, anything a patient should not hear first from a machine) is not said: "Please look at the screen." Pure (e2e/assistant_unit.mjs).
 import { byEye, daysBetween, isInjection, span, type Given } from "../encounter/treatments.ts";
 import { under, type Past } from "../encounter/trend.ts";
+import { clock } from "../time.ts";
 import type { Ask, What } from "./ask.ts";
 
 const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";      // the public demo has neither
@@ -69,6 +70,14 @@ function allergyLines(ctx: any, heard: Said, dates: (d: string) => string): stri
     : [none ? `No known allergies, asked ${dates(ctx.asked.allergies.asked_on)}` : "No allergies recorded. That is not the same as no known allergies."]), ...more];
 }
 
+/** Why the patient is here and all that the technician wrote down, as it was written. */
+const WRITTEN: [string, string][] = [["va_sc", "Vision without correction"], ["va_cc", "Vision with correction"], ["iop", "Pressure"], ["refraction", "Glasses measurement"], ["pupils", "Pupils"], ["visual_fields", "Visual fields"]];
+function today(enc: Visit): string[] {
+  const f = enc.findings ?? {}, rows = WRITTEN.filter(([k]) => !blank(f[`${k}_od`]) || !blank(f[`${k}_os`])).map(([k, label]) => `${label}: right eye ${blank(f[`${k}_od`]) ? "not written" : f[`${k}_od`]}, left eye ${blank(f[`${k}_os`]) ? "not written" : f[`${k}_os`]}`);
+  if (!blank(f.eom)) rows.push(`Eye movements: ${f.eom}`);
+  return [`Reason for this visit: ${blank(enc.chief_complaint) ? "none written down" : enc.chief_complaint}`, ...(rows.length ? rows : ["No measurement is written down yet."]), f.dilation_time ? `Dilating drops: given at ${clock(f.dilation_time)}` : "Dilating drops: none written down"];
+}
+
 /** `heard`: what of the note was said so far, for "what is still missing". `dates`: how the page writes a day. */
 export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => string): Answer {
   const eyes = ask.eye === "OD" || ask.eye === "OS" ? [ask.eye] : SIDES, visit = day(enc.date_of_service), ctx = enc.context ?? {}, doubt = unsure(enc);
@@ -84,6 +93,7 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
     const p = doubt ? now : answer({ what: "pressure", eye: ask.eye }, enc, heard, dates).lines.map((l) => `Pressure, ${l[0].toLowerCase()}${l.slice(1)}`);
     return { say: last.say.at(-1) === "look" ? last.say : [...last.say, "look"], lines: [...allergyLines(ctx, heard, dates), ...last.lines, ...p], show: "before", eye };
   }
+  if (ask.what === "today") return { say: ["look"], lines: today(enc), show: null };      // of this visit alone: a doubt about older entries does not touch it
   if (doubt) return { say: ["look"], lines: [`${doubt} Please read it on the page.`], show, eye };
   if (ask.what === "pressure") { const m = measured(enc, { iop: "" }, pressure, eyes, dates, heard.noted); return { ...m, say: ["pressure", ...m.say], show: null }; }
   if (ask.what === "vision") { const m = measured(enc, { va_cc: "cc", va_sc: "sc" }, acuity, eyes, dates, heard.noted); return { ...m, say: ["vision", ...m.say], show: null }; }
