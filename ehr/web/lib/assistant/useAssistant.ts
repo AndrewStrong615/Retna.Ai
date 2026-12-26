@@ -36,7 +36,7 @@ export const canFace = (s: Sheet, enc: any) => !notFaced(s, enc);
 /** n: every turning is a page of its own. upto, left: what had been asked and not understood by then. */
 export type Facing = (NonNullable<Sheet> & { n: number; upto: number; left: Left }) | null;
 /** What the dictation needs of it (lib/useDictation.ts). `free` is the dictation's answer to "may you speak now": is nobody else speaking? */
-export type Assist = { on: () => boolean; take: (text: string, waits: boolean, fresh: boolean) => string; early: (text: string) => void; heard: (text: string, live: boolean, part: boolean) => string; sorry: (why: string) => void; hushed: (words: string) => boolean; playing: () => Playing | null; echoed: () => void; begin: () => void; hush: () => void; free: { current: () => boolean } };
+export type Assist = { on: () => boolean; take: (text: string, waits: boolean, fresh: boolean, began: number) => string; early: (text: string) => void; heard: (text: string, live: boolean, part: boolean) => string; sorry: (why: string) => void; hushed: (words: string) => boolean; playing: () => Playing | null; echoed: () => void; begin: () => void; hush: () => void; free: { current: () => boolean } };
 
 /** What "and the left eye?" may mean, and how that is written when the question becomes a label ("20 today." came behind it). */
 const SIDED: Partial<Record<Ask["what"], string>> = { pressure: "last pressure", highest: "highest pressure", target: "target pressure", vision: "last vision", injection: "last injection", before: "injection check", thickness: "corneal thickness", pressures: "pressure history", visions: "vision history", oct: "last OCT", photo: "last photo", field: "last visual field" };
@@ -133,12 +133,13 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     speak(a.say, fresh);
     return a.lines;
   };
-  /** `waits`: nobody has said anything since. Who asks waits for the answer; who goes on was dictating, and then every word stays in the text. */
-  const take = useCallback((text: string, waits: boolean, fresh: boolean): string => {
+  /** `began`: when the passage began to be said. What comes soon behind a question is told by that, never by when it was understood: a slow machine takes seconds for it.
+   *  `waits`: nobody has said anything since. Who asks waits for the answer; who goes on was dictating, and then every word stays in the text. */
+  const take = useCallback((text: string, waits: boolean, fresh: boolean, began: number): string => {
     const { can, mode, w } = now.current;
     if (!can || mode === "off" || !w.enc) return text;
     pressed.current = false;
-    const l = last.current, soon = !!l && Date.now() - at.current < 10000, before = told.current; told.current = null;
+    const l = last.current, soon = !!l && began - at.current < 8000, before = told.current; told.current = null;
     let lead = "", qs = asksIn(text); if (!qs.length && soon && !l!.back && (sided.current || l!.what === "free")) { const o = other(text); if (o) qs = [o]; } const same = before ? qs.find((q) => q.what === before.q.what && q.eye === before.q.eye) : undefined;       // answered already, while the passage was being heard again
     if (before && !same) setAsked((a) => a.map((x) => (x.id === before.id ? { ...x, lines: [...x.lines, "Heard again, the words were different."], back: true } : x)));
     let kept: Left = null;

@@ -93,7 +93,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     const mic = page.getByTestId('dict-toggle'), mode = () => page.getByTestId('assistant').getAttribute('data-mode');
     check(await mode() === 'off', 'it is off until somebody switches it on on this device');
     const listening = () => page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 });
-    const stopped = async () => { await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); };
+    const stopped = async () => { await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500); };
 
     await assistant(page, 'aloud');
     // an answer that comes more than 6 s after the question stays silent on purpose (useDictation.ts): on a machine that slow the question is asked anew, and it must be said aloud once

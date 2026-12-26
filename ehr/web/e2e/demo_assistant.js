@@ -97,10 +97,10 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
       await page.evaluate(() => { document.querySelector('[data-testid=dict-toggle]').click(); setTimeout(() => { window.__room.value = 0; window.__say(1.55); }, 60); });      // "Lens clear both eyes." and not the question behind it
       await page.waitForFunction((t) => document.querySelector('#tx').value.length > t.length, text, { timeout: 90000 }); const got = (await box.inputValue()).slice(text.length);
       ok(/lens clear both eyes/i.test(got), 'what is dictated right after an answer stands there in words:' + got);
-      await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
+      await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500);
       await page.evaluate(() => { window.__room.value = 1; }); await box.fill(text); }
 
-    // spoken: the real speech model
+    // spoken: the real speech model (half a second after every Stop: Start pressed sooner is taken for a double click)
     // An answer that comes more than six seconds after the question is not said aloud (useDictation.ts): on a slow machine it is asked again, and the silence must have had that reason.
     // Some machines at GitHub are always too slow (7.2 s five times in a row). From the third time on the page's clock runs at half speed, so that the voice itself is tried there as well.
     const text = await box.inputValue();
@@ -115,10 +115,10 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(!/chart|pressure/i.test(added), 'the same question spoken: answered, and only the finding before it is in the text: ' + (await answers()).join(' ')); for (let k = 0; k < 50 && await played() <= n; k++) await page.waitForTimeout(100);      // the voice begins a moment after the words
     if (await played() > n) break;
     ok(late > 4500 && turn < 5, `silent, because the answer came late, ${(late / 1000).toFixed(1)} s after the recording`);
-    await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await box.fill(text); await press('Allergies?'); await answered(/penicillin/);
+    await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500); await box.fill(text); await press('Allergies?'); await answered(/penicillin/);
     }
     ok(await played() > n, 'and aloud'); await page.evaluate(() => { if (window.__clock) Date.now = window.__clock; });
-    await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
+    await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500);
 
     // the click of the microphone can come out as "You can see the video." (known, CLAUDE.md). A sentence nobody understands beside "start timolol" keeps the line about timolol away on purpose, so it is taken out here as a physician would
     await box.fill(text + ' Lens clear both eyes.');
