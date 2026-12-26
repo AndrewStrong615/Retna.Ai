@@ -5,7 +5,7 @@
 //  8. a browser that opened the demo today before Nora existed gets her, and keeps what it made. What the lines must say is held against the server in backend/tests/test_demo_assistant.py.
 // Run: node e2e/demo_assistant.js (site served at E2E_BASE, default :8765/Retna.Ai)
 const { chromium } = require('playwright');
-const { assistant, assistantOpen, micOff, menuItems } = require('./visit');
+const { assistant, assistantOpen, micOff, menuItems, inMenu } = require('./visit');
 const fs = require('fs');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai', SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -46,8 +46,18 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !await page.getByTestId('ask-box').count(), 'it waits behind one button'); await page.screenshot({ path: SHOTS + '/demo_assistant_0.png' }); ok(await page.locator('main button:has-text("Start")').count() === 1, 'one button to start'); await page.getByTestId('assistant-on').click(); await page.getByTestId('ask-box').waitFor(); await page.locator('.rec-state', { hasText: 'Recording' }).waitFor({ timeout: 90000 });
     await page.keyboard.type('kla'); ok(await page.getByTestId('ask-box').inputValue() === 'kla', 'who just types, asks: no letter is a shortcut'); await page.getByTestId('ask-box').fill(''); await page.keyboard.press('Escape');
     ok(/^Stop/.test(await page.getByTestId('dict-toggle').innerText()), 'the same press opened the one microphone: what is said is written, what is asked is answered'); await page.screenshot({ path: SHOTS + '/demo_assistant_live.png' }); await micOff(page);
-    ok(!await page.getByTestId('ask-drop').count(), 'turned on, it covers nothing');
+    ok(!await page.getByTestId('ask-drop').count(), 'turned on, it covers nothing'); const size = page.viewportSize();
     { const n = await page.locator('main button:visible').count(); ok(n <= 5, `and the page stays quiet: ${n} buttons`); await page.getByTestId('ask-box').click(); ok(await page.getByTestId('since-button').isVisible() && await page.getByTestId('still-open-button').isVisible(), 'the questions to press come with a press on the line'); await page.keyboard.press('Escape'); ok(!await page.getByTestId('ask-drop').count() && !await page.getByTestId('since-button').count(), 'and go with Escape'); }
+    { // the press that takes the cursor out of the dictated words must hit what it was meant for: the box may not shrink under it
+      const menu = page.locator('[data-menu]'), at = () => page.evaluate(() => document.activeElement.dataset.testid);
+      await page.click('#tx'); await page.getByTestId('visit-menu').click(); ok(await menu.count() === 1, 'a press from the dictation box lands where it was meant'); await page.keyboard.press('Escape');
+      const dots = page.getByTestId('assistant-menu'); await dots.focus(); for (let i = 0; i < 3; i++) await page.keyboard.down('Enter'); await page.keyboard.up('Enter');
+      ok(await menu.count() === 1 && await page.getByTestId('assistant').getAttribute('data-mode') === 'aloud', 'Enter held a little too long opens the menu and changes nothing in it');
+      ok(await page.getByRole('img', { name: /the patient hears them/ }).isVisible(), 'the line shows that answers are read aloud'); await page.keyboard.press('Escape');
+      await page.getByTestId('ask-box').click(); await page.getByTestId('still-open-button').click(); await page.getByTestId('record-sheet').waitFor(); ok(await at() === 'ask-box', 'after a question that was pressed the cursor is in the box: the next letter is no shortcut'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+      await page.setViewportSize({ width: 683, height: 384 }); await page.getByTestId('ask-box').fill('her last'); await page.keyboard.press('Escape'); await page.evaluate(() => scrollTo(0, 700)); await inMenu(page, 'assistant-menu', 'ask-voice'); await page.waitForFunction(() => document.querySelector('[data-testid=assistant]').dataset.asking === 'hearing', null, { timeout: 60000 }); await page.evaluate(() => scrollTo(0, 700)); await page.waitForTimeout(200);
+      const seen = (s) => page.locator(s).evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); });
+      ok(await seen('.hearnow') && await seen('[data-testid=ask-never]'), 'an open microphone is said in the line, with the way to close it, at 200% zoom too'); await page.getByTestId('ask-never').click(); await page.getByTestId('ask-box').fill(''); await page.keyboard.press('Escape'); await page.setViewportSize(size); await page.evaluate(() => scrollTo(0, 0)); }
     const recap = page.getByTestId('recap'); await recap.waitFor({ timeout: 60000 });
     const lines = await recap.innerText();
     ok(/Pressure 28, was 16 .*prednisolone acetate 1% \(steroid\) added/.test(lines) && /Appointment missed/.test(lines) && /hydroxychloroquine 200 mg on the medication list at least since/.test(lines), 'what is new since her last visit stands there before a word is said');

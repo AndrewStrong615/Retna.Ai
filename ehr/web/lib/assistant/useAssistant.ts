@@ -204,7 +204,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     const { asks, rest } = heard(text, live); if (!now.current.can) return rest; if (now.current.mode === "off") { setAsked((a) => [...a, ...asks.map((q) => ({ id: ++ids.current, words: q.words, what: q.what, lines: ["Not answered: the assistant was turned off."], voice: true }))]); return rest; } pressed.current = !live; told.current = null; setLeft(null);
     if (!asks.length) { tell(`No question was heard${/remind me|reminder/i.test(rest) ? ", and no reminder was kept" : ""}. Press Ask, ask, and wait a moment.`); return rest; }
     const said = rest.replace(/[\ue000-\uf8ff]/g, "…").replace(/\s+/g, " ").trim(), into = said ? `${asks.some((q) => q.what === "remind") ? "This is in your text:" : "Not part of the question, so it is in your text:"} “${said.length > 160 ? said.slice(0, 160) + "…" : said}”` : "";      // the page says it: words between a question and a finding are easily on the wrong side
-    tell(into || (part ? "Some of the words were not heard. If the question is not right, correct it above and press Ask." : "")); setSaid(asks.map((q) => q.words).join(" "));
+    tell(into || (part ? "Some of the words were not heard. If the question is not right, correct it above and press Enter or the arrow." : "")); setSaid(asks.map((q) => q.words).join(" "));
     if (asks.length > 1) speak(["look"], true);
     const rows = asks.map((q) => ({ ...row(q, asks.length === 1, now.current.w.transcript), voice: true })); if (last.current) { last.current.voice = live; if (asks.length > 1) last.current.back = true; }      // a value behind two questions: whose label?
     add(rows);

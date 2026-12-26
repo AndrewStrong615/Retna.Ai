@@ -2,6 +2,7 @@
 // What is needed rarely stands behind one small button, so that the page shows only what is needed now. The children are plain buttons and links (MenuItem);
 // one press does it and closes the menu. Keyboard: Enter opens, the arrows move, Escape or Tab closes. While it is open the page's single-key shortcuts are off (lib/keys.ts dialogOpen).
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { noRepeat } from "@/lib/keys";
 
 const Dots = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9" /><circle cx="12" cy="12" r="1.9" /><circle cx="19" cy="12" r="1.9" /></svg>;
 
@@ -23,7 +24,7 @@ export function Menu({ label, text, left, testId, children }: { label: string; t
     addEventListener("keydown", key, true); addEventListener("pointerdown", away, true);
     return () => { removeEventListener("keydown", key, true); removeEventListener("pointerdown", away, true); };
   }, [open]);
-  return <span className={"menu" + (left ? " left" : "")} ref={root} data-menu={open ? "" : undefined}>
+  return <span className={"menu" + (left ? " left" : "")} ref={root} data-menu={open ? "" : undefined} onKeyDown={noRepeat /* Enter held down opens the menu and must not press its first item */}>
     <button type="button" ref={button} className={text ? "mini" : "dotsb"} aria-haspopup="menu" aria-expanded={open} aria-label={text ? undefined : label} title={text ? undefined : label} onClick={(e) => { if (e.detail < 2) setOpen(!open); }} data-testid={testId}>{text ?? <Dots />}</button>
     {/* after the item has done its work: the cursor goes back to the button, unless the item puts it somewhere else */}
     {open && <span role="menu" aria-label={label} className="pop" onClick={(e) => { if ((e.target as Element).closest("[role^=menuitem]")) { setOpen(false); button.current?.focus(); } }}>{children}</span>}

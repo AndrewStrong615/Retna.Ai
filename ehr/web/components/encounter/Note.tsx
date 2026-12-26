@@ -60,9 +60,13 @@ const New = () => <span className="newtag" title="Added to the note from what yo
 // one value on a button: short ones in full, a long one stands in the question above it
 const brief = (v: unknown, or: string) => typeof v === "string" && v.length <= 26 ? `“${v}”` : or;
 
+/** Asks the exam to show all its fields. */
+const OPEN_EXAM = "aetheris-open-exam";
+
 export function NoteColumn({ w }: { w: E }) {
   const { note, baseline, setField, upd, editable } = w;
   const [all, setAll] = useState(false);
+  useEffect(() => { const f = () => setAll(true); addEventListener(OPEN_EXAM, f); return () => removeEventListener(OPEN_EXAM, f); }, []);      // "Write it yourself" on a question about the exam
   const [sources, setSources] = useState(false);   // "Show sources" in the exam: one line per value, off by default to keep the grid dense
   const [codesOpen, setCodesOpen] = useState(false);
   const { can, retry } = useBillingCodes(codesOpen);
@@ -268,8 +272,8 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
   const focus = (f: string | null, cat?: string) => { if (f?.startsWith("diagnoses[") || cat && cat !== "finding" && cat !== "alert") { onCodes("extras"); return; } const el = f ? document.getElementById("f-" + f) : null; if (el) { (el as HTMLElement).focus(); el.scrollIntoView({ block: "center" }); } };
   // an exam finding is written in the exam: all its fields are opened; the cursor goes into one only when the structure and the eye are known
   const toExam = (l?: ExamLine, field?: string | null) => {
-    const b = document.getElementById("exam-all"), eye = l?.eye ?? (l?.eyes?.length === 1 ? l.eyes[0] : null), k = field?.match(/\[(.+)\]/)?.[1], row = l?.structure ?? EXAM.find(([x]) => x === k)?.[0];
-    if (b?.getAttribute("aria-pressed") === "false") b.click();
+    const b = document.querySelector<HTMLElement>("[data-testid=exam-menu]"), eye = l?.eye ?? (l?.eyes?.length === 1 ? l.eyes[0] : null), k = field?.match(/\[(.+)\]/)?.[1], row = l?.structure ?? EXAM.find(([x]) => x === k)?.[0];
+    dispatchEvent(new Event(OPEN_EXAM));
     setTimeout(() => { if (l && (l.structure === "eom" || l.structure === TESTS)) focus(l.structure); else if (row && eye) focus(`${row}_${eye === "OS" ? "os" : "od"}`); else { b?.focus(); (row ? document.getElementById(`f-${row}_od`) : b)?.scrollIntoView({ block: row ? "center" : "start" }); } }, 30); };
   const left = w.openCount, total = rows.length;
   const reqs = readiness.blockers.filter((b) => b.group !== "review" && b.group !== "state");

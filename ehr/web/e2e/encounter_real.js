@@ -160,8 +160,9 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   // 3. dictation states, structuring failure + retry, draft, review warnings, correction
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'ready' && await page.locator('[data-testid=structure]').count() === 0, 'dictation: ready, "Make the note" is not offered with nothing dictated');
   const size0 = page.viewportSize(); check(!(await page.isVisible('[data-testid=review-sign]')), 'desktop, before a note: nothing to sign is offered');
-  await page.setViewportSize({ width: 1000, height: 900 }); await page.waitForSelector('[data-testid=blocked-reason]');   // where the bar stands before a note
-  check(await page.isDisabled('[data-testid=review-sign]') && /press “Make the note”/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
+  await page.setViewportSize({ width: 1000, height: 900 });   // where the bar stands before a note; with the assistant its line holds the next step, and there is no bar yet
+  if (await page.getByTestId('assistant').count()) check(!(await page.isVisible('[data-testid=actions]')) && await page.isDisabled('[data-testid=review-sign]'), 'before a note: no bar, and nothing can be signed');
+  else check(await page.isDisabled('[data-testid=review-sign]') && /press “Make the note”/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
   await page.setViewportSize(size0); await page.waitForSelector('.margin #tx');
   if (!DRAFTS) check(!(await menuItems(page, 'visit-menu')).some((x) => x.id === 'save-exit' && !x.off), 'Save & exit is not offered (the server cannot keep a physician draft) rather than pretending to save');
   await page.route('**/spoken-words', (r) => r.abort());   // no connection: these words cannot be kept (words_saved_real.js: when they can)

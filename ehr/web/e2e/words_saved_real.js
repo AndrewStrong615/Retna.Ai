@@ -144,7 +144,7 @@ async function apiLogin(seeded) {
     await box().fill('Lens OS clear. Assessment: cataract OD. Plan: return 1 year.'); await other().waitFor(); await other().getByRole('button').click();
     await until(async () => /year\.$/.test(await kept(D)), 'the first one brings it in'); await box().fill('Lens OS clear. Assessment: cataract OD. Plan: return 1 year. Vitreous syneresis OD.');
     await page.route('**/process', (r) => r.abort()); await make().click(); await page.waitForTimeout(600); check(await kept(D) === await box().inputValue(), 'the note is asked for: the latest wording is kept first'); await page.unroute('**/process');
-    if (isNew) await page.getByTestId('structure').waitFor(); await make().click(); await noted();
+    if (isNew) { await page.waitForFunction(() => !document.querySelector('[data-testid=structure]')?.disabled, null, { timeout: 40000 }); if (await make().count()) await make().click(); } else await make().click(); await noted();      // the page may have asked again by itself meanwhile, and the note is there
     await box(two).fill('Vitreous syneresis OD. PVD OD.'); await until(async () => /PVD/.test(await kept(D)), 'the second window has no note yet and says more'); await two.close();
     await crash(D); await more().waitFor(); check(/Vitreous syneresis OD\.\nPVD OD\.$/.test(await box().inputValue()), 'opened again: only what is not in the note stands behind it');
     const three = await tab(D); await box(three).fill(await box(three).inputValue() + ' Drusen OS.'); await until(async () => /Drusen/.test(await kept(D)), 'a third window adds to it');

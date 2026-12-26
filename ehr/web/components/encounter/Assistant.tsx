@@ -38,7 +38,7 @@ type Mic = Pick<ReturnType<typeof useDictation>, "asking" | "question" | "unask"
 export const Svg = ({ d }: { d: string }) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 const SPARK = "M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9zM19 16v5M16.5 18.5h5";
 export const STOP = "M7 7h10v10H7z", MIC = "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3";
-const SEND = "M12 19V5M5.5 11.5L12 5l6.5 6.5", CLOSE = "M6 6l12 12M18 6L6 18", CHECK = "M5 12.5l4.5 4.5L19 7.5";
+const SEND = "M12 19V5M5.5 11.5L12 5l6.5 6.5", CLOSE = "M6 6l12 12M18 6L6 18", SOUND = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11";
 /** A small round button with a sign on it; its name is said to a screen reader and on hover. */
 const Round = ({ d, name, ...rest }: { d: string; name: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) => <button type="button" className="round" aria-label={name} title={name} {...rest}><Svg d={d} /></button>;
 
@@ -91,15 +91,19 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
       {!live && button(made ? undefined : a.typed ? "Go on dictating" : "Only dictate", !made)}</div></div>
     {words}
     <div className="askmore">{earlier(a.asked.filter((x) => !x.pressed).reverse())}<Differs a={a} /></div></div>;
-  const quick = (text: string, words: string, id: string) => <button onClick={() => a.type(words)} data-testid={id}>{text}</button>;
+  // the pressed question goes away: with the cursor nowhere the next letter would be a shortcut of the page (K = the next patient). Not on a tablet, where the box would bring up its keyboard over the answer
+  const toBox = () => { if (!matchMedia("(pointer: coarse)").matches) box.current?.focus(); };
+  const quick = (text: string, words: string, id: string) => <button onClick={() => { a.type(words); toBox(); }} data-testid={id}>{text}</button>;
   const quicks = <>{quick("Catch me up", "catch me up", "story-open-button")}{quick("What changed?", "what changed since the last visit", "since-button")}{quick("Still open?", "what is still open", "still-open-button")}
-    {a.years && quick("Over time", "pressure history", "over-open")}{a.injected && <button onClick={() => a.open("before")} data-testid="injection-check">Injection check</button>}</>;
+    {a.years && quick("Over time", "pressure history", "over-open")}{a.injected && <button onClick={() => { a.open("before"); toBox(); }} data-testid="injection-check">Injection check</button>}</>;
   return (
     <div className="helper" data-testid="assistant" data-mode={a.mode} data-asking={mic.asking} ref={root}>
       <div className="askrow" ref={line}><form className={"askbar" + (hears ? " hears" : "") + (live ? " live" : "")} onSubmit={(e) => { e.preventDefault(); if (q.trim()) { a.type(q); setQ(""); } }}>
-        <span className="askbox"><Svg d={SPARK} />
-        <input ref={box} value={q} onChange={(e) => setQ(e.target.value)} onClick={() => { setShut(false); setIdeas(true); }} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); setShut(false); setIdeas(true); } }} onFocus={(e) => { if (q && q === shown.current) e.target.select(); }} autoComplete="off" aria-controls={open ? "ask-drop" : undefined} maxLength={300} aria-label="Ask about this patient" placeholder={hears ? "Listening: ask now" : mic.asking === "opening" ? "Opening the microphone…" : mic.asking === "reading" ? "Reading your question…" : `Ask about ${enc.first_name}`} data-testid="ask-box" />
+        <span className="askbox"><Svg d={SPARK} />{hears && <b className="hearnow" role="status">Listening…</b>}
+        <input ref={box} value={q} onChange={(e) => setQ(e.target.value)} onClick={() => { setShut(false); setIdeas(true); }} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); setShut(false); setIdeas(true); } }} onFocus={(e) => { if (q && q === shown.current) e.target.select(); }} autoComplete="off" aria-controls={open ? "ask-drop" : undefined} maxLength={300} aria-label="Ask about this patient" placeholder={hears ? "" : mic.asking === "opening" ? "Opening the microphone…" : mic.asking === "reading" ? "Reading your question…" : `Ask about ${enc.first_name}`} data-testid="ask-box" />
         {q.trim() && q !== shown.current && !hears && <button className="primary round" aria-label="Ask" title="Ask" data-testid="ask-go"><Svg d={SEND} /></button>}</span>
+        {hears && <button type="button" onClick={mic.unask} data-testid="ask-never">Never mind</button>}
+        {a.mode === "aloud" && !hears && <span className="aloud" role="img" aria-label="Short answers are read aloud: the patient hears them" title="Short answers are read aloud: the patient hears them. Change it in the menu."><Svg d={SOUND} /></span>}
         <Menu label="Assistant settings" testId="assistant-menu">
           <MenuItem on={a.mode === "aloud"} hint={a.mode === "aloud" ? "The patient hears them" : undefined} onClick={() => a.setMode(a.mode === "aloud" ? "screen" : "aloud")} data-testid="assistant-sound">Read answers aloud</MenuItem>
           <MenuItem onClick={mic.question} disabled={off || mic.asking === "opening"} hint="Your next words are not dictated. Key A, or F9 (a foot pedal)" data-testid="ask-voice">Ask one question by voice</MenuItem>
@@ -114,9 +118,9 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
       {open && <div className="askdrop" id="ask-drop" role="region" aria-label="The assistant’s answer" ref={drop} data-testid="ask-drop">
         {!a.sheet && <Round d={CLOSE} name="Close" onClick={(e) => { a.close(); setShut(true); if (!e.detail) box.current?.focus(); }} data-testid="ask-close" />}
         {ideas && <div className="quick">{quicks}</div>}
-        {(hears || mic.asking === "reading") && <p className="hearing" role="status">{hears ? <>Listening. Ask, then pause. {live && "This is not dictated; the dictation goes on afterwards. "}<button className="mini" onClick={mic.unask} data-testid="ask-never">Never mind</button></> : "Reading your question…"}</p>}
+        {(hears || mic.asking === "reading") && <p className="hearing" role="status">{hears ? <>Listening. Ask, then pause. {live && "This is not dictated; the dictation goes on afterwards."}</> : "Reading your question…"}</p>}
         {last ? <div aria-live={a.mode === "screen" || last.pressed ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className={"ans" + (a.sheet && l.startsWith("On the screen") ? " sr" : "")} data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>
-          : !hears && <p className="muted small">Or just ask while the microphone is on: “What was her last pressure?” If a question stays in your text, begin it with “Chart”.</p>}
+          : ideas && !hears && <p className="muted small">Or just ask while the microphone is on: “What was her last pressure?” If a question stays in your text, begin it with “Chart”.</p>}
         {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q?.what === "remind" ? "Keep it as a reminder, take it out of the text" : a.left.q ? a.left.why === "unknown" ? "Look it up, take it out of the text" : "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}{a.left.also && <> Not answered either, and still in your text: {a.left.also.map((x) => `“${x}”`).join(", ")}.</>}</p>}
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}
         {a.sheet && <RecordSheet a={a} enc={enc} close={() => { a.close(); setShut(true); }} />}
@@ -130,12 +134,12 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
 export const REMINDERS = "You asked to be reminded";
 export const LEAVING = "Before the patient leaves";
 /** Until "Done", also when the assistant was turned off or the note is signed: a promise still stands. */
-export const Reminders = ({ a }: { a: Helper }) => !a.reminders.length ? null : <section className="asst facts" aria-labelledby="reminders"><h3 id="reminders">{REMINDERS}</h3><ul>{a.reminders.map((r) => <li key={r.id} data-testid="reminder"><span className="say">{r.text}</span><span className="acts"><Round d={CHECK} name="Done" onClick={(e) => { if (e.detail < 2) a.reminded(r.id); }} data-testid="reminder-done" /></span></li>)}</ul></section>;
+export const Reminders = ({ a }: { a: Helper }) => !a.reminders.length ? null : <section className="asst facts" aria-labelledby="reminders"><h3 id="reminders">{REMINDERS}</h3><ul>{a.reminders.map((r) => <li key={r.id} data-testid="reminder"><span className="say">{r.text}</span><span className="acts"><button className="mini" onClick={(e) => { if (e.detail < 2) a.reminded(r.id); }} data-testid="reminder-done">Done</button></span></li>)}</ul></section>;
 /** What was said and the chart says otherwise, and what is still open while the patient is here. It stands below the dictated text: above it, a new line pushed the text box away under the hand. */
 export function Differs({ a, exam }: { a: Helper; exam?: string }) {
   const mine = <Reminders a={a} />;
   if (a.mode === "off") return mine;      // turned off, a promise still stands
-  const seen = (f: Fact) => <Round d={CHECK} name="Seen" onClick={(e) => { if (e.detail < 2) a.dismiss(f); }} data-testid="fact-seen" />, differs = a.facts.filter((f) => f.kind !== "leaving"), open = a.facts.filter((f) => f.kind === "leaving"), live = a.mode === "screen" ? "polite" : "off";
+  const seen = (f: Fact) => <button className="mini" onClick={(e) => { if (e.detail < 2) a.dismiss(f); }} data-testid="fact-seen">Seen</button>, differs = a.facts.filter((f) => f.kind !== "leaving"), open = a.facts.filter((f) => f.kind === "leaving"), live = a.mode === "screen" ? "polite" : "off";
   return <>{mine}{differs.length > 0 && <ul className="asst facts" aria-label="Differs from the chart" aria-live={live}>{differs.map((f) => <li key={f.id} data-testid="fact"><span className="say"><FactLine f={f} /></span>
     <span className="acts">{exam && f.on === exam && /^(?:Right|Left) eye, (?!last)/.test(f.about) && <button className="mini" onClick={() => a.open("exam")}>Show that exam</button>}{/^(?:Last injection|Earlier treatment)$/.test(f.about) && <button className="mini" onClick={() => a.open("treatments")}>Show the treatments</button>}
       {seen(f)}</span></li>)}</ul>}

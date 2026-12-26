@@ -166,7 +166,7 @@ async function apiLogin(seeded) {
     check(/brimonidine/.test(await more.innerText()) && await sign.isDisabled() && !await micOn(), 'the last words arrive after Stop: shown, not signed over');
     await out.click(); await signable();
     // "Make the note again" while dictating waits for the last words, however long they take
-    await mic.click(); await page.waitForFunction(() => window.__micOn()); await page.waitForTimeout(1500); v = drafts(); await make.click(); await page.waitForTimeout(2500);
+    await page.waitForTimeout(500); await mic.click(); await page.waitForFunction(() => window.__micOn()); await page.waitForTimeout(1500); v = drafts(); await make.click(); await page.waitForTimeout(2500);
     check(drafts() === v && !await micOn(), '"make the note again" while dictating: it stops and waits for the last words');
     check(await assessment.isDisabled(), 'meanwhile nothing can be typed into the note that is about to be replaced');
     await page.click('[data-testid=no-wait]');
