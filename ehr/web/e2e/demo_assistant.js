@@ -5,7 +5,7 @@
 //  8. a browser that opened the demo today before Nora existed gets her, and keeps what it made. What the lines must say is held against the server in backend/tests/test_demo_assistant.py.
 // Run: node e2e/demo_assistant.js (site served at E2E_BASE, default :8765/Retna.Ai)
 const { chromium } = require('playwright');
-const { assistant, assistantOpen } = require('./visit');
+const { assistant, assistantOpen, micOff } = require('./visit');
 const fs = require('fs');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai', SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -42,9 +42,10 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(await page.evaluate((n) => { const d = JSON.parse(localStorage[Object.keys(localStorage).find((x) => x.startsWith('aetheris-demo-v'))]); return d.encounters.length === n + 4 && d.patients.find((x) => x.patient_id === 'p0').phone === '214-555-9999' && d.meta.days.length === 1; }, visits),
       'a demo that was opened before gets the new patient once, and keeps what was made in it');
 
-    ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !await page.getByTestId('ask-box').count(), 'it waits behind one button'); await page.screenshot({ path: SHOTS + '/demo_assistant_0.png' }); await page.getByTestId('assistant-on').click(); await page.getByTestId('ask-box').waitFor(); await page.waitForTimeout(100);
-    ok(!await page.getByTestId('ask-drop').count() && await page.getByTestId('since-button').isVisible(), 'turned on, it covers nothing, and the questions to press stand below the line');
+    ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !await page.getByTestId('ask-box').count(), 'it waits behind one button'); await page.screenshot({ path: SHOTS + '/demo_assistant_0.png' }); ok(await page.locator('main button:has-text("Start")').count() === 1, 'one button to start'); await page.getByTestId('assistant-on').click(); await page.getByTestId('ask-box').waitFor(); await page.locator('.rec-state', { hasText: 'Recording' }).waitFor({ timeout: 90000 });
     await page.keyboard.type('kla'); ok(await page.getByTestId('ask-box').inputValue() === 'kla', 'who just types, asks: no letter is a shortcut'); await page.getByTestId('ask-box').fill(''); await page.keyboard.press('Escape');
+    ok(/^Stop/.test(await page.getByTestId('dict-toggle').innerText()), 'the same press opened the one microphone: what is said is written, what is asked is answered'); await page.screenshot({ path: SHOTS + '/demo_assistant_live.png' }); await micOff(page);
+    ok(!await page.getByTestId('ask-drop').count() && await page.getByTestId('since-button').isVisible(), 'turned on, it covers nothing, and the questions to press stand below the line');
     const recap = page.getByTestId('recap'); await recap.waitFor({ timeout: 60000 });
     const lines = await recap.innerText();
     ok(/Pressure 28, was 16 .*prednisolone acetate 1% \(steroid\) added/.test(lines) && /Appointment missed/.test(lines) && /hydroxychloroquine 200 mg on the medication list at least since/.test(lines), 'what is new since her last visit stands there before a word is said');
@@ -96,10 +97,10 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
       await page.evaluate(() => { document.querySelector('[data-testid=dict-toggle]').click(); setTimeout(() => { window.__room.value = 0; window.__say(1.55); }, 60); });      // "Lens clear both eyes." and not the question behind it
       await page.waitForFunction((t) => document.querySelector('#tx').value.length > t.length, text, { timeout: 90000 }); const got = (await box.inputValue()).slice(text.length);
       ok(/lens clear both eyes/i.test(got), 'what is dictated right after an answer stands there in words:' + got);
-      await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
+      await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500);
       await page.evaluate(() => { window.__room.value = 1; }); await box.fill(text); }
 
-    // spoken: the real speech model
+    // spoken: the real speech model (half a second after every Stop: Start pressed sooner is taken for a double click)
     // An answer that comes more than six seconds after the question is not said aloud (useDictation.ts): on a slow machine it is asked again, and the silence must have had that reason.
     // Some machines at GitHub are always too slow (7.2 s five times in a row). From the third time on the page's clock runs at half speed, so that the voice itself is tried there as well.
     const text = await box.inputValue();
@@ -114,10 +115,10 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(!/chart|pressure/i.test(added), 'the same question spoken: answered, and only the finding before it is in the text: ' + (await answers()).join(' ')); for (let k = 0; k < 50 && await played() <= n; k++) await page.waitForTimeout(100);      // the voice begins a moment after the words
     if (await played() > n) break;
     ok(late > 4500 && turn < 5, `silent, because the answer came late, ${(late / 1000).toFixed(1)} s after the recording`);
-    await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await box.fill(text); await press('Allergies?'); await answered(/penicillin/);
+    await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500); await box.fill(text); await press('Allergies?'); await answered(/penicillin/);
     }
     ok(await played() > n, 'and aloud'); await page.evaluate(() => { if (window.__clock) Date.now = window.__clock; });
-    await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
+    await page.getByTestId('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500);
 
     // the click of the microphone can come out as "You can see the video." (known, CLAUDE.md). A sentence nobody understands beside "start timolol" keeps the line about timolol away on purpose, so it is taken out here as a physician would
     await box.fill(text + ' Lens clear both eyes.');
@@ -134,6 +135,19 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
       await page.locator('button:has-text("Go to first")').click(); await page.waitForTimeout(900);
       ok(await page.evaluate(() => { const t = document.activeElement, r = t.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return t !== document.body && (t.contains(at) || at.contains(t)); }), `${w} wide: "Go to first" goes to something that can be seen`);
     }
+    const seen = (sel) => page.evaluate((sel) => { const e = document.querySelector(sel), r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!at && (e.contains(at) || at.contains(e)) && r.top >= 0 && r.bottom <= innerHeight; }, sel);
+    for (const [w, h] of [[1440, 1000], [1024, 768], [834, 1112], [390, 844]]) {      // an open answer: what differs from the chart can still be read
+      await page.setViewportSize({ width: w, height: h }); await page.evaluate(() => scrollTo(0, 0)); await page.getByTestId('ask-box').fill('last pressure'); await page.getByTestId('ask-box').press('Enter'); await page.getByTestId('ask-drop').waitFor(); await page.waitForTimeout(200);
+      ok(await seen('[data-testid=fact] b') && await seen('[data-testid=fact-seen]') && await seen('[data-testid=dict-toggle]'), `${w} wide, beside an answer: the difference from the chart, its button and the microphone are in sight`); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    }
+    // an answer comes down over a field somebody is typing in: the first letter puts it away
+    await page.setViewportSize({ width: 1440, height: 1000 }); { const f = page.locator('.paper textarea:not([disabled]), .paper input:not([disabled])').first(); await page.getByTestId('ask-box').fill('pressure history'); await page.evaluate(() => scrollTo(0, 0)); await f.focus(); await page.evaluate(() => document.querySelector('.askbar').requestSubmit()); await page.getByTestId('over-drop').first().waitFor(); const v = await f.inputValue(); await page.keyboard.type('x');
+      ok(await f.evaluate((e) => { const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e === at || e.contains(at); }), 'the field under an answer is in sight as soon as something is typed'); await f.fill(v); await page.keyboard.press('Escape'); }
+    // one button: a double click is one press, and it is always in sight
+    { const mic = page.getByTestId('dict-toggle'), rec = () => page.evaluate(() => /recording|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase)); await mic.dblclick(); await page.waitForTimeout(700); ok(await rec(), 'a double click starts it once');
+      for (const [w, h] of [[1440, 1000], [1280, 480], [834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await page.evaluate(() => scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(300); ok(await seen('[data-testid=dict-toggle]') && /^Stop/.test(await mic.innerText()) && await page.locator('[data-testid=dock-mic]').count() === 0, `${w} x ${h}, scrolled down: Stop is in sight, and it is the only microphone`); }
+      await page.setViewportSize({ width: 1440, height: 1000 }); await micOff(page); await page.waitForTimeout(500); }
+    await page.getByTestId('assistant-off').dblclick(); await page.waitForTimeout(700); ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !/^Stop/.test(await page.getByTestId('dict-toggle').innerText()) && await page.evaluate(() => document.activeElement?.dataset.testid === 'assistant-on'), 'a double click on Turn off turns it off, starts nothing, and the cursor stands on the way back');
     await page.setViewportSize({ width: 1440, height: 1000 });
     await assistant(page, 'off'); await page.getByTestId('asked-before').locator('summary').click(); ok(await page.getByTestId('not-asked').count() > 0, 'turned off: words that were taken for a question can still be put back');
     await assistant(page, 'aloud');
@@ -150,7 +164,7 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     // the voice on a slow line, in a browser without the page's own helper (it would fetch the file past this script): the answer does not wait for it, and it is never said into a dictation
     const slow = await (await browser.newContext({ permissions: ['microphone'], serviceWorkers: 'block' })).newPage(); slow.setDefaultTimeout(60000); await slow.addInitScript(ROOM, fs.readFileSync(__dirname + '/speech/ask_pressure.ogg').toString('base64'));
     let asked = 0; await slow.route('**/voice.mp3', async (r) => { asked++; await new Promise((f) => setTimeout(f, 3000)); await r.continue(); });
-    await signIn(slow); await slow.locator('button:has-text("Examplewood")').first().click(); await slow.locator('#tx').waitFor(); await slow.getByTestId('assistant-on').click();
+    await signIn(slow); await slow.locator('button:has-text("Examplewood")').first().click(); await slow.locator('#tx').waitFor(); await slow.getByTestId('assistant-on').click(); await micOff(slow);
     const ask = async () => { await assistantOpen(slow); await slow.getByTestId('ask-by-press').locator('button:has-text("Last pressure")').click(); }, spoken = () => slow.evaluate(() => window.__played.length), t0 = Date.now();
     await ask(); await slow.getByTestId('answer').first().waitFor(); ok(Date.now() - t0 < 2000 && asked === 1 && !await spoken(), 'a slow line: the answer stands there before its voice is loaded');
     await slow.waitForFunction(() => window.__played.length > 0); ok(true, 'and is said when the voice comes');

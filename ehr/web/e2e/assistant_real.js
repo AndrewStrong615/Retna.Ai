@@ -93,7 +93,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     const mic = page.getByTestId('dict-toggle'), mode = () => page.getByTestId('assistant').getAttribute('data-mode');
     check(await mode() === 'off', 'it is off until somebody switches it on on this device');
     const listening = () => page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 });
-    const stopped = async () => { await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); };
+    const stopped = async () => { await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500); };
 
     await assistant(page, 'aloud');
     // an answer that comes more than 6 s after the question stays silent on purpose (useDictation.ts): on a machine that slow the question is asked anew, and it must be said aloud once
@@ -128,7 +128,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     await page.waitForFunction(() => { const l = window.__played.at(-1); return l && performance.now() > l.at + l.secs * 1000 + 350; }); await page.evaluate(() => window.__say('left')); await silence(1700); await page.evaluate(() => window.__say('after'));
     await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 30000 }); check(/left eye.*macula/is.test(await text()) && !/missing|chart/i.test(await text()), 'the eye said after the answer is in the text, and what follows it: ' + await text());
     await silence(1500); await asked('oct', 'OCT macula, right eye', 'a record on a tablet'); await page.locator('[data-testid=record-sheet] img').first().waitFor(); await silence(300); await shot('assistant_tablet');
-    const [a, b] = await page.evaluate(() => ['dictation', 'record-sheet'].map((t) => { const r = document.querySelector(`[data-testid=${t}]`).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })); check(b.top >= 0 && b.top < 500 && a.bottom > 0, 'the record stands where it is seen, however far the page is scrolled'); check(await page.evaluate(() => { const r = document.querySelector('[data-testid=dock-mic]').getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('[data-testid=dock-mic]'); }), 'and the microphone can still be pressed');
+    const [a, b] = await page.evaluate(() => ['dictation', 'record-sheet'].map((t) => { const r = document.querySelector(`[data-testid=${t}]`).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })); check(b.top >= 0 && b.top < 500 && a.bottom > 0, 'the record stands where it is seen, however far the page is scrolled'); check(await page.evaluate(() => { const r = document.querySelector('[data-testid=dict-toggle]').getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('[data-testid=dict-toggle]'); }), 'and the microphone can still be pressed');
     await page.focus('#tx'); await page.keyboard.press('Escape'); check(await page.getByTestId('record-sheet').count() === 0, 'Escape closes it, wherever the cursor is'); await stopped(); await page.setViewportSize({ width: 1440, height: 1000 });
 
     // a loudspeaker right beside the microphone

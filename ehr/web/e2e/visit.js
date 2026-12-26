@@ -29,14 +29,23 @@ async function pressSign(page) {
   await page.click('[data-testid=confirm-sign]');
 }
 
-// The visit assistant (built in only with NEXT_PUBLIC_ASSISTANT=1): one button turns it on, the loudspeaker beside the line says whether answers are read aloud.
+// The visit assistant (built in only with NEXT_PUBLIC_ASSISTANT=1) and the dictation are one thing: one button turns it on and opens the one microphone, which is closed again here
+// (a script that dictates presses `dict-toggle` itself). The loudspeaker beside the line says whether answers are read aloud.
 async function assistant(page, want) {
-  const at = page.getByTestId('assistant'), mode = () => at.getAttribute('data-mode'); await at.waitFor();
-  if (want === 'off') { if (await mode() !== 'off') await page.getByTestId('assistant-off').click(); }
-  else { if (await mode() === 'off') await page.getByTestId('assistant-on').click(); if (await mode() !== want) await page.getByTestId('assistant-sound').click(); await page.keyboard.press('Escape'); }
+  const at = page.getByTestId('assistant'), mode = () => at.getAttribute('data-mode'), mic = page.getByTestId('dict-toggle'); await at.waitFor();
+  if (want === 'off') { if (await mode() !== 'off') { await page.getByTestId('assistant-off').click(); await page.waitForTimeout(500); } }      // (a second press within half a second is a double click)
+  else {
+    if (await mode() === 'off') { const was = /^Stop/.test(await mic.innerText()); await page.getByTestId('assistant-on').click(); if (!was) await micOff(page); }
+    if (await mode() !== want) await page.getByTestId('assistant-sound').click(); await page.keyboard.press('Escape'); }
   if (await mode() !== want) throw new Error(`FAILED: the assistant is ${await mode()}, not ${want}`);
+}
+async function micOff(page) {
+  const mic = page.getByTestId('dict-toggle'); await page.waitForTimeout(600);      // a double click is one press
+  if (/^Stop/.test(await mic.innerText())) await mic.click({ timeout: 3000 }).catch(() => {});      // no microphone in this browser: it has gone back by itself
+  await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 90000 });
+  await page.waitForTimeout(500);      // Start pressed right behind Stop would be the second half of a double click
 }
 // The part below its line: questions to press, the last answer, what was asked before.
 async function assistantOpen(page) { if (!await page.getByTestId('ask-drop').count()) await page.getByTestId('ask-box').click(); await page.getByTestId('ask-drop').waitFor(); }
 
-module.exports = { visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen };
+module.exports = { visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen, micOff };

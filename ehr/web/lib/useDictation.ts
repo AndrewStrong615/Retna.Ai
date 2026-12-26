@@ -98,7 +98,7 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
     out = (out + words.slice(from)).replace(/ +/g, " ").replace(/ ,/g, ",").trim();
     // who asks waits for the answer: when somebody has gone on speaking, it was dictated. Aloud only if it ended just now.
     const since = due.current.size ? Infinity : spoken(loud.current, faintLevel(room.current));
-    if (out && helper.current?.on() && mine) out = helper.current!.take(out, since < 0.2, !!audio.current && since < 0.06 && Date.now() - began - (sound.length / RATE) * 1000 < 6000);
+    if (out && helper.current?.on() && mine) out = helper.current!.take(out, since < 0.2, !!audio.current && since < 0.06 && Date.now() - began - (sound.length / RATE) * 1000 < 6000, began);
     if (!out) return;
     const named = fill(tidy(out, unfinished.current), chart.current, leave.current);
     unfinished.current = !/[.;?!]$/.test(out);

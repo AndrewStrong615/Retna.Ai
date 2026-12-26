@@ -57,7 +57,7 @@ async function apiLogin(seeded) {
 
     // the other eye than the one whose turn it is
     await page.locator('#tx').fill('Assessment: wet AMD both eyes. Eylea injected OS today. Plan: return in 4 weeks.'); await page.getByTestId('structure').click(); await page.locator('[data-stage=note]').waitFor();
-    const line = page.getByTestId('fact').filter({ hasText: 'injection' }); await line.waitFor(); const l = await line.innerText(); await shot('injection_soon');
+    const line = page.getByTestId('fact').filter({ hasText: 'injection' }); await line.waitFor(); const l = (await line.innerText()).replace(/\s+/g, ' '); await shot('injection_soon');
     check(/^Left eye, injection\. Today: one more\. On file: aflibercept \(Eylea\), 13 days before this visit/.test(l), 'the eye that had one 13 days ago: ' + l);
     check(!errs.length, 'no page errors ' + errs.join('; ')); console.log('ALL PASSED');
   } catch (e) { await shot('injection_failed'); throw e; } finally { await browser.close(); }
