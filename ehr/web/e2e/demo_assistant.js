@@ -95,6 +95,12 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     await press('Why was timolol stopped?'); await page.waitForFunction(() => /Stopped on .*: /.test(document.querySelector('[data-testid=record-sheet]')?.textContent ?? '')); ok(true, 'why a drop was stopped, by a press'); await page.getByTestId('record-close').click();
     await press('Last visit?'); await page.getByTestId('record-sheet').waitFor(); ok(/continue latanoprost/.test(await page.getByTestId('record-sheet').innerText()), 'the last visit opens'); await page.getByTestId('record-close').click();
 
+    {   // the assistant goes with the doctor: the same box on her chart, and a reminder that is there again
+      const visit = page.url(); await page.getByTestId('ask-box').fill('Remind me to call her daughter'); await page.keyboard.press('Enter'); await page.getByTestId('reminder').waitFor(); await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
+      const chart = page; await chart.goto(`${B}/patient/?id=${await page.evaluate(() => { const d = JSON.parse(Object.keys(localStorage).map((k) => localStorage.getItem(k)).find((v) => v.includes('"patients"'))); return d.patients.find((p) => p.last_name === 'Examplewood').patient_id; })}`);
+      await chart.getByTestId('ask-chart-box').fill('Why was timolol stopped?'); await chart.getByTestId('ask-chart-box').press('Enter'); await chart.getByTestId('found-row').first().waitFor(); ok(/Stopped on .*burning/s.test(await chart.getByTestId('found').innerText()), 'the same question on her chart');
+      await page.goto(visit); await page.getByTestId('reminder').waitFor(); ok(/call her daughter/.test(await page.getByTestId('reminder').innerText()), 'the reminder is there again after the visit was left'); await page.getByTestId('reminder-done').click();
+    }
     await page.getByTestId('ready-dictations').click(); await page.locator('[role=menuitem]:has-text("For the assistant")').click();
     await page.waitForFunction(() => document.querySelectorAll('[data-testid=fact]').length >= 3, null, { timeout: 60000 });
     const said = (await facts()).join('\n');
