@@ -5,6 +5,7 @@
 //  8. a browser that opened the demo today before Nora existed gets her, and keeps what it made. What the lines must say is held against the server in backend/tests/test_demo_assistant.py.
 // Run: node e2e/demo_assistant.js (site served at E2E_BASE, default :8765/Retna.Ai)
 const { chromium } = require('playwright');
+const { assistant, assistantOpen } = require('./visit');
 const fs = require('fs');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai', SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -27,7 +28,7 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
   const signIn = async (p) => { await p.goto(B + '/'); await p.fill('input[autocomplete=username]', 'provider@demo.example'); await p.fill('input[type=password]', 'x'); await p.click('button:has-text("Continue")');
     await p.fill('input[autocomplete=one-time-code]', '123456'); await p.click('button:has-text("Sign in")'); await p.waitForURL(/worklist/); };
   const open = async (name) => { await page.goto(B + '/worklist/'); await page.locator(`button:has-text("${name}")`).first().click(); await page.waitForURL(/\/visit\//); await box.waitFor(); };
-  const press = async (q) => { await page.getByTestId('ask-by-press').getByRole('button', { name: q, exact: true }).click(); };
+  const press = async (q) => { await assistantOpen(page); await page.getByTestId('ask-by-press').getByRole('button', { name: q, exact: true }).click(); };
   const answered = (rx) => page.waitForFunction((s) => new RegExp(s, 'i').test([...document.querySelectorAll('[data-testid=answer]')].map((x) => x.innerText).join(' ')), rx.source);
   try {
     await signIn(page);
@@ -41,10 +42,13 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(await page.evaluate((n) => { const d = JSON.parse(localStorage[Object.keys(localStorage).find((x) => x.startsWith('aetheris-demo-v'))]); return d.encounters.length === n + 4 && d.patients.find((x) => x.patient_id === 'p0').phone === '214-555-9999' && d.meta.days.length === 1; }, visits),
       'a demo that was opened before gets the new patient once, and keeps what was made in it');
 
+    ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !await page.getByTestId('ask-box').count(), 'it waits behind one button'); await page.screenshot({ path: SHOTS + '/demo_assistant_0.png' }); await page.getByTestId('assistant-on').click(); await page.getByTestId('ask-box').waitFor(); await page.waitForTimeout(100);
+    ok(!await page.getByTestId('ask-drop').count() && await page.getByTestId('since-button').isVisible(), 'turned on, it covers nothing, and the questions to press stand below the line');
+    await page.keyboard.type('kla'); ok(await page.getByTestId('ask-box').inputValue() === 'kla', 'who just types, asks: no letter is a shortcut'); await page.getByTestId('ask-box').fill(''); await page.keyboard.press('Escape');
     const recap = page.getByTestId('recap'); await recap.waitFor({ timeout: 60000 });
     const lines = await recap.innerText();
     ok(/Pressure 28, was 16 .*prednisolone acetate 1% \(steroid\) added/.test(lines) && /Appointment missed/.test(lines) && /hydroxychloroquine 200 mg on the medication list at least since/.test(lines), 'what is new since her last visit stands there before a word is said');
-    ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'aloud', 'in the demo the assistant is on');
+    ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'aloud', 'one press turned it on, and answers are read aloud');
     await page.screenshot({ path: SHOTS + '/demo_assistant_1.png' });
 
     await press('Last pressure, right eye?'); await answered(/\b16\b/);
@@ -57,13 +61,15 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(/timolol 0.5%.*Stopped on .*burning/s.test(await page.getByTestId('found').innerText()), 'a question in own words shows the entry of the list'); await page.keyboard.press('Escape'); await page.getByTestId('found').waitFor({ state: 'detached' });
     await page.getByTestId('ask-box').fill('What was the pressure when timolol was stopped?'); await page.keyboard.press('Enter'); await page.getByTestId('worked').waitFor(); ok(/timolol 0.5%: off the list.*That day: 17.*After: 16/s.test(await page.getByTestId('worked').innerText()), 'worked out of her own numbers'); await page.keyboard.press('Escape'); await page.getByTestId('found').waitFor({ state: 'detached' });
     await page.getByTestId('ask-box').fill('pressure history'); await page.keyboard.press('Enter'); await page.getByTestId('over-drop').first().waitFor(); ok(/prednisolone acetate 1% \(steroid\).*then 28/s.test(await page.getByTestId('over-OD').innerText()), 'her pressures over the years, with the drops beside them'); await page.keyboard.press('Escape');
+    await press('Show the patient the pressure'); await page.getByTestId('for-patient').waitFor(); { const t = await page.getByTestId('for-patient').innerText(); ok(/Right eye.*Eye pressure: \d+ .*Left eye/s.test(t) && !/Examplewood|timolol|DEMO/i.test(t), 'turned to the patient: ' + t.replace(/\n+/g, ' | ').slice(0, 260)); }
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/demo_patient.png` }); await page.getByTestId('pt-back').click(); await page.getByTestId('record-close').click();
     await press('Can she take Diamox?'); await page.getByTestId('may-row').waitFor({ timeout: 30000 }); { const t = await page.getByTestId('may').innerText(); ok(/^Diamox \(acetazolamide\)/m.test(t) && /penicillin/.test(t) && !/\b(yes|safe)\b/i.test(t), 'before a prescription: what was compared, and no "yes": ' + t.replace(/\n+/g, ' | ').slice(0, 260)); }
     if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/demo_may.png` }); await page.getByTestId('record-close').click();
     await page.getByTestId('ask-box').fill('Who saw her last?'); await page.keyboard.press('Enter'); await page.getByTestId('who').waitFor(); { const t = await page.getByTestId('who').innerText(); ok(/^Last signed visit: .* ago\), Dr\. Demo Provider/.test(t) && /Age: \d+ years/.test(t), 'who the patient is, the asked line first: ' + t.replace(/\n+/g, ' | ').slice(0, 260)); } await page.getByTestId('record-close').click();
-    await press('Catch me up'); await page.getByTestId('story').waitFor(); { const t = await page.getByTestId('story').innerText(); ok(/timolol 0\.5%.*Came off: burning/s.test(t) && /penicillin/.test(t) && /hydroxychloroquine/.test(t) && /missed/.test(t), 'her whole record on one page: ' + t.replace(/\n+/g, ' | ').slice(0, 400)); }
+    await assistantOpen(page); await page.getByTestId('story-open-button').click(); await page.getByTestId('story').waitFor(); { const t = await page.getByTestId('story').innerText(); ok(/timolol 0\.5%.*Came off: burning/s.test(t) && /penicillin/.test(t) && /hydroxychloroquine/.test(t) && /missed/.test(t), 'her whole record on one page: ' + t.replace(/\n+/g, ' | ').slice(0, 400)); }
     if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/demo_story.png` }); await page.getByTestId('record-close').click();
-    await press('What is still open?'); await page.getByTestId('story-open').waitFor(); ok(!await page.getByTestId('story-OD').count(), 'what is still open: ' + (await page.getByTestId('story-open').innerText()).replace(/\n+/g, ' | ').slice(0, 200)); await page.getByTestId('record-close').click();
-    await press('What changed since the last visit?'); await page.getByTestId('since').waitFor(); { const t = await page.getByTestId('since').innerText(); ok(/^Since the last signed visit here, /.test(t) && /prednisolone/.test(t) && /Missed appointment/.test(t), 'what changed since the last visit: ' + t.replace(/\n+/g, ' | ').slice(0, 500)); }
+    await assistantOpen(page); await page.getByTestId('still-open-button').click(); await page.getByTestId('story-open').waitFor(); ok(!await page.getByTestId('story-OD').count(), 'what is still open: ' + (await page.getByTestId('story-open').innerText()).replace(/\n+/g, ' | ').slice(0, 200)); await page.getByTestId('record-close').click();
+    await assistantOpen(page); await page.getByTestId('since-button').click(); await page.getByTestId('since').waitFor(); { const t = await page.getByTestId('since').innerText(); ok(/^Since the last signed visit here, /.test(t) && /prednisolone/.test(t) && /Missed appointment/.test(t), 'what changed since the last visit: ' + t.replace(/\n+/g, ' | ').slice(0, 500)); }
     if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/demo_since.png` }); await page.getByTestId('record-close').click();
     await press('Why was timolol stopped?'); await page.waitForFunction(() => /Stopped on .*: /.test(document.querySelector('[data-testid=record-sheet]')?.textContent ?? '')); ok(true, 'why a drop was stopped, by a press'); await page.getByTestId('record-close').click();
     await press('Last visit?'); await page.getByTestId('record-sheet').waitFor(); ok(/continue latanoprost/.test(await page.getByTestId('record-sheet').innerText()), 'the last visit opens'); await page.getByTestId('record-close').click();
@@ -105,20 +111,30 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
     ok(/timolol 0.5%.*burning/s.test((await facts()).join(' ')), 'and the drug that burned is still named while the plan says to start it');
     await page.screenshot({ path: SHOTS + '/demo_assistant_3.png', fullPage: true });
 
-    await open('Testwell'); await page.getByTestId('injection-check').click();
+    // the page takes the cursor to a question or a field: a record in front of it makes room, so that nothing is changed unseen
+    for (const [w, h] of [[1440, 900], [834, 1112]]) {
+      await page.setViewportSize({ width: w, height: h }); await page.getByTestId('ask-box').fill('pressure history'); await page.getByTestId('ask-box').press('Enter'); await page.getByTestId('over-drop').first().waitFor();
+      await page.locator('button:has-text("Go to first")').click(); await page.waitForTimeout(900);
+      ok(await page.evaluate(() => { const t = document.activeElement, r = t.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return t !== document.body && (t.contains(at) || at.contains(t)); }), `${w} wide: "Go to first" goes to something that can be seen`);
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await assistant(page, 'off'); await page.getByTestId('asked-before').locator('summary').click(); ok(await page.getByTestId('not-asked').count() > 0, 'turned off: words that were taken for a question can still be put back');
+    await assistant(page, 'aloud');
+
+    await open('Testwell'); await assistantOpen(page); await page.getByTestId('injection-check').click();
     const sheet = await page.getByTestId('record-sheet').innerText();
     ok(/povidone-iodine/.test(sheet) && /faricimab/.test(sheet) && /Right eye/.test(sheet), 'Omar: the injection check');
     await page.getByTestId('record-close').click();
     await press('Last injection?'); await answered(/faricimab|Vabysmo/);
-    await page.getByTestId('assistant-mode').selectOption('off'); ok(!await page.getByTestId('ask-by-press').count(), 'Off takes everything away');
+    await assistant(page, 'off'); ok(!await page.getByTestId('ask-by-press').count(), 'Off takes everything away');
     await page.reload(); await box.waitFor(); await page.waitForTimeout(800);
     ok(await page.getByTestId('assistant').getAttribute('data-mode') === 'off' && !await page.getByTestId('recap').count(), 'and it stays off on this device');
 
     // the voice on a slow line, in a browser without the page's own helper (it would fetch the file past this script): the answer does not wait for it, and it is never said into a dictation
     const slow = await (await browser.newContext({ permissions: ['microphone'], serviceWorkers: 'block' })).newPage(); slow.setDefaultTimeout(60000); await slow.addInitScript(ROOM, fs.readFileSync(__dirname + '/speech/ask_pressure.ogg').toString('base64'));
     let asked = 0; await slow.route('**/voice.mp3', async (r) => { asked++; await new Promise((f) => setTimeout(f, 3000)); await r.continue(); });
-    await signIn(slow); await slow.locator('button:has-text("Examplewood")').first().click(); await slow.locator('#tx').waitFor();
-    const ask = () => slow.getByTestId('ask-by-press').locator('button:has-text("Last pressure")').click(), spoken = () => slow.evaluate(() => window.__played.length), t0 = Date.now();
+    await signIn(slow); await slow.locator('button:has-text("Examplewood")').first().click(); await slow.locator('#tx').waitFor(); await slow.getByTestId('assistant-on').click();
+    const ask = async () => { await assistantOpen(slow); await slow.getByTestId('ask-by-press').locator('button:has-text("Last pressure")').click(); }, spoken = () => slow.evaluate(() => window.__played.length), t0 = Date.now();
     await ask(); await slow.getByTestId('answer').first().waitFor(); ok(Date.now() - t0 < 2000 && asked === 1 && !await spoken(), 'a slow line: the answer stands there before its voice is loaded');
     await slow.waitForFunction(() => window.__played.length > 0); ok(true, 'and is said when the voice comes');
     await slow.reload(); await slow.locator('#tx').waitFor(); await ask(); await slow.getByTestId('answer').first().waitFor(); await slow.getByTestId('dict-toggle').click(); await slow.waitForTimeout(5000);

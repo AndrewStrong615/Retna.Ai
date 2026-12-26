@@ -44,8 +44,8 @@ export function pressures(d: Drop, dates: (d: string) => string): string {
 }
 export const dropName = (d: Drop) => d.name + (d.kind === "steroid" ? ` (steroid${d.tablet ? " tablet" : ""})` : d.tablet ? " (tablet)" : "") + (d.no_eye ? ", no eye named" : "");
 
-const measured = (data: EyeData, now: Visit | null, m: Measure) => {
-  const visits = all(data, now), key: Kind = m === "iop" ? "iop" : kindOf(visits), h = (v: Visit) => (m === "iop" ? place(v.iop) : height(key, v[key]));
+const measured = (data: EyeData, now: Visit | null, m: Measure, pick = kindOf) => {
+  const visits = all(data, now), key: Kind = m === "iop" ? "iop" : pick(visits), h = (v: Visit) => (m === "iop" ? place(v.iop) : height(key, v[key]));
   const other = m === "iop" ? [] : ([key === "va_cc" ? "va_sc" : "va_cc"] as Kind[]);
   return { key, seen: visits.map((v) => ({ v, h: h(v) })).filter((x): x is { v: Visit; h: number } => x.h !== null),
     // measured, and with no place on this line: said under the drawing, or its end would be taken for the newest
@@ -67,8 +67,8 @@ function number(points: Point[]) {
   }
 }
 /** `beside` = the other eye, when both are drawn: then both have the same years and the same numbers at the side, else the calmer eye looks like the other one. */
-export function arrange(data: EyeData, m: Measure, now: Visit | null, today: string, beside: { data: EyeData; now: Visit | null } | null = null) {
-  const { key, seen, out } = measured(data, now, m), other = beside && measured(beside.data, beside.now, m).seen, sides = beside ? [data, beside.data] : [data], every = [...seen, ...(other ?? [])];
+export function arrange(data: EyeData, m: Measure, now: Visit | null, today: string, beside: { data: EyeData; now: Visit | null } | null = null, pick = kindOf) {
+  const { key, seen, out } = measured(data, now, m, pick), other = beside && measured(beside.data, beside.now, m, pick).seen, sides = beside ? [data, beside.data] : [data], every = [...seen, ...(other ?? [])];
   // only what can be placed on the drawing decides how long it is: pressures or visions, treatments, and the days a drop was listed on
   const drops = m === "iop" ? data.drops.map((d) => withVisit(d, now)) : [], starts = [...every.map((x) => x.v.on), ...sides.flatMap((s) => [...s.given.map((g) => g.on), ...(m === "iop" ? s.drops.map((d) => d.since) : [])])];
   const from = starts.length ? day(starts.reduce((a, b) => (b < a ? b : a))) : day(today), to = Math.max(day(today), ...starts.map(day)), span = Math.max(1, to - from), X = (d: string) => (day(d) - from) / span;

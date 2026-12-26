@@ -188,7 +188,7 @@ WORDS = ["", "", "OCT macula stable", "visual field full", "dilated exam, no ret
 def random_chart(r: random.Random) -> dict:
     uid, eye = (lambda: str(uuid.UUID(int=r.getrandbits(128), version=4))), (lambda: r.choice(["OD", "OS", "OU", "NA"]))
     ticks = iter(range(10 ** 6))
-    at = lambda days: (dt.datetime.combine(T, dt.time(0, 30), dt.UTC) - dt.timedelta(days=days) + dt.timedelta(seconds=next(ticks))).isoformat().replace("+00:00", "Z")      # noqa: E731
+    at = lambda days: (dt.datetime.combine(T, dt.time(0), dt.UTC) - dt.timedelta(days=days) + dt.timedelta(milliseconds=next(ticks))).isoformat(timespec="milliseconds").replace("+00:00", "Z")      # noqa: E731 (from midnight on: a row of today must never lie in the future)
     ago = lambda far=900: r.choice([0, 1, 7, 29, 30, 100, r.randint(0, far), r.randint(0, far), 2000, 2300])      # noqa: E731
     pid, db = uid(), {k: [] for k in ("patients", "encounters", "notes", "claims", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments", "eligibility")}
     db.update(findings={}, meta={"days": [T.isoformat()]})

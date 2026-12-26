@@ -29,4 +29,14 @@ async function pressSign(page) {
   await page.click('[data-testid=confirm-sign]');
 }
 
-module.exports = { visitScreen, windowReady, noteSaved, pressSign };
+// The visit assistant (built in only with NEXT_PUBLIC_ASSISTANT=1): one button turns it on, the loudspeaker beside the line says whether answers are read aloud.
+async function assistant(page, want) {
+  const at = page.getByTestId('assistant'), mode = () => at.getAttribute('data-mode'); await at.waitFor();
+  if (want === 'off') { if (await mode() !== 'off') await page.getByTestId('assistant-off').click(); }
+  else { if (await mode() === 'off') await page.getByTestId('assistant-on').click(); if (await mode() !== want) await page.getByTestId('assistant-sound').click(); await page.keyboard.press('Escape'); }
+  if (await mode() !== want) throw new Error(`FAILED: the assistant is ${await mode()}, not ${want}`);
+}
+// The part below its line: questions to press, the last answer, what was asked before.
+async function assistantOpen(page) { if (!await page.getByTestId('ask-drop').count()) await page.getByTestId('ask-box').click(); await page.getByTestId('ask-drop').waitFor(); }
+
+module.exports = { visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen };

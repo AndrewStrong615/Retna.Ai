@@ -1,6 +1,7 @@
 // One eye over the years without a browser (lib/encounter/overTime.ts): the drawing is true to scale, says every value, and the table holds all of it.
 //   node --experimental-transform-types e2e/over_time_unit.mjs
 import { arrange, dropName, pressures, table, todays, withVisit } from '../lib/encounter/overTime.ts';
+import { forPatient, word } from '../lib/encounter/forPatient.ts';
 
 let n = 0;
 const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; console.log('ok  ' + msg); };
@@ -64,4 +65,20 @@ for (let i = 0; i < 400; i++) {
   if (a.lanes.some((l) => l.to < l.x) || rows.some((x, k) => k && x.on >= rows[k - 1].on)) check(false, 'order ' + i);
   if (rows.flatMap((x) => (x.iop ? [x.iop] : [])).length !== d.visits.filter((v) => v.iop).length || a.points.length + a.out.length !== d.visits.filter((v) => (i % 2 ? v.va_cc : v.iop)).length) check(false, 'a value was lost ' + i);
 }
+// turned to the patient: their numbers and days in plain words, no drug, no reason, no name of a disease
+{ const day = (d) => d, g = (name, drug, on, no_eye = false) => ({ on, name, drug, no_eye, days: null });
+  const d = eye({ visits: [visit('2025-01-01', '28'), visit('2025-06-01', 'soft'), visit('2026-01-01', '17', { corrected: true })], drops: [drop('timolol', '2025-01-01')], targets: [{ on: '2025-01-01', mmhg: 18 }],
+    given: [g('Intravitreal injection', 'faricimab-svoa (Vabysmo)', '2025-02-01'), g('Intravitreal injection', 'aflibercept (Eylea)', '2025-05-01'), g('Laser trabeculoplasty (SLT)', null, '2025-03-01'), g('Trabeculectomy for glaucoma', null, '2025-07-01'), g('Panretinal laser (PRP)', null, '2025-08-01', true), g('Procedure 0402T', null, '2025-09-01')] });
+  const x = forPatient(d, 'iop', visit(T, '22'), T, day);
+  check(JSON.stringify([x.title, x.newest, x.goal, x.given, x.out, x.corrected]) === JSON.stringify(['Eye pressure', { v: '22', when: 'today' }, 18, ['Injections: 2, the last on 2025-05-01', 'Laser: 2025-03-01', 'Operation: 2025-07-01', 'Laser, eye not recorded: 2025-08-01', 'Treatment: 2025-09-01'], ['soft (2025-06-01)'], true]), 'for the patient: ' + JSON.stringify(x.given));
+  check(forPatient(eye({ visits: d.visits, targets: [...d.targets, { on: '2026-02-01', mmhg: null }] }), 'iop', null, T, day).goal === null, 'a target that was taken away is no goal');
+  const goals = (targets, sure) => { const g = forPatient(eye({ visits: d.visits, targets: targets.map(([on, mmhg]) => ({ on, mmhg })) }), 'iop', visit(T, '22'), T, day, null, sure); return [g.goal, !!g.line && g.line.x < 0.95]; };      // changed today: the most likely day to show it
+  check(goals([['2025-01-01', 18], [T, 14]]).join() === '14,true' && goals([['2025-01-01', 18], [T, null]]).join() === ',false' && goals([[T, 21], [T, 12]]).join() === '12,true' && goals([['2025-01-01', 18]], false).join() === ',false', 'the goal in force, also when it was set today; none when a newer note speaks of it');
+  check(forPatient(d, 'iop', { ...visit(T, '16'), intake: { iop: '26' } }, T, day).out.at(-1) === '26 (today)', 'two numbers of today: both are named'); check(forPatient(d, 'iop', visit('2026-12-20', '22'), T, day).newest.when === '2026-12-20', 'a visit left open since Sunday is not "today"');
+  const v = forPatient(eye({ visits: [visit('2025-01-01', null, { va_cc: '20/40' }), visit('2025-06-01', null, { va_cc: 'CF 3 FT' }), visit('2026-01-01', null, { va_sc: 'HM' })] }), 'va', null, T, day);
+  check(v.title === 'Vision, without glasses' && v.newest.v === 'HM' && v.out.at(-1) === 'CF 3 FT with glasses or contact lenses (2025-06-01)' && v.codes.join() === 'CF: counts fingers,HM: sees a hand moving' && v.goal === null, 'letters are explained');
+  const w = forPatient(eye({ visits: [visit('2019-01-01', null, { va_sc: '20/200' }), visit('2019-05-01', null, { va_sc: '20/200' })] }), 'va', visit(T, null, { va_cc: '20/30' }), T, day); check(w.newest.v === '20/30' && w.newest.when === 'today' && w.out.length === 2, 'the large number is the newest one');
+  check(forPatient(eye({ visits: Array.from({ length: 30 }, (_, i) => visit(`2024-01-${String(i + 1).padStart(2, '0')}`, 'soft')) }), 'iop', null, T, day).out.at(-1) === 'and 26 earlier', 'a long list is counted'); check(forPatient(eye(), 'iop', null, T, day).newest === null, 'nothing measured');
+  for (const [n, w] of [['YAG capsulotomy', 'Laser'], ['Laser iridotomy', 'Laser'], ['Cataract surgery', 'Operation'], ['Tube shunt', 'Operation'], ['Punctal plug', 'Treatment'], ['Corneal scraping', 'Treatment'], ['Trabeculectomy with mitomycin C', 'Operation'], ['Vitrectomy with intravitreal injection of gas', 'Operation'], ['Pars plana vitrectomy with endolaser', 'Operation'], ['Femtosecond laser cataract surgery', 'Operation'], ['Corneal cross-linking', 'Treatment'], ['Photodynamic therapy', 'Treatment'],
+    ['Iridotomy/iridectomy by laser surgery', 'Laser'], ['Trabeculoplasty by laser surgery', 'Laser'], ['Laser capsulotomy after cataract surgery', 'Laser'], ['Repair of retinal detachment by photocoagulation', 'Laser'], ['Subtenon triamcinolone', 'Injection'], ['Panretinal laser (PRP)', 'Laser'], ['Focal laser', 'Laser'], ['YAG capsulotomy', 'Laser']]) check(word(n) === w, `${n}: ${w}`); }
 check(true, '400 random charts: nothing lost, nothing outside'); console.log(`ok: ${n} checks`);
