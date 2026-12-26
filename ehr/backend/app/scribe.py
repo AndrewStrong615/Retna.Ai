@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, plan_lines, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, order_eye, plan_lines, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
 
 PROMPT_VERSION = "scribe-prompt 2026-12-24.2"   # stored with every draft; bump when PROMPT changes
 
@@ -485,7 +485,8 @@ EOM = re.compile(r"\b(eom|extraocular|motility)\b", re.IGNORECASE)
 def _mock(text):
     """Keyword parser: '<structure> <OD|OS|OU> <finding>.' per sentence. Demo only."""
     exam, procs, diags, dx, ev, meds, orders, follow = {}, [], [], [], [], [], [], None
-    for sent in re.split(r"(?<=[.;])(?<!\b[Dd]r\.)\s+|\n", text):
+    said = re.split(r"(?<=[.;])(?<!\b[Dd]r\.)\s+|\n", text)
+    for n, sent in enumerate(said):
         s = sent.strip().rstrip(".;")
         low = s.lower()
         if not s:
@@ -514,7 +515,7 @@ def _mock(text):
             continue
         if ORDER.search(s):
             kind = "referral" if re.search(r"\brefer", low) else "imaging" if re.search(r"oct|photo|field|topograph", low) else "test"
-            orders.append(Order(kind=kind, title=s, eye=side or "NA"))
+            orders.append(Order(kind=kind, title=s, eye=side or order_eye.named(s, said[n + 1:], said[:n])))
             continue
         if redness.into_the_eye(s) and not _NOT_GIVEN.search(s) and (side := _needle_side(s, side)):          # not "conjunctiva OD 3 plus injection": that is a red eye
             shot = Code(code="67028", description="Intravitreal injection", modifiers=[{"OD": "RT", "OS": "LT", "OU": "50"}[side]])
