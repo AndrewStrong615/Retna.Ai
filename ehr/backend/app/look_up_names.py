@@ -17,6 +17,7 @@ SAME = [(re.compile(rf"\b(?:{a})\b", I), re.compile(rf"\b(?:{b or a})\b", I)) fo
     (r"glasses|spectacles?|refractions?|refracted", r"glasses|spectacles?|refract\w+|manifest"),
     (r"contacts|contact lens(?:es)?", r"contacts?(?: lens(?:es)?)?|scleral lens\w*|cl wear\w*"),
     (r"statins?", r"(?!nystatin)\w+statin|statins?|lipitor|crestor|zocor|pravachol"), (r"ace inhibitors?|acei", r"ace inhibitors?|acei|\w{2,}pril"), (r"arbs?|angiotensin receptor blockers?", r"arbs?|\w+sartan|angiotensin receptor blockers?"),
+    (r"alpha[- ]?blockers?", r"alpha[- ]?blockers?|tamsulosin|flomax|alfuzosin|uroxatral|doxazosin|cardura|terazosin|hytrin|silodosin|rapaflo|prazosin|minipress"),      # floppy iris in cataract surgery
     (r"insulins?", r"insulin|lantus|humalog|novolog|glargine|lispro|aspart|toujeo|tresiba|basaglar|levemir|degludec|detemir"), (r"(?:oral|systemic) steroids?", r"(?:oral|systemic) steroids?|prednisone|deltasone|medrol|methylprednisolone"),
     (r"(?:artificial )?tears|ats|lubrica\w+", r"(?:artificial )?tears|ats|systane|refresh|lubrica\w+|genteal|theratears"), (r"cancers?|malignan\w+", r"cancers?|carcinoma\w*|lymphoma\w*|malignan\w+|melanoma\w*|leukemia\w*|tumou?rs?"),
     (r"kidneys?(?: disease| failure| problems?)?|renal(?: disease| failure)?|ckd", r"kidneys?|renal\w*|ckd|esrd|(?:hemo)?dialysis"), (r"strokes?|cva|cerebrovascular accidents?", r"strokes?|cva|cerebrovascular accidents?|tias?|transient ischemic attacks?|mini-?strokes?"),

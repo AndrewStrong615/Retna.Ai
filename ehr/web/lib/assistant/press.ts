@@ -16,11 +16,14 @@ export function ended(lv: number[], faint: number): boolean {
 
 // Ordinary ways to ask for what the assistant has an answer of its own for. Only here: nothing asked by press can be a dictated sentence, so these need no "chart" and no exact wording of theirs.
 const HER = "(?:her|him|them|this patient|the patient)", OPEN = "(?:open|outstanding|pending|overdue)", SHE = "(?:she|he|they|the patient|this patient)", LAST = "(?: last time| last visit| at the last visit)";
+const HER_LAST = "(?:(?:the|her|his|their) )?(?:last|previous) (?:time|visit|exam)";
 const SAME: [RegExp, string][] = [
   [new RegExp(`^(?:what (?:was|did) (?:(?:we|i) )?inject(?:ed)?|which injection did ${SHE} (?:get|have))(?: last| last time| last visit| at the last visit)?(,? (?:(?:in|into) )?(?:the )?(?:right|left|both) eyes?)?$`, "i"), "last injection$1"],
   [/^compare (?:(?:the|her|his) )?(?:last (?:two |2 )?)?(oct|visual field|field|photo)(?:s| scans)?(,? (?:(?:of|in|on|for) )?(?:the )?(?:right|left|both) eyes?)?$/i, "last $1$2"],
   [new RegExp(`^(?:what|which) (?:eye ?)?(?:drops?|medications?|medicines?|meds) (?:does ${SHE} (?:take|use)|(?:is|are) ${SHE} (?:taking|using))(?: now| currently| at the moment)?$`, "i"), "medications"],
   [new RegExp(`^(?:when was ${SHE} last (?:here|seen)|when did i last see ${SHE}|when did i last see (?:her|him|them)|what did (?:i|we) (?:do|decide|say|write|find)${LAST}|what happened${LAST})$`, "i"), "last visit"],
+  [new RegExp(`^(?:compare (?:(?:today|this visit|her|him|them|it)(?:'s (?:exam|visit|numbers))? )?(?:to|with|and) ${HER_LAST}|how does (?:today|this visit|it|this) compare (?:to|with) ${HER_LAST})$`, "i"), "what changed since the last visit"],
+  [/^how thick (?:is|are) (?:(?:the|her|his|their) )?corneas?(?= |$)/i, "corneal thickness"], [new RegExp(`^what (?:did|does|has|have) ${SHE} react(?:ed)? to$`, "i"), "allergies"],
   [new RegExp(`^(?:what did (?:the |her |his |their )?(?:last |latest |previous )?(?:eye )?exam(?:ination)? show(?:${LAST})?|what did (?:i|we) (?:see|find) (?:on|at|in) (?:the |her |his )?(?:last )?(?:eye )?exam(?:${LAST})?|(?:what (?:were|are|was) )?(?:the |her |his )?(?:last |previous )(?:eye )?exam findings)$`, "i"), "last exam"],
   [new RegExp(`^(?:(?:are there |do i have |is there )?(?:any |the )?unread (?:scans?|images?|reports?|results?|tests?|pictures?)|(?:(?:are there |do i have |is there )(?:any |a )?|any )new (?:scans?|images?|reports?|results?|tests?|pictures?)|(?:any |are there (?:any )?|which |what )(?:scans?|images?|reports?|results?) (?:are )?(?:still )?(?:to (?:be )?read|unread|not read|waiting)|(?:do i have |is there )?(?:anything|something|scans?) to (?:read|review|sign)(?: for ${HER})?)(?: yet| today)?$`, "i"), "what is still open"],
   [new RegExp(`^(?:any (?:eye )?lasers?|what (?:treatments|lasers) (?:has|have) ${SHE} had)$`, "i"), "show treatments"],
