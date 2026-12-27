@@ -535,14 +535,14 @@ def refill(conn, user, e, who: str, lines: list[dict], words: list[str], despite
         # one is on its way already and not called in yet: a second bottle was not asked for, but these words may say more than the first ones. Joined charts may list a line twice: its words count too
         # and a hold on it ends: the physician wants it now
         if conn.execute("UPDATE tasks SET detail = concat(detail, %s::text), due_on = least(due_on, CASE WHEN due_on IS NOT NULL THEN current_date END) WHERE patient_id = %s AND kind = 'rx' AND status = 'open' AND (refill_of = %s OR lower(title) = lower(%s)) AND refill_off IS NULL AND starts_with(title, 'Refill') RETURNING 1",
-                        (f"\nOrdered again by {who} at the visit of {e['date_of_service']:%b %-d}: call in one refill, not two.{how_many}{past}", e["patient_id"], r["med_id"], refill_title(r))).fetchall():
+                        (f"\nOrdered again by {who} at the visit of {e['date_of_service']:%b %-d, %Y}: call in one refill, not two.{how_many}{past}", e["patient_id"], r["med_id"], refill_title(r))).fetchall():
             continue
         if send(r) == "sent":
             continue
-        first = conn.execute("SELECT to_char(created_at, 'FMMon FMDD') AS day FROM tasks WHERE patient_id = %s AND kind = 'rx' AND status = 'open' AND lower(title) IN (lower(%s), lower(%s)) LIMIT 1", (e["patient_id"], rx_title(r), rx_title(r, True))).fetchone()
+        first = conn.execute("SELECT to_char(created_at, 'FMMon FMDD') AS day, due_on FROM tasks WHERE patient_id = %s AND kind = 'rx' AND status = 'open' AND lower(title) IN (lower(%s), lower(%s)) LIMIT 1", (e["patient_id"], rx_title(r), rx_title(r, True))).fetchone()
         t = task("rx", refill_title(r), r["eye"], "technician", f"REFILL ordered by {who} at the visit of {e['date_of_service']:%b %-d}, exactly as it stands on the medication list.{how_many}" + past
                  + ("\nAn earlier refill of this line is still to be cancelled at the pharmacy. This one is wanted." if to_cancel(conn, e["patient_id"], label(r)) else "")
-                 + (f"\nThe prescription itself, ordered on {first['day']}, is not called in yet: see that task. One bottle now, not two." if first else "")
+                 + (f"\nThe prescription itself, ordered on {first['day']}, {'waits: the pharmacy may have it already' if first['due_on'] else 'is not called in yet'}. See that task first: one bottle now, not two." if first else "")
                  + "\nElectronic prescribing is not live. Print it for the physician's signature or call it in under the physician's authority; close with the pharmacy and how it was sent.")
         conn.execute("UPDATE tasks SET refill_of = %s WHERE task_id = %s", (r["med_id"], t))
     if lines:

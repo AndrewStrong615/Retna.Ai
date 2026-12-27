@@ -244,7 +244,7 @@ def _refills_again(conn, j: dict, user) -> list[str]:
         for m in (m for m in c["medications"] if m.get("refill")):
             title, line = med_list.refill_title(m), f"Refill of {med_list.label(m)}, ordered at the visit of {_day(e['date_of_service'])}: "
             onto = conn.execute("SELECT patient_id, refill_off, refill_off = %s AND done_at = now() AS just FROM tasks WHERE patient_id IN (%s, %s) AND kind = 'rx' AND title = %s AND strpos(detail, %s) > 0 ORDER BY created_at DESC LIMIT 1",
-                                (JOINED, j["kept"], j["other"], title, f"Ordered again by {who} at the visit of {e['date_of_service']:%b %-d}: ")).fetchone()
+                                (JOINED, j["kept"], j["other"], title, f"Ordered again by {who} at the visit of {e['date_of_service']:%b %-d, %Y}: ")).fetchone()
             if not onto or not e["joined"] and not onto["just"] or onto["patient_id"] == pid and not onto["refill_off"] or conn.execute("SELECT 1 FROM tasks WHERE encounter_id = %s AND kind = 'rx' AND call_id IS NULL AND title = %s", (eid, title)).fetchone():
                 continue
             row = next((r for r in conn.execute("SELECT * FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall() if med_list.refill_title(r) == title), None)

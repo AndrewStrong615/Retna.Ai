@@ -5,7 +5,7 @@ import json
 import pathlib
 
 from app import returns, review_protocol, scribe
-from tests.test_same_again import line
+from tests.test_same_again import line, review
 
 DATA = json.loads((pathlib.Path(__file__).parent / "same_again_second.json").read_text())
 KNOWN = DATA["known"]
@@ -40,3 +40,10 @@ def test_no_row_is_ticked_that_nobody_asked_for_and_no_order_is_silent():
 def test_return_visits_said_in_words():
     wrong = [w for days, w in DATA["returns"] if {tuple(returns.return_days(*x) or ()) for x in ((w, None), (None, w), (w, w))} != {tuple(days)}]
     assert not set(wrong) - set(KNOWN["returns"])
+
+
+def test_other_directions_beside_a_refill_are_asked_about():
+    """directions: [the words, are they other directions than the list's?]. Both refills are filed as they stand on the list (app/refill_directions.py)."""
+    filed = [scribe.MedDraft(name="Latanoprost 0.005%", eye="OU", sig="1 drop at bedtime", refill=True), scribe.MedDraft(name="Timolol 0.5%", eye="OD", sig="1 drop twice a day", refill=True)]
+    wrong = [w for w, asks in DATA["directions"] if any(i["blocking"] and i["item_id"].endswith("#refill") for i in review(w, note={"medications": filed})[1]["items"]) != asks]
+    assert not wrong

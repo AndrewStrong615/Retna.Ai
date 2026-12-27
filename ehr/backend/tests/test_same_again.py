@@ -440,7 +440,7 @@ def test_a_refill_beside_a_new_prescription_that_is_not_called_in_is_one_bottle(
     body["medications"].append(row["med"])                   # the physician ticks it all the same
     finish(env, h, eid, body)
     said = {t["title"]: t["detail"] for t in tasks(env, pid, "rx") if t["title"].startswith("Refill")}
-    assert len(said) == 2 and all(("One bottle now, not two" in d) == ("Dorzolamide" in t) for t, d in said.items())
+    assert len(said) == 2 and all(("one bottle now, not two" in d) == ("Dorzolamide" in t) for t, d in said.items())
 
 
 def test_a_refill_on_hold_is_due_again_when_it_is_ordered_again(env, h):
@@ -482,3 +482,27 @@ def test_a_refill_cancelled_later_does_not_read_as_given_in_the_copy_of_the_reco
     page = env["client"].post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"}).text
     lines = re.findall(r"[^<>]*this refill was cancelled later[^<>]*", page)
     assert len(lines) == 1 and re.search(r"Timolol[^;]*this refill was cancelled later", lines[0]) and not re.search(r"Latanoprost[^;]*bedtime \(this refill", lines[0]), lines
+
+
+def filed_only(words, active, *names):
+    """What is still asked when only these refills were filed."""
+    note = {"medications": [scribe.MedDraft(name=r["name"], eye=r["eye"], sig=r["sig"], refill=True) for r in active if any(n in r["name"] for n in names)]}
+    return next((i["again"] for i in review(words, active=active, note=note)[1]["items"] if i["blocking"] and i.get("again")), None)
+
+
+def test_a_second_drug_named_by_its_kind_or_by_half_its_name_is_not_forgotten_once_the_first_is_filed():
+    active = [line(1, "Latanoprost 0.005%", "OU", "at bedtime"), line(2, "Timolol 0.5%", "OU", "twice a day"), line(3, "Brimonidine 0.2%", "OU", "twice a day")]
+    for words in ("Refill latanoprost and the beta blocker.", "Refill latanoprost, brim.", "Refill latanoprost and her others."):
+        again = filed_only(words, active, "Latanoprost")
+        assert again and not any(r["on"] for r in again["rows"]), words
+    assert not filed_only("Refill latanoprost.", active, "Latanoprost")
+
+
+def test_the_copy_of_the_record_takes_dec_2_for_no_other_day():
+    """"Dec 2" stands in "Dec 27", and in another year: a refill that came would be called cancelled on the patient's own paper."""
+    import datetime as dt
+    from app import med_list, record_copy
+    m = {"name": "Timolol 0.5%", "eye": "OU", "sig": "twice a day"}
+    ended = [{"title": med_list.refill_title(m), "encounter_id": "first", "detail": "REFILL ordered by Dr. Lee at the visit of Nov 1.\nOrdered again by Dr. Lee at the visit of Dec 27, 2026: call in one refill, not two."}]
+    says = lambda *day: record_copy._cancelled(m, {"encounter_id": "x", "date_of_service": dt.date(*day)}, ended)      # noqa: E731
+    assert says(2026, 12, 27) and not says(2026, 12, 2) and not says(2025, 12, 27)

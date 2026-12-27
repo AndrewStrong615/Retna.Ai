@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from . import coverage as cov
-from . import med_list, returns
+from . import med_list, refill_directions, returns
 from . import scribe_review as sr
 
 I = re.I
@@ -39,7 +39,7 @@ _NONE_NEEDED = re.compile(r"\W*(?:(?:she|he|they|patient|pt|the patient|currentl
                           r"no (?:new |more |further |additional )?(?:refills?|renewals?|prescriptions?|scripts?|meds?|medications?)(?: (?:is|are|were|was))?(?: (?:needed|necessary|required|requested|wanted|due|today|at this time|at this visit|this visit|now))+"
                           r"|no (?:new |more |further )?(?:refills?|prescriptions?|scripts?)|no need for (?:any |more |new )?(?:refills?|renewals?|prescriptions?)|den(?:ies|ied|y) (?:any )?needs? for (?:refills?|prescriptions?)"
                           r"|(?:not |n't )due for (?:any )?(?:refills?|renewals?)|(?:not|n't|doesn't|does not|don't|do not) need (?:any |more |new )*(?:refills?|renewals?|prescriptions?)"
-                          r"|(?:not|didn't|doesn't) need (?:any |her |his |their |all )*(?:drops|meds|medications|prescriptions) refilled|(?:not|didn't) need (?:any )?refills|(?:refills?|prescriptions?) (?:left|remaining)(?: (?:on|for|at) [^.;,]{2,40})?|(?:has |have )?(?:enough|plenty of|sufficient) refills(?: (?:until|till|for|through) [^.;,]{2,40})?|(?:has |have |still has |still have )?(?:refills?|prescriptions?) (?:are |is )?(?:up to date|current|on file|at the pharmacy|left|remaining)|(?:has|have) (?:refills|refills left)|gets? (?:(?:her|his|their|all) )*(?:refills?|drops|meds|medications) (?:from|through|at) [^.;,]{2,40}|(?:refills?|renewals?) (?:is |are |was |were )?(?:not (?:needed|necessary|required|requested|wanted|due)(?: (?:until|till|before|for) [^.;,]{2,40})?|declined)|(?:the )?auto(?:matic)?[- ]?refills? (?:is|are) (?:set up|on|active|in place)(?: (?:at|with|through) [^.;,]{2,40})?|(?:declin(?:es|ed)|refus(?:es|ed)) (?:any )?(?:refills?|renewals?)"
+                          r"|(?:not|didn't|doesn't) need (?:any |her |his |their |all )*(?:drops|meds|medications|prescriptions) refilled|(?:not|didn't) need (?:any )?refills|(?:refills?|prescriptions?) (?:left|remaining)(?: (?:on|for|at) [^.;,]{2,40})?|(?:has |have )?(?:enough|plenty of|sufficient|several|two|three|four|five|six|\d+) (?:more )?refills(?: (?:left|remaining|on file|at the pharmacy))?(?: (?:until|till|for|through) [^.;,]{2,40})?|(?:has |have |still has |still have )?(?:refills?|prescriptions?) (?:are |is )?(?:up to date|current|on file|at the pharmacy|left|remaining)|(?:has|have) (?:refills|refills left)|gets? (?:(?:her|his|their|all) )*(?:refills?|drops|meds|medications) (?:from|through|at) [^.;,]{2,40}|(?:refills?|renewals?) (?:is |are |was |were )?(?:not (?:needed|necessary|required|requested|wanted|due)(?: (?:until|till|before|for) [^.;,]{2,40})?|declined)|(?:the )?auto(?:matic)?[- ]?refills? (?:is|are) (?:set up|on|active|in place)(?: (?:at|with|through) [^.;,]{2,40})?|(?:declin(?:es|ed)|refus(?:es|ed)) (?:any )?(?:refills?|renewals?)"
                           r"|(?:has |have )?(?:plenty of|enough|sufficient|adequate) (?:refills?|drops|bottles|supply)(?: (?:left|remaining|on file|at (?:the pharmacy|home)))*)(?: (?:for|on|of) (?:(?!but|except|only|just|and|yes)[\w-]+ ?){1,3})?(?: (?:today|now|at this time|at this visit|this visit))*\W*", I)
 
 _TEST = r"(?:tests?|testing|imaging|images?|scans?|scanning|studies|study|diagnostics?|photos?|photography|work-?ups?|measurements)"
@@ -50,26 +50,26 @@ _LIKE_BEFORE = r"(?:as (?:before|(?:per )?usual|previously|last (?:time|visit)|p
 _INTERVAL = re.compile(rf"\b(?:same (?:\w+ )?{_WAIT}|same time (?:at |for )?(?:the |her |his )?next (?:visit|time)|(?:keep|maintain|continue|stay (?:at|on|with)|hold|leave|no change (?:in|to)|unchanged|usual|regular|current|existing) {_OF}(?:\w+ )?(?:interval|spacing|follow[- ]?up (?:interval|schedule|visits?)|return (?:interval|visit|schedule))"
                        rf"|(?:interval|follow[- ]?up|f/?u|return visit|next (?:visit|appointment)|recall) (?:is |stays? |remains? )?(?:the same|unchanged|as before|as usual|same)"
                        rf"|(?:return|follow[- ]?up|f/?u|rtc|re-?check|come back|back|see (?:me|us|her|him|them|you|the patient|patient|pt)(?: back| again)?) (?:(?:here|again|with me|with us|visit)\s+)*{_LIKE_BEFORE}"
-                       r"|(?:come|see (?:her|him|them)) back the same|continue (?:with |on )?(?:tae|t ?& ?e)|(?:treat|inject)[- ]?(?:and|&|n)[- ]?extend|t ?(?:&|and) ?e(?= (?:protocol|regimen|schedule|plan)\b)|tae(?= (?:protocol|regimen)\b))\b", I)
+                       rf"|(?:come|(?:see|bring|get|have) (?:her|him|them)(?: come)?) back (?:the same|(?:like|as) (?:we )?(?:always|usually|normally)(?: do)?|{_LIKE_BEFORE})|(?:follow[- ]?up|f/?u|return|come|back|see|re-?check|visit|appointment|rtc)\b[^.;,]{{0,40}}? (?:sooner|earlier|later|longer|shorter|further out) than (?:usual|last time|normal|before)|(?:go|stay|try) (?:a (?:bit|little) )?(?:longer|further|shorter)(?= (?:this|next) time\b|\W*$)|continue (?:with |on )?(?:tae|t ?& ?e)|(?:treat|inject)[- ]?(?:and|&|n)[- ]?extend|t ?(?:&|and) ?e(?= (?:protocol|regimen|schedule|plan)\b)|tae(?= (?:protocol|regimen)\b))\b", I)
 _HOW_OFTEN = re.compile(r"same (?:drops?|dosing|dose|medication|meds?|taper) \w+", I)
 _USUAL = re.compile(rf"(?:usual|regular|routine|normal|same|standard) {_WAIT}", I)
 # "extend" as an order about the next visit; "the tear extends to", "extended wear" and "extend the taper" are none
-_EXTEND = re.compile(r"(?:^|\b(?:will|we'll|i'll|we|i|can|to|and|plan|try to|try|then|ok(?:ay)? to|may|should|let'?s|today)\b[:,]?)\W*(?P<it>(?:extend(?:ing)?|lengthen|stretch|push out|space out|increase|widen|shorten|reduce|decrease)(?: (?:out|her|him|them|it|again|further|this|that|the|his|their|next|treatment|injection|injections|eylea|avastin|lucentis|vabysmo|visits?|follow[- ]?up|dosing))*"
+_EXTEND = re.compile(r"(?:^|\b(?:will|we'll|i'll|we|i|can|to|and|plan|try to|try|then|ok(?:ay)? to|may|should|let'?s|today)\b[:,]?)\W*(?P<it>(?:extend(?:ing)?|lengthen|stretch|bump|push out|space out|increase|widen|shorten|reduce|decrease)(?: (?:out|her|him|them|it|again|further|this|that|the|his|their|next|treatment|injection|injections|eylea|avastin|lucentis|vabysmo|visits?|follow[- ]?up|dosing))*"
                      r"(?: (?:interval|follow[- ]?up|spacing|time between \w+)|(?: a (?:bit|little))? ?\b(?=\W*$)|\b(?= (?:by|to|for|as|if|from|another)\b)))", I)
 _NOT_EXTENDED = re.compile(r"\b(?:taper\w*|steroids?|antibiotics?|course|shield|patch\w*|work|leave|authori[sz]ation|sutures?|incision|drops?|dose|dosage|pressure|iop|redness|swelling|inflammation|risk|exposure|screen|sugar|salt|contacts?|lens(?:es)?)\b", I)
-_BY = re.compile(r"\b(?:extend|lengthen|stretch|push|space|increase|widen|shorten|reduce|decrease)\w*\b[^.;,]{0,40}?\b(?:by|another|an additional|an extra)\b", I)
+_BY = re.compile(r"\b(?:extend|lengthen|stretch|bump|push|space|increase|widen|shorten|reduce|decrease)\w*\b[^.;,]{0,40}?\b(?:by|another|an additional|an extra)\b", I)
 
 _CARE = r"(?:plan|mgmt|poc|routine|plans|management|treatment|treatments|therapy|regimen|care|course|approach|orders?|instructions|recommendations)"
 _LAST = r"(?:last|the last|previous|the previous|prior|the prior|before|at last|her last|his last|their last) ?(?:time|visit|exam|appointment|note|plan|encounter|one)?"
 _PLAN = re.compile(rf"\b(?:(?:the |all the )?same (?:\w+ )?(?:plan|plans|poc|mgmt|routine|management|treatment|therapy|regimen|care|orders|instructions|recommendations|everything|thing)\b(?: (?:as|like|from) {_LAST})?"
                    rf"|no (?:new )?changes? (?:to|in|of|with|for) {_OF}(?:plan|management|treatment|therapy|regimen|care|anything)\b"
-                   rf"|(?:do|doing) (?:what|as) we(?:'re| are)? (?:did|doing|have been doing)(?: {_LAST})?|copy (?:forward |over )?(?:the )?plan|(?:do|doing|repeat) (?:it|everything|this|that) all again|do everything again|(?:go with|use|follow|per|same as) (?:the |her |his |our )?(?:last|previous|prior) (?:visit|time|note|exam)'?s? plan|(?:cont|continue|follow|repeat|keep|maintain|resume|stick)(?: (?:with|to|on))? {_OF}(?:\w+ )?(?:plan|orders|poc)\b(?: (?:as|from|of) {_LAST})?"
+                   rf"|(?:do|doing) (?:what|as) we(?:'re| are)? (?:did|doing|have been doing)(?: {_LAST})?|repeat (?:exactly )?what we(?:'re|'ve)? (?:did|do|done|ordered)(?: {_LAST})?|same (?:drug|agent|medicine)(?= (?:next (?:visit|time)|again|at)\b|\W*$)|copy (?:forward |over )?(?:the )?plan|(?:do|doing|repeat) (?:it|everything|this|that) all again|do everything again|(?:go with|use|follow|per|same as) (?:the |her |his |our )?(?:last|previous|prior) (?:visit|time|note|exam)'?s? plan|(?:cont|continue|follow|repeat|keep|maintain|resume|stick)(?: (?:with|to|on))? {_OF}(?:\w+ )?(?:plan|orders|poc)\b(?: (?:as|from|of) {_LAST})?"
                    rf"|(?:repeat|copy|carry over|bring over|reuse) (?:the |all )?(?:last|previous|prior) (?:\w+ )?(?:plan|orders|visit|note)\b|(?:plan|orders|management|treatment|everything|care) (?:is |are |stays? |remains? |otherwise )*(?:the same|unchanged|as before|same|as is|as last (?:time|visit))\b"
                    rf"|(?:as )?per (?:the )?(?:last|previous|prior) (?:plan|visit|note)|keep everything (?:the same|as is|going)|stay the course|status quo|ditto)", I)
-_DRUGS_ONLY = re.compile(r"\b(?:treatments?(?! plan)|therapy|regimen)\b", I)
+_DRUGS_ONLY = re.compile(r"\b(?:same (?:drug|agent|medicine)|treatments?(?! plan)|therapy|regimen)\b", I)
 _SOFT = re.compile(rf"\b(?:continue|keep|maintain|stay on|stick with)(?: (?:with|on|up))? {_OF}(?:\w+ )?(?:management|treatments?|therapy|regimen|care|course)\b(?: as (?:is|before))?", I)
 # "same as last time" says it only of the plan: elsewhere it is an exam, a vision or a complaint
-_VAGUE = re.compile(rf"(?:do |just |all |everything |exactly )*(?:the )?(?:same (?:as|like) (?:{_LAST}|always|usual|ever)|(?:as|like) (?:before|last time|last visit)|(?:continue|carry on|keep going|proceed)(?: (?:with|everything))? ?(?:as (?:is|before|planned)|the same|same)|(?:all |just )?the same|same|no changes?|nothing changes|nothing new|same again|same story|same deal|unchanged)", I)
+_VAGUE = re.compile(rf"(?:do |just |all |everything |exactly )*(?:the )?(?:same (?:as|like) (?:{_LAST}|always|usual|ever)|(?:as|like) (?:before|last time|last visit)|(?:continue|carry on|keep going|proceed)(?: (?:with|everything))? ?(?:as (?:is|before|planned)|the same|same)|(?:all |just )?the same|same|no changes?|nothing changes|nothing new|same again(?: in (?:about )?[\w-]+ (?:day|week|month|year)s?)?|same story|same deal|unchanged)", I)
 # "No changes.", "Plan is unchanged.": also said of a patient who is just looked at. Asked about only when the last visit is known to have ordered something (judge)
 _QUIET = re.compile(r"\b(?:no (?:new )?changes?|unchanged|nothing (?:changes|new))\b", I)
 _HEAD = re.compile(r"\W*(?:(?:and|so|my|the|our)\s+)*(?:(?:assessment (?:and|&) )?plan|a/?p|recommendations?|next steps?)\b\s*(?:is(?: to)?\b|[:,.])?\s*", I)
@@ -82,7 +82,8 @@ _NOT_AN_ORDER = re.compile(r"\?\s*$|\b(?:last (?:time|visit|month|week|year) (?:
 _ASKED = re.compile(rf"\W*(?:(?:(?:the )?plan|a/?p|recommendations?|and|so|then|also|please|okay|ok|we'll|we will|i'll|i will|will|to|can|could|would|you|we|i|need to|let's)\b\W*)*(?:re[- ]?fill|renew|re-?order|re-?prescribe|fill|send|call in|same tests?)\b(?!\s*(?:was|were|is|are)\b)", I)
 
 # what the patient did or says, and what is over: no order of today. Whole openings only, for they drop a question
-_TOLD = re.compile(r"\W*(?:(?:(?:her|his|their|the|an?|outside|other|another)\s+)*(?:pcp|cardiologist|internist|doctor|physician|optometrist|pharmacist|va|other doctor)\s+(?:has |already |just )*(?:refills|renews|handles|manages|refilled|renewed|told|advised|said|wants|recommended)\b"
+_TOLD = re.compile(r"\W*(?:(?:she|he|they|patient|pt|the patient) (?:has |have |just |already )*(?:got|received|picked up) (?:(?:her|his|their|the|all) )*refills? (?:yesterday|last|recently|earlier)\b|(?:discussed|reminded|counsell?ed|educated|stressed)\b[^.]*\bre-?filling (?:\w+ ){0,3}on time\b|re-?filled (?:\w+ ){1,4}?(?:at \w+ )?(?:yesterday|last (?:week|month))\b"
+                   r"|(?:the |her |his )?pharmacy (?:does )?auto[- ]?(?:matically )?(?:re-?fills?|renews?)\b|(?:(?:her|his|their|the|an?|outside|other|another)\s+)*(?:pcp|cardiologist|internist|doctor|physician|optometrist|pharmacist|va|other doctor)\s+(?:has |already |just )*(?:refills|renews|handles|manages|refilled|renewed|told|advised|said|wants|recommended)\b"
                    r"|(?:she|he|they|patient|pt|the patient) (?:refills|renews) (?:her|his|their|all|the)\b[^.]*\b(?:online|monthly|every \w+|herself|himself|themselves)\b|(?:got|received|picked up) (?:her |his |their |the )?refills? (?:yesterday|last|recently|earlier)\b|refills? (?:was|were) (?:given|sent|done) (?:last|yesterday|by|in|earlier)\b|(?:\w+ ){0,4}(?:was|were) (?:refilled|renewed) (?:by|last|at|on|in|yesterday|earlier|recently)\b|(?:call|phone|message) (?:us|me|the (?:office|clinic)|here|in)? ?for\b[^.]*\brefills?\b"
                    r"|(?:she|he|they|patient|pt|the patient) (?:has |just |already |recently )*(?:got|received|gotten|ran out of refills)\b[^.]*\b(?:from|by|pcp)\b|(?!.*\bplease\b).*\b(?:her|his|their|the) (?:pcp|cardiologist|internist|va|other doctor) (?:has |already |just )*(?:refills|renews|refilled|renewed)\b|(?:she|he|they|patient|pt|the patient|(?:her|his|their|the|an?) (?:\w+ )?(?:cardiologist|pcp|internist|doctor|pharmacist|pharmacy|optometrist|daughter|son|wife|husband))\s+(?:has |have |had |already |just |recently )*"
                    r"(?:re-?filled|renewed|picked up)\b(?!.*\b(?:please|need\w*|want\w*|again|today)\b)|(?:she|he|they|patient|pt|the patient) (?:says?|states?|reports?|feels?|thinks?|notes?|complains?|denies)\b(?!.*\b(?:refill|renew|need|out of|run|ran)\w*)|(?:complains?|complaints?) of\b)", I)
@@ -147,8 +148,8 @@ def _claim(part: str, planned: bool) -> tuple[str, tuple] | None:
         return "interval", ()
     if (m := _EXTEND.search(bare)) and not _NOT_EXTENDED.search(bare) and (_BY.search(bare) or not re.match(r"incr|decr|red|short|wid", m["it"], I) or re.search(r"\binterval|follow[- ]?up|spacing", m["it"], I)):
         return "interval", ()
-    if (m := _PLAN.search(bare)) and not re.search(r"\b(?:insurance|health|payment|meal|diet|surgical|care) plan", m[0], I):
-        return "plan", ("quiet",) if _QUIET.search(m[0]) else ("care",) if _DRUGS_ONLY.search(m[0]) else ()
+    if (m := _PLAN.search(bare)) and not re.search(r"\b(?:insurance|health|payment|meal|diet|surgical|care) plan", m[0], I) and not re.match(r" (?:with|through) (?:her|his|their|the) (?:insur|employ|plan)", bare[m.end():], I):
+        return "plan", ("did",) if re.match(r"repeat\b.*\bwhat we", m[0], I) else ("quiet",) if _QUIET.search(m[0]) else ("care",) if _DRUGS_ONLY.search(m[0]) else ()
     if _SOFT.search(bare):
         return "soft", ()
     if (planned or head) and _VAGUE.fullmatch(core):
@@ -160,6 +161,15 @@ _PLAN_AT = re.compile(r"\W*(?:(?:and|so|my|the|our)\s+)*(?:(?:assessment (?:and|
 _SPOKEN_PLAN = re.compile(r"[,;.]\s+(?:the )?plan\b\s*(?:is\b|[:,.]|(?=same\b|no change|continue\b|re-?fill|repeat\b))", I)
 
 
+def _goes_with(p: str) -> bool:
+    """"Refill Cosopt BID OU, Lumigan QHS OU, brim.": is this part one more drug, with its own directions, or one short word that may be one?"""
+    if (m := _AMOUNT.fullmatch(p)) and re.search(r"suppl|refill|bottle|worth", m[0], I):        # "Refill everything, 6 month supply"
+        return True
+    if d := _drugs(p):
+        return not re.sub(r"\b(?:and|the|her|his)\b|[\W\d]", "", _EYEWORDS.sub(" ", sr.FREQ.sub(" ", _without(p, d))), flags=I)
+    return bool(m := re.fullmatch(r"\W*(?:and )?([a-z]{3,8})\W*", p, I)) and m[1].lower() not in _SMALL | _CALM and not _tests_in(p) and not _WHEN.search(p)
+
+
 @lru_cache(512)
 def _parts(sentence: str) -> tuple[str, ...]:
     out, at = [], 0
@@ -169,7 +179,7 @@ def _parts(sentence: str) -> tuple[str, ...]:
     out.append(sentence[at:])
     out, joined = [p.strip(" ,;") for p in out if p.strip(" ,;.")], []
     for p in out:                                # "Refill latanoprost, timolol, and brimonidine."
-        if joined and (_REFILL.search(joined[-1]) or _SEND.search(joined[-1])) and (d := _drugs(joined[-1])) and _drugs(p) and not re.sub(r"\b(?:and|the|her|his)\b|[\W\d]", "", _without(p, _drugs(p)), flags=I):
+        if joined and (_REFILL.search(joined[-1]) or _SEND.search(joined[-1])) and (_drugs(joined[-1]) or not _drugs(p) and _AMOUNT.fullmatch(p)) and _goes_with(p):
             joined[-1] += ", " + p
         else:
             joined.append(p)
@@ -335,7 +345,7 @@ _CALM_PHRASES = [re.compile(x, I) for x in (
 )]
 _CORRECTS = re.compile(r"\b(?:sorry|actually|scratch|never ?mind|correction|wait|instead|rather|except|besides|excluding|minus|apart|other than|but|not|don'?t|doesn'?t|isn'?t|won'?t|no|without|only|just|skip\w*|omit\w*|cancel\w*|hold\w*|stop\w*|discontinu\w*|d/?c'?d?|off|drop(?:ped|ping)|swap\w*|switch\w*|replac\w*|chang(?:e|ed|ing) (?:her|his|the|to|from)|declin\w*|refus\w*|allerg\w*|intoleran\w*|reaction|sting\w*|burn\w*|ran out|unless|until|wrong|mistake|forget|undo|disregard|ignore|strike)\b", I)
 # ... and what else can speak about a refill without naming a drug: "She has plenty.", "Her PCP takes care of that.", "Let's see how the pressure is first."
-_SPEAKS = re.compile(r"\b(?:it|that|that's|them|those|these|one|ones|if|when|once|after|before|first|until|already|plenty|enough|left|low|done|finish\w*|complet\w*|taper\w*|online|make|mean|meant|say|let's|husband|wife|brother|sister|mother|father|son|daughter|mr|mrs|ms|half|double|sooner|later|holiday)\b|\d\s*%", I)
+_SPEAKS = re.compile(r"\b(?:it|that|that's|them|those|these|one|ones|if|when|once|after|before|first|until|already|plenty|enough|left|low|done|finish\w*|complet\w*|taper\w*|online|make|mean|meant|say|let's|husband|wife|brother|sister|mother|father|son|daughter|mr|mrs|ms|half|double|sooner|later|holiday|single|combination|combo|monocular\w*|monotherapy|going (?:down|forward)|simplif\w*|consolidat\w*)\b|\d\s*%", I)
 _WHEN = re.compile(rf"\b{_N}[ -]?(?:more )?(?:days?|weeks?|wks?|months?|mos?|years?|yrs?)\b|\b(?:prn|needed|discharge\w*|sooner|earlier|longer|shorter|later|extend\w*|stretch\w*|short\w*|length\w*|interval|return|visit|follow\w*|come|see|back|moving|transfer\w*|elsewhere|refer\w*|dr)\b", I)
 _DISEASE = re.compile(rf"\bglaucoma\b(?! {_DROPS}\b)", I)      # the disease in the assessment, not "the glaucoma drops"
 # "No, just the latanoprost.", "I meant timolol": what is named stays, and the others go
@@ -459,16 +469,26 @@ def tests_of(last: dict, text: str) -> list[dict]:
 
 
 # ---------- the rows ----------
+# "Refill latanoprost and the beta blocker.": which line is that? All of them are shown to choose from, or the second one would be forgotten once the first is filed
+_KIND_OF_DROP = re.compile(r"\b(?:antibiotics?|steroids?|beta[- ]?blockers?|alpha[- ]?(?:2 )?agonists?|prostaglandins?|nsaids?|antivirals?|lubricants?|tears|(?:the |her |his )(?:others?|rest)|(?:the |her |his )(?:morning|night|evening|bedtime) one)\b", I)
+
+
 def _named_lines(claim: Claim, active: list[dict]) -> tuple[list[dict], bool, list[str]]:
     """"Refill latanoprost and timolol.": (the lines of the list these words name, is every drug surely one line and nothing else said about it?, drugs that are not on the list)."""
     rows, sure, gone = [], True, []
+    rest = _without(claim.quote, _drugs(claim.quote))
+    if _KIND_OF_DROP.search(rest):
+        rows = [r for r in active if med_list._kind(r) != "body"]
+        sure = False
+    for w in re.findall(r"[a-z]{3,}", rest.lower()):                  # "Refill cosopt, lumigan, brim."
+        rows += [r for r in active if r not in rows and w not in _SMALL and re.search(rf"\b{w}[a-z]{{2,}}", r["name"], I)]
     for a, b, n in _drugs(claim.quote):
         hits = _hits(claim.quote[a:b], active) or _hits(n, active)
         if not hits:
             gone.append(claim.quote[a:b].strip())
         sure = sure and len(hits) == 1
         rows += [r for r in hits if r not in rows]
-    return rows, sure and bool(rows) and not _left(claim.quote, active, own=True)[1], gone
+    return rows, sure and bool(rows) and len(rows) == len(_drugs(claim.quote)) and not _left(claim.quote, active, own=True)[1], gone
 
 
 _BACK = frozenset("see come back return rtc recheck clinic visit follow up followup follow-up usual regular routine normal interval appointment as us me you".split())
@@ -538,7 +558,7 @@ def _target(claim: Claim, part_of: tuple[str, ...], before: str, active) -> set 
 
 def _moved(words: str) -> bool:
     """"Extend", "treat and extend protocol": another interval than last time, whose number nobody said."""
-    return bool(_EXTEND.search(_HEAD.sub("", words, count=1)) or re.search(r"\bextend|\btae\b|\bt ?(?:&|and) ?e\b", words, I))
+    return bool(_EXTEND.search(_HEAD.sub("", words, count=1)) or re.search(r"\bextend|\b(?:sooner|earlier|later|longer|shorter|further)\b|\btae\b|\bt ?(?:&|and) ?e\b", words, I))
 
 
 def _interval_row(last: dict | None) -> str | None:
@@ -661,7 +681,7 @@ def judge(text: str, findings, orders, medications, follow_up, active, file: dic
         return None
     # every such sentence, also one that is carried out by now: the question keeps its words while its rows are filed one after the other, and an answer keeps counting
     quotes = [c.quote for c in said if c.kind != "named" or c in named]
-    also, doubt = _beside(text, said, rows, active, sure)
+    also, doubt = _beside(text, said, rows, active, sure, bool(last and last["procedures"]))
     if last and last["amended"] or last and not last["own"]:
         for x in rows:
             if x["kind"] != "refill" and x["on"]:
@@ -708,7 +728,7 @@ def line_of(m, active) -> dict | None:
     return next((r for r in active if (r["name"], r["eye"], r["sig"] or "") == (m.name, m.eye, m.sig)), None)
 
 
-def _beside(text: str, said: tuple, rows: list[dict], active: list[dict], sure: set) -> tuple[list[str], bool]:
+def _beside(text: str, said: tuple, rows: list[dict], active: list[dict], sure: set, treated: bool = False) -> tuple[list[str], bool]:
     """(the sentences that may speak about the rows, is the choice in doubt?). Unticks what the words do not plainly ask for."""
     spans, first = _sents(text), min(c.at for c in said)
     also, doubt = [], False
@@ -748,6 +768,8 @@ def _beside(text: str, said: tuple, rows: list[dict], active: list[dict], sure: 
             # "Stop timolol." and "except timolol" speak of timolol alone; "not the others", "no, just timolol" and a drug that is not on the list beside it, of everything
             alone = bool(ids) and not _ONLY.search(rest) and not _GENERIC.search(_DISEASE.sub(" ", rest)) and all(_hits(p[a:b], active) for a, b, _ in _drugs(p))
             if c:
+                if c.kind == "tests" and re.search(r"\b(?:today|now)\b", s, I):          # "Same tests, today.": not the ones "at the next visit"
+                    off({"test"}, why="last time it was for another day") if any(x["kind"] == "test" and re.search(r"\bnext\b", x["label"], I) for x in rows) else None
                 if "vague" in c.names:                   # "Injection right eye today, same as last time.": it may be said of the injection alone
                     doubt = doubt or len(_parts(s)) > 1
                     if len(_parts(s)) > 1 or odd:
@@ -755,6 +777,8 @@ def _beside(text: str, said: tuple, rows: list[dict], active: list[dict], sure: 
                         show = True
                 if "quiet" in c.names and not re.search(rf"\b{_CARE}\b", p, I):                   # "No changes.": nobody asked for anything to be done again
                     off({"refill", "test", "return"} - {k for x in said if "quiet" not in x.names for k in of[x.kind]}, why="only “no change” was said")
+                if "did" in c.names:                     # "Repeat what we did last time.": the drops, the tests, or the injection?
+                    off({"refill", "test", "return"} if treated else {"return"}, why="is this meant?")
                 if "care" in c.names:
                     off({"test", "return"}, why="only the treatment was named")
                 if odd:
@@ -803,24 +827,14 @@ _UNITS = re.compile(rf"(?:plan:? )?(?:in |about |every )*{_N}[ -]?(?:more )?(?:d
 
 
 def other_directions(text: str, findings, medications, active) -> list[tuple[str, str]]:
-    """A refill repeats the line of the list word for word. "Timolol only once daily from now on." beside a refill of "twice daily": the pharmacy would hear the old directions, and the new ones would stand nowhere.
-    (field, message) for each, asked until one of the two is changed or the physician says that the refill is right."""
-    text, out = _text(text, findings), {}
-    said = claims(text)
-    first = min((c.at for c in said if c.kind in ("refill", "named", "plan")), default=None)
-    if first is None:
+    """(field, message) for each refill of the note beside which other directions were dictated (refill_directions.py)."""
+    text = _text(text, findings)
+    first = min((c.at for c in claims(text) if c.kind in ("refill", "named", "plan")), default=None)
+    refilled = [r for m in medications or [] if m.refill and (r := line_of(m, active))]
+    if first is None or not refilled:
         return []
-    for m in medications or []:
-        if not m.refill or not (r := line_of(m, active)):
-            continue
-        for s in _sents(text)[first:]:
-            for p in _parts(s):
-                if [x["med_id"] for x in _hits(p, active) if x["med_id"] != r["med_id"] and x["eye"] in (r["eye"], "OU")] or not _hits(p, [r]) or not _without_own(p, [r])[1]:
-                    continue                     # two lines of one drug for two eyes: which one is meant is asked with the rows
-                if len(_hits(p, active)) > 1 and sr.sides(p):
-                    continue
-                out.setdefault(f"medications[{'-'.join(sr.words(m.name)[:4])}]", f'{m.name}: the refill says "{med_list.label(r)}", as on the list, but this was said too: "{s}"')
-    return list(out.items())
+    return [(f"medications[{'-'.join(sr.words(r['name'])[:4])}]", f'{r["name"]}: the refill says "{med_list.label(r)}", as on the list, but this was said too: "{s}"')
+            for r, s in refill_directions.other(_sents(text), first, refilled, active)]
 
 
 def replaced(field: str, quote: str, text: str, findings, active, file) -> bool:
