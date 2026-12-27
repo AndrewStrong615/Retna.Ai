@@ -20,6 +20,7 @@ CREATE TABLE papers (
   eye          text CHECK (eye IN ('OD', 'OS', 'OU', 'NA')),
   said         text CHECK (length(said) <= 600),              -- the sentence that asked for it; NULL = only the dictation did
   corrects     uuid REFERENCES papers,                        -- something on that one was corrected after it had gone
+  because      text CHECK (length(because) = 16),             -- a mark of what was not true any more on it: closed as not needed, the same thing makes no other one
   filled_by    uuid REFERENCES users,                         -- who wrote down the days or the eye that the physician told them after signing
   filled_at    timestamptz,
   how          text CHECK (how IN ('given to the patient', 'mailed', 'faxed', 'sent another way')),

@@ -318,7 +318,7 @@ CORRECTED = re.compile(r"\b(?:i mean|no,? wait|wait|sorry|scratch that|correctio
 
 # a note for work or school, or a prior authorization, in words that paper_words.py does not understand: "Work letter stating she cannot drive", "Prior auth for injections"
 PAPER = re.compile(r"\b(?:(?:work|school|gym|camp|employer|job|return[ -]to[ -](?:work|school|gym)|off[ -]work|out[ -]of[ -]work|sick|doctor'?s?|restrictions?|status) (?:\w+ )?(?:note|letter|excuse|slip)|(?:note|letter|excuse|slip) (?:for|to|from) (?:the |her |his |their )?"
-                   r"(?:work|school|gym|camp|employer|job|boss|teacher|class)|excuse (?:her|him|them|the patient|pt)\b|(?:write|give|make) (?:her|him|them) (?:a|an) (?:note|excuse|slip)|(?:prior|pre)[ -]?auth\w*)\b", I)
+                   r"(?:work|school|gym|camp|employer|job|boss|teacher|class|professor|principal|college|university|coach|team|practice)|excuse (?:her|him|them|the patient|pt)\b|(?:write|give|make) (?:her|him|them) (?:a|an) (?:note|excuse|slip)|(?:prior|pre)[ -]?auth\w*)\b", I)
 PAPER_OVER = re.compile(r"\b(?:no|not|never|already|last|previous|declin\w*|refus\w*|cancel\w*|skip|show me|pending|approved|granted|denied)\b(?=.*\b(?:note|letter|excuse|slip|\w*auth\w*)\b)|"
                         r"\b(?:note|letter|excuse|slip|\w*auth\w*)\b(?:(?!\b(?:stating|saying|that)\b).)*\b(?:not (?:needed|required|necessary)|unnecessary|declin\w*|refus\w*|pending|approved|granted|denied|in place|on file|given|provided|printed|done|completed?|reviewed|received|handed|sent|faxed|"
                         r"mailed|signed|written|says|said|states|expired?s?|valid|active)\b|\?\s*$", I)

@@ -374,6 +374,11 @@ def _sent_out(conn, j: dict) -> list[str]:
         line = f"The facts for the insurer about {g['drug']}, given out on {_day(g['on'])}, may hold the other person's record"
         _task(conn, g["patient_id"], g["encounter_id"], "system", "An insurer may have got another person's record", None, "admin", detail=f"{line}: two charts were joined by mistake. Decide who has to be told, and ask for the sheet back.")
         out.append(f"{line}: the administrator is told.")
+    for g in conn.execute("SELECT x.patient_id, x.encounter_id, x.whom, x.given_at::date AS on, x.content ->> 'patient' AS who FROM papers x JOIN patients p USING (patient_id, clinic_id) WHERE x.patient_id IN (%s, %s) AND x.kind = 'work' "
+                          "AND x.given_at > %s AND x.content ->> 'patient' <> concat(p.first_name, ' ', p.last_name) ORDER BY x.given_at", (*both, j["joined_at"])).fetchall():
+        line = f"The note for {g['whom']}, given out on {_day(g['on'])}, says that {g['who']} was here. It was the other person's visit"      # papers.look writes the one with the right name
+        _task(conn, g["patient_id"], g["encounter_id"], "system", f"A note for {g['whom']} names the wrong person", None, "admin", detail=f"{line}: two charts were joined by mistake. Decide who has to be told, and ask for the note back.")
+        out.append(f"{line}: the administrator is told.")
     for c in conn.execute("SELECT patient_id, coalesce(given_to, asked_name, 'the patient') AS who, coalesce(given_at, made_at)::date AS on FROM record_copies WHERE patient_id IN (%s, %s) AND made_at > %s ORDER BY made_at", (*both, j["joined_at"])).fetchall():
         line = f"A copy of the whole record, made for {c['who']} on {_day(c['on'])}, holds both persons' records"
         _task(conn, c["patient_id"], None, "system", "A copy of the record holds another person's record too", None, "admin", detail=f"{line}: two charts were joined by mistake. Get it back if you can, and decide who has to be told.")

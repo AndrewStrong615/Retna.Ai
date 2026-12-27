@@ -27,6 +27,7 @@ log = logging.getLogger("ehr.papers")
 ASK = letters._ASK                                                   # "Ask the physician first: "
 EYES = paper_words.EYES
 KINDS = {"oct_macula": "OCT of the macula", "oct_nerve": "OCT of the optic nerve", "fundus_photo": "Photo of the retina", "visual_field": "Visual field test"}
+NAME_DAYS = 90                                                       # a note for work with the old name on it: after that nobody needs another one
 ANSWER_DAYS = 14                                                     # then the front desk asks the insurer
 BLOCKED = "This chart may hold two people: its lists have not been gone through since two charts were separated. No sheet can be made from it until that task is closed."
 
@@ -64,7 +65,10 @@ def lines(p, name: str, visit) -> list[str]:
     if p["days"] == "dates":
         a, b = p["starts"], p["ends"]
         out.append(f"Please excuse {name} from {p['whom']} " + (f"on {_long(a)}." if a == b else f"from {_long(a)} to {_long(b)}, both days included."))
-    return out + ([f"Limits: {'; '.join(p['limits'])}."] if p["limits"] else [])
+    if back := paper_words.BACK_TODAY in p["limits"]:
+        out.append(f"{name} can return to {p['whom']} on {_long(visit)}.")
+    limits = [x for x in p["limits"] if x != paper_words.BACK_TODAY or not back]
+    return out + ([f"Limits: {'; '.join(limits)}."] if limits else [])
 
 
 def _says(p) -> str | None:
@@ -73,7 +77,7 @@ def _says(p) -> str | None:
         return None
     if not p["days"]:
         return "; ".join(p["limits"]) + "." if p["limits"] else None
-    when = "Only that the patient was here" if p["days"] == "visit only" else f"Excused on {_long(p['starts'])}" if p["starts"] == p["ends"] else f"Excused from {_long(p['starts'])} to {_long(p['ends'])}, both days included"
+    when = ("No days off" if p["limits"] else "Only that the patient was here") if p["days"] == "visit only" else f"Excused on {_long(p['starts'])}" if p["starts"] == p["ends"] else f"Excused from {_long(p['starts'])} to {_long(p['ends'])}, both days included"
     return when + "." + (f" {'; '.join(p['limits'])}." if p["limits"] else "")
 
 
@@ -87,28 +91,78 @@ _ITSELF = re.compile(r"\b(?:work(?! ?up)\w*|school|class|gym|job|note|excus\w*|s
 _SOME_DAY = re.compile(paper_words._DAYS.pattern + r"|\b(?:not|no,|don'?t|if|unless|(?:she|he|they) (?:can|may|will|should))\b", re.I)
 
 
-_VISIT = re.compile(r"\W*(?:please )?(?:(?:return|follow[ -]?up|rtc|recheck|come back)(?! to\b)|(?:see|bring) (?:her|him|them)(?: back)?)\b(?!.*\b(?:from|off|home)\b)", re.I)
-_EVERY = re.compile(r"\b(?:every|in) (?:\w+ ){0,2}(?:weeks?|months?)\b", re.I)
+_KNOWN = own_plans._SIG | own_plans._FORM | frozenset("continue start begin refill keep using use both right left ou od os in the her his to of a an as before with".split()) - frozenset("total least max maximum off on wait until".split())
+_ON_DAY = re.compile(rf"\W*(?:please )?(?:return|rtc|recheck|follow[ -]?up|come back|(?:see|bring) (?:her|him|them|patient|pt)(?: back)?)(?: on)? {paper_words._DATE}(?P<for> for [\w ]+)?\W*", re.I)
+_A_DAY = re.compile(r"\b(?:once|twice|\w+ times?) (?:a|per|each) day\b|\b(?:daily|nightly)\b", re.I)
+_COURSE = re.compile(r"\W*(?:for|then|x|until gone|until finished|taper\w*|every|once|twice|daily|nightly|at|as needed|prn|q\d*h?|bid|tid|qid|qhs)\b", re.I)
+_SOONER = re.compile(r"\W*(?:or )?(?:sooner|earlier|as needed|prn)(?: (?:if|for|with) (?:needed|necessary|worse|worsening|any (?:problems?|changes?|concerns?)|(?:the )?(?:symptoms|vision|pain|redness) (?:is |are |gets? )?(?:worse|worsens?|changes?|drops?|returns?)|new symptoms|pain|problems|flashes|floaters))?\W*", re.I)
+_LATER = re.compile(rf" (?:in {paper_words._NUM} (?:to {paper_words._NUM} )?(?:weeks?|months?)|next (?:visit|week|month))$", re.I)
+# whole known sentences that change no paper; to allow another one, add it whole
+_SAID_ALSO = re.compile(r"\W*(?:(?:no|avoid) (?:contacts?|contact lens(?:es)?|contact lens wear|(?:eye )?make ?up|(?:eye )?rubbing)(?: (?:for|until) [\w ]{1,20})?|(?:do not|don't) (?:share (?:towels|pillows?|pillow ?cases?|make ?up|drops)|rub (?:the |her |his )?eyes?|wear (?:contacts|contact lenses|make ?up)[\w ]{0,20})|"
+                        r"(?:cultures? (?:was |were )?(?:sent|taken|done)|interpreter (?:was )?used|(?:corneal )?foreign body (?:was )?removed(?: today)?|sutures? (?:was |were )?removed(?: today)?|(?:eye )?shield at (?:night|bedtime)|wash (?:your |her |his )?hands(?: often| frequently)?)|"
+                        r"(?:please )?(?:call|come back|return|go to the (?:er|emergency room))(?: (?:us|the office|right away|immediately|sooner))? (?:if|for|with) (?:any |the |her |his )?(?:new |more |worse |worsening |increased )?(?:vision|pain|flashes|floaters|redness|discharge|symptoms|curtain|light sensitivity|swelling|problems?|questions|concerns)"
+                        r"(?: (?:drops?|changes?|gets? worse|worsens?|or [\w ]{1,20}))?|(?:patient|she|he|they|mom|mother|dad|father|family|parents?|wife|husband) (?:agrees?|understands?|understood|agreed|verbali[sz]ed? understanding|is comfortable|are comfortable)(?: (?:with|of|to) (?:the |this )?plan)?|"
+                        r"(?:all )?questions (?:were )?answered|(?:risks|benefits|alternatives|plan|findings|diagnosis|precautions)(?:,? (?:and )?(?:risks|benefits|alternatives))* (?:were |was )?(?:discussed|reviewed|explained)|thanks|thank you)\W*", re.I)
+_GOES_ON = re.compile(rf"\W*(?:continue|keep(?: using)?|refill)\b (?P<what>[\w' .%-]+?) (?:in )?(?:the )?(?P<eye>{'|'.join(('right eye', 'left eye', 'od', 'os'))})\W*", re.I)
+
+
+def _calm_part(p: dict, part: str, after_drug: bool) -> bool | None:
+    """One part of a sentence between commas and "and". True only if every word of it is understood: "Return Friday" is, "he can go back then" is not."""
+    s = re.sub(r"\s+(?:if (?:no|not) (?:better|improved|improving)|if needed|as needed|prn)$", "", part.strip(" .,;:"), flags=re.I)
+    if not re.search(r"\w", s) or _SOONER.fullmatch(s) or _SAID_ALSO.fullmatch(s):
+        return True
+    drugs, sides = cds.read(s).ingredients, sr.sides(s)
+    mine = cds.read(p["drug"] or "").ingredients
+    if p["kind"] == "insurer":
+        rivals = (drugs - mine) & next((m for _, m in PURPOSES if mine & m), frozenset())
+        if rivals and p["eye"] in ("OD", "OS") and (m := _GOES_ON.fullmatch(s)) and sides and p["eye"] not in sides and not drugs & mine:
+            return True                                          # another drug goes on in the other eye
+        if drugs & mine and not rivals and sides and sides == {p["eye"]} and all(w.lower() in _KNOWN for w in re.findall(r"[^\s,.;:()/]+", re.sub(own_plans._UNIT, " ", _without_drugs(s)))):
+            return True                                          # "Eylea right eye in 4 weeks."
+        if rivals or drugs & mine:                               # another drug for the same thing, or this one once more: perhaps the paper should be about that
+            return None
+    if (m := _ON_DAY.fullmatch(s)) and all(w.lower() in told._VISIT_WORDS for w in (m["for"] or "").split()):
+        return None if p["kind"] == "insurer" and sides else True
+    if p["kind"] == "work" and paper_words._LIMITS.search(s):
+        return None                                              # "and no driving"
+    rows = told.rows(s)
+    if rows and all(r["list"] in ("orders", "medications", "follow_up") for r in rows):
+        return None if p["kind"] == "insurer" and sides and any(r["list"] == "follow_up" for r in rows) else True      # "Return in 4 weeks for both eyes."
+    if (drugs or own_words.drugs_said(s)) and not own_plans.unknown(own_plans.Row.model_construct(list="medications", name=s, sig="", eye=None)) or after_drug and _COURSE.match(s):
+        left = [w for w in re.findall(r"[^\s,.;:()/]+", re.sub(own_plans._UNIT, " ", _without_drugs(s))) if w.lower() not in _KNOWN]
+        return None if left else True
+    if drugs and not [w for w in re.findall(r"[^\s,.;:()/]+", re.sub(own_plans._UNIT, " ", _without_drugs(s))) if w.lower() not in _KNOWN]:
+        return True
+    s = _LATER.sub("", s) if p["kind"] == "work" else s                 # "PRP OS in 2 weeks"
+    if not own_plans.unknown(own_plans.Row.model_construct(list="orders", title=own_plans._ONE_EYE.sub(" ", s) if p["kind"] == "work" else s, eye=None)) and (work := plan_lines._work(s)) and (work.re is plan_lines.TEST or work.re is plan_lines.SURGERY and p["kind"] == "work"):
+        return True                                              # "Biometry today both eyes."
+    if not _SOME_DAY.search(_A_DAY.sub(" ", s)) and not own_plans.unknown(own_plans.Row.model_construct(list="plan", text=s)) and not (p["kind"] == "insurer" and sides and not re.search(r"\b(?:tears|compress(?:es)?|scrubs?|hygiene)\b", s, re.I)):
+        return True                                              # general advice
+    return None
+
+
+def _without_drugs(s: str) -> str:
+    for a, b, _ in sorted(own_words._drugs(s), reverse=True):
+        s = f"{s[:a]} {s[b:]}"
+    return s
 
 
 def _calm(p: dict, sentence: str) -> bool | None:
     """Is this, said behind a paper, surely about something else (True), about the paper (False), or is that not known (None)? "Start Monday." may be the note's; "Start timolol, left eye." is not.
-    Whole known kinds of sentences only: an order, a prescription, a visit, a drug with its directions, general advice."""
+    A sentence that begins like a visit or a prescription may end with the paper ("Return Friday, he can go back then."), so every part of it has to be a known kind in every word."""
     if _ITSELF.search(sentence):
         return False
-    if not re.search(r"\w", sentence):
+    if _SAID_ALSO.fullmatch(sentence.strip()):
         return True
-    drugs, sides = cds.read(sentence).ingredients, sr.sides(sentence)
-    mine = cds.read(p["drug"] or "").ingredients
-    if p["kind"] == "insurer" and (drugs - mine) & next((m for _, m in PURPOSES if mine & m), frozenset()) or drugs & mine and p["eye"] in ("OD", "OS") and sides - {p["eye"]}:
-        return None                                              # another drug for the same thing, or this one in the other eye: perhaps the paper should be about that
-    if (rows := told.rows(sentence)) and all(r["list"] in ("orders", "medications", "follow_up") for r in rows) or _VISIT.match(sentence) or paper_words._OFTEN.search(sentence) or (drugs or own_words.drugs_said(sentence)) and _EVERY.search(sentence):
-        return True
-    if sides and (work := plan_lines._work(sentence)) and (work.re is plan_lines.TEST or work.re is plan_lines.SURGERY and p["kind"] == "work"):      # "Biometry today both eyes."
-        return True
-    if not _SOME_DAY.search(sentence) and (paper_words._TOPIC.match(", " + sentence.strip()) or not own_plans.unknown(own_plans.Row.model_construct(list="plan", text=sentence.strip()))):
-        return True
-    return None
+    if re.search(r"\b(?:only|but) (?:if|when|once|after)\b", sentence, re.I):
+        return False
+    known = [_calm_part(p, sentence, False) if not re.search(r"[,;]\s*\w", sentence) else None]
+    if not known[0]:
+        known, drug = [], False
+        for x in re.split(r"[,;]|\b(?:and|then)\b", sentence):
+            known.append(_calm_part(p, x, drug))
+            drug = drug or bool(own_words.drugs_said(x))
+    return True if all(known) else None
 
 
 def read(text: str | None, day) -> list[dict]:
@@ -139,7 +193,10 @@ def wanted(conn, encounter, plan: str | None, follow_up: str | None, orders, dra
     `why` 'dictation': only the dictation asks for it, the note does not."""
     day = encounter["date_of_service"]
     found = [{**p, "why": "note"} for p in read(plan, day)]
-    for p in paper_words.read("\n".join([follow_up or "", *(o.title for o in orders)]), day):
+    for p in paper_words.read(follow_up, day) + [{**p, "eye": p["eye"] or (o.eye if p["kind"] == "insurer" and o.eye in EYES else None)} for o in orders for p in paper_words.read(o.title, day)]:
+        for q in found:                                          # the plan did not say the eye, the order's own box does
+            if paper_words.same(p, q) and p["eye"] and not q["eye"] and not q["doubt"]:
+                q["eye"] = p["eye"]
         if not any(paper_words.same(p, q) for q in found):
             found.append({**p, "doubt": None, "why": "note"})
     f = draft["content"].get("findings") or {}
@@ -159,7 +216,7 @@ def wanted(conn, encounter, plan: str | None, follow_up: str | None, orders, dra
         row |= {"eye": None} if need == "eye" else {"days": None, "starts": None, "ends": None} if need == "days" else {}
         out.append({**row, "key": _key({**row, "need": need, "doubt": p["doubt"]}), "label": label(row), "said": letters._words(p["said"])[:600] or None, "off": p.get("off", False), "need": need, "says": _says(row),
                     "doubt": letters._words(p["doubt"])[:300] or None,
-                    "heard": need == "days" and not p["doubt"] and bool(p["said"] and paper_words._DAYS.search(p["said"])),      # a length was said, but not one that is sure: the window quotes `said`
+                    "urgent": p.get("urgent", False), "heard": need == "days" and not p["doubt"] and bool(p["said"] and paper_words._DAYS.search(p["said"])),      # a length was said, but not one that is sure: the window quotes `said`
                     "blocked": BLOCKED if shared and p["kind"] == "insurer" else None})
     seen = {}
     for p in out:                                                # two requests that read alike and are both open are one line
@@ -191,7 +248,7 @@ def going(some: list[dict], seen: paper_words.Seen | None, visit) -> list[dict]:
     return [_filled(p, c.days, c.starts, c.ends, c.eye, visit) for p in some if (c := on.get(p["key"]))]
 
 
-def write(conn, pid, encounter_id, p, corrects=None, ask: str | None = None) -> UUID:
+def write(conn, pid, encounter_id, p, corrects=None, ask: str | None = None, because: str | None = None) -> UUID:
     """One paper and the front desk's task to print it. `ask`: why the physician has to be asked first."""
     need = p.get("need")
     if not ask and need:
@@ -203,10 +260,10 @@ def write(conn, pid, encounter_id, p, corrects=None, ask: str | None = None) -> 
                      f"The note says: \u201c{p['said']}\u201d" if p.get("said") else "The physician asked for it when dictating the visit.")
     if p["kind"] == "insurer":
         detail += " Fill in the insurer's own form from it."
-    task = _task(conn, pid, encounter_id, "letter", (ASK if ask else "") + ("Corrected: " if corrects else "") + label(p), p["eye"] if p["eye"] in ("OD", "OS", "OU") else None, "frontdesk", detail=detail)
+    task = _task(conn, pid, encounter_id, "letter", (ASK if ask else "") + ("Corrected: " if corrects else "") + label(p), p["eye"] if p["eye"] in ("OD", "OS", "OU") else None, "frontdesk", detail=detail, urgent=bool(p.get("urgent")))
     days = None if need == "days" else p["days"]
-    conn.execute("INSERT INTO papers (clinic_id, patient_id, encounter_id, task_id, kind, whom, days, starts, ends, limits, drug, eye, said, corrects) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                 (pid, encounter_id, task, p["kind"], p["whom"], days, p["starts"] if days == "dates" else None, p["ends"] if days == "dates" else None, p["limits"], p["drug"], p["eye"], (p.get("said") or "")[:600] or None, corrects))
+    conn.execute("INSERT INTO papers (clinic_id, patient_id, encounter_id, task_id, kind, whom, days, starts, ends, limits, drug, eye, said, corrects, because) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                 (pid, encounter_id, task, p["kind"], p["whom"], days, p["starts"] if days == "dates" else None, p["ends"] if days == "dates" else None, p["limits"], p["drug"], p["eye"], (p.get("said") or "")[:600] or None, corrects, because))
     return task
 
 
@@ -229,6 +286,12 @@ def _members(name: str) -> frozenset:
     return frozenset(i for i in cds.read(name).ingredients if (i not in _ONLY or re.search(rf"\b(?:{_ONLY[i]})", name, re.I)) and not (i in _NOT and re.search(_NOT[i], name, re.I)))
 
 
+def _product(name: str | None) -> str:
+    """The product without its strength: "Eylea 2 mg" is "eylea", "Eylea HD" and "Eylea 8 mg" are "eylea hd"."""
+    s = " ".join(re.sub(r"\d+(?:\.\d+)? ?(?:mg|mcg|ml|%)(?:/[\d.]+ ?ml)?", " ", (name or "").lower()).split())
+    return s + " hd" if re.search(r"\b8 ?mg\b", name or "", re.I) and "hd" not in s.split() else s
+
+
 def _purpose(drug: str) -> tuple[str, frozenset] | None:
     asked = _members(drug)
     if drug in ("SLT", "Trabeculectomy"):
@@ -243,6 +306,8 @@ def facts(conn, p) -> dict:
     visits = conn.execute("SELECT encounter_id, date_of_service AS day FROM encounters WHERE patient_id = %s AND status IN ('signed', 'billed') AND date_of_service <= %s ORDER BY date_of_service, created_at", (pid, e["date_of_service"])).fetchall()
     notes = audit.read(conn, "notes", conn.execute("SELECT note_id, encounter_id, version, kind, content, created_at::date AS written FROM notes WHERE encounter_id = ANY(%s) AND (kind = 'signed' OR kind = 'amendment' AND NOT content ?| ARRAY['billing_codes', 'glasses']) "
                                                    "ORDER BY version", ([v["encounter_id"] for v in visits],)).fetchall(), "note_id")
+    billed = {n["encounter_id"]: n["codes"] for n in conn.execute("SELECT encounter_id, content -> 'billing_codes' AS codes FROM notes WHERE encounter_id = ANY(%s) AND kind = 'amendment' AND content ? 'billing_codes' ORDER BY version",
+                                                                  ([v["encounter_id"] for v in visits],))}      # the physician changed the codes with the biller: these are ALL codes of the visit since then
     signed = {n["encounter_id"]: n["content"] for n in notes if n["kind"] == "signed"}
     amended = [(v["day"], n) for v in visits for n in notes if n["encounter_id"] == v["encounter_id"] and n["kind"] == "amendment"]
     corrected = {n["encounter_id"] for _, n in amended}
@@ -266,7 +331,10 @@ def facts(conn, p) -> dict:
         which = lambda r: "" if r["eye"] == eye else ", both eyes" if r["eye"] == "OU" else ", eye not recorded"      # noqa: E731, B023
         found: dict = {}
         for v in visits:
-            for d in ((signed.get(v["encounter_id"]) or {}).get("billing") or {}).get("icd10_codes") or []:
+            own = ((signed.get(v["encounter_id"]) or {}).get("billing") or {}).get("icd10_codes") or []
+            if (now := billed.get(v["encounter_id"])) is not None:
+                own = [d for d in own if d["code"] in now] + [{"code": c, "description": codes["icd10"][c]} for c in now if c in codes["icd10"] and c not in {d["code"] for d in own}]
+            for d in own:
                 of = coding.eye(codes, d)
                 wrong = next((m for m in mistakes if m["code"] == d["code"] and m["eye"] in (of, eye, "OU", "NA", None) and v["day"] <= m["ended"]), None)
                 if wrong and of in (eye, "OU", "NA"):
@@ -286,17 +354,17 @@ def facts(conn, p) -> dict:
                   "last": str(m["until"]) if m["until"] and m["until"] <= as_of else None, "why": letters._words(m["stopped_reason"]) or None if m["until"] and m["until"] <= as_of else None} for m in medicines]
         missing += [f"No reason is written for stopping {m['name']}{'' if m['eye'] == 'NA' else ', ' + EYES.get(m['eye'], 'eye not recorded')} ({_short(m['until'])})."
                     for m in medicines if m["until"] and m["until"] <= as_of and not (m["stopped_reason"] or "").strip()]
-        before: dict = {}
+        before: dict = {}                                        # by the name on file: Eylea and Pavblu are two medicines to an insurer, Eylea and Eylea HD, too
         for t in given:
             for i in sorted(_members(f"{t['name']} {t['drug'] or ''}") & (purpose[1] if purpose else frozenset())) if mine(t) else []:
-                before.setdefault(i, []).append(t)
+                before.setdefault((i, _product(t["drug"])), []).append(t)
         said = []
         add = lambda quotes: said.extend(q for q in quotes if q not in said)      # noqa: E731, B023
         for i in sorted(asked):
             add(_quotes(visits, signed, amended, i, eye))
-        for i, ts in before.items():
+        for (i, product), ts in before.items():
             brand = ts[-1]["drug"]
-            if {i} & asked:
+            if product == _product(p["drug"]):
                 continue
             quotes = _quotes(visits, signed, amended, i, eye)
             tried.append({"text": f"{brand}: {len(ts)} time{'s' if len(ts) > 1 else ''}", "first": str(ts[0]["done_on"]), "first_known": True, "last": str(ts[-1]["done_on"]), "why": None})
@@ -334,16 +402,36 @@ def facts(conn, p) -> dict:
             "missing": list(dict.fromkeys(missing))}
 
 
+_OTHERS = re.compile(rf"\b(?:{paper_words._PERSON}|neighbou?r|cousin|read (?:that|about)|heard|online|someone|people|other patients?|study|studies|trial)\b", re.I)
+_NOT_YET = re.compile(r"\b(?:if|unless|would|could|might|may|consider\w*|plan to|will|whether|in case|when|once|should)\b", re.I)
+
+
+def _of_eye(s: str, ingredient: str, eye: str) -> tuple[str, bool] | None:
+    """What this sentence says about the drug in this eye, and whether it names the eye. "Right eye stable, left eye worse on Avastin." says nothing about Avastin in the right eye."""
+    sides = sr.sides(s)
+    if len(sides) < 2 and "OU" not in sides:
+        return (s, not sides) if not sides or eye in sides else None
+    if sides == {"OU"}:
+        return s, False
+    here, now = [], None                                         # two eyes in one sentence: only the parts of this one, each with the eye named last
+    for x in re.split(r"[,;]\s*|\s+(?:and|but|while)\s+", s.strip(" .")):
+        named = sr.sides(x)
+        now = named or now
+        if now and (eye in now or "OU" in now) and len(now) == 1:
+            here.append(x)
+    text = ", ".join(here)
+    return (text + ".", False) if ingredient in cds.read(text).ingredients and _WHY.search(text) else None
+
+
 def _quotes(visits, signed, amended, ingredient: str, eye: str) -> list[dict]:
-    """The signed sentences that name this drug beside a word about how it went, for better or worse, or about stopping and changing it; not those that speak only of the other eye.
-    `no_eye`: the sentence names none, and the sheet says so."""
+    """The signed sentences that name this drug beside a word about how it went, for better or worse, or about stopping and changing it; nothing about somebody else, about what may come, or
+    about the other eye. `no_eye`: the sentence names none, and the sheet says so."""
     texts = [(v["day"], (signed.get(v["encounter_id"], {}).get("findings") or {}).get(k)) for v in visits for k in ("assessment_text", "plan_text")] + [(day, n["content"].get("text")) for day, n in amended]
     out = []
     for day, text in texts:
         for s in re.split(r"(?<=[.;!?])\s+|\n+", str(text or "")):
-            sides = sr.sides(s)
-            if _WHY.search(s) and ingredient in cds.read(s).ingredients and (not sides or eye in sides or "OU" in sides):
-                out.append({"day": str(day), "text": letters._words(s), "no_eye": not sides})
+            if _WHY.search(s) and ingredient in cds.read(s).ingredients and not _OTHERS.search(s) and not _NOT_YET.search(s) and (of := _of_eye(s, ingredient, eye)):
+                out.append({"day": str(day), "text": letters._words(of[0]), "no_eye": of[1]})
     return out
 
 
@@ -397,11 +485,13 @@ class Told(BaseModel):
 @app.post("/papers/{paper_id}/told", dependencies=[Depends(auth.require_role(*FRONT))])
 def paper_told(paper_id: UUID, body: Told, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """The physician was asked: their answer stands on the paper, with who wrote it down, and it can be printed."""
-    p = conn.execute("SELECT p.*, t.status AS task_status, e.date_of_service FROM papers p JOIN tasks t USING (task_id) JOIN encounters e ON e.encounter_id = p.encounter_id WHERE paper_id = %s FOR UPDATE OF p", (paper_id,)).fetchone()
+    p = conn.execute("SELECT p.*, t.status AS task_status, t.title, e.date_of_service FROM papers p JOIN tasks t USING (task_id) JOIN encounters e ON e.encounter_id = p.encounter_id WHERE paper_id = %s FOR UPDATE OF p", (paper_id,)).fetchone()
     if not p:
         raise HTTPException(404, "paper not found")
     if p["given_at"] or p["task_status"] != "open":
         raise HTTPException(409, "this paper has already gone or was closed")
+    if not p["title"].startswith(ASK) and (p["days"] if p["kind"] == "work" else p["eye"]):
+        raise HTTPException(409, "the physician has already said what stands on this paper: a change goes into the note, as a correction")
     if not (body.days if p["kind"] == "work" else body.eye):
         raise HTTPException(422, "say for which days" if p["kind"] == "work" else "say for which eye")
     n = _filled(p, body.days, body.starts, body.ends, body.eye, p["date_of_service"])
@@ -449,17 +539,18 @@ def _hold(conn, p, text: str) -> None:
 
 
 def _touches(p, text: str) -> bool:
-    """May this correction of the note change that paper? A note for work: unless every sentence is about something else (_calm) or about the eyes alone (the closed list of letters.py).
-    An insurer's sheet quotes the correction itself, so only one that names its drug or one for the same thing, the insurer, or another eye."""
+    """May this correction of the note change that paper? Yes, unless every sentence is surely about something else (_calm) or about the eyes alone (the closed list of letters.py). An insurer's
+    sheet quotes the correction itself, so there words about its own eye alone need no question; its drug, one for the same thing or another eye do."""
     for a, b in sorted((x for q in paper_words.read(text, paper_words.ANY_DAY) if not paper_words.same(p, q) for x in q["spans"]), reverse=True):
         text = text[:a] + " " + text[b:]                         # a request for another paper is not about this one
-    more = [s for s in letters._sentences(text) if letters._correction(s) == "hold"]
+    sentences = [s for s in letters._sentences(text) if re.search(r"\w", s)]
+    if any(letters._correction(s) == "hold" and not _calm(p, s) for s in sentences):
+        return True
     if p["kind"] == "work":
-        return any(not _calm(p, s) for s in more)
+        return False
     mine = cds.read(p["drug"]).ingredients
     mine |= next((m for _, m in PURPOSES if mine & m), frozenset())
-    return bool(mine & cds.read(text).ingredients or re.search(rf"\b(?:auth\w*|insur\w*|sheet|{re.escape(p['drug'])})\b", text, re.I)
-                or p["eye"] in ("OD", "OS") and more and sr.sides(text) - {p["eye"]})
+    return any(not _calm(p, s) and (mine & cds.read(s).ingredients or p["eye"] in ("OD", "OS") and sr.sides(s) - {p["eye"]}) for s in sentences)
 
 
 def note_corrected(conn, encounter_id, text: str) -> None:
@@ -477,7 +568,7 @@ def note_corrected(conn, encounter_id, text: str) -> None:
         elif not any(q["corrects"] == p["paper_id"] for q in rows):                             # its own successor is looked at by itself
             what = "days" if p["kind"] == "work" else "eye"
             write(conn, e["patient_id"], encounter_id, {**p, "need": what, **({"eye": None} if what == "eye" else {})}, corrects=p["paper_id"],
-                  ask=f"The first one has gone, and the correction of the note says: \u201c{letters._words(text)[:400]}\u201d Ask the physician whether a new one is needed, and for which {'days' if what == 'days' else 'eye'}. If not, close this as not done.")
+                  ask=f"The first one has gone, and the correction of the note says: \u201c{letters._words(text)[:400]}\u201d Ask the physician whether a new one is needed, and for which {'days' if what == 'days' else 'eye'}. If not, close this as not done.", because=(now := compose(conn, p)) and _stale(p["content"], now))
     for a in read(text, e["date_of_service"]):
         if not any(paper_words.same(p, a) for p in rows):
             write(conn, e["patient_id"], encounter_id, {**a, "need": "days" if a["kind"] == "work" else None if a["eye"] else "eye", "said": letters._words(a["said"])},
@@ -490,19 +581,30 @@ def _rows(c: dict) -> set[str]:
         {repr((x["day"], x["text"])) for x in c["corrections"]}
 
 
-def _stale(old: dict, new: dict) -> bool:
-    """Is something on the printed sheet not true any more, or was a note on it corrected since? What came later is no reason."""
-    return bool(_rows(old) - _rows(new)) or len(new["corrections"]) > len(old["corrections"])
+def _who(c: dict) -> list:
+    return [c["patient"], c.get("dob")]
+
+
+def _stale(old: dict, new: dict) -> str | None:
+    """What on the printed paper is not true any more, or was corrected since, as one mark (None: nothing). What came later is no reason."""
+    gone = [_who(old)] if _who(old) != _who(new) else []
+    if old["kind"] == "insurer":
+        gone += sorted(_rows(old) - _rows(new)) + ([len(new["corrections"])] if len(new["corrections"]) > len(old["corrections"]) else [])
+    return hashlib.sha256(repr(gone).encode()).hexdigest()[:16] if gone else None
 
 
 def look(clinic, user, patient_id) -> None:
-    """Something on the chart was corrected and is saved: is a sheet that has gone to the insurer still true? Then a corrected one is written. In a transaction of its own, like summary.look (which calls it)."""
+    """Something on the chart was corrected and is saved: is a paper that has gone still true (a note for work: the name on it)? Then a corrected one is written. In a transaction of its own, like summary.look (which calls it)."""
     try:
         with db.scoped(clinic, user) as conn:
-            for p in conn.execute("SELECT p.* FROM papers p WHERE patient_id = %s AND kind = 'insurer' AND given_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM papers q JOIN tasks t USING (task_id) WHERE q.corrects = p.paper_id) "
-                                  "ORDER BY created_at FOR UPDATE", (patient_id,)).fetchall():
+            conn.execute("SELECT 1 FROM papers WHERE patient_id = %s AND given_at IS NOT NULL ORDER BY paper_id FOR UPDATE", (patient_id,))      # two corrections at one moment: the second one waits here, then looks
+            rows = conn.execute("SELECT p.*, t.status AS task_status FROM papers p JOIN tasks t USING (task_id) WHERE p.patient_id = %s ORDER BY p.created_at, p.paper_id", (patient_id,)).fetchall()
+            for p in rows:
+                after = [q for q in rows if q["corrects"] == p["paper_id"]]
+                if not p["given_at"] or p["kind"] == "work" and p["given_at"].date() < db.today(conn) - dt.timedelta(days=NAME_DAYS) or any(q["given_at"] or q["task_status"] == "open" for q in after):
+                    continue                                     # not gone, long over, or its successor is looked at (it is written anew at every opening until it goes)
                 now = compose(conn, p)
-                if now and _stale(p["content"], now):
-                    write(conn, patient_id, p["encounter_id"], {**p, "need": None}, corrects=p["paper_id"])
+                if now and (mark := _stale(p["content"], now)) and mark not in {q["because"] for q in after}:      # closed as not needed for this very reason: not asked again
+                    write(conn, patient_id, p["encounter_id"], {**p, "need": None}, corrects=p["paper_id"], because=mark)
     except Exception as exc:
         log.error("insurer's sheet not checked: %s", logsafe.error(exc))
