@@ -11,7 +11,8 @@ Rules
 - The same press changes the plan sentence that says the old value, or takes it out, but only if that sentence is a plain instruction we can read whole (told.rows). Any
   other sentence that speaks of the thing is shown: "The plan still says: ...".
 - It changes today's note, never the chart. "Stop timolol" is an instruction for the plan and never "take out"; a drug that is on the patient's list stays there, and the row says so.
-- `settles` names the questions this change itself raises ("the dictation never says 3 months"): the press answers those and no others. "field", or "field[|words the question must hold".
+- `settles` names the questions this change itself raises ("the dictation never says 3 months"): the press answers those and no others. "field", "field[|words the question must hold", or for an order that is taken out "field~its words~the words of
+  the orders that stay".
 """
 import re
 from uuid import UUID
@@ -274,7 +275,7 @@ def _cut_order(what: str, note, plan: _Plan) -> list[dict]:
         eye = "" if told._EYE.search(o.title) else _of_eye(o.eye)
         still = _still(still) + [f"Still on the claim as done today: {c.code} {c.description}" for c in [*note.billing.diagnostics, *note.billing.procedures] if _kinds(c.description) & _kinds(o.title)]
         still += _told_elsewhere(note, _asks_for(o.title))
-        out.append(_row("Take out the order", f"{o.title}{eye}", None, {**_content(note, orders=rest), **_plan_set(text, sentence)}, plan=sentence, notes=still))
+        out.append(_row("Take out the order", f"{o.title}{eye}", None, {**_content(note, orders=rest), **_plan_set(text, sentence)}, plan=sentence, notes=still, settles=_order_fields(o, rest)))
     if out:
         return out
     # nothing was filed, but the plan asks for it in a plain sentence of its own
@@ -284,8 +285,16 @@ def _cut_order(what: str, note, plan: _Plan) -> list[dict]:
                 o = scribe.Order(kind=r["kind"], title=r["title"], eye=r["eye"])
                 text, sentence, still = plan.change(_speaks_of(o.title), _same_order(o))
                 if sentence:
-                    out.append(_row("Take out of the plan", p, None, _plan_set(text, sentence), plan=sentence, notes=_still(still)))
+                    out.append(_row("Take out of the plan", p, None, _plan_set(text, sentence), plan=sentence, notes=_still(still), settles=_order_fields(o, note.orders)))
     return out
+
+
+def _order_fields(o, others) -> list[str]:
+    """The question "an order was dictated (...) but is not in the draft" about this very order: "field~its words~the words of the other orders". The page takes it as answered
+    only if the quoted words hold this order and, beside it, nothing but the others."""
+    words = lambda x: " ".join(w for w in sr.words(told._EYE.sub(" ", x.title)) if w not in _SMALL)      # noqa: E731
+    fields = [f for _, f, _ in coverage.unfiled(scribe.offline("."), f"Plan: order {told._EYE.sub(' ', o.title)}.") if f.startswith("orders[")]
+    return [f"{f}~{words(o)}~{' '.join(map(words, others))}" for f in dict.fromkeys(fields)]
 
 
 def _plan_set(text, sentence) -> dict:
@@ -424,6 +433,9 @@ def _follow_up(s: str, note, plan: _Plan) -> list[dict]:
     m = next((m for rx in _FOLLOW if (m := rx.fullmatch(s))), None)
     had = (note.follow_up or "").strip()
     found = list(_IV.finditer(had))
+    if m and not had and not m["old"] and not any(scribe.FOLLOW.search(x[3]) or _IV.search(x[3]) for x in plan.sentences):      # nothing to replace: it is the plain return visit
+        said = f"Return in {m['new']}"
+        return [_row("Follow-up", "", said, {"follow_up": said}, settles=["follow_up"])] if len(returns.return_days(said, None)) == 1 else []
     if not m or len(found) != 1:
         return []
     old, new = found[0], m["new"]

@@ -324,13 +324,12 @@ def other_eye(keys: set, orders, medications, assessment: str | None) -> list[di
 
 
 # ---------- words said behind it ----------
-def against(found: list[dict], after: str | None) -> bool:
+def against(found: list[dict], after: str | None, another: bool = False) -> bool:
     """Do the words dictated behind a pressed sentence perhaps change it? "Sorry, left eye.", "Left eye.", "No, skip the OCT.", the same drug or test once more.
     Then the sentence stays in the text and is read together with them. When unsure: yes, which costs a question.
     A change is said right behind it, or it names what it changes. So right behind it only surely harmless sentences count; once a topic of its own was begun ("Here for her
     injection.", "Cornea clear both eyes.", "Assessment: ..."), a sentence with a subject of its own (a complaint, a disease, a part of the eye, a drug) that does not speak of the pressed
-    thing is another matter, and one without ("She does not want to go.", "Both eyes.") still opens it."""
-    another = False
+    thing is another matter, and one without ("She does not want to go.", "Both eyes.") still opens it. another: a topic had begun before `after` did (the note was finished meanwhile)."""
     for a, b in sr.sentences(after or ""):
         s = after[a:b]
         topic = _topic(s, found)

@@ -5,10 +5,10 @@
 import { claimCodes, EXAM, TESTS, type Note } from "../encounter/model.ts";
 import { bare } from "./ask.ts";
 
-type Kind = "orders" | "medications" | "follow_up" | "assessment_text" | "plan_text" | "codes" | "open" | "note" | "words";
+type Kind = "orders" | "medications" | "follow_up" | "assessment_text" | "plan_text" | "codes" | "open" | "note" | "words" | "next";
 export type OfNote = { kind: Kind } | { kind: "about"; topic: string; fields: string[]; eyes: ("od" | "os")[] };
 /** What the page knows of the visit. `open`: what holds the signature, the very list the bar counts (readiness.ts). */
-export type Today = { note: Note | null; transcript: string; open: { message: string; field?: string | null }[]; headline: string; ready: boolean };
+export type Today = { note: Note | null; transcript: string; open: { message: string; field?: string | null }[]; headline: string; ready: boolean; /** what is kept for the next visit, open ones only; now: noted earlier, for this visit */ next?: { words: string; now: boolean }[] };
 /** only: the record holds nothing about it, so it is not searched. */
 export type FromNote = { lines: string[]; only: boolean };
 
@@ -24,6 +24,8 @@ const ALL: [Kind, string][] = [
   ["open", `what (?:is |s )?(?:still )?(?:left|missing|open|needed|holding (?:it|me|the note) up|blocking (?:it|me|the note))(?: to do)? (?:before|until|for|so|to) (?:${I} can |me to |${I} )?sign(?:ing)?(?: (?:it|this|the note|the visit))?|what do you (?:still )?need(?: from me)?|what else do you need(?: from me)?|(?:is|s) (?:the|my|this) note (?:ready|done|finished|complete)(?: to sign| to be signed)?|(?:is|are) (?:it|this|we) ready to sign|am ${I} ready to sign|can ${I} sign(?: (?:it|this|the note|now|this note))?|why can(?: ?t|not| not| ${I} not) ${I}? ?sign(?: (?:it|this|the note))?|why can ?t ${I} sign(?: (?:it|this|the note))?|what (?:questions )?(?:are|is) (?:still )?(?:left|open) (?:in|on) (?:the|my|this) note`],
   ["note", `(?:read|show) (?:me )?(?:my|the|today s) note(?: back)?(?: to me)?|(?:read|say) (?:it|that|everything) back(?: to me)?|what (?:is|s|does) (?:in )?(?:my|the|today s) note(?: say)?|what did ${I} write`],
   ["words", `what (?:have|did) ${I} (?:dictated?|said|say)|(?:read|show) (?:me )?(?:back )?(?:my|the) (?:dictation|words)(?: back)?|what did you hear`]];
+// "What did I note for the next visit?": the words that are kept on the patient, not the note of today
+const NEXT = new RegExp(`^(?:please |and |so |ok |okay )?(?:what (?:did|have|had) ${I} (?:note|noted|keep|kept|write|written|put|say|said|leave|left|want|plan|planned)(?: down)?(?: to do| to check)? (?:for|at|on|about) |(?:(?:show|read) me |what (?:is|are|s) )?(?:${MY} |there |our )?(?:notes?|reminders?|kept)(?: (?:kept|there|open))? (?:for|about) |what (?:is|s) (?:kept|noted|planned) for )(?:the |her |his |their )?next (?:visit|time|appointment)(?: please)?$`);
 const WHOLE = ALL.map(([k, r]) => [k, new RegExp(`^(?:please |and |so |ok |okay )?(?:${r})${TODAY}(?: please)?$`)] as const);
 
 // "Did I say anything about the left macula?": the boxes of the exam, or any other word in today's text. It must speak of the doctor's own words of today.
@@ -36,7 +38,8 @@ const PARTS: [string[], string][] = [[["lids"], "(?:eye ?)?lids?"], [["conjuncti
 const EARLIER = new RegExp(`\\b(?:last|previous(?:ly)?|prior|earlier|before that|before (?:the|her|his|their|she|he|they|we|surgery|today)|ago|yesterday|ever|history|years?|months?|weeks?|days?|since|first|initial(?:ly)?|original(?:ly)?|back then|then|(?:visits?|exams?) back|(?:in the|over the) past|other (?:day|visit|time)|a while back|recently|lately|before$|the time before|(?:after|since|at) (?:the|her|his|their) (?:injections?|shots?|laser|surger(?:y|ies)|operation|procedure|cataract surgery)|(?:at|in) the (?:hospital|er|emergency room)|(?:in|over|during|this past|around) (?:the )?(?:spring|summer|fall|autumn|winter|holidays?)|(?:at|around|over|before|after|since) (?:christmas|thanksgiving|easter|new years?)|(?:on|from|of) \\d{1,2}/\\d{1,2}(?:/\\d+)?|(?:19|20)\\d\\d|when (?:i|we|she|he|they) (?:last )?(?:saw|was|were|came|had|did)|(?:in|on|since|from|of|around|until) (?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|nov|dec|spring|summer|fall|autumn|winter)|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`);
 /** The question as one about today's note, or null. Words of another day are about the record alone. */
 export function ofNote(words: string): OfNote | null {
-  const t = flat(bare(words)); if (EARLIER.test(t.replace(/ (?:today|this) then$/, ""))) return null;
+  const t = flat(bare(words)); if (NEXT.test(t)) return { kind: "next" };
+  if (EARLIER.test(t.replace(/ (?:today|this) then$/, ""))) return null;
   for (const [kind, re] of WHOLE) if (re.test(t)) return { kind };
   const m = ABOUT.exec(t); if (!m || (/^(?:please )?is /.test(t) && !m[2])) return null;
   let topic = ` ${m[1]} `; const has = (re: RegExp) => { const yes = re.test(topic); topic = topic.replace(re, " "); return yes; };
@@ -66,12 +69,22 @@ const spoken = (word: string) => new RegExp(`(?:^|[^a-z0-9])${word.toLowerCase()
 // The same thing said another way, for the question only
 const ALIKE = ["iop|pressures?|tension", "amd|armd|macular degeneration", "poag|open angle glaucoma", "vision|visual acuity|va", "cme|dme|csme|macular edema", "pvd|posterior vitreous detachment|vitreous detachment", "injections?|injected|intravitreal|shot|eylea|avastin|lucentis|vabysmo|beovu", "erm|epiretinal membrane", "photos?|photography|pictures?"];
 const alike = (w: string) => { const a = ALIKE.find((x) => new RegExp(`^(?:${x})$`, "i").test(w.trim())); return a ? a.split("|").map((x) => new RegExp(`(?:^|[^a-z0-9])(?:${x})(?![a-z0-9])`, "i")) : [spoken(w)]; };
+const EYE_WORD = /^(?:right|left|both|eyes?|od|os|ou|bilateral)$/, SMALL_WORD = new Set("a an the and of in on is are at with for to plan assessment impression order orders please return".split(" "));
+/** Does one box hold what this part of a sentence says, for each eye that it names? "Optic nerve right eye 0.7": the box "Optic nerve, right eye" with 0.7. */
+const holds = (own: ReturnType<typeof boxes>, part: string, eyes: Set<string>) => {
+  const w = flat(part).split(" ").filter((x) => x && !EYE_WORD.test(x) && !SMALL_WORD.has(x)); if (!w.length) return true;
+  const fit = own.filter((b) => { const has = new Set(flat(`${b.name} ${b.text}`).split(" ")); return w.every((x) => has.has(x)); });
+  return fit.length > 0 && [...eyes].every((e) => fit.some((b) => sidesOf(`${b.name} ${b.text}`).has(e)));
+};
+const sidesOf = (s: string) => { const t = ` ${flat(s)} `, both = / (?:both|ou|bilateral) /.test(t); return new Set([...(both || / (?:right|od) /.test(t) ? ["od"] : []), ...(both || / (?:left|os) /.test(t) ? ["os"] : [])]); };
+/** Every part of the sentence stands in a box. A part without an eye of its own ("0.7" behind "optic nerve right eye") is read with the whole, so when in doubt the sentence is shown. */
+const stands = (own: ReturnType<typeof boxes>, s: string) => holds(own, s, sidesOf(s)) || (/[,;]/.test(s) && s.split(/[,;]/).every((p) => holds(own, p, sidesOf(p).size ? sidesOf(p) : sidesOf(s))));
 /** Where today's text holds one of these words: the boxes of the note, and the dictated sentences that no box holds. [] = nowhere. */
 export function todayHolds(words: string[], t: Pick<Today, "note" | "transcript">): string[] {
   const res = words.filter((w) => /[a-z]{2}/i.test(w)).flatMap(alike); if (!res.length) return [];
   const own = t.note ? boxes(t.note) : [], hit = own.filter((b) => res.some((r) => r.test(b.text) || r.test(b.name))), joined = own.map((b) => b.text.toLowerCase()).join("\n");
-  const said = sentences(t.transcript).filter((s) => res.some((r) => r.test(s)) && !joined.includes(s.toLowerCase().replace(/[.!?]$/, "").replace(/^(?:assessment|plan|impression)\s*:\s*/, "")));
-  return [...hit.map((b) => `In today’s note, ${b.name[0].toLowerCase()}${b.name.slice(1)}: ${b.text}`), ...said.map((s) => `${t.note ? "Said today, not in the note" : "Said today"}: “${s}”`)];
+  const said = sentences(t.transcript).filter((s) => res.some((r) => r.test(s)) && !joined.includes(s.toLowerCase().replace(/[.!?]$/, "").replace(/^(?:assessment|plan|impression)\s*:\s*/, "")) && !stands(own, s));
+  return [...hit.map((b) => `In today’s note, ${b.name[0].toLowerCase()}${b.name.slice(1)}: ${b.text}`), ...said.map((s) => `${t.note ? "Said today, not in the note" : "Said today"}: “${s}”`)].filter((x, i, all) => all.indexOf(x) === i);
 }
 
 /** The eye an order's own title names. */
@@ -80,6 +93,7 @@ const list = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** The answer from today's note. Null: there is no note yet and no word that answers. */
 export function fromNote(q: OfNote, t: Today): FromNote | null {
   const n = t.note; if (q.kind === "words") return { only: true, lines: [t.transcript.trim() ? `Your words so far: “${t.transcript.trim()}”` : "Nothing is dictated yet."] };
+  if (q.kind === "next") return !t.next ? null : { only: true, lines: t.next.length ? t.next.map((x) => `${x.now ? "Noted earlier, for this visit" : "Kept for the next visit"}: “${x.words}”`) : ["No note for the next visit is kept for this patient."] };
   if (q.kind === "about" && q.fields.length && n) {
     const f = n.findings as Record<string, any>, lines: string[] = [], re = new RegExp(`\\b(?:${PARTS.filter(([k]) => k.length === 1 && q.fields.includes(k[0])).map(([, w]) => w).join("|")})\\b`, "i");
     for (const [k, label] of EXAM.filter(([k]) => q.fields.includes(k))) for (const e of q.eyes) if (!blank(f[`${k}_${e}`])) lines.push(`${label}, ${EYES[e === "od" ? "OD" : "OS"]}: ${all(f, `${k}_${e}`)}`);

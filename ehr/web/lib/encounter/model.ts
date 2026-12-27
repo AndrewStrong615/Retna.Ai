@@ -96,7 +96,7 @@ export const withRow = (n: Note, r: { list: "orders"; kind: string; title: strin
 const ofPlan = (s: string) => { if (!s.startsWith('{"own_plan":')) return null; try { const { own_plan, ...row } = JSON.parse(s); void own_plan; return row; } catch { return null; } };
 const COMMA_EYE: Record<string, string> = { OD: ", right eye", OS: ", left eye", OU: ", both eyes" };
 const rowSays = (r: any) => r.text ? String(r.text).replace(/[.\s]+$/, "") : `${r.title ?? r.name}${COMMA_EYE[r.eye] ?? ""}${r.sig ? `: ${r.sig}` : ""}`;
-const inNote = (n: Note, r: any): boolean => (r.list === "orders" ? n.orders.some((o) => o.title === r.title && o.eye === r.eye) : r.list === "medications" ? n.medications.some((m) => m.name === r.name && m.eye === r.eye && m.sig === r.sig)
+export const inNote = (n: Note, r: any): boolean => (r.list === "orders" ? n.orders.some((o) => o.title === r.title && o.eye === r.eye) : r.list === "medications" ? n.medications.some((m) => m.name === r.name && m.eye === r.eye && m.sig === r.sig)
   : r.list === "follow_up" ? n.follow_up === r.text : !!n.findings.plan_text?.includes(r.text));
 /** The entries of `told` in words: pressed sentences as they were said, and those rows of an own plan that still stand in the note. */
 export function toldSays(told: string[], note: Pick<Note, "orders" | "medications" | "follow_up" | "findings">): string {
@@ -121,7 +121,8 @@ export const madeUnder = (made: string, was: Parameters<typeof recordingOf>[0], 
 // ---- Words added after the note was made ------------------------------------------------------------------------------
 // The server puts them into free places only. Where something else stands already it asks, and `choices` holds both values of that question.
 type ListName = "medications" | "orders" | "procedures" | "diagnostics" | "icd10_codes";
-export type Choice = { item: [string, string]; field?: string; list?: ListName; old: any; new: any; message: string; was: string; say: string; plan?: string; plan_new?: string | null };
+export type Choice = { item: [string, string]; field?: string; list?: ListName; old: any; new: any; message: string; was: string; say: string; plan?: string; plan_new?: string | null;
+  /** a correction that the note made anew does not hold (backend/app/kept.py): new = the physician's, null = it was taken out; gone = the sentence that was changed */ kept?: boolean; gone?: string };
 export type Added = { words: string; nothing: boolean; fields: string[]; lines: { list: ListName; say: string }[]; choices: Choice[] };
 export const ADDED_WORDS = "added_words";
 export const choiceOf = (n: Note, i: { kind: string; field: string | null; message: string }) =>
@@ -134,13 +135,32 @@ export const planSays = (n: Note, c: Choice) => (c.plan && n.findings.plan_text?
 /** The note with the new value in the place of the old one, also in the plan where a sentence says just that; null when there is nothing to replace (any more). */
 export function useNew(note: Note, c: Choice): Note | null {
   const n = c.plan_new && planSays(note, c) ? { ...note, findings: { ...note.findings, plan_text: note.findings.plan_text!.replace(c.plan!, () => c.plan_new!) } } : note;
+  if (c.gone !== undefined && c.field) { const have = n.findings[c.field]?.trim() ?? "";      // a changed sentence of the assessment or plan: behind what stands there now
+    return !c.say || have.includes(c.say) ? null : { ...n, findings: { ...n.findings, [c.field]: [have && !/[.;!?]$/.test(have) ? have + "." : have, c.say].filter(Boolean).join(" ") } }; }
   if (c.field === "follow_up") return n.follow_up === c.new ? null : { ...n, follow_up: c.new };
-  if (c.field) return n.findings[c.field] === c.new ? null : { ...n, findings: { ...n.findings, [c.field]: c.new } };
+  if (c.field) return (n.findings[c.field] ?? null) === c.new ? null : { ...n, findings: { ...n.findings, [c.field]: c.new } };
   const at = c.list && c.old ? linesOf(n, c.list).findIndex((x) => same(x, c.old)) : -1;
-  return at < 0 ? null : withLines(n, c.list!, linesOf(n, c.list!).map((x, j) => (j === at ? c.new : x)));
+  return at < 0 ? null : withLines(n, c.list!, c.new === null ? linesOf(n, c.list!).filter((x) => !same(x, c.old)) : linesOf(n, c.list!).map((x, j) => (j === at ? c.new : x)));
 }
 /** What the note holds now where the question is about; "" = nothing there, null = the line it was about is gone or was changed. */
 export const nowSays = (n: Note, c: Choice): string | null => (c.field === "follow_up" ? n.follow_up ?? "" : c.field ? n.findings[c.field] ?? "" : c.old && !linesOf(n, c.list!).some((x) => same(x, c.old)) ? null : c.was);
+/** What the physician changed in the draft, one short line each: "timolol, left eye", "no Visual field". */
+export function yourChanges(n: Note, base: Note): string[] {
+  const eyes = COMMA_EYE, out: string[] = [];
+  const word = (l: ListName, x: any): string => l === "medications" ? `${x.name}${eyes[x.eye] ?? ""}` : l === "orders" ? x.title.replace(/^Order /, "") + (/\b(?:O[DSU]|eyes?)\b/.test(x.title) ? "" : eyes[x.eye] ?? "") : [x.code, ...(l === "procedures" ? x.modifiers ?? [] : [])].join("-");
+  const about = (l: ListName, x: any): string => l === "medications" ? x.name.toLowerCase().split(/[\s,]/)[0] : l === "orders" ? x.title.toLowerCase().replace(/^order |\b(?:o[dsu]|both|right|left|eyes?)\b|[^a-z0-9 ]/g, "").trim() : x.code;
+  for (const l of ["medications", "orders", "procedures", "diagnostics", "icd10_codes"] as const) {
+    const mine = linesOf(n, l), was = linesOf(base, l);
+    out.push(...mine.filter((x) => !was.some((y) => same(x, y))).map((x) => word(l, x) + (l === "medications" && was.some((y) => word(l, x) === word(l, y)) ? `: ${x.sig}` : "")), ...was.filter((y) => !mine.some((x) => same(x, y) || about(l, x) === about(l, y))).map((y) => `no ${word(l, y)}`));
+  }
+  if (n.billing.visit_code.code !== base.billing.visit_code.code) out.push(n.billing.visit_code.code ? `visit code ${n.billing.visit_code.code}` : "no visit code");
+  if ((n.follow_up ?? "") !== (base.follow_up ?? "")) out.push(n.follow_up || "no return visit");
+  for (const k of new Set([...Object.keys(n.findings), ...Object.keys(base.findings)])) if ((n.findings[k] ?? "") !== (base.findings[k] ?? "")) {
+    const [, what, side] = k.match(/^(.*?)(?:_(od|os))?$/)!;
+    out.push(k === "assessment_text" ? "the assessment" : k === "plan_text" ? "the plan" : `${what.replace(/_/g, " ")}${side ? (side === "od" ? " right eye" : " left eye") : ""}`);
+  }
+  return [...new Set(out)];
+}
 /** The words added last, as far as they still stand in the note as they came. */
 export const stillAdded = (n: Note, base: Findings): { fields: string[]; lines: string[] } => ({
   fields: (n.added?.fields ?? []).filter((k) => (k === "follow_up" ? n.follow_up : n.findings[k]) && (k === "follow_up" || (k.endsWith("_text") ? n.findings[k]!.includes(base[k]?.split(/(?<=[.;])\s+/).at(-1) ?? "") : n.findings[k] === base[k]))),
@@ -149,7 +169,7 @@ export const stillAdded = (n: Note, base: Findings): { fields: string[]; lines: 
 export const sayLine = (l: ListName, x: any): string => { const eye = x.eye && x.eye !== "NA" ? ` (${x.eye})` : "";
   return l === "medications" ? `${x.refill ? "refill " : ""}${x.name} ${x.eye} ${x.sig}` : l === "orders" ? x.title + eye : l === "icd10_codes" ? `${x.code} ${x.description}${eye}` : `${x.description || x.code} ${[x.code, ...(l === "procedures" ? x.modifiers ?? [] : [])].join("-")}`; };
 /** The note with the new line beside the old one (lists only). */
-export const keepBoth = (n: Note, c: Choice): Note | null => (!c.list || linesOf(n, c.list).some((x) => same(x, c.new)) ? null : withLines(n, c.list, [...linesOf(n, c.list), c.new]));
+export const keepBoth = (n: Note, c: Choice): Note | null => (!c.list || !c.new || linesOf(n, c.list).some((x) => same(x, c.new)) ? null : withLines(n, c.list, [...linesOf(n, c.list), c.new]));
 /** "Check the note: “…” has no place": those words at the end of the plan, as the physician said them. Words that may change something (stop the drops)
  *  are not offered for it: in the plan they would change nothing. */
 export function intoPlan(n: Note, i: Item): Note | null {

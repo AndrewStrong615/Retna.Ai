@@ -45,9 +45,12 @@ const CANCELS = /^\W*(?:(?:no|sorry|actually|wait|oh|oops)\b[ ,.]*)*(?:never ?mi
 /** "Never mind." right behind it: nothing is kept. */
 export const takenBack = (s: string) => CANCELS.test(flat(s));
 
+/** "Change the note for the next visit to check the pressure": about a note that is there already, no new one. doing.ts says what can be done. */
+export const OF_A_NOTE = /^\W*(?:please )?(?:change|edit|correct|update|delete|remove|cancel|erase|take back)\b[^.]*\b(?:notes?|reminders?)\b[^.]*\bnext (?:visit|time)\b/i;
 /** The words to keep, null when this is none of the known openings. */
 export function nextTime(sentence: string): string | null {
-  const t = flat(sentence); if (/\?$/.test(t) && !rx(`^(?:(?:please|also|and|ok(?:ay)?)[ ,]+)*(?:can|could|will|would) you (?:please )?${MIND}\\b`).test(t)) return null;
+  const t = flat(sentence); if (OF_A_NOTE.test(t)) return null;
+  if (/\?$/.test(t) && !rx(`^(?:(?:please|also|and|ok(?:ay)?)[ ,]+)*(?:can|could|will|would) you (?:please )?${MIND}\\b`).test(t)) return null;
   const s = t.replace(/[\s.!?,;:]+$/, "").replace(/[\s,]+(?:please|thanks|thank you)$/i, ""), rest = s.replace(/,? (?:but )?not (?:today|now|this time)\b/i, "");
   if (OTHER.test(rest.replace(/\b(?:from|of|with|to) today\b|\btoday's\b/gi, "")) || RUN_ON.test(rest) || ((SECOND.test(rest) || ALSO_NOW.test(rest)) && !/\bif\b/i.test(rest))) return null;
   const text = (x: string) => { const r = x.replace(/^[\s,:.\-\u2013]+/, ""); return /[a-z].*[a-z]/i.test(r) && !ASKS.test(r) && !(THING.test(r) && !/\b(?:needs?|is|has|wants?)\b/i.test(r)) && !BAD_FIRST.test(r) ? r : null; }, body = s.replace(rx(`^${POLITE}`), "");
@@ -70,7 +73,9 @@ export function nextTime(sentence: string): string | null {
 }
 /** Said the other way round, "check the angle next time": only one thing that is done in the chair, and only when it is no order (doing.ts asks this last). */
 export function nextTimeLast(sentence: string): string | null {
-  const t = flat(sentence); if (/\?$/.test(t)) return null;
+  if (OF_A_NOTE.test(flat(sentence))) return null;
+  const t = flat(sentence); if (OF_A_NOTE.test(t)) return null;
+  if (/\?$/.test(t)) return null;
   const s = t.replace(/[\s.!]+$/, "").replace(rx(`^${POLITE}`), "");
   return !RUN_ON.test(s) && !/^(?:re)?check next\b/i.test(s) && !OTHER.test(s) && !DOSE.test(s) && !/[,;:]|\b(?:and|then|but)\b/i.test(s) && CHAIR.test(s) && !/^(?:the|her|his|their|no|not to|never to)\b/i.test(s) && IN_IT.test(s) && !THING.test(s) ? s.replace(AT_END, "") : null;
 }

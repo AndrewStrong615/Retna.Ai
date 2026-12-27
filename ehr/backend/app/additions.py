@@ -530,6 +530,13 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
             return any(x == new or drug(x) and _same_directions(x, new) for x in (y.model_dump() for y in new_mine.medications)) or any(q.get("list") == lst and drug(q["new"]) for q in picks)
         return any(x.model_dump() == new for x in LISTS[lst][0](new_mine)) or any(q.get("list") == lst and q["old"] == p["old"] and q["new"].get("eye") == new.get("eye") for q in picks)
     for p in before.get("choices", []):
+        if p.get("kept"):      # a correction of an earlier note that this one does not hold (kept.py): it stays open, in its own words, until it is answered or the note holds it
+            stands = any((i.kind, i.field) == tuple(p["item"]) and p["message"] in i.message.split(" | ") for i in review)
+            if not stands and not {":".join(p["item"]) + "|" + p["message"], ":".join(p["item"])} & answered and not kept_holds(p, new_mine):
+                again = p["item"] if not any((i.kind, i.field) == tuple(p["item"]) for i in review) else ["contradiction", f"added_words[{sr.item_key('kept ' + (p['say'] or p['was']), taken)}]"]
+                ask(review, *again, p["message"])
+                picks.append({**p, "item": list(again)})
+            continue
         if not p.get("message") or over(p) or any((i.kind, i.field) == tuple(p["item"]) and p["message"] in i.message.split(" | ") for i in review):
             continue
         if (lst := p.get("list")) and p["old"] and not any(x.model_dump() == p["old"] for x in LISTS[lst][0](new_mine)):      # that line was changed or removed by hand: what stands there now
@@ -556,6 +563,16 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     nothing = not (fields or came or picks or any(i.kind in scribe.BLOCKING and (i.kind, i.field, i.message) not in seen for i in review))      # the note says it already
     return new_ai, new_mine, {"words": added, "nothing": nothing, "fields": fields, "lines": came,
                               "choices": [p for p in before.get("choices", []) if p.get("message") in stand.get(tuple(p["item"]), []) and p["item"] not in [q["item"] for q in picks]] + picks}
+
+
+def kept_holds(p: dict, note) -> bool:
+    """Does the note say by now what the physician had said in the correction this question is about?"""
+    if p.get("field") in TEXTS:
+        return bool(p["say"]) and _holds(getattr(note.findings, p["field"]), p["say"])
+    if lst := p.get("list"):
+        have = [x.model_dump() for x in LISTS[lst][0](note)]
+        return p["new"] in have if p["new"] else p["old"] not in have
+    return _same(note.follow_up if p["field"] == "follow_up" else getattr(note.findings, p["field"]), p["new"])
 
 
 class AddWords(BaseModel):

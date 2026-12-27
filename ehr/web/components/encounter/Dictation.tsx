@@ -39,7 +39,7 @@ export function MicButton({ w, dict, phase, onStop, onStart, secs, first, plain 
 }
 
 /** `panel`: it is a part of the assistant (one microphone, one place): no button and no heading of its own, and what the chart says otherwise stands below the assistant's line. */
-export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, recSecs, helper, panel }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; onSkip?: () => void; recSecs: number; helper: Helper; panel?: boolean }) {
+export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onAdd, onSkip, recSecs, helper, panel }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; /** the new words into the note as it stands: nothing in it changes */ onAdd?: () => void; onSkip?: () => void; recSecs: number; helper: Helper; panel?: boolean }) {
   const [confirm, setConfirm] = useState(false);
   const busy = phase === "processing", signing = w.sign.status === "submitting";   // what is said or typed during a signature would be in no note
   const listening = dict.status === "listening", loading = dict.status === "loading", live = listening || loading;   // the microphone is on while the model loads
@@ -56,7 +56,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
   // Making the note anew replaces it, so once there is a note its button waits until somebody has gone to the dictated words (new words are added in the review instead).
   // From then on the box also keeps its larger size: if it shrank when the cursor left it, everything below would jump away under the press that made it leave.
   const [at, setAt] = useState<string | null>(null), anew = !w.note || at === w.made || confirm || busy || !w.transcript.startsWith(w.made), went = () => setAt(w.made);
-  const lost = !!w.gen.unknown;
+  const lost = !!w.gen.unknown, safe = !!onAdd && w.canAdd && w.saidMore && !w.correcting, changed = w.changes.slice(0, 6).join("; ") + (w.changes.length > 6 ? `; and ${w.changes.length - 6} more` : "") || "something";
   const words = w.transcript.trim() ? w.transcript.trim().split(/\s+/).length : 0;
   const state = <span className={"rec-state" + (TELL.includes(phase) ? "" : " sr")} role="status" aria-live="polite"><span className={"dot" + (phase === "recording" ? " live" : "")} /> <span data-testid="phase">{PHASE_TEXT[phase]}</span>{phase === "recording" && !panel && ` ${mmss(recSecs)}`}</span>;
   const make = !w.fromRecording && anew && (words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || !!onSkip || unclear} title={unclear ? "First answer the questions under the text" : undefined} data-testid="structure">
@@ -67,8 +67,10 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
         <h2>{compact ? "Dictated" : "Dictate"}{compact && <span className="muted"> · {words} words</span>}</h2>{state}
       </div>
       <div className="dctl"><MicButton w={w} dict={dict} phase={phase} onStop={onStop} onStart={onStart} />{make}</div></>}
-      {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.corrections} correction{w.corrections > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
-        <button className="primary" onClick={run} disabled={unclear && !dict.pending} data-testid="confirm-restructure">Replace draft</button><button onClick={() => setConfirm(false)}>Keep my draft</button></div>}
+      {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Make the note again?"><span data-testid="your-changes">{w.stay ? <>You changed: <b>{changed}</b>. A new note keeps {w.corrections > 1 ? "these" : "this"}, and asks you where the new words say something else. What you confirmed is asked again.</>
+          : <>This makes a new draft and <b>replaces what you changed: {changed}</b>. Confirmations are cleared too.</>}</span>
+        {safe && <button className="primary" onClick={() => { setConfirm(false); onAdd?.(); }} disabled={unclear && !dict.pending} data-testid="confirm-add">Add to the note</button>}
+        <button className={safe ? "" : "primary"} onClick={run} disabled={unclear && !dict.pending} data-testid="confirm-restructure">Make the note again</button><button onClick={() => setConfirm(false)}>Keep this note</button></div>}
       {w.gen.status === "failed" && <div className="banner2 bad" role="alert" data-testid="gen-failed"><span><b>{lost ? "The note has not come back." : "The draft could not be made."}</b> {w.gen.error} Your dictation is kept{lost ? "" : "; nothing was saved"}.</span>
         {w.gen.retryable !== false && <button className="primary" onClick={run} disabled={unclear}>Try again</button>}</div>}
       {w.fromRecording && <p className="muted small" data-testid="from-recording">This note was made from the conversation. Correct it and add to it in the note itself; what you dictate now is kept here until it is in the note.</p>}

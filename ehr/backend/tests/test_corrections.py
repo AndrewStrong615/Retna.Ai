@@ -287,7 +287,7 @@ def test_advice_is_no_cancelled_test(words, out):
     assert bool(sr.TAKES_OUT.fullmatch(words)) is out
 
 
-@pytest.mark.parametrize("first", ["additions", "physician_drafts", "corrections", "main"])
+@pytest.mark.parametrize("first", ["additions", "physician_drafts", "corrections", "kept", "main"])
 def test_whichever_module_is_loaded_first(first):
     """The public demo loads additions.py first; an import circle here took the whole demo down."""
     import subprocess
@@ -300,3 +300,22 @@ def test_whichever_module_is_loaded_first(first):
 def test_words_for_the_next_visit_change_nothing_today(words):
     """app/next_time.py keeps these on the patient; today's note stays as it is."""
     assert co.look(co.Look(words=words, note=note()))["found"] == []
+
+
+def test_instead_of_nothing_is_the_plain_return_visit():
+    """"Return in 6 months instead" in a note without one was stored with the word "instead" and asked about."""
+    n = note()
+    n.follow_up, n.findings.plan_text = None, "Observe."
+    r = only("Return in 6 months instead.", n)
+    assert (r["was"], r["now"], r["set"], r["settles"]) == ("", "Return in 6 months", {"follow_up": "Return in 6 months"}, ["follow_up"])
+    assert not rows("Return in 6 months, not 4.", n)      # there is no "4"
+    n.findings.plan_text = "Return in 4 months."
+    assert not rows("Return in 6 months instead.", n)      # the plan names one: which of the two counts is no plain question
+
+
+@pytest.mark.parametrize("title, eye, stays, settles", [("OCT of the macula", "OD", ["Visual field"], ["orders[oct]~oct macula~visual field"]), ("Refer to retina", "NA", ["Refer to cornea"], ["orders[referral]~retina~cornea"]), ("Order visual field both eyes", "OU", [], ["orders[visual field]~visual field~"])])
+def test_taking_an_order_out_names_the_question_it_answers(title, eye, stays, settles):
+    n = note()
+    n.orders = [scribe.Order(kind="imaging", title=t, eye=e) for t, e in [(title, eye), *((x, "NA") for x in stays)]]
+    n.findings.plan_text = None
+    assert only("Cancel the " + {"OCT of the macula": "OCT", "Refer to retina": "referral to retina"}.get(title, "visual field") + ".", n)["settles"] == settles

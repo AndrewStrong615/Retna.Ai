@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceTime, KINDS, when } from "@/components/Imaging";
 import { api, claim, DEMO, errText, leaveTo } from "@/lib/api";
 import { askBeforeLeaving, dialogOpen } from "@/lib/keys";
-import { getImaging, keepNext, lookUp, overTime, pressNext, told as whatItFiles, type Look } from "@/lib/encounter/adapter";
+import { getImaging, keepNext, lookUp, overTime, pressNext, told as whatItFiles, type Look, type NextTime } from "@/lib/encounter/adapter";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 import { lately, todaysLine, type Over, type Measure } from "@/lib/encounter/overTime";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -258,7 +258,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     if (q.what !== "repeat" && q.what !== "close") { last.current = { ...q, id }; at.current = Date.now(); }
     const ask: Found = q.what === "repeat" ? { ...q, what: was!.what, eye: was!.eye, ...(faced.current && was!.patient && { patient: true as const }), ...((was!.what === "free" || was!.what === "remind") && { words: was!.words, ask: was!.ask }), ...(was!.quiet && { quiet: true as const }) } : { ...q };
     // about today's note: its own words first, below them what the record says of earlier visits. Aloud only "on the screen": the patient hears it
-    const { w } = now.current, r = w.readiness, t: Today = { note: w.note, transcript: w.transcript, open: r.blockers, headline: r.headline, ready: r.ready };
+    const { w } = now.current, r = w.readiness, t: Today = { note: w.note, transcript: w.transcript, open: r.blockers, headline: r.headline, ready: r.ready, next: (w.enc.context?.next_time as NextTime[] | undefined)?.filter((x) => !x.ended_on).map((x) => ({ words: x.words, now: x.place === "now" })) };
     let kind = w.enc.encounter_id && !ownOnly.current && !q.patient ? ofNote(ask.words) : null; const forgot = ask.what === "missing" || kind?.kind === "open";
     if (forgot && w.enc.encounter_id) { if (w.note) kind = { kind: "open" }; else { kind = null; ask.what = "missing"; } }      // "what is missing": before there is a note the headings that were not heard, then what holds the signature
     const mine = kind && fromNote(kind, t);

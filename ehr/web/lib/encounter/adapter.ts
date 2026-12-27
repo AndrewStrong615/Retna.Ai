@@ -3,7 +3,7 @@
 // (apart from the access token the api client already keeps), no logging of clinical content.
 import { api, claim } from "@/lib/api";
 import { cannotBe, type Hours } from "@/lib/hours";
-import { contentOf, diffContent, type Content } from "./drafts";
+import { contentOf, diffContent, type Content, type DraftBody } from "./drafts";
 import type { Note, Write } from "./model";
 import type { Over } from "./overTime";
 import { givenToday } from "./treatments";
@@ -11,8 +11,9 @@ import { nextUrgent, waitsFirst } from "@/lib/urgent";
 
 export const getEncounter = (id: string, background = false, once = false) => api(`/encounters/${id}`, { background, once });
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
-/** told: the sentences in it that were pressed at the visit assistant (backend/app/told.py). The answer's `transcript`, if any, is what counts as dictated from now on. */
-export const structure = (id: string, transcript: string, told: string[] = []) => api<Note & { transcript?: string }>(`/encounters/${id}/process`, { body: { transcript, ...(told.length && { told }) } });
+/** keep: the saved note on the screen, which this one replaces: its corrections stay (backend/app/kept.py), and the answer's `kept` is the new saved note with them.
+ *  told: the sentences in it that were pressed at the visit assistant (backend/app/told.py). The answer's `transcript`, if any, is what counts as dictated from now on. */
+export const structure = (id: string, transcript: string, told: string[] = [], keep?: number) => api<Note & { transcript?: string; kept?: DraftBody & { put: string[] } }>(`/encounters/${id}/process`, { body: { transcript, ...(told.length && { told }), ...(keep && { working_revision: keep }) } });
 /** What a press on an instruction files, worked out by the server from its words. No rows = it is read like dictated words. Stores nothing. */
 export type FiledRow = { list: "orders"; kind: string; title: string; eye: string } | { list: "medications"; name: string; eye: string; sig: string } | { list: "follow_up" | "plan"; text: string };
 export type ToldRow = { label: string; there: boolean } & FiledRow;
