@@ -42,6 +42,8 @@ _WORK.append(re.compile(rf"{_START}(?:the |her |his |their )?(?P<w>{_PLACES}) (?
 _N = dict(zip("one two three four five six seven eight nine ten eleven twelve thirteen fourteen".split(), range(1, 15))) | {"a": 1, "an": 1}
 _NUM = r"(?:\d{1,2}|" + "|".join(sorted(_N, key=len, reverse=True)) + ")"
 _UNIT = r"(?P<unit>day|week|month)s?"
+# "work note, 1 month": without "for" a length is the note's only if nothing is named behind it ("1 month return", "3 months OCT" are visits)
+_ALONE_THEN = r"(?=\s*(?:$|[,.;!]|(?:off|and|then|starting|beginning|from|counting|with|without|no|avoid|light|limited|modified|desk|half|please|only|max|or|to)\b))"
 _WEEK = "monday tuesday wednesday thursday friday saturday sunday".split()
 _MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 _DATE = r"(?:" + "|".join(_WEEK) + r"|tomorrow|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? \d{1,2}(?:st|nd|rd|th)?|\d{1,2}/\d{1,2}(?:/\d{2,4})?)"
@@ -56,22 +58,22 @@ _WHEN = [(re.compile(p + _EDGE, re.I), how) for p, how in (
     (r"(?P<for>(?:just |only )*(?:for )?(?:just |only )?)today(?: only)?", "today"),
     (r"(?P<for>(?:just |only )*(?:for )?(?:just |only )?)tomorrow(?: only)?", "tomorrow"),
     (rf"(?:that|saying|stating|states|says|to say)(?: that)? {_SHE} (?:was|were|has been) (?:seen|here|examined)(?: (?:here|in (?:the|our) (?:office|clinic)|at (?:the|our) (?:office|clinic)))?(?: today)?(?: only)?", "visit"),
-    (rf"(?:for |x ?|times )?(?:the )?(?:next )?(?P<n>{_NUM}) {_UNIT}(?! (?:(?:follow|f/?u\b|recheck|return visit|visit)(?!.{{0,40}}\b(?:in|next) \w)|post ?op(?:erative)?\b(?! (?:visit|check|exam|app))|check|app(?:oin)?t|ago|left|old|later|(?:a|per|each|every|out of) ))(?: off)?(?:,? (?:starting|beginning|from|counting from)(?: with)? (?P<from>today|tomorrow|now))?", "long"),
+    (rf"(?:(?P<said>for |x ?|times )|(?=(?:the )?(?:next )?{_NUM} (?:day|week|month)s?\b{_ALONE_THEN}))(?:the )?(?:next )?(?P<n>{_NUM}) {_UNIT}(?! (?:(?:follow|f/?u\b|recheck|return visit|visit)(?!.{{0,40}}\b(?:in|next) \w)|post ?op(?:erative)?\b(?! (?:visit|check|exam|app))|check|app(?:oin)?t|ago|left|old|later|(?:a|per|each|every|out of) ))(?: off)?(?:,? (?:starting|beginning|from|counting from)(?: with)? (?P<from>today|tomorrow|now))?", "long"),
     (rf"(?:(?:off|out) )?{_THRU} (?P<d>{_DATE})(?: inclusive)?", "through"),
     (rf"(?:{_SHE} )?(?:(?:may|can|will|should|to|is|ok(?:ay)? to|able to|cleared to|go) )*(?:return(?:s|ing)?|(?:be |go(?:ing)? )?back) (?:to {_PLACE} )?(?P<to>)(?:on |starting )?(?P<d>{_DATE})", "back"))]
 _BACK_ON = re.compile(rf"(?:for |on |starting |beginning |effective )?(?P<d>{_DATE}){_EDGE}", re.I)            # "return to work note for Monday"
-_BACK_TODAY = re.compile(rf"(?:for |on |starting |effective )?(?:today|now){_EDGE}(?! (?:and|through|thru|to)\b)", re.I)
+_BACK_TODAY = re.compile(rf"(?:for |starting |effective |as of |beginning )(?:today|now){_EDGE}(?! (?:and|through|thru|to)\b)", re.I)
 _BACK_IN = re.compile(rf"(?:in |after )(?P<n>{_NUM}) {_UNIT}{_EDGE}", re.I)
 
-_DOING = (r"(?:(?:heavy|any|strenuous|overhead|contact|physical|computer|night|hard) )*(?:lifting|bending|straining|stooping|pushing|pulling|running|jumping|swimming|sports?|exercis(?:e|ing)|exertion|activit(?:y|ies)|gym(?: class)?|p\.?e\.?|driving(?: at night)?|"
+_DOING = (r"(?:(?:heavy|any|strenuous|overhead|contact|physical|computer|night|hard) )*(?:lifting|bending|straining|stooping|pushing|pulling|running|jumping|swimming|sports?|exercis(?:e|ing)|exertion|activit(?:y|ies)|gym(?: class)?|p\.?e\.?|driving(?: at night)?|contact(?! lens)(?= (?:for|or|until)\b|\W*$)|"
           r"climbing(?: ladders)?|ladders|work(?:ing)? at heights|(?:operating |heavy |operating heavy )?machinery|weights|labor|(?<=computer )work|(?:air )?travel|flying)(?: (?:over|more than|greater than|above|heavier than|anything over) (?:\d{1,3}|five|ten|fifteen|twenty|twenty[- ]five|thirty|forty|fifty) ?(?:pounds|lbs?|kg|kilos))?")
 _DUTY = r"(?:(?:light|desk|limited|modified|sedentary) (?:duty|duties|work)|half days?|work(?:ing)? from home|remote work|home ?office)"      # the patient is at work with it: a length beside it says how long the duty lasts
 _LIMIT = rf"(?:(?:no|avoid|without) {_DOING}\b(?:(?:,? (?:or|and)|,) (?:no )?{_DOING}\b)*|(?:no|without)(?: any)? (?:limits|limitations|restrictions)\b|full duty\b|{_DUTY}\b(?: only)?)(?: for (?:the )?(?:next )?{_NUM} (?:day|week|month)s?\b)?"
 _LIMITS = re.compile(_LIMIT, re.I)
 _AT_WORK = re.compile(rf"(?P<duty>{_DUTY})\b(?: only)?(?P<long> for .*)?", re.I)
 _TO_LIMIT = re.compile(r"(?:for|to|on|with) (?=\w)", re.I)
-_BETWEEN = re.compile(r"[\s,:]*(?:(?:and|with|but|also|plus|saying|stating|that (?:says|states)|to say|off|out)\b[ ,:]*)*", re.I)
-_END = re.compile(r"[\s,.;!]*(?:(?:please|too|as well|also|thanks|thank you|now|urgent(?:ly)?|asap|stat|today|right away|expedited|rush|monthly|only|before (?:the |her |his )?next (?:visit|injection|appointment)|every (?:\d{1,2}|four|six|eight|ten|twelve) weeks)\b[\s,.;!]*)*$", re.I)
+_BETWEEN = re.compile(r"[\s,:]*(?:(?:and|with|but|also|plus|saying|stating|that (?:says|states)|to say|off|out|now(?=,| for\b))\b[ ,:]*)*", re.I)
+_END = re.compile(r"[\s,.;!?]*(?:(?:please|too|as well|also|thanks|thank you|now|urgent(?:ly)?|asap|stat|today|right away|expedited|rush|monthly|only|before (?:the |her |his )?next (?:visit|injection|appointment)|every (?:\d{1,2}|four|six|eight|ten|twelve) weeks)\b[\s,.;!?]*)*$", re.I)
 
 _PERSON = r"husband|wife|spouse|partner|mother|father|mom|dad|mum|parents?|son|daughter|sister|brother|sibling|friend|family|guardian|care ?givers?|driver|grand\w+|aunt|uncle|boyfriend|girlfriend|companion"
 _AGAINST = re.compile(rf"\b(?:no|not|\w+n't|never|without|declin\w*|refus\w*|already|was|were|had|has|have|gave|given|provided|sent|signed|wrote|written|brought|received|got|last|previous(?:ly)?|prior(?! auth)|old|if|unless|whether|when|once|until she|instead|cancel\w*|void|perhaps|maybe|"
@@ -217,7 +219,7 @@ def _behind(text: str, at: int, day: dt.date, back: bool, verb: bool) -> dict:
 def _sentences(text: str) -> list[tuple[int, int]]:
     """Where each sentence stands. "P.E." and "O.D." do not end one."""
     out, at = [], 0
-    for m in re.finditer(r"(?<=[.;!?])(?<![ (]p\.e\.)(?<![ (]o\.[dsu]\.)\s+|\n+", text, re.I):
+    for m in re.finditer(r"(?<=[.;!?])(?<![ (]p\.e\.)(?<![ (]o\.[dsu]\.)(?<!\bmr\.)(?<!\bms\.)(?<!\bmrs\.)\s+|\n+|,?\s+but (?=(?:she|he|they|the patient|patient) (?:does |do )?(?:needs?|wants?|will need)\b)", text, re.I):
         out.append((at, m.start()))
         at = m.end()
     return [(a, b) for a, b in out + [(at, len(text))] if text[a:b].strip()]
@@ -242,7 +244,8 @@ def _whom(w: str) -> str:
     return " and ".join(dict.fromkeys(name for part in re.split(r"\s*(?:\band\b|\bor\b|/)\s*(?:from |for )?", w) if (name := next((n for n, p in _WHOM if re.fullmatch(p, part.strip(), re.I)), None))))
 
 
-_ITS_REASON = re.compile(rf"[\s,]*(?:(?:she |he )?(?:has |have )?failed (?P<what>[\w' ]+?)(?: x ?\d| times \w+| (?:once|twice))?|for (?P<ill>[\w' ]+?)|continue (?P<other>[\w' ]+?) (?:in )?(?:the )?(?:{_AN_EYE}))[\s,.]*$", re.I)
+_DID_NOT_WORK = r"(?:(?:she |he )?(?:has |have )?(?:failed|tried)|(?:is |was |we are )?(?:switching|switched|changing|changed) (?:her |him )?from|(?:(?:poor|inadequate|incomplete|suboptimal|partial|no|minimal) response|not responding|refractory|resistant) to|(?:persistent|recurrent|residual|active|worse|worsening) [\w ]{2,25}? (?:on|despite)|despite)"
+_ITS_REASON = re.compile(rf"[\s,]*(?:{_DID_NOT_WORK} (?P<what>[\w' ]+?)(?: x ?\d| times \w+| (?:once|twice))?|(?P<what2>[\w' ]+?) (?:has |have )?(?:failed|did not work|didn't work|stopped working)|for (?P<ill>[\w' ]+?)|continue (?P<other>[\w' ]+?) (?:in )?(?:the )?(?:{_AN_EYE}))[\s,.]*$", re.I)
 
 
 def _own_reason(rest: str) -> bool:
@@ -252,8 +255,7 @@ def _own_reason(rest: str) -> bool:
         return False
     if m["ill"]:
         return m["ill"].lower() in _ILL
-    name = " ".join((m["what"] or m["other"]).lower().split())
-    return name in cds.NAMES
+    return all(" ".join(x.split()) in cds.NAMES for x in re.split(r"\band\b", (m["what"] or m["what2"] or m["other"]).lower()))
 
 
 _ILL = frozenset("dme|diabetic macular edema|wet amd|wet macular degeneration|neovascular amd|exudative amd|amd|macular edema|cme|crvo|brvo|rvo|vein occlusion|glaucoma|poag|ocular hypertension|dry eye|dry eyes|dry eye disease|uveitis|ga|geographic atrophy|thyroid eye disease|ted|pdr|npdr|"
@@ -302,7 +304,7 @@ def _one_work(raw: str, s: str, at: int, stop: int, day: dt.date) -> dict | None
         b = _behind(s, m.end(), day, bool(m.groupdict().get("back")), "verb" in rx.groupindex)
         how, more = _tail(s[b["end"]:stop], bool(b["span"]))
         # the words of an open length ("for 2 to 3 days", "until Friday or Monday"), up to the next thing: "until Friday and suture removal in one week" is two things
-        first = re.match(rf"[\s,;]*(?:(?!{_VISIT}\b)(?!\b(?:dilate|repeat|refer|start|stop|continue|order|call|schedule|see me|warm|artificial|next (?:injection|shot|laser|field|visit in)|oct|prp|visual fields?|laser|fundus)\b)(?!\b(?:and|then|also|plus)\b(?! (?:maybe |possibly |perhaps |the |not )*{_DAYS.pattern}))[^,;])*", s[b["end"]:stop], re.I)[0]
+        first = re.match(rf"[\s,;]*(?:(?!{_VISIT}\b)(?!\b(?:dilate|repeat|refer|start|stop|continue|order|call|schedule|see me|(?<!\bfor )(?<!\bto )(?<!\bor )(?<!\bnext ){_NUM} (?:day|week|month)s?\b(?!{_ALONE_THEN})|warm|artificial|next (?:injection|shot|laser|field|visit in)|oct|prp|visual fields?|laser|fundus)\b)(?!\b(?:and|then|also|plus)\b(?! (?:maybe |possibly |perhaps |the |not )*{_DAYS.pattern}))[^,;])*", s[b["end"]:stop], re.I)[0]
         if b["span"] and not re.match(r"[\s,;]*(?:or|to|maybe|possibly|perhaps|but|not|longer)\b", first, re.I):
             first = ""                                           # "for two days post op visit in one week": the length was said, the rest is something else
         letter = re.search(r"\bletter\b", m[0], re.I) and not re.search(r"\bexcuse\b", m[0], re.I)
@@ -385,7 +387,9 @@ def _one_insurer(raw: str, s: str, at: int, stop: int) -> dict | None:
         first = re.split(r"[,;]", re.sub(r"^\s*[,;]", "", tail))[0]
         other = cds.read(first).ingredients - made_of
         if how == "other" or other and not (eye and _own_reason(tail)) and not _TOPIC.match(tail) and not _BECAUSE.match(tail) and not (eye and _OFTEN.search(first)):
-            return None                                          # "for Eylea or Vabysmo"
+            if not eye or re.search(r"\b(?:or|instead)\b", tail, re.I) or not re.match(r"\s*(?:,|and\b)", tail, re.I) or how == "other" and not other:
+                return None                                      # "for Eylea or Vabysmo"
+            more = 0                                             # "right eye, Vabysmo left eye": what is said behind it leaves the eye open (papers.read)
         if eye is None and made_of & _BY_MOUTH and not _EYE_THERE.search(re.sub(r"\bod\b", "", first, flags=re.I)):
             eye = "NA"
         name = (raw[d[2] - len(d[0]):d[2]] if d[0].lower() in cds.NAMES else d[0]) + (raw[d[2]:d[2] + form.end()] if form else "")
@@ -462,15 +466,27 @@ def read(text: str | None, day: dt.date) -> list[dict]:
                 out.remove(old)
             out.append(got)
         if found:
-            last = found[-1] if len(found) == 1 else None
+            last = out[-1] if len(found) == 1 else None
+            asked_in = (len(out[-1]["spans"]), raw)
             continue
         if last and last["kind"] == "work":
             at = re.match(rf"[\s,]*{_FIXES}", s, re.I).end()
-            more = _behind(s, at, day, False, True)
+            more = _behind(s, 0, day, False, True)               # "No heavy lifting." is a limit, no "no, ..."
+            if more["limits"][:1] and more["end"]:
+                at = 0
+            else:
+                more = _behind(s, at, day, False, True)
             if more["end"] > at and _END.fullmatch(more["rest"]):      # "No lifting for a week.", "Two days.", "Sorry, three days."
                 last["limits"] += [x for u, v in more["limits"] if (x := raw[u:v]) not in last["limits"]]
                 if more["span"]:
                     last |= unsure if last["days"] and more["span"] != (last["days"], last["starts"], last["ends"]) or re.search(r"\w", s[:at]) else dict(zip(("days", "starts", "ends"), more["span"]))
+                if last["days"] == "dates" and (duty := [m for x in last["limits"] if (m := _AT_WORK.match(x))]):      # "for two weeks. Light duty.": at work, or away?
+                    whole = asked_in[1].rstrip(" .;!") + ", " + raw.strip()
+                    again = _requests(whole, _plain(whole), day) if asked_in[0] == len(last["spans"]) else []
+                    if len(again) == 1 and again[0]["days"] and again[0]["whom"] == last["whom"]:
+                        last |= {k: again[0][k] for k in ("days", "starts", "ends", "sure", "limits")}
+                    else:
+                        last |= unsure
                 last["said"] += " " + raw.strip()
                 last["spans"].append((a, b))
                 continue
@@ -509,13 +525,15 @@ def without(text: str | None) -> str | None:
     """The text without these requests: "excuse him from gym for a week" is no return visit in a week."""
     if not text:
         return text
+    spoken_of = re.search(rf"\b(?:excuse|note|letter|slip)\b", text, re.I)
     for a, b in sorted((x for p in read(text, ANY_DAY) for x in p["spans"]), reverse=True):
         text = text[:a] + " " + text[b:]
-    return _NOTE_FOR.sub(lambda m: m[0][:m.start("long") - m.start()] + " ", text)
+    return _NOTE_FOR.sub(lambda m: m[0][:m.start(m.lastgroup) - m.start()] + " ", text) if spoken_of else text
 
 
 # The length right behind such a note is never a visit, whether the rest of the sentence was understood or not (speech without a stop: "excuse her from work for one week no contacts see me in 2 weeks").
-_NOTE_FOR = re.compile(rf"\b(?:{_PLACE} (?:excuse|note)|(?:excuse|note)(?: {_HER})? (?:for|from|to) (?:the |her |his |their )?{_PLACE})\b(?P<long>,? (?:off |out )?(?:for |x ?)?(?:the )?(?:next )?{_NUM} {_UNIT.replace('?P<unit>', '?:')}\b(?: off)?|,? (?:off |out )?(?:for )?today and tomorrow\b)", re.I)
+_NOTE_FOR = re.compile(rf"\b(?:{_PLACE} (?:excuse|note)|(?:excuse|note)(?: {_HER})? (?:for|from|to) (?:the |her |his |their )?{_PLACE})\b(?P<long>,? (?:off |out )?(?:(?:for |x ?)(?:the )?(?:next )?{_NUM} (?:day|week|month)s?\b|(?:the )?(?:next )?{_NUM} (?:day|week|month)s?\b{_ALONE_THEN})(?: off)?|,? (?:off |out )?(?:for )?today and tomorrow\b)"
+                       rf"|\b(?:and|or) (?:from )?{_PLACE}(?P<two> for {_NUM} (?:day|week|month)s?\b)|(?P<of>\b{_NUM} (?:day|week|month)s? of )(?={_DUTY})|\b(?:{_DUTY}(?: only)?|(?:no|cannot|can't|not|avoid) (?:drive|lift|bend|swim|work|{_DOING}))(?P<duty> for (?:the )?(?:next )?{_NUM} (?:day|week|month)s?\b)", re.I)
 
 
 def only_a_paper(title: str) -> bool:

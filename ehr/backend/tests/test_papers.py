@@ -747,3 +747,104 @@ def test_speech_without_a_stop_books_the_visit_and_not_the_length_of_the_note(te
 def test_an_opening_of_several_words_is_one_beginning(text):
     (p,) = papers.read(text, DAY)
     assert p["eye"] and not p["doubt"]
+
+
+# ---------- third reviewer ----------
+
+@pytest.mark.parametrize("text, visit_in, days, limits", [
+    ("Work note, 1 month return.", [30], None, []), ("Doctor's note for work, 1 month return.", [30], None, []), ("Work note, 6 week return.", [42], None, []), ("Work note, 1 week pressure check.", [7], None, []),
+    ("Work note, 1 week.", [], "dates", []), ("Work note, 1 week off.", [], "dates", []),                               # a length alone is the note's, one with a name behind it a visit
+    ("Work note for two weeks. Light duty.", [], "visit only", ["Light duty for two weeks"]), ("Work note, two weeks of light duty.", [], None, []),
+    ("Work note for two days. Light duty for one week.", [], "dates", ["Light duty for one week"]), ("Work note. Back to work on Monday, light duty.", [], "dates", ["Light duty"]),
+    ("Excuse her from work for one week. Light duty.", [], None, ["Light duty"]),                                      # away, or at work with light duty?
+    ("Work note for two days. No heavy lifting.", [], "dates", ["No heavy lifting"]), ("Work note for one week. No air travel for six weeks.", [], "dates", ["No air travel for six weeks"]),
+    ("Return to work note today.", [], None, []), ("Return to work note, effective today.", [], "visit only", ["Can return today"]),      # written today, or back today?
+    ("Give him a return to school note now, he can go back Monday.", [], "dates", []), ("Can you do a work note for two days?", [], "dates", []), ("Excuse Mr. Smith from work for two days.", [], "dates", []),
+    ("He does not need a school note but he needs a work note for two days.", [], "dates", []), ("Sports note, no contact for two weeks.", [], None, ["No contact for two weeks"])])
+def test_a_length_is_the_notes_the_dutys_or_the_visits(text, visit_in, days, limits):
+    (p,) = papers.read(text, DAY)
+    assert (returns.return_days(None, text), p["days"], p["limits"]) == (visit_in, days, limits)
+
+
+@pytest.mark.parametrize("before, open_", [("He is off until Monday.", True), ("No work until Monday.", True), ("He can go back to work on Monday.", True), ("Stay home for one week.", True),
+                                           ("He was off work for three days.", False), ("She has been out of work for a week.", False), ("See her back in one week.", False), ("Keep the contact lens out for two weeks.", False)])
+def test_another_length_said_before_the_request(before, open_):
+    (p,) = papers.read(f"{before} Work note for two days.", DAY)
+    assert bool(p["doubt"]) == open_
+
+
+@pytest.mark.parametrize("after, open_", [(x, False) for x in ("Return in 4 weeks for Eylea right eye.", "Eylea right eye in 4 weeks.", "Continue Eylea every 4 weeks right eye.", "Injected Eylea right eye today.", "Return in 4 weeks, dilate both eyes.",
+                                                               "AREDS vitamins twice a day.", "Return in 6 weeks, OCT and dilate.")]
+                         + [(x, True) for x in ("Return in 4 weeks for Eylea both eyes.", "Eylea left eye next time.", "Not Eylea right eye.", "Stop Eylea right eye.", "Hold Eylea right eye.", "Eylea HD right eye in 4 weeks.")])
+def test_what_is_said_about_the_same_drug_and_eye(after, open_):
+    (p,) = papers.read(f"Prior auth for Eylea right eye. {after}", DAY)
+    assert (p["drug"], p["eye"], bool(p["doubt"])) == ("Eylea", "OD", open_)
+
+
+@pytest.mark.parametrize("why", ["Avastin failed", "switching from Avastin", "persistent fluid on Avastin", "not responding to Avastin", "failed Avastin and Lucentis"])
+def test_the_drug_before_is_a_reason_and_no_second_request(why):
+    (p,) = papers.read(f"Prior auth for Eylea right eye, {why}.", DAY)
+    assert (p["drug"], p["eye"], p["doubt"]) == ("Eylea", "OD", None)
+
+
+def questions(text):
+    draft = scribe.structure(text, {})
+    return " | ".join(i.message for i in scribe.review(draft, text, {}))
+
+
+@pytest.mark.parametrize("text", ["PA for SLT right eye.", "Auth for SLT both eyes.", "PA for YAG right eye.", "Letter to Aetna for cataract surgery right eye.", "Letter of medical necessity for Eylea injection left eye.",
+                                  "Appeal the denial for Eylea injection left eye.", "Precert for cataract surgery left eye.", "Prior auth for SLT right eye.", "Return to work note Monday."])
+def test_an_understood_request_is_no_procedure_and_no_visit(text):
+    got = questions(f"Assessment: cataract both eyes. Plan: {text}")
+    assert "procedure was dictated" not in got and "no return interval" not in got and "nobody is told" not in got, got
+
+
+@pytest.mark.parametrize("text", ["PA for Eylea right eye, injected Eylea right eye today.", "Injected Eylea right eye today. PA for Eylea left eye.", "PA for SLT right eye. SLT left eye done today.", "YAG right eye today and prior auth for YAG left eye."])
+def test_a_treatment_beside_a_request_is_still_asked_about(text):
+    assert "procedure was dictated" in questions(f"Assessment: cataract both eyes. Plan: {text}")
+
+
+@pytest.mark.parametrize("text", ["Football team form.", "Write a note saying he was here today for school.", "Write a note so he can miss gym for a week.", "Daycare note, not contagious.", "His job requires a note saying he was seen today."])
+def test_a_note_in_other_words_is_asked_about(text):
+    assert read(text) == [] and "nobody is told" in questions(f"Assessment: conjunctivitis. Plan: {text}")
+
+
+def closed(c, h, t, why):
+    r = c.post(f"/tasks/{t['task_id']}/done", headers=h["frontdesk"], json={"outcome": "not-done", "resolution": why})
+    assert r.status_code == 200, r.text
+
+
+def renamed(c, h, pid, was, **new):
+    r = c.post(f"/patients/{pid}/correct", headers=h["frontdesk"], json={**was, **new, "reason": "typed wrong", "was": was, "confirm": True})
+    assert r.status_code == 200, r.text
+    return {**was, **new}
+
+
+def test_a_name_corrected_while_a_question_was_open_is_not_lost_with_it(env, h):
+    c = env["client"]
+    p = register(env, h)
+    eid, pid, _ = visit(c, h, "tears. Work note for two days.", pid=p["patient_id"])
+    (t,) = desk(c, h, eid)
+    give(c, h, t, page(c, h, t)["content"]["version"])
+    amend(c, h, eid, "She needs three days.")
+    (ask,) = desk(c, h, eid)
+    assert ask["title"].startswith("Ask the physician first")
+    renamed(c, h, pid, {k: p[k] for k in ("first_name", "last_name", "dob")} | {"sex": p.get("sex") or "U"}, first_name="Rosalinda")
+    closed(c, h, ask, "The physician says no new one")
+    (new,) = desk(c, h, eid)                                    # the name on the paper outside is wrong all the same
+    assert new["title"] == "Corrected: Note for work" and "Rosalinda" in page(c, h, new)["content"]["patient"]
+
+
+def test_a_second_correction_is_not_covered_by_a_declined_first_one(env, h):
+    c = env["client"]
+    p = register(env, h)
+    eid, pid, _ = visit(c, h, "tears. Prior auth for Eylea right eye.", pid=p["patient_id"])
+    (t,) = desk(c, h, eid)
+    give(c, h, t, page(c, h, t)["content"]["version"], "faxed")
+    was = renamed(c, h, pid, {k: p[k] for k in ("first_name", "last_name", "dob")} | {"sex": p.get("sex") or "U"}, first_name="Rose")
+    (first,) = desk(c, h, eid)
+    closed(c, h, first, "The insurer corrected the spelling by phone")
+    assert desk(c, h, eid) == []
+    renamed(c, h, pid, was, dob="1984-03-05")
+    (second,) = desk(c, h, eid)
+    assert second["title"].startswith("Corrected: Facts for the insurer")

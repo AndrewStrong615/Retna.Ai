@@ -96,13 +96,17 @@ _ON_DAY = re.compile(rf"\W*(?:please )?(?:return|rtc|recheck|follow[ -]?up|come 
 _A_DAY = re.compile(r"\b(?:once|twice|\w+ times?) (?:a|per|each) day\b|\b(?:daily|nightly)\b", re.I)
 _COURSE = re.compile(r"\W*(?:for|then|x|until gone|until finished|taper\w*|every|once|twice|daily|nightly|at|as needed|prn|q\d*h?|bid|tid|qid|qhs)\b", re.I)
 _SOONER = re.compile(r"\W*(?:or )?(?:sooner|earlier|as needed|prn)(?: (?:if|for|with) (?:needed|necessary|worse|worsening|any (?:problems?|changes?|concerns?)|(?:the )?(?:symptoms|vision|pain|redness) (?:is |are |gets? )?(?:worse|worsens?|changes?|drops?|returns?)|new symptoms|pain|problems|flashes|floaters))?\W*", re.I)
-_LATER = re.compile(rf" (?:in {paper_words._NUM} (?:to {paper_words._NUM} )?(?:weeks?|months?)|next (?:visit|week|month))$", re.I)
+_VISIT_FOR = frozenset("return rtc back see again for next injected injection inject given gave done today now repeat".split())
+_JOB = r"(?:work|school|class|gym|sports|practice)"
+_OFF_BEFORE = re.compile(rf"(?<!been )(?<!was )(?<!were )\b(?:(?:off|out|home|out of|off of) (?:from )?{_JOB}|(?:he|she|they|him|her|patient|pt)(?:'s| is| will be)? (?:(?:should|can|must|to|will|needs? to) )*(?:(?:be|stays?|remains?) )?(?:off|out|home)|stay (?:off|out|home)"
+                         rf"|(?:no|miss|cannot|can't) (?:go to |attend )?{_JOB}|(?:return|goes? back|going back|returns?|back) (?:to|at) {_JOB}) (?P<long>(?:until|till|through|thru|for|on|in) (?:the )?(?:next |a |an )?\w+(?: (?:days?|weeks?|months?))?)\b", re.I)
+_LATER = re.compile(rf" (?:(?:in|every) {paper_words._NUM} (?:to {paper_words._NUM} )?(?:weeks?|months?)|next (?:visit|week|month))\b", re.I)
 # whole known sentences that change no paper; to allow another one, add it whole
 _SAID_ALSO = re.compile(r"\W*(?:(?:no|avoid) (?:contacts?|contact lens(?:es)?|contact lens wear|(?:eye )?make ?up|(?:eye )?rubbing)(?: (?:for|until) [\w ]{1,20})?|(?:do not|don't) (?:share (?:towels|pillows?|pillow ?cases?|make ?up|drops)|rub (?:the |her |his )?eyes?|wear (?:contacts|contact lenses|make ?up)[\w ]{0,20})|"
                         r"(?:cultures? (?:was |were )?(?:sent|taken|done)|interpreter (?:was )?used|(?:corneal )?foreign body (?:was )?removed(?: today)?|sutures? (?:was |were )?removed(?: today)?|(?:eye )?shield at (?:night|bedtime)|wash (?:your |her |his )?hands(?: often| frequently)?)|"
                         r"(?:please )?(?:call|come back|return|go to the (?:er|emergency room))(?: (?:us|the office|right away|immediately|sooner))? (?:if|for|with) (?:any |the |her |his )?(?:new |more |worse |worsening |increased )?(?:vision|pain|flashes|floaters|redness|discharge|symptoms|curtain|light sensitivity|swelling|problems?|questions|concerns)"
                         r"(?: (?:drops?|changes?|gets? worse|worsens?|or [\w ]{1,20}))?|(?:patient|she|he|they|mom|mother|dad|father|family|parents?|wife|husband) (?:agrees?|understands?|understood|agreed|verbali[sz]ed? understanding|is comfortable|are comfortable)(?: (?:with|of|to) (?:the |this )?plan)?|"
-                        r"(?:all )?questions (?:were )?answered|(?:risks|benefits|alternatives|plan|findings|diagnosis|precautions)(?:,? (?:and )?(?:risks|benefits|alternatives))* (?:were |was )?(?:discussed|reviewed|explained)|thanks|thank you)\W*", re.I)
+                        r"(?:and |then |we will |will )*dilate(?: (?:both eyes|ou|her|him|then|next (?:time|visit)))?|(?:continue |start )?areds ?2?(?: vitamins?| supplements?)?(?: (?:once|twice) (?:a day|daily)| daily| bid)?|(?:all )?questions (?:were )?answered|(?:risks|benefits|alternatives|plan|findings|diagnosis|precautions)(?:,? (?:and )?(?:risks|benefits|alternatives))* (?:were |was )?(?:discussed|reviewed|explained)|thanks|thank you)\W*", re.I)
 _GOES_ON = re.compile(rf"\W*(?:continue|keep(?: using)?|refill)\b (?P<what>[\w' .%-]+?) (?:in )?(?:the )?(?P<eye>{'|'.join(('right eye', 'left eye', 'od', 'os'))})\W*", re.I)
 
 
@@ -117,7 +121,7 @@ def _calm_part(p: dict, part: str, after_drug: bool) -> bool | None:
         rivals = (drugs - mine) & next((m for _, m in PURPOSES if mine & m), frozenset())
         if rivals and p["eye"] in ("OD", "OS") and (m := _GOES_ON.fullmatch(s)) and sides and p["eye"] not in sides and not drugs & mine:
             return True                                          # another drug goes on in the other eye
-        if drugs & mine and not rivals and sides and sides == {p["eye"]} and all(w.lower() in _KNOWN for w in re.findall(r"[^\s,.;:()/]+", re.sub(own_plans._UNIT, " ", _without_drugs(s)))):
+        if drugs & mine and not rivals and sides and sides == {p["eye"]} and not re.search(r"\b(?:stop|discontinue|d/?c|hold|taper|last|until|off)\b", s, re.I) and all(w.lower() in _KNOWN | _VISIT_FOR for w in re.findall(r"[^\s,.;:()/]+", _LATER.sub(" ", re.sub(own_plans._UNIT, " ", _without_drugs(s)))) if not cds.read(w).ingredients):
             return True                                          # "Eylea right eye in 4 weeks."
         if rivals or drugs & mine:                               # another drug for the same thing, or this one once more: perhaps the paper should be about that
             return None
@@ -133,7 +137,7 @@ def _calm_part(p: dict, part: str, after_drug: bool) -> bool | None:
         return None if left else True
     if drugs and not [w for w in re.findall(r"[^\s,.;:()/]+", re.sub(own_plans._UNIT, " ", _without_drugs(s))) if w.lower() not in _KNOWN]:
         return True
-    s = _LATER.sub("", s) if p["kind"] == "work" else s                 # "PRP OS in 2 weeks"
+    s = _LATER.sub("", s).strip() if p["kind"] == "work" else s                 # "PRP OS in 2 weeks"
     if not own_plans.unknown(own_plans.Row.model_construct(list="orders", title=own_plans._ONE_EYE.sub(" ", s) if p["kind"] == "work" else s, eye=None)) and (work := plan_lines._work(s)) and (work.re is plan_lines.TEST or work.re is plan_lines.SURGERY and p["kind"] == "work"):
         return True                                              # "Biometry today both eyes."
     if not _SOME_DAY.search(_A_DAY.sub(" ", s)) and not own_plans.unknown(own_plans.Row.model_construct(list="plan", text=s)) and not (p["kind"] == "insurer" and sides and not re.search(r"\b(?:tears|compress(?:es)?|scrubs?|hygiene)\b", s, re.I)):
@@ -184,6 +188,9 @@ def read(text: str | None, day) -> list[dict]:
         if p["kind"] == "insurer" and p["eye"] in ("OD", "OS"):
             about["eye"] = p["eye"]
         words = told.against([about], "\n".join(x.strip() for x in parts if re.search(r"\w", x)), lambda x: _calm(p, x))      # noqa: B023
+        if p["kind"] == "work" and p["days"] and not words:       # "He is off until Monday. Work note for two days."
+            before = rest[:min(a for a, _ in p["spans"])]
+            words = next((behind[a:b].strip() for behind in before.split("\n") for a, b in sr.sentences(behind) if (m := _OFF_BEFORE.search(behind[a:b])) and m["long"].lower() not in p["said"].lower()), None)
         out.append({**p, "doubt": words and words.strip(" .") + "."})
     return out
 
@@ -585,15 +592,15 @@ def _who(c: dict) -> list:
     return [c["patient"], c.get("dob")]
 
 
-def _stale(old: dict, new: dict) -> str | None:
+def _stale(old: dict, new: dict, name_only=False) -> str | None:
     """What on the printed paper is not true any more, or was corrected since, as one mark (None: nothing). What came later is no reason."""
-    gone = [_who(old)] if _who(old) != _who(new) else []
-    if old["kind"] == "insurer":
+    gone = [f"{a} -> {b}" for a, b in zip(_who(old), _who(new), strict=True) if a != b]      # a second correction is another reason than the first
+    if old["kind"] == "insurer" and not name_only:
         gone += sorted(_rows(old) - _rows(new)) + ([len(new["corrections"])] if len(new["corrections"]) > len(old["corrections"]) else [])
     return hashlib.sha256(repr(gone).encode()).hexdigest()[:16] if gone else None
 
 
-def look(clinic, user, patient_id) -> None:
+def look(clinic, user, patient_id, name_only=False) -> None:
     """Something on the chart was corrected and is saved: is a paper that has gone still true (a note for work: the name on it)? Then a corrected one is written. In a transaction of its own, like summary.look (which calls it)."""
     try:
         with db.scoped(clinic, user) as conn:
@@ -604,7 +611,7 @@ def look(clinic, user, patient_id) -> None:
                 if not p["given_at"] or p["kind"] == "work" and p["given_at"].date() < db.today(conn) - dt.timedelta(days=NAME_DAYS) or any(q["given_at"] or q["task_status"] == "open" for q in after):
                     continue                                     # not gone, long over, or its successor is looked at (it is written anew at every opening until it goes)
                 now = compose(conn, p)
-                if now and (mark := _stale(p["content"], now)) and mark not in {q["because"] for q in after}:      # closed as not needed for this very reason: not asked again
+                if now and (mark := _stale(p["content"], now, name_only)) and mark not in {q["because"] for q in after}:      # closed as not needed for this very reason: not asked again
                     write(conn, patient_id, p["encounter_id"], {**p, "need": None}, corrects=p["paper_id"], because=mark)
     except Exception as exc:
         log.error("insurer's sheet not checked: %s", logsafe.error(exc))

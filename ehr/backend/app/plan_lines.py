@@ -317,14 +317,17 @@ CORRECTED = re.compile(r"\b(?:i mean|no,? wait|wait|sorry|scratch that|correctio
 
 
 # a note for work or school, or a prior authorization, in words that paper_words.py does not understand: "Work letter stating she cannot drive", "Prior auth for injections"
-PAPER = re.compile(r"\b(?:(?:work|school|gym|camp|employer|job|return[ -]to[ -](?:work|school|gym)|off[ -]work|out[ -]of[ -]work|sick|doctor'?s?|restrictions?|status) (?:\w+ )?(?:note|letter|excuse|slip)|(?:note|letter|excuse|slip) (?:for|to|from) (?:the |her |his |their )?"
-                   r"(?:work|school|gym|camp|employer|job|boss|teacher|class|professor|principal|college|university|coach|team|practice)|excuse (?:her|him|them|the patient|pt)\b|(?:write|give|make) (?:her|him|them) (?:a|an) (?:note|excuse|slip)|(?:prior|pre)[ -]?auth\w*)\b", I)
+PAPER = re.compile(r"\b(?:(?:work|school|gym|camp|employer|job|sports?|football|soccer|basketball|baseball|swim(?:ming)?|day ?care|college|university|practice|team|return[ -]to[ -](?:work|school|gym)|off[ -]work|out[ -]of[ -]work|sick|doctor'?s?|restrictions?|status) (?:\w+ )?(?:note|letter|excuse|slip)|(?:note|letter|excuse|slip) (?:for|to|from) (?:the |her |his |their )?"
+                   r"(?:work|school|gym|camp|employer|job|boss|teacher|class|professor|principal|college|university|coach|team|practice)|excuse (?:her|him|them|the patient|pt)\b|(?:write|give|make) (?:her|him|them) (?:a|an) (?:note|excuse|slip)|"
+                   r"(?:write|give|make|do|needs?|requires?|wants?|requests?) (?:(?:her|him|them|up) )?(?:a|an|the) (?:short |quick )?(?:note|letter|excuse|slip) (?:that|saying|stating|so)|(?:note|letter|slip) (?:saying|stating)|(?:prior|pre)[ -]?auth\w*)\b", I)
 PAPER_OVER = re.compile(r"\b(?:no|not|never|already|last|previous|declin\w*|refus\w*|cancel\w*|skip|show me|pending|approved|granted|denied)\b(?=.*\b(?:note|letter|excuse|slip|\w*auth\w*)\b)|"
                         r"\b(?:note|letter|excuse|slip|\w*auth\w*)\b(?:(?!\b(?:stating|saying|that)\b).)*\b(?:not (?:needed|required|necessary)|unnecessary|declin\w*|refus\w*|pending|approved|granted|denied|in place|on file|given|provided|printed|done|completed?|reviewed|received|handed|sent|faxed|"
                         r"mailed|signed|written|says|said|states|expired?s?|valid|active)\b|\?\s*$", I)
 
 
 def _paper(p: str, s: str) -> bool:
+    if re.match(r"\W*(?:please )?(?:can|could|would) you\b", s, I):      # "Can you do a letter for work?" asks for it
+        p, s = p.rstrip(" ?"), s.rstrip(" ?")
     return bool(PAPER.search(p)) and bool(PAPER.search(rest := paper_words.left(p.strip(" .,;"), s))) and not PAPER_OVER.search(rest)
 
 

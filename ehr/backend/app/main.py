@@ -1942,6 +1942,8 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
              {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") or t["kind"] == "call" and not t["call_id"] else {}).get(body.outcome)
     if not waiting and t["kind"] == "clinical" and "Medication list:" in t["title"]:
         background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]] if t["encounter_id"] else ())   # a printed page says "ask us"
+    if body.outcome == "not-done" and t["kind"] == "letter":
+        background.add_task(papers.look, user["clinic"], user["sub"], t["patient_id"], True)      # no new paper for what the physician corrected; is the name on the old one still right?
     if t["report_study_id"]:
         imaging.sweep(conn)   # an upload cut off long ago must not hold the referral open for good
     pages = {r["status"] for r in conn.execute("SELECT status FROM imaging_instances WHERE study_id = %s", (t["report_study_id"],)).fetchall()}
