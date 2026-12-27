@@ -78,6 +78,11 @@ async function apiLogin(seeded) {
     await tell('sign the note'); check(/never signs/.test(await t('answer').innerText()) && await line.count() === 0, 'what it cannot do is said in one line'); await tell('last pressure'); check(await line.count() === 0 && await t('answer').count() > 0, 'a question is still a question');
     check(notes() === 0, 'nothing was filed by all this');
 
+    // a note for work, and the insurer's sheet, also when it is asked as a question (backend/app/papers.py)
+    await tell('What does the insurer need for Eylea?'); check(/^Facts for the insurer about Eylea\. Which eye\? /.test((await lines())[0]) && await t('ask-drop').count() === 0, 'the insurer: one line, the eye is asked: ' + await lines()); await line.getByTestId('ready-away').click();
+    await tell('she needs a note for work'); check(/^She needs a note for work Add to your words/.test((await lines())[0]), 'a note for work: ' + await lines()); await line.getByTestId('ready-away').click();
+    await tell('he needs a letter for the DMV'); check(await line.count() === 0 && /No paper for the DMV/.test(await t('answer').innerText()), 'the DMV is named as not possible');
+
     // ---- 2. dictated
     await say('Chart, order a visual field. Cornea clear both eyes. Assessment: glaucoma suspect. Plan: observe. Return in 7 weeks.'); await line.waitFor();
     check(/Letter to his PCP\. Order a visual field\. Cornea clear/.test(await text()) && !/chart/i.test(await text()), 'dictated: it stands in the text, without "Chart"'); await page.waitForTimeout(1200);

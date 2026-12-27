@@ -1013,6 +1013,9 @@ def _only_as_needed(follow_up: str, transcript: str) -> bool:
 def check_follow_up(follow_up: str | None, transcript: str) -> list[Item]:
     if not follow_up or _only_as_needed(follow_up, transcript):
         return []
+    from . import paper_words                            # paper_words reads this module first
+    if paper_words.only_a_paper(follow_up):              # "Return to work note for Monday": no visit
+        return []
     mine = [v for _, v in intervals(follow_up)]
     if not mine:
         if re.search(r"tomorrow|next (?:week|month|visit|year)|prn|as needed|few|soon|call|when|morning|afternoon|"

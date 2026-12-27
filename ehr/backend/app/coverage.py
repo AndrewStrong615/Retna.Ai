@@ -19,7 +19,7 @@ import difflib
 import re
 from functools import lru_cache
 
-from . import own_words, redness, returns, scribe_review as sr
+from . import own_words, paper_words, redness, returns, scribe_review as sr
 from .ambient import lexicon as L
 
 CODE = "not_in_draft"
@@ -453,7 +453,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             heard("orders[referral]", (not have or bool(eye)) and "referral" not in asked, f"a referral {eye}".strip(), f"{sent} {after}" if next_too else sent)
         # --- procedures, done today or planned
         for k, clause in enumerate(live):
-            c = coverage_more.VACCINE.sub(" ", redness.within(clause, main))
+            c = coverage_more.VACCINE.sub(" ", redness.within(paper_words.left(clause, sent), main))      # "PA for the SLT right eye" was not done
             no = REFUSED.search(coverage_more.smooth(clause, main))
             if no:                                        # "that's fine, we won't inject today" takes the earlier plan back
                 for n, rx in L.PROC_RE:

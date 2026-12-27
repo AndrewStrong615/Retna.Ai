@@ -8,7 +8,7 @@ import datetime as dt
 import re
 from functools import lru_cache
 
-from . import scribe_review
+from . import paper_words, scribe_review
 
 # Words that make an interval a drug course or the past: only right before the number or right after the unit, never elsewhere in the
 # sentence ("pressure check FOR the left eye in 1 week" is a visit).
@@ -144,7 +144,7 @@ def named_visits(text: str | None, field: bool = False) -> list[int]:
 @lru_cache(1024)
 def _named_visits(text: str | None, field: bool) -> list[int]:      # kept: a dictation is reviewed again after every change of its note
     out: list[int] = []
-    t = re.sub(r"\b(Dr|Mr|Mrs|Ms)\.", r"\1", settled(text), flags=re.IGNORECASE)
+    t = re.sub(r"\b(Dr|Mr|Mrs|Ms)\.", r"\1", settled(paper_words.without(text)), flags=re.IGNORECASE)
     going, ended = 0, ""                                # the last return visit this sentence named, in days
     for sentence in re.split(r"(?<=[.;\n?])", t):
         if not re.match(r"\s*(?:and )?then\b", sentence, re.IGNORECASE):       # "Return in 1 week. Then again in 6 months."
@@ -183,7 +183,7 @@ def return_days(follow_up: str | None, plan: str | None) -> list[int]:
     """The visits to put on the front desk's list, in days from the visit, nearest first. The follow-up field decides; the plan counts only
     when that field names no interval (the physician may have changed the field and left the plan's words). "Return tomorrow. Refer to cornea if not
     better in two days" is one visit: the days of that condition are left out when the return named right before it comes no later."""
-    follow_up, plan = (settled(x) if x else x for x in (follow_up, plan))
+    follow_up, plan = (settled(paper_words.without(x)) if x else x for x in (follow_up, plan))      # "work note for two days" is no visit in two days
     if (m := _THEN_REFER.search(plan or "")) and (1 if m[1].lower() == "tomorrow" else _days(m[1][3:])) <= _days(m[2]) <= 7:
         plan = plan[:m.end(1)]
     return _booked(follow_up, plan)

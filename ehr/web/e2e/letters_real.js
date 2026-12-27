@@ -150,10 +150,10 @@ async function confirmAll(p) {
   await line.locator('button').click(); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   check((await tasks(E3)).length === 1, 'one press writes it');
 
-  // ---- a letter for a school is no letter to a doctor: said, but nothing to press
-  const S = (await patient()).patient_id, E4 = await visit(S, SAID.replace('letter to primary care,', 'letter to the school,'));
+  // ---- a letter for the DMV is no letter to a doctor: said, but nothing to press (one for school or work is written: papers_real.js)
+  const S = (await patient()).patient_id, E4 = await visit(S, SAID.replace('letter to primary care,', 'letter to the DMV,'));
   await openVisit(E4); await doc.click('[data-testid=review-sign]'); await line.waitFor();
-  check(/writes to doctors only/.test(await line.innerText()) && !await line.locator('button').count(), 'a letter to a school is named as not written'); await shot(doc, 'letter_school');
+  check(/writes to doctors only/.test(await line.innerText()) && !await line.locator('button').count(), 'a letter to the DMV is named as not written'); await shot(doc, 'letter_dmv');
 
   await browser.close();
   console.log(`\nletters_real: ${count} checks passed`);

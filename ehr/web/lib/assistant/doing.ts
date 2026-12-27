@@ -55,6 +55,20 @@ const FILLER = /^\s*(?:right|both)\W*$/i;      // "Right. See her in 2 weeks.", 
 
 // something else in the same breath, "book her in 2 weeks and order an OCT": two sentences, or the note maker files only one of them
 const MORE = /^(.*?)(?:[,;]\s*(?:and |then |also )*|\s+(?:and|then|also)\s+(?:then |also )*)(\S.*)$/i;
+// A note for work or school, and the sheet of facts for the insurer: signing writes them (backend/app/paper_words.py knows the days, limits, drug and eye; what it does not know is asked before signing).
+const PLACE = "(?:work|employers?|job|boss|office|school|teachers?|class|college|university|day ?care|gym(?: class)?|p\\.?e\\.?|sports?|practice|coach|swimming)", HERS = "(?:her|him|them|(?:the )?(?:patient|pt|child|boy|girl|kid|student))", SHE = "(?:she|he|they|(?:the )?(?:patient|pt|child|kid))";
+const MAKE = `(?:(?:write|give|make|do|print|prepare|draft|provide|get|issue|start|submit|request|complete|fill out|type|create|dictate)(?: up| out)?(?: ${HERS})? |(?:${SHE} (?:also )?)?(?:needs?|will need|requires?|wants?) )?(?:(?:an?|the|her|his|their|another) )?`, SLIP = "(?:excuse|note|letter|slip)(?: (?:note|letter|slip))?";
+const WORK_NOTE = new RegExp(`^(?:${MAKE}(?:(?:return(?:ing)?|back|go(?:ing)? back)[ -]to[ -]${PLACE}(?:(?: and | or |/)${PLACE})? ${SLIP}|(?:doctor['\u2019]?s? )?(?:off )?${PLACE}(?:(?: and | or |/)${PLACE})? (?:absence )?${SLIP}|(?:doctor['\u2019]?s? |absence |sick )?${SLIP} (?:for|to) (?:the |her |his |their )?${PLACE})|excuse ${HERS} (?:from|for) (?:the |her |his )?${PLACE})(?=$|[\\s,;:])`, "i");
+const INSURER = "(?:insurance(?: company| carrier| plan)?|insurers?|payers?|payors?|health plan)";
+const AUTH = new RegExp(`^(?:${MAKE}(?:(?:prior|pre)[ -]?auth(?:ori[sz]ation)?s?|preauth(?:ori[sz]ation)?s?|pre-?cert(?:ification)?)(?: (?:request|letter|paperwork|papers|form|sheet))?(?: (?:to|with) (?:the |her |his )?${INSURER})? (?:for|of)|${MAKE}(?:letter|note|facts?|(?:facts? )?sheet|information|summary|justification|paperwork) (?:to|for) (?:the |her |his )?${INSURER} (?:for|about|regarding|on|why ${SHE} needs?)|(?:write|tell|show)(?: to)? (?:the |her |his )?${INSURER} why ${SHE} needs?) (?=\\S)`, "i");
+const NEEDS = new RegExp(`^what (?:does|do|will|would) (?:the |her |his )?${INSURER} (?:need|want|ask for|require)(?: to (?:know|see|have))? (?:for|about) (?:the |her |his )?(\\S.*)$`, "i");
+const NO_PAPER = /\b(?:no|not|never|already|last|previous|was|were|had|has|did|gave|given|sent|received|declin\w*|refus\w*|husband|wife|spouse|mother|father|mom|dad|parents?|son|daughter|family|dmv|disability|jury|court|approved|denied|pending|status|printed|done|completed|reviewed|handed|faxed|mailed|says|said|states|in place|on file)\b(?! (?:heavy |any |strenuous )?(?:lifting|bending|straining|swimming|sports?|gym|driving|exercise|running|jumping|exertion))/i;
+function paper(s: string, asked: boolean): Doing | null {
+  const m = NEEDS.exec(s), eye = (say: string): Doing => ({ say: whole(say), eye: SIDE_WORD.test(say.replace(/\bod\b/g, "OD")) ? "said" : "ask" });
+  if (m && !NO_PAPER.test(m[1])) return eye(`Facts for the insurer about ${m[1]}`);
+  if (asked || NO_PAPER.test(s)) return null;
+  return WORK_NOTE.test(s) ? { say: whole(s), eye: "none" } : AUTH.test(s) ? eye(s) : null;
+}
 /** One sentence, without "Chart". Null: no instruction that is known. */
 export function doing(sentence: string): Doing | null {
   const next = (text: string | null): Doing | null => (text && !holdsFinding(sentence) ? { say: end(sentence), eye: "none", next: text } : null);
@@ -63,6 +77,7 @@ export function doing(sentence: string): Doing | null {
 function order(sentence: string): Doing | null {
   const asked = /\?\s*$/.test(sentence), t = sentence.trim().replace(/[\s?.!]+$/, "").replace(/[\s,]+(?:please|thanks|thank you)$/i, ""), polite = /^(?:please |ok(?:ay)?,? )?(?:(?:can|could|would|will) you|(?:can|could) we)\b/i.test(t), s = t.replace(LEAD, "").replace(/^(get|order|book) (?:me|us) (?=an?\b)/i, "$1 ");
   if (!asked && new RegExp(`^(?:tell|ask|remind) ${STAFF} (?:to|not to|that|about|she|he|they) \\S|^have ${STAFF} (?!(?:been|sent|done|left|told|seen|gone|got|gotten|made|any|already|not|questions?|\\w+ed)\\b)\\w|^let ${STAFF} know(?: that| about)? \\S`, "i").test(s)) return { say: whole(s), eye: "none" };
+  const sheet = paper(s, asked && !polite); if (sheet) return sheet;
   if ((!asked || polite) && AGAIN.test(s)) return { say: whole(s), eye: "none" };
   if (!s || (asked && (!polite || (START.test(s) && !/^(?:refill|renew|prescribe)\b/i.test(s)))) || reminder(sentence) || PAST.test(head(s)) || RESULT.test(thing(s)) || /\b(?:when|why|because of what)$/i.test(s) || NOT_SO.test(s) || /^add\b.*\b(?:allerg\w*|list|chart|problems?|medications?|medicines?)\b/i.test(s)) return null;
   const is = (say: string, eye = false): Doing => ({ say: whole(say), eye: !eye ? "none" : SIDE_WORD.test(say.replace(/\bod\b/g, "")) ? "said" : "ask" });
@@ -92,6 +107,7 @@ function order(sentence: string): Doing | null {
 export function cannot(sentence: string): string | null {
   const s = sentence.trim().replace(/[\s?.!]+$/, "").replace(LEAD, "");
   if (OLD.test(s) || /\b(?:when|why|history|numbers?|address)$|^[\w-]+ (?:numbers?|from|date|address)\b/i.test(s)) return null;      // a question about the record
+  if (/\b(?:letter|note|form|forms|papers?|paperwork|excuse)\b/i.test(s) && /\b(?:dmv|disability|jury(?: duty)?|court)\b/i.test(s)) return "No paper for the DMV, a court or a disability claim is written here, only notes for work or school and facts for the insurer. “Tell the front desk to ...” is ready to add.";
   if (/^add\b.*\b(?:allerg\w*|list|chart|problems?|medications?|medicines?)\b/i.test(s)) return "The assistant changes no list of the chart. Please add it at the list itself.";
   if (/^(?:sign|finish|close|lock|submit)\b.*\b(?:note|visit|chart|encounter|claim)$/i.test(s)) return "The assistant never signs. That is your press on Review & sign.";
   if (new RegExp(`^(?:(?:send|give|forward)\\b.*\\b${STAFF}|message ${STAFF}|(?:message|note) (?:to|for) ${STAFF})\\b`, "i").test(s)) return "Say it as “Tell the front desk to ...” with what they should do, and it is ready to add.";

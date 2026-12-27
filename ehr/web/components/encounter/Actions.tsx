@@ -18,7 +18,8 @@ import { ScanHint, useUnread } from "./ScanHint";
 import { chosenReads, readsSaving, scansHere, unknownScans } from "@/components/ScanReads";
 import { dateWords, dueWords } from "@/lib/time";
 import "./signing.css";
-import { medList, type Fact, type MedList } from "@/lib/encounter/adapter";
+import { medList, type Fact, type MedList, type PaperChoice } from "@/lib/encounter/adapter";
+import { PaperRows } from "@/components/encounter/Papers";
 import { FactLine, LEAVING, REMINDERS } from "./Assistant";
 import type { Reminder } from "@/lib/assistant/useKept";
 import { GlassesQuestion, REFRACTION, RefractionCode } from "./Glasses";
@@ -100,7 +101,7 @@ export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrit
   const [differs, setDiffers] = useState<Fact[]>([]), [told, setTold] = useState<Reminder[]>([]), asked = useRef(reminders); asked.current = reminders;      // from the assistant, about the note as it is now: they come with the list, and nothing moves afterwards
   const unread = useUnread(w.enc?.encounter_id);     // also redraws while reads are being saved
   // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
-  const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false), [lettersOn, setLettersOn] = useState<string[]>([]), [glassesOn, setGlassesOn] = useState<boolean | null>(null);
+  const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false), [lettersOn, setLettersOn] = useState<string[]>([]), [papersOn, setPapersOn] = useState<Record<string, PaperChoice>>({}), [glassesOn, setGlassesOn] = useState<boolean | null>(null);
   useEffect(() => {
     setMl(null); setMlErr(false); setAns({}); setSettled(false); setGlassesOn(null); setDiffers([]); setTold([]);
     if (!dlg || !w.note || !w.enc) return;
@@ -111,7 +112,7 @@ export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrit
     // Asked when the list is here, not at opening: opening reads the chart again, which can fetch the words anew.
     const id = w.enc.encounter_id, until = performance.now() + 4000, list = medList(id, w.note, w.enc.provider_id), off = facts(1500, list);
     const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now()))]).then(([d]) => { clearTimeout(slow); if (on) { setDiffers(d); setTold(asked.current); then(); } });
-    list.then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setMl(x); }), () => at(() => setMlErr(true)));
+    list.then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setPapersOn(Object.fromEntries((x.papers ?? []).filter((p) => !p.off).map((p) => [p.key, { key: p.key }]))); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   const signNow = () => {
@@ -119,12 +120,12 @@ export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrit
     // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
     if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
     sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, unclear_settled: settled, answers: [...ml.questions, ...(ml.unclear.length ? ml.others : [])].filter((q) => q.med_id in ans).map((q) => {
-      const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined, ml?.letters && { shown: ml.letters.map((l) => l.key), on: lettersOn }, ml?.glasses ? { od: ml.glasses.od, os: ml.glasses.os, on: glassesOn } : undefined);
+      const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined, ml?.letters && { shown: ml.letters.map((l) => l.key), on: lettersOn }, ml?.glasses ? { od: ml.glasses.od, os: ml.glasses.os, on: glassesOn } : undefined, ml?.papers && { shown: ml.papers.map((p) => p.key), on: Object.values(papersOn) });
   };
   // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !told.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + (ml.refills?.length ?? 0) + ml.unclear.length + (ml.not_prescribed?.length ?? 0)) && !ml.glasses && !ml.cannotBe?.length && !differs.some((f) => f.kind !== "leaving") && !ml.letters?.some((l) => l.off || l.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, is seen first
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !told.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + (ml.refills?.length ?? 0) + ml.unclear.length + (ml.not_prescribed?.length ?? 0)) && !ml.glasses && !ml.cannotBe?.length && !differs.some((f) => f.kind !== "leaving") && !ml.letters?.some((l) => l.off || l.why !== "note") && !ml.papers?.some((p) => p.off || p.need || p.blocked || p.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, and a paper without its days or eye, is seen first
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
@@ -251,6 +252,7 @@ export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrit
             {!!ml?.letters?.length && <><dt>Letter</dt><dd data-testid="sum-letters" data-tablast>{ml.letters.map((l) => { const on = lettersOn.includes(l.key), who = `To ${l.label}${l.name && l.name !== l.label ? ` (${l.name})` : ""}`; return <div key={l.key}>{on ? who : <s>{who}</s>}{" "}
               <span className="muted small">· {on ? l.why === "new" ? "new referring doctor, the front desk prints it" : "the front desk prints it" : l.key === "other letter" ? <>this app writes to doctors only{l.said && <>: <q>{l.said}</q></>}</> : l.off && l.why === "dictation" ? "dictated, but not in this note" : l.off ? <>not written: <q>{l.said}</q></> : "will not be written"}</span>{" "}
               {l.key !== "other letter" && <button className="link" aria-label={`${on ? "Take off" : "Write"} the letter to ${l.label}`} onKeyDown={noRepeat} onClick={(e) => { if (e.detail < 2) setLettersOn(on ? lettersOn.filter((k) => k !== l.key) : [...lettersOn, l.key]); }}>{on ? "Take it off" : "Write it"}</button>}</div>; })}</dd></>}
+            {!!ml?.papers?.length && <PaperRows papers={ml.papers} day={w.enc.date_of_service} on={papersOn} set={setPapersOn} />}
             {(n.findings.refraction_od || n.findings.refraction_os || ml?.glasses || mlErr && (w.enc.findings?.refraction_od || w.enc.findings?.refraction_os)) && <><dt>Refraction</dt><dd data-testid="sum-glasses" data-tablast>
               <RefractionCode billed={n.billing.diagnostics.some((d) => d.code === REFRACTION.code)} onBill={(add) => { setAnswered(true); w.upd((x) => ({ ...x, billing: { ...x.billing, diagnostics: [...x.billing.diagnostics.filter((d) => d.code !== REFRACTION.code), ...(add ? [REFRACTION] : [])] } })); w.flush(); }} />
               {mlErr && <div className="warn">The question about a glasses prescription could not be asked, so none is written. You can write one on the signed note.</div>}</dd></>}

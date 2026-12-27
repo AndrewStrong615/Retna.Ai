@@ -247,6 +247,11 @@ eq(valueFirst('24.', 'pressure', 'Lens clear. Pressure left eye.', 'OS'), false,
 eq(eyeAlone('Left eye.'), 'Left eye.', 'an eye alone'); eq(eyeAlone('OD'), 'OD', 'an eye alone'); eq(eyeAlone('Left eye cornea clear.'), null, 'a finding'); eq(eyeAlone('Left.'), null, 'no eye');
 
 // ---- words for the next visit (lib/assistant/next.ts): kept as they were said, never as an order, a question or a reminder of today
+// a note for work or school, and the facts for the insurer: the server's own list (tests/test_papers.py reads it too)
+{ const W = JSON.parse(readFileSync(new URL('../../backend/tests/paper_wordings.json', import.meta.url), 'utf8')), as = (t) => `${t[0].toUpperCase()}${t.slice(1)}.`;
+  for (const [t, line, open] of W.asks) { const d = doing(t); eq(d && [d.say, d.eye === 'ask'], [line ?? as(t), open], t); }
+  for (const t of W.not) eq(/work|school|auth|insur/i.test(doing(t)?.say ?? '') && doing(t).say, false, `no paper: ${t}`);
+  for (const t of W.cannot) { eq(doing(t), null, t); eq(/^No paper for the DMV/.test(cannot(t) ?? ''), true, `named as not possible: ${t}`); } }
 { const kept = (t) => doing(t)?.next ?? null;
   for (const [t, want] of [['Remind me next visit to do gonioscopy.', 'do gonioscopy'], ['Next time check the angle', 'check the angle'], ['At the next visit, dilate him', 'dilate him'], ['If the pressure is above 21 next time, add timolol', 'If the pressure is above 21 next time, add timolol'], ['Note for next time: he hates the chin rest', 'he hates the chin rest'], ['Remember he is a poor responder to Avastin', 'he is a poor responder to Avastin'],
     ['Remind me at her next appointment to talk about surgery', 'talk about surgery'], ['Remind me to do gonioscopy next visit', 'do gonioscopy'], ['Remind me at the next visit to do a field', 'do a field'], ['Remind me to do a field at the next visit', 'do a field'], ['Remind me to do gonioscopy at the next visit, it looked narrow', 'do gonioscopy at the next visit, it looked narrow'], ['Next visit, dilate him first', 'dilate him first'], ['Next time no Avastin, he had a reaction', 'no Avastin, he had a reaction'], ['Next time not the left eye', 'not the left eye'],

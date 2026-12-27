@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -966,7 +966,7 @@ def get_encounter(encounter_id: UUID, user=Depends(auth.current_user), conn=conn
     notes = conn.execute("SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", (encounter_id,)).fetchall()
     return {**e, "findings": f, "prescriptions": audit.read(conn, "prescriptions", rx, "rx_id"),
             "imaging": audit.read(conn, "imaging_studies", im, "study_id"),
-            "notes": audit.read(conn, "notes", notes, "note_id"), "letters": letters.of_visit(conn, encounter_id),
+            "notes": audit.read(conn, "notes", notes, "note_id"), "letters": letters.of_visit(conn, encounter_id), "papers": papers.of_visit(conn, encounter_id),
             "glasses": e["signed_at"] and {**(glasses_mod.standing(conn, e, rx_now, db.today(conn)) if (rx_now := glasses_mod.of_visit(conn, encounter_id)) else {"state": "none", "on": None, "visit": None}),
                                            "mine": str(e["provider_id"]) == user["sub"]}, "context": context(conn, e)}
 
@@ -1319,7 +1319,8 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
             "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled],
             "not_prescribed": own_words.not_prescribed(body.plan_text, body.medications, active),      # drugs that stand in the plan only: one line, holds nothing up
             "glasses": _glasses(conn, encounter_id, body),
-            "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft)}
+            "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft),
+            "papers": papers.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft)}
 
 
 class Telemetry(BaseModel):
@@ -1384,6 +1385,7 @@ class SignIn(BaseModel):
     acknowledgements: list[Ack] = Field([], max_length=200)   # value-bound confirmations (see review_protocol.py)
     acknowledged: list[str] = Field([], max_length=200)   # OLD protocol: bare ids; refused unless EHR_LEGACY_UNBOUND_ACK=1 (and then only without a working draft)
     medication_list: MedListSeen | None = None   # None: this client did not show it; nothing is replaced, every open question becomes a task
+    papers: paper_words.Seen | None = None            # None: this client did not show them; what was asked for is written
     letters: LettersSeen | None = None           # None: this client did not show them; what was asked for is written, a letter nobody asked for waits for the next visit
     glasses: glasses_mod.Seen | None = None          # None: this client did not ask about a glasses prescription; none is written, and the front desk is told
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
@@ -1513,6 +1515,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     wanted = letters.wanted(conn, e, body.findings.plan_text, body.follow_up, body.orders, {**draft, "transcript": masked})
     if body.letters and body.letters.shown != {a["key"] for a in wanted}:
         raise HTTPException(409, {"code": "medication_list_changed", "message": "The letters for this note changed while the signing window was open, so nothing was signed. Press Review & sign again."})
+    sheets = papers.wanted(conn, e, body.findings.plan_text, body.follow_up, body.orders, {**draft, "transcript": masked})
+    printing = papers.going(sheets, body.papers, dos)
     spectacles = _glasses(conn, encounter_id, body.findings)
     if body.glasses and body.glasses.on and (not spectacles or (spectacles["od"], spectacles["os"]) != (body.glasses.od, body.glasses.os)):
         raise HTTPException(409, {"code": "medication_list_changed", "message": "The glasses numbers changed while the signing window was open, so nothing was signed. Press Review & sign again."})
@@ -1531,7 +1535,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
                                    "kept": [med_list.label(rows[k]) for k, a in answers.items() if not a.stop], "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
                "glasses": spectacles and {"od": spectacles["od"], "os": spectacles["os"], "prescribed": body.glasses.on if body.glasses else None},
-               "letters": going, "letters_off": refused, "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
+               "letters": going, "letters_off": refused, "papers": [papers.label(p) for p in printing], "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics
                                               + ai_billing.icd10_codes, [body.billing.visit_code] + body.billing.procedures
@@ -1603,6 +1607,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     for o in sorted(body.orders, key=lambda o: scan_orders.lock_key(o.title, o.eye)):   # sorted: two signings (or an upload) at once lock the same tasks in the same order
         if wanted and o.kind != "referral" and letters.only_a_letter(o.title):   # the letter has its own task, or the physician took it off
             continue
+        if sheets and paper_words.only_a_paper(o.title):      # so has a note for work, or the insurer's sheet
+            continue
         soon = order_due(o.title, body.findings.plan_text, dos)
         kind = "order" if o.kind != "referral" else "clinical" if plan_lines.errand(o.title) else "referral"      # "Call her primary doctor": no report comes back
         # Ordered again while the first one is still open: that task stays, with its age (overlooked) and what the staff wrote, and a hold on it ends. A title
@@ -1617,6 +1623,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         _task(conn, pid, encounter_id, kind, o.title, o.eye, "frontdesk" if o.kind == "referral" else "technician", due=soon, urgent=soon is not None)
     for a in going:
         letters.write(conn, pid, encounter_id, a)
+    for a in printing:
+        papers.write(conn, pid, encounter_id, a)
     reason = (body.findings.assessment_text or "follow-up")[:200]
     days = [dos + dt.timedelta(days=n) for n in return_days(body.follow_up, body.findings.plan_text)]   # from the visit, not a late signature
     for day in days:   # "back tomorrow, then in 4 weeks", "1 week for pressure, 6 months for a dilated exam": each is a visit of its own
@@ -1743,6 +1751,7 @@ def amend(encounter_id: UUID, body: AmendIn, background: BackgroundTasks, user=D
         raise HTTPException(409, "only the signing provider can amend a signed note")
     n = _amendment(conn, user, encounter_id, {"text": body.text})
     letters.note_corrected(conn, encounter_id, body.text)
+    papers.note_corrected(conn, encounter_id, body.text)
     pid = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()["patient_id"]
     background.add_task(summary.look, user["clinic"], user["sub"], pid, [encounter_id], corrected=True)
     if charges.amended(conn, encounter_id, body.text):
@@ -1767,7 +1776,7 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
     another role's queue (e.g. to rebalance work)."""
     if role and role != user["role"] and user["role"] != "admin":
         raise HTTPException(403, "you can only see your own role's queue")
-    rows = conn.execute("SELECT t.*, p.first_name, p.last_name, p.language, p.needs_interpreter, (SELECT letter_id FROM letters l WHERE l.task_id = t.task_id) AS letter_id FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
+    rows = conn.execute("SELECT t.*, p.first_name, p.last_name, p.language, p.needs_interpreter, (SELECT letter_id FROM letters l WHERE l.task_id = t.task_id) AS letter_id, (SELECT paper_id FROM papers x WHERE x.task_id = t.task_id) AS paper_id FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE t.role = %s AND t.status = %s ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
@@ -1913,7 +1922,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     if body.outcome == "done" and treatments_mod.drug_unknown(conn, t):
         raise HTTPException(409, "add the drug on the patient's chart, under Treatments: that closes this task")
     if body.outcome == "done" and t["kind"] == "letter":
-        raise HTTPException(409, "open the letter, print it and say how it went: that closes this task")
+        raise HTTPException(409, "open the letter or note, print it and say how it went: that closes this task")
     if body.outcome == "done":
         calls.told(conn, user, t)
         t = calls.called_in(conn, t)
@@ -1940,6 +1949,8 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
              {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") or t["kind"] == "call" and not t["call_id"] else {}).get(body.outcome)
     if not waiting and t["kind"] == "clinical" and "Medication list:" in t["title"]:
         background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]] if t["encounter_id"] else ())   # a printed page says "ask us"
+    if body.outcome == "not-done" and t["kind"] == "letter":
+        background.add_task(papers.look, user["clinic"], user["sub"], t["patient_id"], True)      # no new paper for what the physician corrected; is the name on the old one still right?
     if t["report_study_id"]:
         imaging.sweep(conn)   # an upload cut off long ago must not hold the referral open for good
     pages = {r["status"] for r in conn.execute("SELECT status FROM imaging_instances WHERE study_id = %s", (t["report_study_id"],)).fetchall()}
@@ -2673,6 +2684,7 @@ from . import pressure_routes  # noqa: E402,F401   # The target pressure of an e
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import hours  # noqa: E402   # Opening hours, closed days, doctors' days away (migration 052): /clinic/hours, /clinic/closures, /appointments/to-move
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
+from . import papers  # noqa: E402   # Notes for work or school, facts for the insurer (migration 061): GET /papers/{id}, POST .../told, .../given
 from . import summary  # noqa: E402   # The page a patient takes home, the clinic's own address (migration 044): GET /encounters/{id}/summary, /clinic/details
 from . import bring_over  # noqa: E402,F401   # Patients of an old system, out of CSV files (migration 056): /bring-over
 from . import statements  # noqa: E402,F401   # Bills and receipts on paper (migration 057): /statements, /patients/{id}/statement, /payments/{id}/receipt
