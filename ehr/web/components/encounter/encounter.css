@@ -486,6 +486,7 @@
 /* the doctor's own plans (MyPlans.tsx) */
 .ws .myplan { margin: 10px 0 14px; padding: 10px 14px 12px; border-radius: 12px; background: var(--teal-tint); overflow-wrap: anywhere; } .ws .myplan h3 { margin: 0 0 4px; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--ink); } .ws .myplan p { margin: 6px 0; } .ws .myplan .warn.said { display: block; font-size: 12.5px; }
 .ws .myplan .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .ws .myplan .pname { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; } .ws .myplan input:not([type=checkbox]) { width: 220px; max-width: 60vw; min-height: 36px; margin: 0; background: #fff; }
+.ws .myplan:focus { outline: none; } .ws .myplan .eyes button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
 .ws .planlist { list-style: none; margin: 6px 0; padding: 0; } .ws .planlist > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 6px 0; border-top: 1px solid var(--line); } .ws .planlist > li:first-child { border-top: 0; } .ws .planlist details { flex: 1 1 200px; } .ws .planlist summary .small { margin-left: 8px; } .ws .planlist .which { margin: 0; }
 .ws .lastplan { margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--line); }
 .ws .which { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }

@@ -58,8 +58,13 @@ class Row(BaseModel):
         return r if self.text is not None else {**r, "eye": (eye or "NA") if self.eyed else "NA"}
 
 
+def _words(sentence: str) -> str:
+    """A sentence by its words, with or without the heading it was dictated under."""
+    return " ".join(sr.words(re.sub(r"(?i)^\W*(?:assessment|impression|plan|follow[ -]?up)\s*[:,.-]\s*", "", sentence)))
+
+
 def _mark(sentence: str) -> str:
-    return hashlib.sha256(" ".join(sr.words(sentence)).encode()).hexdigest()[:8]
+    return hashlib.sha256(_words(sentence).encode()).hexdigest()[:8]
 
 
 def token(line: dict, quote: str | None = None) -> str:
@@ -399,8 +404,12 @@ def spoken(masked: str, *typed: str | None, but=()) -> list[str]:
             out[-1] += " " + part
         else:
             out.append(part)
-    mine = {tuple(sr.words(x)) for x in but}
-    return list(dict.fromkeys([*out, *(" ".join(s.split()) for t in typed for s in told.plan_sentences(t) if re.search(r"\w", s) and tuple(sr.words(s)) not in mine)]))
+    known = {_words(x) for x in [*out, *but]}      # dictated "Plan: warm compresses." and "Warm compresses" in the plan are one sentence
+    for x in (" ".join(x.split()) for t in typed for x in told.plan_sentences(t)):
+        if (k := _words(x)) and k not in known:
+            known.add(k)
+            out.append(x)
+    return list(dict.fromkeys(out))
 
 
 def beside(rows: list[Row], name: str, eye: str | None, note: Note, masked: str, lists: dict, plan_words: str, dob, day, drafted=()) -> dict:
@@ -442,8 +451,8 @@ def beside(rows: list[Row], name: str, eye: str | None, note: Note, masked: str,
         quote = heard(line, sentences) or heard(line, problems)
         tips = [t for t in ([] if news in tips else [news] if news else []) if t] + tips
         out.append({"row": line, "label": says, "told": token(line, quote), "tick": not quote and not news, "said": quote, "tips": tips})
-    said = {r["said"] for r in out}
-    also = [s for s in sentences if s not in said and any(not _elsewhere(r["row"], s) for r in out)]
+    said = {r["said"] for r in out if r["said"]}
+    also = [s for s in sentences if not any(s in q for q in said) and any(not _elsewhere(r["row"], s) for r in out)]
     return {"name": name, "eyed": any(r.eyed for r in rows), "eye": eye, "rows": out, "out": off, "also": also[:6]}
 
 

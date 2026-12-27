@@ -351,7 +351,7 @@ export function useEncounter(id: string) {
         if (reads !== text) setTranscript((t) => (t.startsWith(text) ? reads + t.slice(text.length) : carry(t, text, reads)));
         setMade(reads); void refreshChart();
       }
-      const gone = notPutBack(noteRef.current, n); if (gone.length) setNotice(`From your own plan, not in the new note, because it holds something like it already: ${gone.join("; ")}. Please check.`);
+      const gone = notPutBack(noteRef.current, n); if (gone.length) setNotice(`From your own plan, not in the new note: ${gone.join("; ")}. Please check.`);
       setBase(n); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
       setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
       // a new AI draft: the first copy is saved at once so the server can review it (same counter, new source version)

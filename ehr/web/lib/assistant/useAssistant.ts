@@ -97,11 +97,13 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const [ready, setReady] = useState<Prepared[]>([]);
   const own = useOwnPlans(w, can && mode !== "off"), owned = useRef(own); owned.current = own;
   /** "My dry eye plan", "save this plan as ...": opens the card of the doctor's own plans (ownPlans.ts). Gives back what else was said, or null: nothing of the kind. */
-  const ownPlans = (text: string, dictated?: string): string | null => {
-    const { own: found, rest } = ownIn(text, owned.current.plans, dictated === undefined ? undefined : { before: dictated }); if (!found.length) return null;
+  const ownPlans = (text: string, how: { before?: string; live?: boolean } = {}): string | null => {
+    const got = ownIn(text, owned.current.plans, how), found = got.own; let rest = got.rest; if (!found.length) return null;
+    // "... and return in 4 weeks" is an instruction of its own. While somebody dictates, whatever else was said in the sentence stands in the text as well: it may be a finding
+    const first = found[0], also = first.do === "list" ? "" : first.also;
+    if (first.do !== "list" && also) { const more = `${also[0].toUpperCase()}${also.slice(1)}.`, i = instructions(also); if (how.live) rest = `${more} ${rest}`.trim(); else if (i.does.length && !i.rest) { rest = `${more} ${rest}`.trim(); first.also = ""; } }
     if (!now.current.w.enc.encounter_id) { drop(); setSheet(null); setAsked((a) => [...a, { id: ++ids.current, words: text.trim(), what: "free", lines: [ELSEWHERE], pressed: true }]); return rest; }
-    drop(); setSheet(null); setLeft(null); owned.current.open(found[0]);
-    const more = found.slice(1).map((o) => (o.do === "use" ? o.name : "")).filter(Boolean); tell(more.length ? `One plan at a time. Ask for “${more.join("”, “")}” after this one.` : ""); return rest;
+    drop(); setSheet(null); setLeft(null); const more = found.slice(1).flatMap((o) => (o.do === "list" ? [] : [`“${o.do === "save" ? "save this plan" : "my"}${o.do === "save" ? (o.name ? ` as ${o.name}` : "") : ` ${o.name} plan`}”`])); tell(""); owned.current.open(first, more.length ? `One plan at a time. Say or type ${more.join(" and ")} after this one.` : ""); return rest;
   };
   /** Instructions become lines to press; one that stands in the text already is not offered again. Returns those. */
   const prepare = (does: Doing[], typed: boolean): string[] => {
@@ -198,7 +200,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     const { can, mode, w } = now.current;
     if (!can || mode === "off" || !w.enc) return text;
     pressed.current = false;
-    const others = ownPlans(text, w.transcript); if (others !== null) { if (!others) return ""; text = others; }
+    const others = ownPlans(text, { before: w.transcript }); if (others !== null) { if (!others) return ""; text = others; }
     const l = last.current, soon = !!l && began - at.current < 8000, before = told.current; told.current = null;
     let lead = "", qs = asksIn(text); if (!qs.length && soon && !l!.back && (sided.current || l!.what === "free")) { const o = other(text); if (o) qs = [o]; } const same = before ? qs.find((q) => q.what === before.q.what && q.eye === before.q.eye) : undefined;       // answered already, while the passage was being heard again
     if (before && !same) setAsked((a) => a.map((x) => (x.id === before.id ? { ...x, lines: [...x.lines, "Heard again, the words were different."], back: true } : x)));
@@ -279,7 +281,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const tell = (s: string) => setNote((n) => (muted.current ? n : s));      // "the microphone hears the voice" stays for the visit
   /** Asked by press (press.ts). Gives back what belongs into the dictated text: sentences said behind the question. */
   const byVoice = (text: string, live: boolean, part: boolean): string => {
-    const others = now.current.can && now.current.mode !== "off" ? ownPlans(text) : null; if (others !== null) { setSaid(text.trim()); if (!others) return ""; text = others; }
+    const others = now.current.can && now.current.mode !== "off" ? ownPlans(text, { live }) : null; if (others !== null) { setSaid(text.trim()); if (!others) return ""; text = others; }
     const { does, rest } = now.current.can && now.current.mode !== "off" ? instructions(text) : { does: [], rest: text }; if (live && does.length && /[\ue000-\uf8ff]/.test(text)) { setLeft(null); tell("Some of the words were not heard. All of it is in your text."); return text; } if (!does.length) return !live && !part && now.current.can && now.current.mode !== "off" && refused(text) ? "" : questioned(text, live, part);
     // an instruction: while dictating it is written down like every other sentence, else it waits for its press
     const says = does.map((d) => d.say).join(" "), old = prepare(does, !live), out = rest ? questioned(rest, live, part) : ""; if (!rest) { setLeft(null); setSaid(says); }

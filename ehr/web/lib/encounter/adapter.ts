@@ -22,9 +22,9 @@ const ofNote = (n: Note | null) => (n ? { medications: n.medications, orders: n.
 /** One row as it is kept: the words, never an eye. */
 export type KeptRow = { list: "medications" | "orders" | "follow_up" | "plan"; kind?: string; title?: string; name?: string; sig?: string; text?: string; eyed?: boolean };
 type Out = { label: string; why: string }[];
-export type KeepPlan = { rows: (KeptRow & { label: string; tick: boolean })[]; left: Out };
+export type KeepPlan = { rows: (KeptRow & { label: string; tick: boolean; /** words that may be about this patient: the row is not ticked */ new?: string[] })[]; left: Out };
 /** A plan beside this patient. told: what goes into the note's `told` with the row; said: a sentence of today about the same thing. */
-export type UsePlan = { name: string; eyed: boolean; eye: string | null; rows: { row: FiledRow; label: string; told: string; tick: boolean; said: string | null; tips: string[] }[]; out: Out };
+export type UsePlan = { name: string; eyed: boolean; eye: string | null; rows: { row: FiledRow; label: string; told: string; tick: boolean; said: string | null; tips: string[] }[]; out: Out; /** what else was said today and may speak against it */ also: string[] };
 export const ownPlans = () => api<{ plan_id: string; name: string; eyed: boolean; rows: string[] }[]>("/own-plans");
 export const keepPlan = (id: string, n: Note) => api<KeepPlan>(`/encounters/${id}/keep-plan`, { body: ofNote(n) });
 export const usePlan = (id: string, plan_id: string, eye: string | null, n: Note | null, transcript: string) => api<UsePlan>(`/encounters/${id}/use-plan`, { body: { plan_id, eye, ...ofNote(n), ...(transcript.trim() && { transcript }) } });

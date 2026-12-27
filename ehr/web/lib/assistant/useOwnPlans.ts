@@ -9,13 +9,18 @@ import type { useEncounter } from "@/lib/encounter/useEncounter";
 import type { Side } from "./doing";
 import { named, type Own, type Plan } from "./ownPlans";
 
-type Base = { n: number; busy?: boolean; err?: string; /** ticks the doctor changed, by row */ ticks: Record<string, boolean> };
+type Base = { n: number; busy?: boolean; err?: string; /** what became of the card before it, or of a second plan that was asked for */ note?: string; /** ticks the doctor changed, by row */ ticks: Record<string, boolean> };
 export type Card =
   | Base & { kind: "list"; /** asked for, and there is none of this name */ missing?: string }
-  | Base & { kind: "save"; name: string; v?: srv.KeepPlan; taken?: { plan_id: string; name: string } }
+  | Base & { kind: "save"; name: string; also: string; v?: srv.KeepPlan; taken?: { plan_id: string; name: string } }
   | Base & { kind: "use"; plan: Plan; eye: Side | null; also: string; v?: srv.UsePlan; /** what the card shows is not what was shown a moment ago */ changed?: boolean };
 /** A row by its words: the eye is chosen on the card and must not forget a tick. */
 export const rowKey = (r: object) => { const { eye, ...rest } = r as { eye?: string }; void eye; return JSON.stringify(rest); };
+/** A row as it is saved, without what only the card needs. */
+export const kept = ({ label, tick, new: unknown, ...r }: srv.KeepPlan["rows"][number]) => { void label; void tick; void unknown; return r; };
+/** What the card says, without the eye: an eye chosen a moment ago is no news. */
+const noEye = (v: srv.UsePlan) => JSON.stringify([v.name, v.also, v.rows.map((r) => [rowKey(r.row), r.tick, r.said, r.tips]), v.out.map((o) => [o.label.replace(/, (?:right eye|left eye|both eyes)/, ""), o.why])]);
+const short = (s: string) => (s.length > 28 ? `${s.slice(0, 26).trimEnd()}\u2026` : s);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function useOwnPlans(w: ReturnType<typeof useEncounter>, on: boolean) {
@@ -26,10 +31,15 @@ export function useOwnPlans(w: ReturnType<typeof useEncounter>, on: boolean) {
   useEffect(() => { if (!on || !id) setCard(null); }, [on, id]);
   /** Changes the card that is open, never the one that came after it. */
   const patch = (n: number, x: object) => setCard((c) => (c?.n === n ? ({ ...c, ...x } as Card) : c));
-  const fresh = () => ({ n: ++ids.current, ticks: {} });
+  const aside = useRef(""), fresh = () => ({ n: ++ids.current, ticks: {}, note: aside.current });
 
-  const open = (own: Own) => {
-    if (own.do === "save") return setCard({ ...fresh(), kind: "save", name: own.name });
+  /** Opens the card, and says on it what it took the place of, if the doctor had begun with that. */
+  const open = (own: Own, more = "") => {
+    const was = now.current.card, gone = was && was.kind !== "list" && (Object.keys(was.ticks).length || (was.kind === "use" && was.eye)) ? (was.kind === "use" ? `Your plan \u201c${was.plan.name}\u201d was closed. Nothing of it went into the note.` : "The plan you wanted to keep was closed and not saved.") : "";
+    aside.current = [gone, more].filter(Boolean).join(" "); show(own); aside.current = "";
+  };
+  const show = (own: Own) => {
+    if (own.do === "save") return setCard({ ...fresh(), kind: "save", name: own.name, also: own.also });
     if (own.do === "list") { const c = fresh(); setCard({ ...c, kind: "list" }); load().catch((x) => patch(c.n, { err: errText(x) })); return; }
     if (own.plan) return setCard({ ...fresh(), kind: "use", plan: own.plan, eye: own.eye, also: own.also });
     const c = fresh(); setCard({ ...c, kind: "list", busy: true });      // saved in another window, or the plans could not be read before
@@ -39,11 +49,16 @@ export function useOwnPlans(w: ReturnType<typeof useEncounter>, on: boolean) {
   // what the card shows belongs to the note and the words as they stand now
   const basis = JSON.stringify([w.note && [w.note.medications, w.note.orders, w.note.follow_up, w.note.findings.plan_text, w.note.findings.assessment_text], w.transcript]), basisNow = useRef(basis); basisNow.current = basis;
   const look = (c: Card) => { const { w, id } = now.current; return c.kind === "use" ? srv.usePlan(id!, c.plan.plan_id, c.eye, w.note, w.transcript) : c.kind === "save" && w.note ? srv.keepPlan(id!, w.note) : null; };
+  /** The plan was replaced or deleted in another window: the one of this name now, or the list. */
+  const lost = (c: Card, x: any) => {
+    if (c.kind !== "use" || x?.status !== 404) return patch(c.n, { busy: false, err: errText(x) });
+    load().then((all) => { const p = named(c.plan.name, all); if (p && p.plan_id === c.plan.plan_id) return patch(c.n, { busy: false, err: errText(x) }); setCard((o) => (o?.n !== c.n ? o : p ? { ...c, ...fresh(), plan: p, v: undefined, err: "", changed: true } : { ...fresh(), kind: "list", missing: c.plan.name })); }).catch(() => patch(c.n, { busy: false, err: errText(x) }));
+  };
   const [tries, setTries] = useState(0), eye = card?.kind === "use" ? card.eye : null, had = !!card && "v" in card && !!card.v;
   useEffect(() => {
     if (!card || card.kind === "list") return;
     const n = card.n, c = card; let over = false;
-    const t = setTimeout(() => { look(c)?.then((v) => { if (!over) patch(n, { v, err: "" }); }).catch((x) => { if (!over) patch(n, { err: errText(x) }); }); }, had ? 500 : 0);
+    const t = setTimeout(() => { look(c)?.then((v) => { if (!over) patch(n, { v, err: "" }); }).catch((x) => { if (!over && !now.current.card?.busy) lost(c, x); }); }, had ? 500 : 0);
     return () => { over = true; clearTimeout(t); };
   }, [card?.n, eye, basis, tries]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -57,15 +72,15 @@ export function useOwnPlans(w: ReturnType<typeof useEncounter>, on: boolean) {
     try {
       const asked = basisNow.current, v = (await look(c)) as srv.UsePlan, still = now.current.card;
       if (still?.n !== c.n || still.kind !== "use") return;
-      if (!same(v, c.v) || still.eye !== c.eye || basisNow.current !== asked) return patch(c.n, { v, busy: false, changed: true });
+      if (!(c.v.eye === c.eye ? same(v, c.v) : noEye(v) === noEye(c.v)) || still.eye !== c.eye || basisNow.current !== asked) return patch(c.n, { v, busy: false, changed: true });
       const rows = v.rows.filter((r) => still.ticks[rowKey(r.row)] ?? r.tick); if (!rows.length) return patch(c.n, { busy: false });
       now.current.w.fileOwn(rows); setCard(null);
       now.current.w.setNotice(`In the note now, from your plan “${v.name}”: ${rows.map((r) => r.label).join("; ")}.`);
-    } catch (x) { patch(c.n, { busy: false, err: errText(x) }); }
+    } catch (x) { lost(c, x); }
   };
   const save = async (replaces?: string) => {
     const c = now.current.card, name = c?.kind === "save" ? c.name.trim() : ""; if (c?.kind !== "save" || !c.v || c.busy || !name) return;
-    const rows = c.v.rows.filter((r) => c.ticks[rowKey(r)] ?? r.tick).map(({ label, tick, ...r }) => r); if (!rows.length) return;
+    const rows = c.v.rows.filter((r) => c.ticks[rowKey(kept(r))] ?? r.tick).map(kept); if (!rows.length) return;
     patch(c.n, { busy: true, err: "", taken: undefined });
     try {
       const p = await srv.savePlan(id!, name, rows, replaces); load().catch(() => {}); setCard((x) => (x?.n === c.n ? null : x));
@@ -79,7 +94,7 @@ export function useOwnPlans(w: ReturnType<typeof useEncounter>, on: boolean) {
   };
 
   /** An open card needs a decision: it holds the signature and is asked about on the way out, like a ready line. */
-  const waits = !card || card.kind === "list" ? "" : card.kind === "save" ? "The plan you wanted to keep is not saved yet: save it, or press Never mind." : w.note ? `Your plan “${card.plan.name}” is open and not in the note yet.` : "";
+  const waits = !card || card.kind === "list" ? "" : card.kind === "save" ? "The plan you wanted to keep is not saved yet: save it, or press Never mind." : w.note ? `Your plan “${short(card.plan.name)}” is open and not in the note yet.` : "";
   const waiting = useRef(waits); waiting.current = waits;
   useEffect(() => askBeforeLeaving(() => (waiting.current ? `${waiting.current} Leave this visit all the same?` : "")), []);
   return { plans, card, open, close, patch: (x: object) => { if (card) patch(card.n, x); }, ticked, tick, file, save, waits, again: () => setTries((t) => t + 1), load, rename: (p: Plan, name: string) => change(() => srv.renamePlan(p.plan_id, name)), remove: (p: Plan) => change(() => srv.removePlan(p.plan_id)), use: (p: Plan) => open({ do: "use", name: p.name, plan: p, eye: null, also: "" }) };

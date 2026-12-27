@@ -350,3 +350,16 @@ def test_the_database_keeps_the_rows_of_a_plan_as_they_were_saved(env, h, clean)
 @pytest.mark.parametrize("entry", ['{"own_plan":"x","list":"orders","kind":"procedure","title":"Cataract surgery","eye":"OD"}', '{"own_plan":"x","list":"medications","name":"timolol","eye":"OD","sig":"twice a day","refill":true}', '{"own_plan": "x"}', '{"own_plan":"x","list":"medications","name":"timolol"}', '{"own_plan":"x","list":"billing","code":"67028"}', '{"own_plan":"x","list":"plan","text":7}', '{"own_plan":', '{"own_plan":"x","list":"plan","text":"a","eye":"OD"}'])
 def test_a_made_up_entry_is_no_row(entry):
     assert told.own_row(entry) is None and told.look(told.Told(words=entry))["rows"] == []
+
+
+def test_one_name_however_it_is_written():      # the same list as flat() in web/e2e/assistant_unit.mjs
+    assert [op.key(n) for n in ("Dry-eye", "dry eyes", "Sjögren’s", "step 1.5", "step 15", "post-op step 2")] == ["dryeye", "dryeye", "sjogren", "step1.5", "step15", "postopstep2"]
+
+
+def test_a_sentence_is_one_with_and_without_its_heading():      # quoted beside a row that was ticked all the same: the same words in the plan are no news and ask nothing
+    said = op.spoken("Cornea clear. Plan: she wants to wait with new tests.", None, "She wants to wait with new tests. Rest.")
+    assert said == ["Cornea clear.", "Plan: she wants to wait with new tests.", "Rest."] or said == ["Cornea clear.", "Plan: she wants to wait with new tests.", "Rest"]
+    row = {"list": "orders", "kind": "test", "title": "Visual field", "eye": "OU"}
+    entry = op.token(row, "Plan: she wants to wait with new tests.")
+    assert op.contradicted([op.token(row)], lambda r: True, "", None, "She wants to wait with new tests.")
+    assert not op.contradicted([entry], lambda r: True, "", None, "She wants to wait with new tests.")
