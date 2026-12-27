@@ -40,8 +40,7 @@ for s in ${E2E_SCRIPTS:-recalls_real.js followups_real.js tasks_real.js auth_rea
   # itself stays on, and auth_real.js tests it within its own run. So do the used codes: a script cannot know that the one
   # before it signed the same account in during this half minute.
   psql "$OWNER" -q -v ON_ERROR_STOP=1 -c 'DELETE FROM auth_attempts; DELETE FROM auth_lockouts; DELETE FROM totp_used'
-  # a script is ONE clinic day (the test clinics' day is UTC): begun just before midnight, a patient signed "today" is off the schedule a moment later. So it waits for the new day (4 minutes at most)
-  left=$((86400 - $(date +%s) % 86400)); [ $left -gt 240 ] || { echo "waiting $left s for the new day"; sleep $((left + 2)); }
+  bash "$WEB/e2e/one_day.sh"
   E2E_WEB="http://localhost:$WEB_PORT" E2E_OWNER_URL="$OWNER" node "$WEB/e2e/$s"
 done
 [ "${E2E_HOLD:-0}" = 1 ] && { echo "stack up (E2E_JWT_SECRET=$E2E_JWT_SECRET)"; sleep infinity; }

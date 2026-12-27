@@ -135,17 +135,18 @@ jobs:
           bash e2e/install_browser.sh     # only Playwright: the site is already built
           mkdir -p /tmp/site && ln -s /tmp/sites/demo /tmp/site/Retna.Ai
           (cd /tmp/site && python3 -m http.server 8765 &) && sleep 1
+          bash e2e/one_day.sh
           E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo.js
           NODE_PATH=/tmp/pw/node_modules node e2e/demo_update.js     # an old page right after a new version
       - name: The physician workspace of the demo
         run: |
           ln -sfn /tmp/sites/demo-workspace /tmp/site/Retna.Ai
           for s in demo_workspace.js demo_nextcard.js demo_rollover.js demo_shortcuts.js demo_sign_keys.js; do
-            E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node "e2e/$s"; done
+            bash e2e/one_day.sh; E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node "e2e/$s"; done
       - name: Speaking into the demo on a slow line (the real speech model)
-        run: E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_voice.js
+        run: bash e2e/one_day.sh; E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_voice.js
       - name: The visit assistant in the demo (pressed and spoken questions)
-        run: E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_assistant.js
+        run: bash e2e/one_day.sh; E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_assistant.js
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: e2e-screenshots, path: /tmp/shots }
@@ -168,6 +169,7 @@ jobs:
       - run: |
           mkdir -p /tmp/site && ln -s /tmp/sites/demo-workspace /tmp/site/Retna.Ai
           (cd /tmp/site && python3 -m http.server 8765 &) && sleep 1
+          bash e2e/one_day.sh
           E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_visits.js
       - if: failure()
         uses: actions/upload-artifact@v4
