@@ -1766,6 +1766,12 @@ RETURN_OF = ", ".join(f"(SELECT {x} FROM recalls r JOIN encounters e USING (enco
 INJECTED = "EXISTS (SELECT 1 FROM treatments t WHERE t.encounter_id = r.encounter_id AND t.code = '67028' AND t.removed_at IS NULL)"
 
 
+# The visit e that the doctor began on the day of booking a without the front desk's check-in, which would join the two (check_in).
+SEEN_WITHOUT_DESK = ("e.patient_id = a.patient_id AND e.provider_id = a.provider_id AND e.date_of_service = a.starts_at::date AND "
+                     "(e.status IN ('queued', 'in-progress') OR (e.status IN ('signed', 'billed') AND e.signed_at > a.created_at)) "
+                     "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id)")
+
+
 def _not_for_the_desk(user, rows: list[dict]) -> None:
     if user["role"] not in CLINICAL:
         for r in rows:
@@ -2156,6 +2162,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, user
         f"SELECT a.*, {RETURN_OF}, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
         "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, (SELECT full_name FROM users u WHERE u.user_id = a.provider_id) AS provider, "
         f"EXISTS (SELECT 1 FROM recalls r WHERE r.recall_id = a.recall_id AND {INJECTED}) AS injected, "
+        f"a.status = 'scheduled' AND EXISTS (SELECT 1 FROM encounters e WHERE {SEEN_WITHOUT_DESK}) AS visit_begun, "
         "el.active AS insurance_active, el.copay, payer_key(p.second_payer_id) AS second_payer, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "

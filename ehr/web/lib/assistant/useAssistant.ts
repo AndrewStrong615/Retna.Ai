@@ -55,7 +55,7 @@ export function forClinic(words: string): ClinicAsk | null {
 }
 export const lookAtClinic = (ask: ClinicAsk, here: string | null, page = false) => askClinic(ask, (path) => api(path), { me: claim("sub") ?? "", here, page, demo: DEMO });
 /** Typed, "next patient" and "open the schedule" are done at once, by the page's own way of leaving. Said or pressed, they wait for a press: a misheard word must not leave a patient. */
-export const goesBy = (ask: ClinicAsk, c: Clinic) => ((ask.go || ask.kind === "page") && c.by && c.go) || null;
+export const goesBy = (ask: ClinicAsk, c: Clinic) => (ask.go && c.by && c.go) || null;
 /** Called when "next patient" is asked: true while nothing was pressed or typed since. A slow answer never takes the page away from under the next question; its button is there. */
 export const untouched = () => {
   let still = true; const stop = () => { still = false; off(); }, on = ["keydown", "pointerdown", "input"], off = () => on.forEach((e) => removeEventListener(e, stop, true)), t = setTimeout(stop, 4000);
@@ -249,7 +249,8 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   };
   /** Typed into the box: a wording that is known is answered at once, everything else is looked up. The doctor sits at the screen, so nothing is said aloud. */
   const typing = useRef(false), ownOnly = useRef(false);      // while a typed question is answered; "Search this patient's record instead"
-  const type = (words: string, own = false) => { typing.current = true; ownOnly.current = own; try { typed(words); } finally { typing.current = ownOnly.current = false; } };
+  // again: the button "Try again" looks the answer up, it goes nowhere
+  const type = (words: string, own = false, again = false) => { typing.current = !again; ownOnly.current = own; try { typed(words); } finally { typing.current = ownOnly.current = false; } };
   const typed = (words: string) => {
     const t = words.trim(); if (!t || !now.current.can) return;
     setLeft((l) => (l?.why === "hand" ? l : null)); if (!muted.current) setNote("");      // what was said about the question before does not belong under this one; its words are in the text

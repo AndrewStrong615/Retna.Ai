@@ -153,7 +153,7 @@ const TITLE = { clinic: "", visit: "Last visit", exam: "Last exam", medicines: "
 /** The record that was asked for, below the line it was asked in. "Chart, close", Escape or the button closes it. The dictation goes on. */
 export function RecordSheet(p: { a: Helper; enc: any; close: () => void }) {
   const s = p.a.sheet!;
-  return s.show === "clinic" ? <ClinicSheet key={s.n} c={s.clinic} err={s.err} hide again={() => p.a.type(s.asked!)} own={{ name: p.enc.first_name, ask: () => p.a.type(s.asked!, true) }} close={p.close} /> : <Record {...p} />;
+  return s.show === "clinic" ? <ClinicSheet key={s.n} c={s.clinic} err={s.err} hide again={() => p.a.type(s.asked!, false, true)} own={{ name: p.enc.first_name, ask: () => p.a.type(s.asked!, true) }} close={p.close} /> : <Record {...p} />;
 }
 function Record({ a, enc, close }: { a: Helper; enc: any; close: () => void }) {
   const s = a.sheet!, { urls, get } = useLinks(), c = enc.context ?? {}, last = c.previous?.[0], doubt = unsure(enc);

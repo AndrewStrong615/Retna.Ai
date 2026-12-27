@@ -16,11 +16,11 @@ import "./encounter.css";
 const FIRST = 12, GO: Record<string, string> = { "/schedule": "Open the schedule", "/tasks": "Open Tasks", "/worklist": "Open Today", "/patients": "Open the patient search" };
 /** own: the same words, looked for in the record of the patient this stands beside. */
 export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: Clinic; err?: string; hide?: boolean; again: () => void; own?: { name: string; ask: () => void }; close: () => void }) {
-  const [names, setNames] = useState(!hide), [all, setAll] = useState(false), list = useRef<HTMLUListElement>(null), named = !!c?.rows.some((r) => r.name), open = names || !named;
-  const show = (f: () => void) => { f(); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); };      // the pressed button is gone: with the cursor nowhere the next letter would be a shortcut of the page
+  const [names, setNames] = useState(!hide), [all, setAll] = useState(false), list = useRef<HTMLUListElement>(null), named = !!c?.rows.some((r) => r.name), open = names || !named, title = c && ["free", "day"].includes(c.kind) ? "The clinic" : "The clinic, today";
+  const show = (f: () => void) => { f(); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); };      // the pressed button is gone
   return (
-    <section className="asheet clinic" role="region" aria-label="The clinic, today" data-testid="clinic-sheet" data-kind={c?.kind}>
-      <div className="head"><h2>The clinic, today {c && <span className="muted small">as of {clock(new Date(c.at).toISOString())}</span>}</h2><Round d={CLOSE} name="Close" onClick={close} data-testid="clinic-close" /></div>
+    <section className="asheet clinic" role="region" aria-label={title} onKeyDown={(e) => { if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault(); }} data-testid="clinic-sheet" data-kind={c?.kind}>
+      <div className="head"><h2>{title} {c && <span className="muted small">as of {clock(new Date(c.at).toISOString())}</span>}</h2><Round d={CLOSE} name="Close" onClick={close} data-testid="clinic-close" /></div>
       <TryAgain what="The clinic’s lists could not be looked up:" err={err ?? ""} again={again} />
       {!c && !err && <p className="muted">Loading…</p>}
       {c && <>{c.notes.map((x) => <p key={x} className="muted small" data-testid="clinic-note">{x}</p>)}
@@ -40,9 +40,9 @@ export type ClinicState = { n: number; words: string; ask: ClinicAsk; c?: Clinic
 export function useClinic(here: string | null, page = false) {
   const [x, setX] = useState<ClinicState>(null), n = useRef(0);
   useEffect(() => () => { n.current++; }, []);
-  const ask = (words: string, ask: ClinicAsk) => {
+  const ask = (words: string, ask: ClinicAsk, retry = false) => {
     const mine = ++n.current, put = (more: Partial<NonNullable<ClinicState>>) => whenFree(() => { if (n.current === mine) setX({ n: mine, words, ask, ...more }); });
-    setX({ n: mine, words, ask }); const still = untouched();
+    setX({ n: mine, words, ask }); const still = retry ? () => false : untouched();      // "Try again" looks the answer up, it goes nowhere
     return lookAtClinic(ask, here, page).then((c) => { if (n.current !== mine) return; put({ c }); const to = still() && goesBy(ask, c); if (to) leaveTo(to); }).catch((e) => put({ err: errText(e) }));
   };
   return { x, ask, close: () => { n.current++; setX(null); } };
@@ -51,7 +51,7 @@ export function ClinicAnswer({ a, hide, own, close }: { a: ReturnType<typeof use
   const { x } = a;
   return <><div className="sr" role="status" data-testid="clinic-said">{x ? x.c?.line ?? (x.err ? "" : "Looking for it…") : ""}</div>
     {x && <div className="askdrop" data-testid="clinic-answer">{x.c && <p className="ans" aria-hidden="true" data-testid="clinic-line">{x.c.line}</p>}<p className="q small">You asked: “{x.words}”</p>
-      <ClinicSheet key={x.n} c={x.c} err={x.err} hide={hide} own={own} again={() => a.ask(x.words, x.ask)} close={close} /></div>}</>;
+      <ClinicSheet key={x.n} c={x.c} err={x.err} hide={hide} own={own} again={() => a.ask(x.words, x.ask, true)} close={close} /></div>}</>;
 }
 
 /** On Today: for whoever has turned the assistant on in a visit. It never takes the cursor: N opens the next patient. */
