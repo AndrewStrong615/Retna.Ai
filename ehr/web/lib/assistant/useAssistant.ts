@@ -56,6 +56,12 @@ export function forClinic(words: string): ClinicAsk | null {
 export const lookAtClinic = (ask: ClinicAsk, here: string | null, page = false) => askClinic(ask, (path) => api(path), { me: claim("sub") ?? "", here, page, demo: DEMO });
 /** Typed, "next patient" and "open the schedule" are done at once, by the page's own way of leaving. Said or pressed, they wait for a press: a misheard word must not leave a patient. */
 export const goesBy = (ask: ClinicAsk, c: Clinic) => ((ask.go || ask.kind === "page") && c.by && c.go) || null;
+/** Called when "next patient" is asked: true while nothing was pressed or typed since. A slow answer never takes the page away from under the next question; its button is there. */
+export const untouched = () => {
+  let still = true; const stop = () => { still = false; off(); }, on = ["keydown", "pointerdown", "input"], off = () => on.forEach((e) => removeEventListener(e, stop, true)), t = setTimeout(stop, 4000);
+  setTimeout(() => still && on.forEach((e) => addEventListener(e, stop, true)));      // not the press that asked
+  return () => { const is = still; stop(); clearTimeout(t); return is; };
+};
 const LOOKING = "Looking for it…", HERE: Ask["what"][] = ["remind", "today", "missing"];      // HERE: about the visit on the screen, so not asked on the chart (AskChart.tsx)
 const EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes", NA: "eye not recorded" };
 /** What the look-up found, in one line. "Nothing" is said of the words, never of the patient. */
@@ -132,10 +138,10 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
       const mine = seq.current, asked = bare(q.words), clinic = q.ask || ownOnly.current ? null : clinicAsk(asked);
       if (clinic) {      // about the doctor's day, not about this patient: from the clinic's lists. Only the count is said here, the names stand behind a press (Clinic.tsx)
         if (!w.enc.encounter_id) { drop(); setSheet(null); return ["That is a question about the clinic. Please ask it by itself."]; }
-        const byHand = typing.current; setSheet({ show: "clinic", eye: null, asked, n: id });
+        const byHand = typing.current && untouched(); setSheet({ show: "clinic", eye: null, asked, n: id });
         lookAtClinic(clinic, w.enc.encounter_id).then((c) => {
           if (seq.current !== mine) return; setSheet({ show: "clinic", eye: null, asked, n: id, clinic: c }); change(id, [c.line]); speak([c.kind === "none" ? "look" : "on_screen"], fresh);
-          const to = byHand && goesBy(clinic, c); if (to) leaveTo(to);
+          const to = byHand && byHand() && goesBy(clinic, c); if (to) leaveTo(to);
         }).catch((x) => { if (seq.current === mine) { setSheet({ show: "clinic", eye: null, asked, n: id, err: errText(x) }); change(id, ["Could not be looked up."]); speak(["look"], fresh); } });
         return [LOOKING];
       }

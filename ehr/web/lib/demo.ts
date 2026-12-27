@@ -624,7 +624,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   const leftUnseen = (e: Row) => db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left") && !db.notes.some((n) => n.encounter_id === e.encounter_id);
   const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id] && !db.words?.[e.encounter_id]?.words && !held(e.encounter_id, "reminder").length;   // as the API: measured, a physician still has to look
-  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), dilation_time: db.findings[e.encounter_id]?.dilation_time ?? null, note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
+  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === (q.get("day") ?? today()) && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), dilation_time: db.findings[e.encounter_id]?.dilation_time ?? null, note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (path === "/diagnosis-codes") return ask("diagnosis-codes", body);
   if (path === "/billing-codes") return ask("billing-codes", {});
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()

@@ -78,6 +78,11 @@ const dayOf = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(
 
     // D3: next patient
     const next = await page.locator('[data-testid=next-patient]').getAttribute('href').catch(() => null); await ask('Who is next?'); check(/is marked urgent/.test(await text()), 'the urgent patient is next'); page.stay = true; await page.route('**/assistant-kept', (r) => (r.request().method() === 'PUT' ? r.abort() : r.continue())); await box.fill('remind me to call her daughter'); await box.press('Enter'); await page.getByTestId('reminder').waitFor();
+    // a slow answer never takes the page away from under the next question
+    await page.route('**/encounters', async (r) => { if (r.request().method() === 'GET') await new Promise((f) => setTimeout(f, 1500)); await r.continue(); });
+    const before3 = page.asked.length; await box.fill('next patient'); await box.press('Enter'); await page.waitForTimeout(200); await box.pressSequentially('why was'); await page.getByTestId('clinic-go').waitFor(); await page.waitForTimeout(500);
+    check(page.url().includes(E) && page.asked.length === before3 && await box.inputValue() === 'why was', 'typing went on meanwhile: the page stays, the button is there'); await page.unroute('**/encounters'); await box.fill('');
+    await ask('show the next one'); check(page.url().includes(E) && !await page.getByTestId('clinic-go').count(), '"show the next one" may be a scan: it leaves nobody');
     await box.fill('next patient'); await box.press('Enter'); await until(() => page.asked.length > 0, 'typed "next patient" with something unsaved: the page asks first'); check(page.url().includes(E), 'and stays when the doctor says so'); page.stay = false; await page.unroute('**/assistant-kept');
     await until(() => sql(`SELECT count(*) FROM assistant_kept WHERE encounter_id = '${E}' AND words IS NOT NULL`) === '1', 'the reminder is saved now'); await page.getByTestId('clinic-go').click(); await page.waitForURL((u) => u.search.includes(C)); check(!next || next.includes(C), 'the next patient, as in the sidebar');
     await page.getByTestId('dictation').waitFor(); await assistant(page, 'screen'); await page.getByTestId('ask-box').fill('open the schedule'); await page.getByTestId('ask-box').press('Enter'); await page.waitForURL(/schedule/); check(true, '"open the schedule" opens it');

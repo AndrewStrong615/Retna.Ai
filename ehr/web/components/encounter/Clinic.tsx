@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errText, leaveTo, role } from "@/lib/api";
 import { clinicAsk, type Clinic, type ClinicAsk, type Row } from "@/lib/assistant/clinic";
-import { goesBy, lookAtClinic, modeOf } from "@/lib/assistant/useAssistant";
+import { goesBy, lookAtClinic, untouched, modeOf } from "@/lib/assistant/useAssistant";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 import { clock } from "@/lib/time";
 import { whenFree } from "@/lib/urgent";
@@ -42,8 +42,8 @@ export function useClinic(here: string | null, page = false) {
   useEffect(() => () => { n.current++; }, []);
   const ask = (words: string, ask: ClinicAsk) => {
     const mine = ++n.current, put = (more: Partial<NonNullable<ClinicState>>) => whenFree(() => { if (n.current === mine) setX({ n: mine, words, ask, ...more }); });
-    setX({ n: mine, words, ask });
-    return lookAtClinic(ask, here, page).then((c) => { if (n.current !== mine) return; put({ c }); const to = goesBy(ask, c); if (to) leaveTo(to); }).catch((e) => put({ err: errText(e) }));
+    setX({ n: mine, words, ask }); const still = untouched();
+    return lookAtClinic(ask, here, page).then((c) => { if (n.current !== mine) return; put({ c }); const to = still() && goesBy(ask, c); if (to) leaveTo(to); }).catch((e) => put({ err: errText(e) }));
   };
   return { x, ask, close: () => { n.current++; setX(null); } };
 }
