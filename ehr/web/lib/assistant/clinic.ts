@@ -11,8 +11,8 @@ import { nextUrgent, say, waitsFirst } from "../urgent.ts";
 export type Kind = "next" | "waiting" | "dilated" | "today" | "urgent" | "unsigned" | "calls" | "unread" | "overdue" | "returns" | "injections" | "missed" | "tasks" | "free" | "day" | "seen" | "page" | "none";
 export type ClinicAsk = { kind: Kind; day?: string; edge?: "first" | "last"; part?: "morning" | "afternoon"; go?: boolean; page?: string };
 export type Row = { key: string; when?: string; name?: string; text: string; tag?: string; href: string; urgent?: boolean };
-/** go: where "next patient" leads; by: a typed "next patient" goes there at once (never to another doctor's patient). to: the page this list stands on. */
-export type Clinic = { kind: Kind; line: string; notes: string[]; rows: Row[]; at: number; go?: string; by?: boolean; to?: [string, string] };
+/** go: where "next patient" leads; by: a typed "next patient" goes there at once (never to another doctor's patient). to: the page this list stands on. other: about another day than today. */
+export type Clinic = { kind: Kind; line: string; notes: string[]; rows: Row[]; at: number; go?: string; by?: boolean; to?: [string, string]; other?: boolean };
 /** here: the visit on the screen, which is no answer to "who is next". page: asked on Today itself. demo: the public demo keeps no phone calls. */
 export type Where = { me: string; here?: string | null; page?: boolean; demo?: boolean; now?: number };
 
@@ -158,7 +158,7 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
   // "today" is the clinic's day, not this computer's; the lists that need no day do not wait for it
   const hours: Hours | null = ["none", "page", "next", "waiting", "dilated", "tasks"].includes(kind) ? null : await get("/clinic/hours"), ymd = (d: Date) => dayIn(d, hours?.time_zone), today = ymd(new Date(now));
   const mins = (s?: string | null) => (s ? Math.max(0, Math.round((now - new Date(s).getTime()) / 6e4)) : 0), mine = (x: any) => x.provider_id === me;
-  const out = (line: string, rows: Row[] = [], notes: (string | false | null | undefined | 0)[] = [], more: Partial<Clinic> = {}): Clinic => ({ kind, line, rows, notes: notes.filter((x): x is string => !!x), at, ...more });
+  const out = (line: string, rows: Row[] = [], notes: (string | false | null | undefined | 0)[] = [], more: Partial<Clinic> = {}): Clinic => ({ kind, line, rows, other: kind === "free" || (kind === "day" && (ask.day ?? "today") !== "today"), notes: notes.filter((x): x is string => !!x), at, ...more });
   const whose = (x: any) => (mine(x) ? undefined : x.provider ?? "another doctor");
   // the doctor's own first; the rest of the clinic behind them, named as such
   const own = <T>(rows: T[]) => [...rows.filter(mine), ...rows.filter((x) => !mine(x))], split = (rows: any[]) => ({ my: rows.filter(mine).length, others: rows.filter((x) => !mine(x)).length });

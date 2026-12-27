@@ -45,3 +45,21 @@ def test_the_days_list_says_when_the_drops_were_given_and_whether_a_note_is_begu
     assert env["client"].put(f"/encounters/{v}/findings", headers=h["technician"], json={"iop_od": 14}).status_code == 200
     row = next(x for x in env["client"].get("/encounters", headers=h["provider"]).json() if x["encounter_id"] == v)
     assert (row["status"], row["note_started"], row["dilation_time"]) == ("in-progress", False, None)      # measured is not written
+
+
+def test_a_booking_whose_visit_began_without_the_front_desk_says_so(env, h):
+    """The doctor saw the patient and the desk never checked them in: not a missed appointment. The same rule as at check-in."""
+    def booking(booked, signed=None, linked=False, days=0):
+        e = new_visit(env["client"], h)[0]
+        v = owner_rows(env, "UPDATE encounters SET date_of_service = date_of_service - 2 WHERE encounter_id = %s RETURNING *", e)[0]
+        at = dt.datetime.combine(v["date_of_service"], dt.time(10), dt.UTC)
+        if signed:
+            owner_rows(env, "UPDATE encounters SET status = 'signed', signed_at = %s WHERE encounter_id = %s RETURNING encounter_id", at + dt.timedelta(hours=signed), e)
+        sql = ("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, created_at, reason, status, encounter_id) VALUES (%s, %s, %s, %s, %s, 'Eylea OD', %s, %s) RETURNING appointment_id")
+        if linked:      # another booking of that day was checked in to this visit
+            owner_rows(env, sql, v["clinic_id"], v["patient_id"], v["provider_id"], at, at, "checked-in", e)
+        return str(owner_rows(env, sql, v["clinic_id"], v["patient_id"], v["provider_id"], at - dt.timedelta(days=days), at + dt.timedelta(hours=booked), "scheduled", None)[0]["appointment_id"])
+
+    want = {booking(-24): True, booking(-24, signed=1): True, booking(2, signed=1): False, booking(-24, linked=True): False, booking(-48, days=1): False}
+    rows = env["client"].get("/appointments?unresolved=true", headers=h["provider"]).json()
+    assert {r["appointment_id"]: r["visit_begun"] for r in rows if r["appointment_id"] in want} == want
