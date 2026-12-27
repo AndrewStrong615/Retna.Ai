@@ -1024,7 +1024,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
+    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]) + urgent.noted(lists["next_time"]), "pressure": goals,
             "next_time": next_time.shown(conn, e), "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -1198,7 +1198,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
         said, told = told_mod.again(said, told, old["transcript"], old["content"], wd["content"] if wd and wd["source_draft_version"] == old["version"] else None)
     t0 = time.perf_counter()
     while True:      # a pressed sentence whose row does not go with the rest of the note is read like any other sentence after all
-        text, told = told_mod.take(said, told)
+        text, told = told_mod.take(next_time.without(conn, encounter_id, said), told)
         masked = deid.mask(text, e["first_name"], e["last_name"], e["dob"])
         result = run_scribe(masked, baseline)
         if not (back := told_mod.unsure(result, told)):
@@ -1570,7 +1570,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                              "appointments WHERE encounter_id = %s AND status = 'checked-in') RETURNING recall_id", (encounter_id,)).fetchall()
     _late_booking_over(conn, user, *fulfilled, *(r["recall_id"] for r in left_open))
     _reminders_met(conn, user, pid)                                           # a diagnosis signed just now may be what one asks for
-    new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list}, told_mod.said(masked, pressed))      # the next visit's drug check reads only the chart
+    new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list, "next_time": next_time.spoken(conn, pid, encounter_id)}, told_mod.said(masked, pressed))      # the next visit's drug check reads only the chart
     for title, said, ask in said_risks.reminders(new_allergies, new_problems):
         # said again while the first reminder is open: that one stays, with its age
         if not conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Said again on ' || current_date || ': \u201c' || %s || '\u201d') WHERE patient_id = %s AND kind = 'clinical' "
@@ -2311,6 +2311,8 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
     if not a:
         raise HTTPException(409, "only a scheduled appointment can be marked no-show or cancelled, and only a "
                                  "checked-in one 'left without being seen'")
+    if body.status == "left":
+        next_time.visit_cancelled(conn, a["encounter_id"])
     calls.booking_over(conn, user, a, {"no-show": "The patient did not come to the appointment of ", "cancelled": "Cancelled: the appointment of ", "left": "The patient left without being seen: the appointment of "}[body.status] + calls._day(conn, a["starts_at"]) + ".")
     r = a["recall_id"] and conn.execute("SELECT status FROM recalls WHERE recall_id = %s FOR UPDATE",
                                         (a["recall_id"],)).fetchone()

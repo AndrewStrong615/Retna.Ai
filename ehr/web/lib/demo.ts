@@ -231,16 +231,18 @@ const signedNote = (db: Db, id: string) => db.notes.find((n) => n.encounter_id =
 const amendedBy = (db: Db, id: string) => db.notes.filter((n) => n.encounter_id === id && n.kind === "amendment");
 
 // ---- notes for the next visit (backend/app/next_time.py) ----
-const nextRows = (db: Db, pid: string) => (db.next ?? []).filter((n) => n.patient_id === pid && n.end_kind !== "taken back").map((n): Row => {
+const nextRows = (db: Db, pid: string) => (db.next ?? []).filter((n) => n.patient_id === pid && !["taken back", "said again"].includes(n.end_kind)).map((n): Row => {
   const at = (id?: string | null) => db.encounters.find((e) => e.encounter_id === id) ?? null, said = at(n.encounter_id)!;
   return { next_id: n.next_id, encounter_id: n.encounter_id, words: n.words, said_on: said.date_of_service, visit_status: said.status, by: n.by, written_at: n.written_at, again_on: at(n.again_encounter)?.date_of_service ?? null,
     ended_on: n.ended_at ? ymd(new Date(n.ended_at)) : null, ended_by_name: n.ended_by_name ?? null, end_kind: n.end_kind ?? null };
 });
+const bareWords = (s: string) => s.replace(/[.,;:!]+(?=\s|$)/g, " ").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 const OPEN_AGAIN = { ended_at: null, ended_encounter: null, ended_by_name: null, end_kind: null };
+const nobodySeen = (db: Db, visit: string) => { for (const n of db.next ?? []) { if (n.again_encounter === visit) n.again_encounter = null; if (n.ended_encounter === visit && n.end_kind === "done") Object.assign(n, OPEN_AGAIN); } };      // next_time.visit_cancelled
 function nextShown(db: Db, e: Row): Row[] {      // next_time.shown
   return nextRows(db, e.patient_id).flatMap((r) => {
     const n = db.next!.find((x) => x.next_id === r.next_id)!, base = n.again_encounter ?? n.encounter_id, day = r.again_on ?? r.said_on;
-    const place = n.ended_at ? (n.ended_encounter === e.encounter_id ? "done" : null) : base === e.encounter_id ? (n.again_encounter ? "later" : "kept")
+    const place = n.ended_at ? (n.ended_encounter === e.encounter_id ? "done" : null) : n.encounter_id === e.encounter_id ? "kept" : base === e.encounter_id ? "later"
       : ["queued", "in-progress"].includes(e.status) && day <= e.date_of_service ? "now" : null;
     return place ? [{ ...r, place }] : [];
   });
@@ -254,7 +256,8 @@ function visitOf(db: Db, e: Row, user: string) {
   const names = (k: string) => [...new Set([pt[k], ...before.map((c: Row) => c[k])])].join("\n");
   const notes = db.notes.filter((x) => x.encounter_id === e.encounter_id), draft = notes.filter((x) => x.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
   return { today: today(), user, encounter: { ...e, first_name: names("first_name"), last_name: names("last_name"), dob: pt.dob }, patient: { first_name: pt.first_name, last_name: pt.last_name, dob: pt.dob, phone: pt.phone }, corrections: before,
-    findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: tasksOf(db, pid), next_time: (db.next ?? []).filter((n) => n.patient_id === pid && !n.ended_at).map((n) => n.words),
+    findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: tasksOf(db, pid), next_time: (db.next ?? []).filter((n) => n.patient_id === pid && n.end_kind !== "taken back").map((n) => ({ words: n.words, here: n.encounter_id === e.encounter_id,
+      counts: !n.ended_at || (n.end_kind === "done" && db.encounters.some((x) => x.encounter_id === n.ended_encounter && ["queued", "in-progress"].includes(x.status))) })),
     // for "exam unchanged" (backend/app/unchanged.py: history)
     exams: earlierVisits(db, e).slice(0, 30).map((x) => ({ id: x.encounter_id, on: x.date_of_service, provider: "Dr. Demo Provider", findings: db.findings[x.encounter_id] ?? {}, note: signedNote(db, x.encounter_id),
       amended: amendedBy(db, x.encounter_id).filter((n) => !n.content.billing_codes && !n.content.glasses).map((n) => n.content.text ?? "") })),
@@ -625,6 +628,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     }
     const a = db.appointments.find((x) => x.appointment_id === p[1] && x.status === (body.status === "left" ? "checked-in" : "scheduled")) ?? fail("only a scheduled appointment can be marked no-show or cancelled", 409);
     if (body.status === "left" && db.notes.some((n) => n.encounter_id === a.encounter_id)) fail("the doctor has started this visit's note: it has to be finished and signed", 409);
+    if (body.status === "left" && a.encounter_id) nobodySeen(db, a.encounter_id);
     // As the API: a missed or cancelled appointment goes on the follow-up list.
     const r = db.recalls.find((x) => x.recall_id === a.recall_id && ["due", "scheduled"].includes(x.status));
     if (r) { r.status = "due"; lateOver(r); }
@@ -685,7 +689,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : []), ...(kept(p[1]).words ? ["dictated words"] : []), ...((n) => (n ? [n === 1 ? "a reminder" : `${n} reminders`] : []))(held(p[1], "reminder").length)];
     if (has.some((h) => !seen.includes(h))) { const message = `This visit already has ${has.join(", ")}.`; fail(message, 409, { code: "has_content", message, has }); }
     keep(p[1], ""); delete db.kept?.[p[1]];
-    for (const n of db.next ?? []) if (n.ended_encounter === p[1] && n.end_kind === "done") Object.assign(n, OPEN_AGAIN);
+    nobodySeen(db, p[1]);
     Object.assign(e, { status: "cancelled", cancelled_at: now(), cancel_reason: reason, cancelled_by_name: "Dr. Demo Provider" });
     const a = db.appointments.find((x) => x.encounter_id === p[1] && x.status === "checked-in");
     if (a) Object.assign(a, { status: "scheduled", encounter_id: null });
@@ -736,29 +740,33 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (p[2] === "listen" || p[2] === "told" || p[2] === "recap" || p[2] === "look-up" || p[2] === "over-time") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
   if (p[2] === "next-time") {      // "remind me next visit to do gonioscopy" (backend/app/next_time.py)
     openEnc(p[1]);
-    const e = enc(p[1]), all = (db.next ??= []), words = String(body.words ?? "").trim(), was = all.find((n) => n.next_id === body.next_id), open = all.filter((n) => n.patient_id === e.patient_id && !n.ended_at), bare = (s: string) => s.replace(/[^\p{L}\p{N}]+/gu, " ").trim().toLowerCase();
+    const said = String(body.said ?? ""), text: string | null = said ? await ask("next-cut", { said, words: String(body.words ?? "").trim() }, p[1]) : null;      // first: an answer of the engine reads the data again
+    const e = enc(p[1]), all = (db.next ??= []), words = String(body.words ?? "").trim(), was = all.find((n) => n.next_id === body.next_id), open = all.filter((n) => n.patient_id === e.patient_id && !n.ended_at), same = open.filter((n) => bareWords(n.words) === bareWords(words));
     if (words.length < 2 || words.length > 500) fail("words: 2 to 500 letters", 422);
-    const same = open.find((n) => bare(n.words) === bare(words));
     if (was) { if (was.encounter_id !== p[1] || was.words !== words) fail("Something else is kept under this number.", 409); }
-    else if (same) { if (same.encounter_id !== p[1]) same.again_encounter = p[1]; }
-    else if (open.length >= 6) { const message = "6 notes for the next visit are open for this patient already. Press Done on one that is over, then keep this one."; fail(message, 409, { code: "too_many", message }); }
-    else all.push({ next_id: body.next_id, patient_id: e.patient_id, encounter_id: p[1], words, by: "Dr. Demo Provider", written_at: now(), ended_at: null });
-    return done({ next_time: nextShown(db, e) });
+    else if (same.some((n) => n.encounter_id === p[1])) { /* kept here already */ }
+    else if (open.length - same.length >= 6) { const message = "6 notes for the next visit are open for this patient already. Press Done on one that is over, then keep this one."; fail(message, 409, { code: "too_many", message }); }
+    else {
+      all.push({ next_id: body.next_id, patient_id: e.patient_id, encounter_id: p[1], words, by: "Dr. Demo Provider", written_at: now(), ended_at: null });
+      for (const n of same) Object.assign(n, { ended_at: now(), ended_encounter: p[1], end_kind: "said again" });
+    }
+    return done({ next_time: nextShown(db, e), text: text === said ? null : text });
   }
   if (p[0] === "next-time") {
     need(role, "provider", "technician", "admin");
     const it = () => (db.next ?? []).find((x) => x.next_id === p[1]) ?? fail("note not found", 404); let n = it(); const e = body.encounter_id ? enc(body.encounter_id) : null, act = body.do, end = (kind: string) => Object.assign(n, { ended_at: now(), ended_encounter: e?.encounter_id ?? null, ended_by_name: USERS.find((u) => u.role === role)!.full_name, end_kind: kind });
     if (e && e.patient_id !== n.patient_id) fail("This note belongs to another patient. Reload the page.", 409);
-    if (e?.status === "cancelled") fail("this visit was cancelled", 409);
+    if (e && !["queued", "in-progress"].includes(e.status)) fail(e.status === "cancelled" ? "this visit was cancelled" : "encounter already signed", 409);
     if (act === "done" && !n.ended_at) {
       const none = db.encounters.find((x) => x.encounter_id === n.encounter_id)!;      // an allergy that was only said in it is not forgotten
-      for (const [title, detail] of await ask("next-done", { words: n.words }, undefined, {}, none)) if (!db.tasks.some((t) => t.patient_id === n.patient_id && t.kind === "clinical" && t.title === title && t.status === "open")) task(db, n.patient_id, n.encounter_id, "clinical", title, null, "technician", null, detail);
+      for (const [title, detail] of await ask("next-done", { words: n.words }, undefined, {}, none)) if (!db.tasks.some((t) => t.patient_id === n.patient_id && t.kind === "clinical" && t.title === title && (t.status === "open" || t.created_at >= n.written_at))) task(db, n.patient_id, n.encounter_id, "clinical", title, null, "technician", null, detail);
       n = it(); end("done");      // read again: the check took a moment
     } else if (act === "take back" && n.end_kind !== "taken back") {
       if (role !== "provider" || n.encounter_id !== e?.encounter_id) fail("Only the physician can take it back, at the visit at which it was said. Press Done instead.", 403);
       if (n.ended_at) fail("Somebody has pressed Done on this note already.", 409);
       end("taken back");
-    } else if (act === "open" && n.ended_at) { if (n.end_kind === "taken back") fail("This note was taken back. Say it again to keep it.", 409); Object.assign(n, OPEN_AGAIN); }
+      for (const x of db.next ?? []) if (x.ended_encounter === e!.encounter_id && x.end_kind === "said again" && bareWords(x.words) === bareWords(n.words)) Object.assign(x, OPEN_AGAIN);
+    } else if (act === "open" && n.ended_at) { if (n.end_kind === "taken back") fail("This note was taken back. Say it again to keep it.", 409); if (n.end_kind === "said again") fail("The same words were said again since, and that note counts now.", 409); Object.assign(n, OPEN_AGAIN); }
     else if (act === "open" && e && n.again_encounter === e.encounter_id) n.again_encounter = null;
     else if (act === "again") {
       if (!e) fail("Only at a visit can it be put off to the next one.", 409);

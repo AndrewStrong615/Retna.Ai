@@ -187,8 +187,8 @@ export default function Intake() {
       {enc.status === "cancelled" && <CancelledView enc={enc} />}
       <Msg m={msg} />
       {/* "dilate him", "pressure before drops": the doctor's words from last time are often the technician's work */}
-      {(enc.context.next_time ?? []).length > 0 && <div className="ws askchart" style={{ marginBottom: 14 }}><NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={false} off={locked}
-        change={(rows) => { sent.current++; setEnc((old: any) => old && { ...old, context: { ...old.context, next_time: rows } }); }} /></div>}
+      {(enc.context.next_time ?? []).length > 0 && <div className="ws askchart" style={{ marginBottom: 14 }}><NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={false} off={locked} reload={load}
+        change={(rows) => { setEnc((old: any) => old && { ...old, context: { ...old.context, next_time: rows } }); void load(); }} /></div>}
       {orders.length > 0 && (
         <div className="callout" style={{ marginBottom: 14 }}><b>Orders still open from earlier visits. Check them while the patient is here.</b>
           {orders.map((t: any) => <div key={t.task_id}>{t.title} {EYE(t.eye)} <span className="src">ordered {day(t.created_at)}{t.due_on ? ` · look again ${t.due_on}` : ""}{t.detail ? ` · ${t.detail}` : ""}</span></div>)}

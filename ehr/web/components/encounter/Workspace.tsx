@@ -120,7 +120,7 @@ function Inner({ id }: { id: string }) {
   const { enc } = w, phase = phaseOf(w, dict);
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
   // questions about the draft and, once the middle belongs to the note, what came before. Everything is on the page exactly once.
-  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} top={<><NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={w.provider} off={enc.status === "cancelled"} change={(rows) => w.setNextTime(id, rows)} />
+  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} top={<><NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={w.provider} off={!w.open} change={(rows) => w.setNextTime(id, rows)} reload={w.refreshChart} />
     {!draft && helper.can && helper.mode !== "off" && enc.provider_id === claim("sub") && <Recap enc={enc} />}</>} />;
   // why nothing that was said may stand as the read of a scan right now (components/ScanReads.tsx notCurrent)
   const scanWait = dict.pending || !!finishing || w.gen.status === "processing" ? "What you say about these scans appears here once the note is made."

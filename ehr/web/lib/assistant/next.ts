@@ -1,38 +1,76 @@
 // "Remind me next visit to do gonioscopy": words for the next visit of this patient (backend/app/next_time.py). They are kept as they were said and never interpreted; one press keeps them.
-// Pure (e2e/assistant_unit.mjs). Only whole known openings count: a question about the record ("next visit when?", "what did we plan for next time?"), a booking ("next visit in 6 weeks")
-// and today's reminders ("remind me before she leaves") are none, and what is in doubt stays what it was.
+// Pure (e2e/assistant_unit.mjs). Only whole known openings count, and only for ONE thing: a question about the record ("next visit when?"), a booking ("next visit in 6 weeks"), today's reminders
+// ("remind me before she leaves"), and a sentence that also holds something for today ("next time check the angle, and refill latanoprost") are none. What is in doubt stays what it was.
 
 const AWAY = "(?:visit|time|appointment|appt|follow[- ]?up(?: visit)?|exam|check[- ]?up)", WHO = "(?:she|he|they|the patient|this patient|pt)", THE = "(?:the|her|his|their|this patient'?s|the patient'?s|our)";
 /** "next time", "at the next visit", "next time she comes in" */
-const NEXT = `(?:next time ${WHO}(?:(?:'s|'re| is| are) (?:back(?: here)?|here|in(?: the (?:clinic|office))?|seen)| comes?(?: back)?(?: in| here)?| returns?)|(?:(?:at|on|during|for|in) (?:${THE} )?|on )?next ${AWAY}(?: (?:around|here))?)`;
-const POLITE = "(?:(?:please|also|and|so|ok(?:ay)?|oh|um+|well|now|then|can you|could you|will you|would you|you can|i (?:want|need) you to|i(?:'d| would) like you to)[ ,]+)*";
-const MIND = "(?:remind (?:me|us)|(?:do(?:n't| not)|never) (?:let (?:me|us) )?forget|(?:set|make|add|create|put)(?: me)? (?:a |another )?reminder|(?:make|leave|take|add) (?:me )?(?:a |another )?note|note(?: to (?:self|myself))?|reminder|remember)";
-// what is done or meant for that day. A thing of the record is none: "next time point", "next visit date", "next visit OCT results"
-const DO = "(?:check|recheck|re-check|double[- ]check|look|dilate|undilated|do|redo|don't|do not|never|no|not|always|please|get|take|order|repeat|run|ask|discuss|talk|consider|think|try|start|restart|stop|hold|continue|add|switch|change|increase|decrease|reduce|taper|measure|remeasure|refract|test|retest|examine|compare|review|remove|inject|treat|schedule|offer|see|have|let|tell|show|give|bring|use|skip|avoid|begin|make|set|send|refer|put|confirm|verify|remind|watch|explain|address|perform|plan|print|call|go|keep|leave|place|pull|wait|if|unless|only|first|when|before|after|both)";
-const MODAL = "(?:should|needs?|has to|have to|must|will|'ll|would|'d|wants?|may|might|can|could|is|are|was|gets?)", THEY = `(?:i|we|she|he|they|the patient|pt|you|it|${THE} [a-z]+(?: [a-z]+)?)`;
-const rx = (s: string) => new RegExp(s, "i");
-const X = rx(`^(?:${DO}\\b(?!:)|${THEY} ?${MODAL}\\b|(?:i|we) (?:want|need|plan)\\b)`);
-const BY_MIND = rx(`^${POLITE}(?:${MIND}|for) ?[,:]? ?(?:(?:to do |to )?(?=${NEXT}))${NEXT}\\b ?(?:[-\\u2013,:.] ?)*(?:(?:to|that) )?`), BY_NEXT = rx(`^${POLITE}${NEXT}\\b[ ,:-]*(?:${POLITE}${MIND} (?:to |that )?)?`), MIND_X = rx(`^${POLITE}${MIND} ?[,:]? ?(?:(?:to|that) )?(?=[a-z])`);
-const IN_IT = rx(`(?<!\\b(?:book|schedule|make|cancel|move|confirm|the|her|his|their|when|for the|of|about|until|before|after|plan|date) )\\b${NEXT}(?=$|[ ]?[,.;]|\\s(?:because|since|if|unless|when|and|but|in case)\\b)`), AT_END = rx(`[ ,]+${NEXT}$`);
-const REMEMBER = rx(`^${POLITE}remember(?: that)?,? (?=(?:${WHO}|her|his|their|we|i|mom|dad|(?:the|his|her) [a-z]+)\\b)`), SAYS = /\b(?:is|are|was|has|had|have|does|do|did|gets?|needs?|wants?|hates?|likes?|prefers?|cannot|can(?:'t|not)?|will|won't|must|should|speaks?|hears?|lives?|takes?|uses?|refus(?:es|ed)|declin(?:es|ed)|faint(?:s|ed)?|reacts?|reacted|responds?|responded|doesn't|didn't|isn't|wasn't|hasn't|\w+s)\b/i;
-const IF = rx(`^${POLITE}if\\b.{3,}?\\b${NEXT}\\b,? ?(?:then )?\\S.{2,}$`);
-const ASKS = rx(`^(?:what|when|which|who|whose|why|how|where|whether|did|does|was|were|has|had|(?:is|are|do|can|should|will|could) (?:${WHO}|we|i|you|there|the|her|his|it)\\b)`);
+const NEXT = `(?:(?:when ${WHO} comes? back )?next time ${WHO}(?:(?:'s|'re| is| are) (?:back(?: here)?|here|in(?: the (?:clinic|office))?|seen)| comes?(?: back)?(?: in| here)?| returns?)|(?:when ${WHO} comes? back )?(?:(?:at|on|during|for|in) (?:${THE} )?|on )?next ${AWAY}(?: (?:around|here))?|\\bnv\\b)`;
+const POLITE = "(?:(?:please|also|and|so|ok(?:ay)?|oh|u+m+|u+h+|well|now|then|hey|can you|could you|will you|would you|you can|i (?:want|need) you to|i(?:'d| would) like you to)[ ,]+)*";
+const MIND = "(?:remind (?:me|us)|(?:do(?:n't| not)|never) (?:let (?:me|us) )?forget|(?:set|make|add|create|put)(?: me)? (?:a |another )?reminder|(?:make|leave|take|add|put) (?:me )?(?:a |another )?note|note(?: to (?:self|myself))?|reminder|remember)";
+const rx = (s: string, f = "i") => new RegExp(s, f);
+const N = "(?:\\d+(?:\\s?(?:-|to|or)\\s?\\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:a )?(?:few|couple(?: of)?)|several)", UNIT = "(?:minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)";
+/** Today, a day or a stretch of time of its own, something to be booked or sent: then the sentence is not (only) about what to do at the next visit. */
+const OTHER = rx(`\\b(?:today|tonight|tomorrow|now|right away|immediately|stat|asap|this (?:visit|time|week|month|morning|afternoon|evening)|in the (?:meantime|morning)|before (?:${WHO}|we|i) (?:leaves?|go(?:es)?|sign|finish)|at the end|(?:until|before|by|till) (?:after )?(?:${THE} )?next ${AWAY}|${N}[ -]${UNIT}\\b(?! (?:ago|old|later|earlier|apart|post))|(?:the end of the|every|next|first) (?:week|month|year)|every (?:visit|time)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:in|on|by|until|for|before|early|late|of) (?:january|february|march|april|may|june|july|august|september|october|november|december)|as needed|if needed|when needed|same interval|first available|waiting|books?|booked|schedul\\w+|reschedul\\w+|refills?|prescri\\w+|samples|prior auth\\w*|consent form|letter)\\b`);
+const DOSE = /\b(?:(?:once|twice|times) (?:a|per) day|daily|hourly|every (?:\w+ )?hours?|at (?:night|bedtime)|nightly|bid|tid|qid|qhs)\b/i;
+/** A second thing in the same breath that is done now as often as then. Behind "if ..." it is what the condition is for. */
+const SECOND = /(?:[,;]|\band\b|\bthen\b|\bbut\b)\s*(?:(?:and|then|also|please|but)\s+)*(?:order|start|restart|stop|hold|continue|return|refer|call|send|tell|give)\b/i;
+/** What is no thing to do: "next visit plan", "next time slot", "next visit OCT results". */
+const THING = /\b(?:results?|status|notes?|plans?|dates?|reasons?|slots?|orders?|due|sheet|policy|systems|confirm|when|with (?:dr|daughter|retina|results)\b.*|if worse)$/i;
+const ASKS = rx(`^(?:what|when(?! ${WHO}(?:'s| is| comes?))|which|who|whose|why|how|where|whether|did|does|was|were|has|had|(?:is|are|do|can|should|will|could) (?:${WHO}|we|i|you|there|the|her|his|it)\\b|if (?:we|i|${WHO}) (?:planned|said|did|had|have|has|ever)\\b|(?:of|about) ${THE} (?:plan|next|last)\\b)`);
+
+// what is done or meant for that day
+const TESTS = "(?:gonio\\w*|dfe|dilated exam|undilated|hvf|visual field|field|oct|photos?|pachy\\w*|refraction|topography|schirmer\\w*|pressure (?:by|before|with|on)|no dilation|extra)";
+const DO = `(?:check|recheck|re-check|double[- ]check|look|dilate|do|redo|don't|do not|never|not|always|please|no|get|take|order|repeat|run|ask|discuss|talk|consider|think|try|start|restart|stop|add|switch|change|increase|decrease|reduce|taper|measure|remeasure|refract|examine|compare|review|remove|pull|inject|treat|offer|see|have|let|let's|tell|show|give|bring|use|skip|avoid|begin|make sure|refer|put|confirm|verify|watch|explain|address|perform|plan (?:for|on)|place|decide|rule out|focus|evaluate|revisit|${TESTS})`;
+const MODAL = "(?:should|needs?|has to|have to|must|will|'ll|would|'d|wants?|may|might|can|could|is|are|gets?)", THEY = `(?:i|we|${WHO}|you|it|${THE} [a-z]+(?: [a-z]+)?)`;
+const X = rx(`^(?:${DO}\\b(?!:)|if .{8,}|when ${WHO}\\b.{8,}|after the (?:drops|dilation)\\b.{6,}|only (?:the )?(?:right|left)\\b|${THEY} ?${MODAL}\\b|(?:i|we) (?:want|need|plan|do)\\b)`);
+/** "next time the pressure is up, add timolol", "next time or the one after": without "next time" it would say something else */
+const WHOLE = rx(`^(?:or|and|but|unless)\\b|^(?:${THE} [a-z]+(?: [a-z]+)? (?:is|are|was|looks?|goes)|(?:we|i|you|${WHO}) (?!${MODAL}\\b)[a-z]+)\\b.*(?:, ?|\\bto )${DO}\\b`);
+const BAD_FIRST = rx(`^(?:(?:please|also|we|i|${WHO}) )*(?:continue|return|come|see (?:her|him|them|me|you)|refill|cancel|move|call|send|wait|leave|keep|push|extend|make it|change to|order status|review of|test|go|get (?:him|her|them) in|get done|(?:have|bring) (?:him|her|them) (?:back|come(?! fasting))|see (?:retina|cornea|glaucoma|dr|the (?:retina|cornea|glaucoma)|optom\\w+)|bill|no show|always (?!${DO}))\\b|^(?:is|with|should be|will be)\\b`);
+
+const BY_MIND = rx(`^${POLITE}(?:${MIND}|for) ?[,:]? ?(?:to do )?(?=${NEXT})${NEXT}(?![a-z'])(?: ?[-\\u2013,:.])* ?(?:(?:to|that|about)(?= ) ?)?`), BY_NEXT = rx(`^${POLITE}${NEXT}(?![a-z'])(?: ?[-\\u2013,:])* ?(?:${POLITE}${MIND} (?:to |that )?)?${POLITE}`);
+const FRONT = rx(`^${POLITE}${MIND} ?[,:]? ?(?:(?:to|that|about) )?`);
+const IN_IT = rx(`(?<!\\b(?:book|schedule|make|cancel|move|confirm|the|her|his|their|when|for the|of|about|until|before|after|plan|date|than|not|or|and) )(?<![a-z'])${NEXT}(?=$| ?[,.;]| (?:because|since|if|unless|when|about|to|then|in case)\\b)`), AT_END = rx(`[ ,]+${NEXT}$`);
+/** Things done in the chair. "Remind me to tell her / order / book / call ... for next time" is meant for today. */
+const CHAIR = rx(`^(?:(?:check|recheck|re-check|double[- ]check|look|dilate|measure|remeasure|refract|discuss|talk|consider|think|try|examine|compare|review|avoid|skip|use|remove|pull|inject|stop|do|redo|repeat|take (?:a )?(?:photos?|pictures?)|show (?:her|him|them)|(?:ask|tell|talk to) (?:(?:her|him|them) )?(?:${NEXT} )?about|ask (?:(?:her|him|them) )?(?:if|whether)|don't(?! (?:let|forget))|do not(?! (?:let|forget))|not to|never to|no|test|${TESTS}|${THE} [a-z]+)\\b)`);
+const DRUG = rx(`^${POLITE}(?:add|start|stop|switch|change|increase|tell (?:her|him|them) about)\\b[^,;]*`);
+const REMEMBER = rx(`^${POLITE}remember(?: that)?,? (?=(?:${WHO}(?:'s|'re|'ll)?|her|his|their|mom|dad|(?:the|his|her) [a-z]+|(?:we|i) (?:agreed|promised|decided|talked|discussed|told|said|tried)|no|not to|never to)\\b)`);
+const SAYS = /\b(?:is|are|was|has|had|have|does|do|did|gets?|needs?|wants?|cannot|can(?:'t)?|will|won't|must|should|refus\w+|declin\w+|lost|fell|came|told|went|broke|threw|felt|\w{2,}ed|\w{3,}s)\b|'(?:s|re|ll|t)\b|^(?:no|not|never)\b/i;
+const WAITS = /\b(?:still|lab|call|outside|samples|forms?)\b/i;
+export const flat = (s: string) => s.replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim();
+const CANCELS = /^\W*(?:(?:no|sorry|actually|wait|oh|oops)\b[ ,.]*)*(?:never ?mind(?: that| it)?|cancel (?:it|that)|scratch (?:that|it)|forget (?:about )?(?:it|that)|take that back|delete that|don't keep (?:it|that))\W*$/i;
+/** "Never mind." right behind it: nothing is kept. */
+export const takenBack = (s: string) => CANCELS.test(flat(s));
 
 /** The words to keep, null when this is none of the known openings. */
 export function nextTime(sentence: string): string | null {
-  const t = sentence.replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim(); if (/\?$/.test(t)) return null;
-  const s = t.replace(/[\s.!,;:]+$/, "").replace(/[\s,]+(?:please|thanks|thank you)$/i, ""), text = (x: string) => { const r = x.replace(/^[\s,:.\-\u2013]+/, ""); return /[a-z].*[a-z]/i.test(r) && !ASKS.test(r) ? r : null; };
+  const t = flat(sentence); if (/\?$/.test(t) && !rx(`^(?:(?:please|also|and|ok(?:ay)?)[ ,]+)*(?:can|could|will|would) you (?:please )?${MIND}\\b`).test(t)) return null;
+  const s = t.replace(/[\s.!?,;:]+$/, "").replace(/[\s,]+(?:please|thanks|thank you)$/i, ""), rest = s.replace(/,? (?:but )?not (?:today|now|this time)\b/i, "");
+  if (OTHER.test(rest) || (SECOND.test(rest) && !/\bif\b/i.test(rest))) return null;
+  const text = (x: string) => { const r = x.replace(/^[\s,:.\-\u2013]+/, ""); return /[a-z].*[a-z]/i.test(r) && !ASKS.test(r) && !(THING.test(r) && !/\b(?:needs?|is|has|wants?)\b/i.test(r)) && !BAD_FIRST.test(r) ? r : null; }, body = s.replace(rx(`^${POLITE}`), "");
   let m: RegExpExecArray | null;
-  if (IF.test(s)) return s.replace(rx(`^${POLITE}`), "");      // the whole of it: the condition is part of what is meant
-  if ((m = BY_MIND.exec(s))) return /^for\b/i.test(s.replace(rx(`^${POLITE}`), "")) && !/[:,]\s*$/.test(m[0]) && !X.test(s.slice(m[0].length)) ? null : text(s.slice(m[0].length));
-  if ((m = BY_NEXT.exec(s))) { const r = s.slice(m[0].length); return X.test(r) || rx(`${MIND} (?:to |that )?$`).test(m[0]) ? text(r) : null; }
-  if ((m = MIND_X.exec(s))) { const r = s.slice(m[0].length); if (IN_IT.test(r) && !/^(?:of|about|what|when|which|who|why|how|where|whether)\b/i.test(r)) return text(r.replace(AT_END, "")); }
-  if ((m = REMEMBER.exec(s))) { const r = s.slice(m[0].length); return SAYS.test(r) ? text(r) : null; }
+  if (/^if\b/i.test(body)) return rx(`^if (?:${NEXT} |[^,]{3,}?${IN_IT.source})`).test(body) || (IN_IT.test(body) && AT_END.test(body)) ? (/^(?:[^,]*\b(?:calls?|gets worse)\b)/i.test(body) || DOSE.test(body) ? null : body) : null;      // the whole of it: the condition is part of what is meant
+  if ((m = BY_MIND.exec(s))) {
+    const r = s.slice(m[0].length); if (/^for\b/i.test(body) && !/[:,]\s*$/.test(m[0]) && !X.test(r)) return null;
+    return WHOLE.test(r) && !/(?:[:,]|\b(?:to|that|about)) ?$/i.test(m[0]) ? text(s.slice(rx(NEXT).exec(s)!.index)) : text(r);
+  }
+  if ((m = BY_NEXT.exec(s))) {
+    const r = s.slice(m[0].length); if (DOSE.test(r)) return null;
+    if (WHOLE.test(r)) return text(r) && body;
+    return (X.test(r) && (/\s/.test(r) || /^(?:dilate|refract|gonio\w*|dfe|pachy\w*|undilated)$/i.test(r))) || /:\s*$/.test(m[0]) || rx(`${MIND} (?:to |that )?$`).test(m[0]) ? text(r) : null;
+  }
+  const one = !/[,;:]|\b(?:and|then|but)\b/i.test(s.slice(FRONT.exec(s)?.[0].length ?? 0).replace(/, (?:it|that|there|she|he|they) (?:is|was|were|has|had|looks?|looked|seems?|seemed|did|does|gets?|got|cannot|can't)\b[^,;]*$/i, ""));      // one thing: with "and next time" nobody knows what belongs to that day
+  if ((m = FRONT.exec(s)) && one) { const r = s.slice(m[0].length); if (IN_IT.test(r) && CHAIR.test(r)) return text(r.replace(AT_END, "")); }
+  if ((m = REMEMBER.exec(s)) && !IN_IT.test(s)) { const r = s.slice(m[0].length); return SAYS.test(r) && !WAITS.test(r) ? text(r) : null; }
+  if (DRUG.test(s) && one && IN_IT.test(s) && !DOSE.test(s)) return text(/\b(?:if|when)\b/i.test(body) ? body : body.replace(AT_END, ""));
   return null;
 }
-// said the other way round, "check the angle next time": only what surely is something to do, and only when it is no order (doing.ts asks this last)
-const AFTER = rx(`^${POLITE}(?:check|recheck|re-check|double[- ]check|look|dilate|don't|do not|measure|remeasure|refract|ask|discuss|talk|consider|try|examine|compare|avoid|skip|use|do gonio\\w*|remeasure)\\b.*[ ,]${NEXT}$`);
+/** Said the other way round, "check the angle next time": only one thing that is done in the chair, and only when it is no order (doing.ts asks this last). */
 export function nextTimeLast(sentence: string): string | null {
-  const s = sentence.replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim(); if (/\?$/.test(s)) return null;
-  const t = s.replace(/[\s.!]+$/, ""); return AFTER.test(t) && IN_IT.test(t) ? t.replace(AT_END, "").replace(rx(`^${POLITE}`), "") : null;
+  const t = flat(sentence); if (/\?$/.test(t)) return null;
+  const s = t.replace(/[\s.!]+$/, "").replace(rx(`^${POLITE}`), "");
+  return !OTHER.test(s) && !DOSE.test(s) && !/[,;:]|\b(?:and|then|but)\b/i.test(s) && CHAIR.test(s) && !/^(?:the|her|his|their|no|not to|never to)\b/i.test(s) && IN_IT.test(s) && !THING.test(s) ? s.replace(AT_END, "") : null;
 }
+/** "Remind me next visit." and then, after a breath, "To do gonioscopy.": the opening alone. */
+export const opens = (s: string) => { const t = flat(s).replace(/[\s.,:;]+$/, "") + " "; return [BY_MIND, BY_NEXT, rx(`^${POLITE}${MIND} $`)].some((re) => re.exec(t)?.[0].length === t.length); };
+/** Said right behind it and perhaps about it: "Sorry, left eye.", "Unless the field is stable.", "Both eyes." The line shows it, so that nobody keeps the words without it. */
+export const goesOn = (s: string) => /^\W*(?:(?:no|not|sorry|actually|wait|oops|correction|i mean|make that|rather|unless|only|if|and|or|but|because)\b|(?:in |for )?(?:the )?(?:right|left|both)(?: eyes?)?\W*$|o[dsu]\W*$)/i.test(flat(s));

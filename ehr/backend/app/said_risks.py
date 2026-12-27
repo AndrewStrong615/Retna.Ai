@@ -524,7 +524,14 @@ def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
     new, found = _not_on_chart(lists, text)
     for words in lists.get("next_time") or ():
         more, ill = _not_on_chart(lists, words)
-        new += [a for a in more if a["allergy_id"] not in {x["allergy_id"] for x in new}]
+        for x in more + ill:
+            x["in_note"] = True
+        for a in more:
+            same = next((x for x in new if x["allergy_id"] == a["allergy_id"]), None)
+            if same is None:
+                new.append(a)
+            elif same.get("kin") and not a.get("kin"):         # "his wife is allergic to sulfa" today says nothing about his own
+                new[new.index(same)] = a
         for p in ill:
             same = next((x for x in found if x["problem_id"] == p["problem_id"]), None)
             if same is None:

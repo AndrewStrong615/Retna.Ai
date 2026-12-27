@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { acuity, agoClips, answer, dateClips, heardSoFar, shortClips } from '../lib/assistant/answer.ts';
 import { allPassed, asksIn, bare, endsAsking, eyeAlone, freely, hangs, other, passed, plainly, plainPassed, questions, read, replied, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
-import { cannot, doing, instructions, onlyEye, spokenTo, stillAsks, withEye } from '../lib/assistant/doing.ts';
+import { cannot, doing, instructions, noted, onlyEye, spokenTo, stillAsks, withEye } from '../lib/assistant/doing.ts';
 import { judge, norm, own } from '../lib/assistant/own.ts';
 import { ended, gap, heard, joined, otherEye } from '../lib/assistant/press.ts';
 import { nextTime } from '../lib/assistant/next.ts';
@@ -257,6 +257,19 @@ eq(eyeAlone('Left eye.'), 'Left eye.', 'an eye alone'); eq(eyeAlone('OD'), 'OD',
   // dictated: only behind "Chart", and the sentence stays in the text until the press
   for (const t of ['Cornea clear. Next time check the angle.', 'Plan: at the next visit, dilate him.', 'If the pressure is above 21 next time, add timolol.', 'Remember he is a poor responder to Avastin.']) { eq(spokenTo(t, ''), { text: t, does: [] }, 'dictation stays dictation: ' + t); eq(questions(t).length + (freely(t) ? 1 : 0), 0, 'and is no question: ' + t); }
   for (const t of ['Chart, remind me next visit to do gonioscopy.', 'Chart, next time check the angle.', 'Chart remind me next visit to do gonioscopy.', 'Chart, note for next time: he hates the chin rest.']) { const r = spokenTo('Cornea clear. ' + t + ' Lens clear.', ''); eq([r.does.length, !!r.does[0]?.next, r.text.includes(r.does[0]?.say), /chart/i.test(r.text), /^Cornea clear\. .* Lens clear\.$/.test(r.text)], [1, true, true, false, true], 'behind "Chart": ' + t); }
+  // the sentences of a reviewer: words on the right are what is kept; the others ask for something else, or are orders, reminders of today and dictation
+  const W = JSON.parse(readFileSync(new URL('../../backend/tests/next_time_wordings.json', import.meta.url)));
+  for (const [t, want] of W.kept) eq(kept(t), want, 'kept for the next visit: ' + t);
+  for (const t of W.other) eq(kept(t), null, 'not for the next visit: ' + t);
+  // plain dictation never loses or changes a word because of them
+  for (const t of [...W.kept.map((x) => x[0]), ...W.other]) for (const [f, b] of [['Cornea clear both eyes. ', ''], ['', ' Lens 2 plus right eye.']]) { const said = f + t.replace(/[.?!]*$/, '.') + b; eq(spokenTo(said, '').text, said, 'dictated: ' + said); }
+  // asked by a press while dictating: a finding beside it is no part of the note, and a word that takes it back does
+  const NOTES = ['Next time check the angle.', 'Remind me next visit to do gonioscopy.', 'At the next visit, dilate him.', 'Remember he is a steroid responder.', 'Note for next time: he hates the chin rest.', 'Remind me to repeat the field next visit.'];
+  const FOUND = ['Cornea clear both eyes.', 'Lens 2 plus nuclear sclerosis right eye.', 'Pressure 28 right eye, 16 left eye.', "Retinal tear at 10 o'clock right eye.", 'Disc hemorrhage left eye.', 'Macula flat both eyes.', 'She is allergic to sulfa.', 'Flashes since yesterday right eye.', 'Assessment: open angle glaucoma both eyes.', 'Vision 20/40 right, 20/60 left.'];
+  for (const n of NOTES) for (const f of FOUND) for (const t of [`${f} ${n}`, `${n} ${f}`]) { const r = noted(t); eq([r.does.length, r.does.some((d) => d.next.includes(f.slice(0, -1)))], [1, false], 'beside a finding: ' + t); eq(r.alone, false, 'something else was said: ' + t); }
+  for (const n of NOTES) for (const c of ['Never mind.', 'Cancel that.', 'Scratch that.']) { eq(noted(`${n} ${c}`).does.length, 0, 'taken back: ' + n + ' ' + c); const x = instructions(`${n} ${c}`); eq([x.does.length, x.off], [0, true], 'typed and taken back: ' + n + ' ' + c); }
+  // behind "Chart", with a correction: every word but "Chart" stays where it was said, so that "Sorry, left eye." never ends up behind the finding before it
+  for (const n of NOTES) for (const f of FOUND) for (const c of ['No, the left eye.', 'Sorry, left eye.', 'Never mind.', 'Actually, do it today.']) { const r = spokenTo(`${f} Chart, ${n[0].toLowerCase() + n.slice(1)} ${c}`, ''); eq(r.text.toLowerCase(), `${f} ${n} ${c}`.toLowerCase(), 'in its place: ' + r.text); }
 }
 // ---- a reminder: the doctor's own words, for this visit only. "|" in front of the words that are kept.
 for (const [t, want] of [['Remind me to check the angle again.', 'check the angle again'], ['Chart, remind me to call Dr. Kim', 'call Dr. Kim'], ["Don't let me forget to ask about her driving", 'ask about her driving'], ['Don\u2019t let me forget the drops', 'the drops'], ["Don't let me forget about the plugs", 'the plugs'], ["Don't forget to give her samples", 'give her samples'],

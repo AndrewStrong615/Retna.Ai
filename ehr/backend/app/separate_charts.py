@@ -177,6 +177,8 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         desk.append(clinical[-1])
     for x in next_time.separated(conn, (kept, other), at):
         clinical.append(f"Note for the next visit (\u201c{x['words']}\u201d) was ticked off or put off while the charts were one: it stands on {where[x['patient_id']]} again.")
+    for x in conn.execute("SELECT * FROM next_time_notes WHERE encounter_id = ANY(%s) AND end_kind IS DISTINCT FROM 'taken back' ORDER BY written_at", ([v["encounter_id"] for v in doubtful],)).fetchall():
+        clinical.append(f"Note for the next visit, said on {_on(conn, x['written_at'])} (\u201c{x['words']}\u201d): stands on {where[x['patient_id']]}. An allergy or a disease in it may be either patient's: ask both.")
     for s in since("imaging_studies", "study_id", "encounter_id IS NULL"):
         clinical.append(f"Images ({s['kind']}{_eye(s)}) filed on {_on(conn, s['created_at'])}: stand on {{kept}}.")
     for v in doubtful:

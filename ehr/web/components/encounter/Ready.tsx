@@ -12,5 +12,5 @@ export function Ready({ a, made, off, add }: { a: Helper; made: boolean; off: bo
     <span className="acts">{d.eye === "ask" ? (Object.keys(EYES) as Side[]).map((eye) => <button key={eye} className="mini" onClick={press(d.id, eye)} disabled={off || d.busy} aria-label={EYES[eye]}>{{ OD: "Right", OS: "Left", OU: "Both" }[eye]}</button>)
       : <button className="mini" onClick={press(d.id)} disabled={off || d.busy} data-testid="ready-add">{d.next ? "Keep for the next visit" : made ? "Add to the note" : "Add to your words"}</button>}
       {d.typed && d.drug && d.eye === "ask" && <button className="mini" onClick={press(d.id)} disabled={off || d.busy}>No eye</button>}
-      <button className="mini" onClick={(e) => { if (e.detail < 2) a.putAway(d.id); }} data-testid="ready-away">{d.next ? "Don’t keep" : d.typed ? "Don’t add" : "No eye"}</button></span></li>)}</ul>;
+      <button className="mini" onClick={(e) => { if (e.detail < 2) void a.putAway(d.id); }} disabled={d.busy} data-testid="ready-away">{d.next ? "Don’t keep" : d.typed ? "Don’t add" : "No eye"}</button></span></li>)}</ul>;
 }

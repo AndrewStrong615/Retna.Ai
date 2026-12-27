@@ -1,6 +1,7 @@
 -- "Remind me next visit to do gonioscopy" (app/next_time.py): what a physician wants to be told at this patient's next visit, word for word. It stands on the chart until a
 -- physician or a technician presses Done: signing, a cancelled visit or a missed appointment do not end it. Nothing interprets it, and it is no task: no due date, nobody's queue.
--- encounter_id: the visit at which it was said. With "Again next time" at a later visit, `again_encounter` is that visit: it stands on the first one that is neither.
+-- encounter_id: the visit at which it was said. The same words said again at a later visit are a row of their own and end the old one ('said again').
+-- With "Again next time" at a later visit, `again_encounter` is that visit: it stands on the first one that is neither.
 CREATE TABLE next_time_notes (
   next_id          uuid PRIMARY KEY,                       -- made by the page, so a save that arrives twice is one row
   clinic_id        uuid NOT NULL DEFAULT current_clinic(),
@@ -15,7 +16,7 @@ CREATE TABLE next_time_notes (
   ended_encounter  uuid,                                   -- the visit at which Done was pressed; NULL: on the chart, without a visit
   ended_by         uuid REFERENCES users,
   ended_at         timestamptz,
-  end_kind         text CHECK (end_kind IN ('done', 'taken back')),       -- taken back: it was never meant, or not for this patient
+  end_kind         text CHECK (end_kind IN ('done', 'taken back', 'said again')),       -- taken back: it was never meant, or not for this patient
   FOREIGN KEY (patient_id, clinic_id) REFERENCES patients (patient_id, clinic_id),
   FOREIGN KEY (encounter_id, clinic_id) REFERENCES encounters (encounter_id, clinic_id),
   FOREIGN KEY (again_encounter, clinic_id) REFERENCES encounters (encounter_id, clinic_id),
@@ -23,8 +24,10 @@ CREATE TABLE next_time_notes (
   CHECK ((again_at IS NULL) = (again_by IS NULL) AND (again_at IS NULL) = (again_encounter IS NULL)),
   CHECK ((ended_at IS NULL) = (ended_by IS NULL) AND (ended_at IS NULL) = (end_kind IS NULL) AND (ended_at IS NOT NULL OR ended_encounter IS NULL))
 );
-CREATE INDEX next_time_open ON next_time_notes (patient_id) WHERE ended_at IS NULL;
+CREATE INDEX next_time_patient ON next_time_notes (patient_id);
 CREATE INDEX next_time_visit ON next_time_notes (encounter_id);
+CREATE INDEX next_time_ended ON next_time_notes (ended_encounter);
+CREATE INDEX next_time_again ON next_time_notes (again_encounter);
 
 -- What was said, by whom and when never changes; Done can be taken back.
 CREATE FUNCTION next_time_locked() RETURNS trigger LANGUAGE plpgsql AS $$
