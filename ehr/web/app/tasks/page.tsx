@@ -162,6 +162,7 @@ export default function Tasks() {
             <div className="r">
               {t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span>
               {(t.kind === "follow-up" || t.title.startsWith("Call the patient: come")) && <button className="mini" aria-label={`Book ${t.last_name}, ${t.first_name}`} onClick={() => go(t.call_id ? `/schedule?call=${t.call_id}&task=${t.task_id}` : "/schedule")}>Book</button>}
+              {t.paper_id && <button className="primary mini" aria-label={`Open the paper of ${t.last_name}, ${t.first_name}`} onClick={() => go(`/paper?id=${t.paper_id}`)}>Open paper</button>}
               {t.letter_id && <button className="primary mini" aria-label={`Open the letter of ${t.last_name}, ${t.first_name}`} onClick={() => go(`/letter?id=${t.letter_id}`)}>Open letter</button>}
               {t.title.startsWith("Take-home page is out of date") && <button className="primary mini" aria-label={`Open the take-home page of ${t.last_name}, ${t.first_name}`} onClick={() => go(`/summary?id=${t.encounter_id}`)}>Open page</button>}
               {t.kind === "claim-rejected" && <button className="mini" onClick={() => go("/claims")}>Claims</button>}

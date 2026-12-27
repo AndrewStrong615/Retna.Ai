@@ -46,6 +46,9 @@ POLICY = {
     ("POST", "/patients/{patient_id}/iop-target"): {"provider"},             # the target pressure: test_pressure
     ("GET", "/letters/{letter_id}"): FRONT,                       # the front desk prints it: test_letters
     ("POST", "/letters/{letter_id}/sent"): FRONT,
+    ("GET", "/papers/{paper_id}"): FRONT,                         # a note for work, or the facts for the insurer: test_papers
+    ("POST", "/papers/{paper_id}/told"): FRONT,
+    ("POST", "/papers/{paper_id}/given"): FRONT,
     ("GET", "/encounters/{encounter_id}/summary"): FRONT,         # the page the patient takes home: test_summary
     ("POST", "/encounters/{encounter_id}/summary/printed"): FRONT,
     ("GET", "/patients/{patient_id}/record-copies"): FRONT,       # a copy of the record for the patient: test_record_copy
@@ -210,7 +213,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id")})
 
 
 @pytest.fixture(scope="module")
@@ -262,7 +265,7 @@ def other(env, heads):
     rx = c.post(f"/encounters/{eid}/prescriptions", headers=h["provider"],
                 json={"kind": "contacts", "od": {"sph": -1.0, "bc": 8.6, "dia": 14.2}, "os": {"sph": -1.0, "bc": 8.6, "dia": 14.2}}).json()
     note = c.post(f"/encounters/{eid}/process", headers=h["provider"],
-                  json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year, letter to primary care. Order visual field OU."}).json()
+                  json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year, letter to primary care. Work note for two days. Order visual field OU."}).json()
     body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
     s = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)
     assert s.status_code == 200, s.text
@@ -292,6 +295,7 @@ def other(env, heads):
             "session_id": jwt_claims(h["provider"])["sid"], "instance_id": img["instance_id"],
             "payment_id": payment["payment_id"], "closure_id": closure["closure_id"], "other": twice[0], "join_id": join["join_id"], "treatment_id": treatment["treatment_id"],
             "letter_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"][0]["letter_id"],
+            "paper_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["papers"][0]["paper_id"],
             "call_id": c.post(f"/patients/{pid}/calls", headers=h["frontdesk"], json={"call_id": str(uuid.uuid4()), "said": "eye pain"}).json()["call_id"],
             "next_id": next_id, "number": "none",      # a save number is looked for among one's own saves only (test_saves)
             "plan_id": c.post("/own-plans", headers=h["provider"], json={"encounter_id": open_eid, "name": "theirs", "rows": [{"list": "plan", "text": "Lid scrubs."}]}).json()["plan_id"],
@@ -340,6 +344,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/calls/{call_id}/mistake"): {"reason": "wrong chart"},
         ("POST", "/next-time/{next_id}"): {"do": "done"},
         ("POST", "/letters/{letter_id}/sent"): {"how": "mailed", "to_name": "Dr. Lee", "to_contact": "1 Main St", "version": "x"},
+        ("POST", "/papers/{paper_id}/told"): {"days": "visit only"},
+        ("POST", "/papers/{paper_id}/given"): {"how": "mailed", "version": "x"},
         ("POST", "/encounters/{encounter_id}/summary/printed"): {"version": "x"},
         ("POST", "/patients/{patient_id}/record-copies"): {"form": "paper"},
         ("POST", "/bring-over/{bring_id}/take-back"): {"reason": "the wrong file"},
@@ -445,7 +451,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED
     log = c.get("/audit?limit=1000", headers=heads["admin@demo"]).json()
     theirs = {str(other[k]) for k in ("patient_id", "encounter_id", "open", "claim_id", "study_id", "task_id",
-                                      "instance_id", "letter_id", "call_id")}
+                                      "instance_id", "letter_id", "paper_id", "call_id")}
     assert all(l["clinic_id"] != other["clinic"] for l in log)
     assert not [l for l in log if l["action"] == "READ" and l["record_id"] in theirs]
     failed = [l for l in log if l["action"] == "FAILED" and set(map(str, l["detail"]["path_params"].values())) & theirs]

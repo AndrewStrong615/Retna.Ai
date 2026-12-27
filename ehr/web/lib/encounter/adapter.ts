@@ -94,7 +94,7 @@ export const recap = (id: string) => api<{ since: string | null; lines: RecapLin
 export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounters/${id}/check-meds`, { body: { medications: n.medications, ...givenToday(n), ...(n.told?.length ? { told: n.told } : {}) } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
-  same: string[]; refills?: string[] /* lines of the list ordered once more from the pharmacy */; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; glasses?: GlassesOffer | null;
+  same: string[]; refills?: string[] /* lines of the list ordered once more from the pharmacy */; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; papers?: Paper[]; glasses?: GlassesOffer | null;
   returns?: { due_on: string; late_after: string }[]; cannotBe?: string[];   // the return visits signing books; what is wrong with them while the patient is still here
   not_prescribed?: Write[] };   // drugs the plan tells the patient to use and nothing prescribes
 // The glasses numbers signing can make a prescription of (backend/app/glasses.py), and the eyes whose number only the technician has written. null: none for both eyes.
@@ -103,6 +103,10 @@ export type GlassesSeen = { od: string; os: string; on: boolean | null };      /
 // A letter signing writes (backend/app/letters.py): the note asks for it (`said`), only the dictation does, or it is the first one to a new referring doctor. `off`: only if the physician puts it on. The public demo has none.
 export type Letter = { key: string; label: string; name: string | null; said: string | null; off: boolean; why: "note" | "dictation" | "new" };
 export type LettersSeen = { shown: string[]; on: string[] };
+// A note for work or school, or the facts for the insurer (backend/app/papers.py). `need`: nobody has said it. `says`: what will stand on it. `blocked`: why no sheet can be made yet.
+export type Paper = { key: string; label: string; says: string | null; said: string | null; need: "days" | "eye" | null; off: boolean; why: "note" | "dictation"; blocked: string | null };
+export type PaperChoice = { key: string; days?: "dates" | "visit only"; starts?: string; ends?: string; eye?: "OD" | "OS" | "OU" };
+export type PapersSeen = { shown: string[]; on: PaperChoice[] };
 export type MedListSeen = { shown: string[]; answers: { med_id: string; stop: boolean; eye: "OD" | "OS" | null }[]; unclear_settled: boolean };
 const medLines = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null, follow_up: n.follow_up ?? null, orders: n.orders, refraction_od: n.findings.refraction_od || null, refraction_os: n.findings.refraction_os || null } });
 // With it: is the clinic closed, or this physician away, when the patient is wanted back? Looked up beside it and never waited for longer than 3 seconds.

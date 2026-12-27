@@ -1,0 +1,382 @@
+"""A note for work or school, and the facts for the insurer (app/paper_words.py, app/papers.py, migration 061)."""
+import datetime as dt
+import json
+import random
+import re
+import uuid
+from pathlib import Path
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from app import letters, paper_words, papers, plan_lines, returns, told
+from tests.review_util import sign_confirming
+from tests.test_imaging import png, store, study, up  # noqa: F401
+from tests.test_integrity import h, new_visit  # noqa: F401
+from tests.test_join_charts import joined, separate, two
+from tests.test_phase1 import env, pytestmark  # noqa: F401
+
+DAY = dt.date(2026, 12, 23)                     # a Wednesday
+D = lambda n: DAY + dt.timedelta(days=n)        # noqa: E731
+
+
+def read(text, day=DAY):
+    return paper_words.read(text, day)
+
+
+# ---------- the words ----------
+
+@pytest.mark.parametrize("text, whom, days", [
+    ("Write a work note for two days.", "work", (0, 1)), ("work excuse for today", "work", (0, 0)), ("She needs a school excuse for today and tomorrow.", "school", (0, 1)),
+    ("Excuse him from gym for a week.", "gym class", (0, 6)), ("Write a letter for his school.", "school", None), ("Give her a return to work note for Monday.", "work", (0, 4)),
+    ("She needs a note for work.", "work", None), ("She needs a school excuse.", "school", None), ("Letter to the school.", "school", None), ("Doctor's note for school, just for today's visit.", "school", "visit only"),
+    ("Work note through Friday.", "work", (0, 2)), ("Work note for 3 days starting tomorrow.", "work", (1, 3)), ("Work note, off for one week, no lifting.", "work", (0, 6)),
+    # a length nobody can be sure of is asked for
+    ("Work note until Friday.", "work", None), ("Work note for 2 to 3 days.", "work", None), ("Work note for a few days.", "work", None), ("Work note for two days, actually three days.", "work", None), ("Write a work note today.", "work", None),
+    ("Work note through Wednesday.", "work", None), ("Work note for 6 months.", "work", None)])
+def test_notes_for_work_or_school(text, whom, days):
+    (p,) = read(text)
+    assert (p["kind"], p["whom"]) == ("work", whom)
+    if days in (None, "visit only"):
+        assert not (p["days"] and p["sure"]) if days is None else p["days"] == days
+    else:
+        assert (p["days"], p["starts"], p["ends"], p["sure"]) == ("dates", D(days[0]), D(days[1]), True)
+
+
+def test_limits_word_for_word():
+    assert read("Work note for one week, no heavy lifting or bending.")[0]["limits"] == ["No heavy lifting or bending"]
+    assert read("Excuse her from work for two days. Continue drops, no lifting.")[0]["limits"] == []      # advice to the patient, not to the employer
+
+
+@pytest.mark.parametrize("text, drug, eye", [
+    ("Do the prior authorization for Eylea, right eye.", "Eylea", "OD"), ("do a prior auth for Eylea", "Eylea", None), ("Write the prior authorization for Eylea.", "Eylea", None), ("Write the insurance why she needs Eylea.", "Eylea", None),
+    ("Letter to the insurance for Eylea, both eyes.", "Eylea", "OU"), ("Facts for the insurer about Eylea.", "Eylea", None), ("Eylea needs a prior auth, left eye.", "Eylea", "OS"), ("Prior auth for SLT left eye.", "SLT", "OS")])
+def test_facts_for_the_insurer(text, drug, eye):
+    (p,) = read(text)
+    assert (p["kind"], p["drug"], p["eye"]) == ("insurer", drug, eye)
+
+
+@pytest.mark.parametrize("text", [
+    "She works at a school.", "He is a teacher and works long hours.", "No work note needed.", "Work note given last visit.", "He asked about a work note.", "She declined a work note.", "Work note for her husband.", "If worse, work note.",
+    "He needs a letter for the DMV.", "Jury duty letter.", "Disability form for work.", "Return to work Monday.", "Prior auth for Eylea was approved.", "Prior authorization already sent for Eylea.", "No prior auth needed for Eylea.",
+    "Letter to the school about her drops.", "Letter to primary care.", "Insurance requires step therapy.", "Continue Eylea right eye.", "Work up for uveitis.", "Note the cup to disc ratio."])
+def test_no_request(text):
+    assert read(text) == []
+
+
+def test_a_length_of_a_note_books_no_visit():
+    for t in ("Work note for two days.", "Excuse him from gym for a week.", "Work note for 2 to 3 days.", "Return to work note for one week."):
+        assert returns.return_days(None, t) == [], t
+    assert returns.return_days(None, "Work note for two days. Return in 6 weeks.") == returns.return_days(None, "Return in 6 weeks.") != []
+    assert returns.return_days("Return in 6 weeks", "Work note for a few days") == returns.return_days("Return in 6 weeks", None)
+
+
+def test_nothing_else_asks_about_it():
+    for t in ("Work note for two days.", "Do the prior authorization for Eylea, right eye.", "Letter to the school."):
+        assert not letters.asked(t) and told.rows(t) == [{"list": "plan", "text": t}], t
+    for t in ("Letter for the DMV.", "Jury duty letter to the court."):
+        assert not read(t) and not told.rows(t) or t.startswith("Letter")
+    assert [a["key"] for a in letters.asked("Letter to primary care. Work note for two days.") if not a["off"]] == ["primary care"]
+
+
+WORDS = json.loads((Path(__file__).parent / "paper_wordings.json").read_text())      # the page makes the line of it: web/e2e/assistant_unit.mjs
+
+
+@pytest.mark.parametrize("words, line, eye_open", WORDS["asks"])
+def test_the_line_of_the_assistant_is_understood_and_one_press_files_it(words, line, eye_open):
+    line = line or f"{words[0].upper()}{words[1:]}."
+    for say in [f"{line[:-1]}, right eye."] if eye_open else [line]:
+        (p,) = read(say)
+        assert (p["kind"] == "work" or p["eye"]) and told.rows(say) == [{"list": "plan", "text": say}]
+
+
+@pytest.mark.parametrize("words", WORDS["not"] + WORDS["cannot"])
+def test_and_the_others_are_not(words):
+    assert read(words) == []
+
+
+# ---------- nothing medical, ever ----------
+
+MEDICAL = ["Glaucoma OU, severe.", "Corneal ulcer right eye.", "Start moxifloxacin every hour right eye.", "Eylea right eye today.", "HIV positive.", "2+ cell left eye.", "Vision 20/400.", "She is pregnant.", "Diabetic retinopathy.", "Pink eye, contagious.",
+           "Avoid contact lenses.", "Pain is worse.", "Retinal detachment repair last week.", "Return in 2 weeks.", "No swimming.", "Refer to retina.", "Uses timolol."]
+ASK = ["work note", "write a work note", "she needs a school excuse", "excuse him from gym", "doctor's note for work", "return to work note", "letter to the school"]
+WHEN = ["", " for two days", " for a week", " through Friday", " for today", " for her glaucoma", " because of her corneal ulcer", " until the infection clears", " for two days due to pink eye", " for her diabetic retinopathy for a week", " for uveitis"]
+LIMIT = ["", ", no lifting", ", no heavy lifting or bending", ", no driving at night because of the dilation", ", no swimming for one week", ", light duty", ", no eye drops at work", ", no contact lenses", ", no lifting after the retina surgery", " with no sports, he has a hyphema"]
+OURS = set("was seen at this clinic on please excuse from to both days included limits work school gym class sports swimming practice".split()) | set(
+    "no heavy lifting or bending driving at night light duty swimming sports for one week any".split())
+CALENDAR = {f"{DAY + dt.timedelta(days=i):{f}}".lower() for i in range(120) for f in ("%A", "%B")}
+
+
+def test_two_thousand_random_notes_hold_no_medical_word():
+    r, seen = random.Random(23), 0
+    while seen < 2000:
+        ask = r.choice(ASK) + r.choice(WHEN) + r.choice(LIMIT)
+        around = r.sample(MEDICAL, 4)
+        text = " ".join([*around[:2], ask[0].upper() + ask[1:] + ".", *around[2:]])
+        for p in read(text):
+            if p["kind"] != "work":
+                continue
+            seen += 1
+            page = " ".join(papers.lines(p, "Zz Qq", DAY))
+            strange = [w for w in re.findall(r"[a-z]+", page.lower()) if w not in OURS | CALENDAR | {"zz", "qq"}]
+            assert not strange, (text, page)
+
+
+# ---------- signing ----------
+
+def shown(c, h, eid, body):
+    r = c.post(f"/encounters/{eid}/medication-list", headers=h["provider"], json={
+        "medications": body["medications"], "orders": body["orders"], "follow_up": body["follow_up"], **{k: body["findings"].get(k) for k in ("assessment_text", "plan_text")}})
+    assert r.status_code == 200, r.text
+    return r.json()["papers"]
+
+
+def sign(c, h, eid, body, off=(), **said):
+    seen = shown(c, h, eid, body)
+    r = sign_confirming(c, h["provider"], eid, {**body, "papers": {"shown": [a["key"] for a in seen], "on": [{"key": a["key"], **said} for a in seen if a["label"] not in off and not a["off"]]}})
+    assert r.status_code == 200, r.text
+    return seen
+
+
+def visit(c, h, plan, off=(), pid=None, before="Lens OD 2+ nuclear sclerosis. Assessment: cataract OD. ", **said):
+    eid, pid, _, body = new_visit(c, h, f"{before}Plan: {plan}", pid=pid)
+    seen = sign(c, h, eid, body, off, **said)
+    return eid, pid, seen
+
+
+def desk(c, h, eid):
+    return [t for t in c.get("/tasks", headers=h["frontdesk"]).json() if t["encounter_id"] == eid and t["paper_id"]]
+
+
+def page(c, h, t):
+    r = c.get(f"/papers/{t['paper_id']}", headers=h["frontdesk"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def give(c, h, t, version, how="given to the patient"):
+    return c.post(f"/papers/{t['paper_id']}/given", headers=h["frontdesk"], json={"how": how, "version": version})
+
+
+def amend(c, h, eid, text):
+    r = c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": text})
+    assert r.status_code == 201, r.text
+
+
+def test_a_work_note_from_the_words_to_the_paper(env, h):
+    c = env["client"]
+    eid, pid, seen = visit(c, h, "moxifloxacin every hour OD. Work note for two days, no lifting. Return in 1 week.")
+    (w,) = seen
+    assert (w["label"], w["need"], w["why"], w["off"], w["blocked"]) == ("Note for work", None, "note", False, None) and "both days included. No lifting." in w["says"]
+    (t,) = desk(c, h, eid)
+    assert t["title"] == "Note for work" and not [x for x in c.get("/tasks", headers=h["technician"]).json() if x["encounter_id"] == eid and "note" in x["title"].lower()]
+    p = page(c, h, t)
+    text = json.dumps({k: v for k, v in p["content"].items() if not k.startswith("clinic")})      # the clinic's own name says "eye"
+    today = dt.date.fromisoformat(p["content"]["date"])
+    assert p["content"]["lines"][1].endswith(f"to {papers._long(today + dt.timedelta(days=1))}, both days included.") and p["content"]["lines"][2] == "Limits: No lifting."
+    assert not re.search(r"catar|moxi|lens|vision|eye|scler", text, re.I)
+    assert give(c, h, t, "wrong").status_code == 409
+    assert give(c, h, t, p["content"]["version"]).status_code == 200 and give(c, h, t, p["content"]["version"]).status_code == 409
+    assert not desk(c, h, eid)
+    (x,) = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["papers"]
+    assert x["how"] == "given to the patient" and x["given_on"]
+    assert len([r for r in c.get(f"/patients/{pid}", headers=h["provider"]).json()["recalls"]]) == 1      # one week, not also two days
+
+
+def test_taken_off_writes_nothing(env, h):
+    c = env["client"]
+    eid, _, _ = visit(c, h, "tears. Work note for two days.", off=("Note for work",))
+    assert not desk(c, h, eid) and not [t for r in ("technician", "frontdesk") for t in c.get("/tasks", headers=h[r]).json() if t["encounter_id"] == eid and "work" in t["title"].lower()]
+
+
+def test_days_nobody_said_are_chosen_in_the_window_or_asked_by_the_front_desk(env, h):
+    c = env["client"]
+    eid, _, seen = visit(c, h, "tears. Letter to the school.", days="visit only")
+    assert seen[0]["need"] == "days"
+    (t,) = desk(c, h, eid)
+    assert len(page(c, h, t)["content"]["lines"]) == 1
+    eid, _, _ = visit(c, h, "tears. Letter to the school.")
+    (t,) = desk(c, h, eid)
+    assert t["title"] == "Ask the physician first: Note for school" and page(c, h, t)["content"] is None and give(c, h, t, "x").status_code == 409
+    tell = lambda **b: c.post(f"/papers/{t['paper_id']}/told", headers=h["frontdesk"], json=b)      # noqa: E731
+    today = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["date_of_service"]
+    assert tell().status_code == 422 and tell(days="dates").status_code == 422 and tell(days="dates", starts=today, ends="2099-01-01").status_code == 422
+    assert tell(days="dates", starts=today, ends=today).status_code == 200
+    (t,) = desk(c, h, eid)
+    p = page(c, h, t)
+    assert t["title"] == "Note for school" and p["filled_by_name"] and p["content"]["lines"][1].startswith("Please excuse")
+    assert give(c, h, t, p["content"]["version"]).status_code == 200 and tell(days="visit only").status_code == 409
+
+
+def test_a_screen_that_shows_no_papers_and_one_that_showed_others(env, h):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, "Assessment: cataract OD. Plan: tears. Work note for two days.")
+    assert sign_confirming(c, h["provider"], eid, {**body, "papers": {"shown": ["work:work:00000000"], "on": []}}).status_code == 409
+    assert sign_confirming(c, h["provider"], eid, body).status_code == 200 and desk(c, h, eid)[0]["title"] == "Note for work"
+
+
+def test_a_corrected_note_holds_the_paper_and_a_gone_one_gets_a_successor(env, h):
+    c = env["client"]
+    eid, _, _ = visit(c, h, "tears. Work note for two days.")
+    amend(c, h, eid, "Work note should be three days.")
+    (t,) = desk(c, h, eid)
+    assert t["title"].startswith("Ask the physician first: ") and "three days" in t["detail"] and give(c, h, t, page(c, h, t)["content"]["version"]).status_code == 409
+    eid, _, _ = visit(c, h, "tears. Work note for two days.")
+    (t,) = desk(c, h, eid)
+    assert give(c, h, t, page(c, h, t)["content"]["version"]).status_code == 200
+    amend(c, h, eid, "Cornea OD is clear.")
+    assert not desk(c, h, eid)
+    amend(c, h, eid, "Off work for a week, not two days.")
+    (n,) = desk(c, h, eid)
+    assert n["title"] == "Ask the physician first: Corrected: Note for work" and page(c, h, n)["corrects"] == t["paper_id"]
+
+
+def test_who_may_open_and_that_it_is_logged(env, h):
+    c = env["client"]
+    eid, pid, _ = visit(c, h, "tears. Work note for two days.")
+    (t,) = desk(c, h, eid)
+    assert c.get(f"/papers/{t['paper_id']}", headers=h["biller"]).status_code == 403 and c.get(f"/papers/{uuid.uuid4()}", headers=h["frontdesk"]).status_code == 404
+    with psycopg.connect(env["owner"]) as conn, pytest.raises(psycopg.errors.CheckViolation):
+        page(c, h, t)
+        give(c, h, t, page(c, h, t)["content"]["version"])
+        conn.execute("UPDATE papers SET limits = '{x}' WHERE paper_id = %s", (t["paper_id"],))
+
+
+# ---------- the insurer's sheet ----------
+
+def test_the_sheet_from_the_words_to_the_insurers_answer(env, h):
+    c = env["client"]
+    eid, pid, seen = visit(c, h, "Eylea next week. Do the prior authorization for Eylea, right eye.", before="Vision 20/80 OD, 20/20 OS. Lens OD 2+ nuclear sclerosis. Assessment: cataract OD. ")
+    assert [w["label"] for w in seen] == ["Facts for the insurer: Eylea, right eye"] and not seen[0]["need"]
+    (t,) = desk(c, h, eid)
+    x = page(c, h, t)["content"]
+    assert [e["eye"] for e in x["eyes"]] == ["right eye"] and x["purpose"] == "injections and implants for the retina" and any("No NPI" in m or "No treatment is on file" in m for m in x["missing"])
+    assert not re.search(r"medically necessary|necess", json.dumps(x), re.I)
+    assert give(c, h, t, x["version"], "faxed").status_code == 200
+    (a,) = [t for t in c.get("/tasks", headers=h["frontdesk"]).json() if t["encounter_id"] == eid and t["title"].startswith("Insurer's answer")]
+    assert a["title"] == "Insurer's answer: Eylea, right eye" and a["due_on"]
+
+
+def test_no_eye_said(env, h):
+    c = env["client"]
+    eid, _, seen = visit(c, h, "tears. Do a prior auth for Eylea.")
+    assert seen[0]["need"] == "eye"
+    (t,) = desk(c, h, eid)
+    assert page(c, h, t)["content"] is None
+    assert c.post(f"/papers/{t['paper_id']}/told", headers=h["frontdesk"], json={"eye": "OS"}).status_code == 200
+    (t,) = desk(c, h, eid)
+    assert t["title"] == "Facts for the insurer: Eylea, left eye" and page(c, h, t)["content"]["eye"] == "left eye"
+
+
+def test_charts_joined_by_mistake(env, h):
+    c = env["client"]
+    a, b = two(env, h)
+    eid, _, _ = visit(c, h, "tears. Do the prior authorization for Eylea, right eye. Work note for two days.", pid=a)
+    join = joined(env, h, a, b)
+    for t in desk(c, h, eid):
+        assert give(c, h, t, page(c, h, t)["content"]["version"]).status_code == 200
+    assert separate(env, h, join).status_code == 200
+    told_admin = [t["title"] for t in c.get("/tasks", headers=h["admin"]).json() if t["patient_id"] == a]
+    assert "An insurer may have got another person's record" in told_admin
+
+
+DRUGS = ["Eylea", "Avastin", "Vabysmo", "Lucentis", "Ozurdex"]
+
+
+def test_the_sheet_equals_a_second_count_on_random_charts(env, h):
+    """Charts put straight into the tables, so that what must stand on the sheet is known without reading the code under test."""
+    c, r = env["client"], random.Random(int(__import__("os").environ.get("SEED", "61")))
+    for n in range(40):
+        eid, pid, _, body = new_visit(c, h, "Assessment: cataract OD. Plan: tears.")
+        want = {e: {"measured": [], "treatments": [], "dx": {}, "tried": [], "no_reason": 0} for e in ("OD", "OS")}
+        with psycopg.connect(env["owner"]) as conn:
+            conn.execute("SET session_replication_role = replica")                          # no triggers: these visits are signed already
+            clinic, doctor, today = conn.execute("SELECT clinic_id, provider_id, date_of_service FROM encounters WHERE encounter_id = %s", (eid,)).fetchone()
+            for back in sorted(r.sample(range(1, 700), r.randint(0, 7)), reverse=True):
+                day, old, state = today - dt.timedelta(days=back), str(uuid.uuid4()), r.choice(["signed", "billed", "signed", "queued", "in-progress"])
+                f, codes = {}, []
+                for e in ("OD", "OS"):
+                    va, iop = r.choice([None, "20/40", "20/200", "CF 3 FT"]), r.choice([None, 0, 14, 31])
+                    f |= {f"va_cc_{e.lower()}": va, f"iop_{e.lower()}": iop}
+                    if r.random() < 0.5:
+                        codes.append({"code": {"OD": "H35.3211", "OS": "H35.3221"}[e], "description": f"wet {e}"})
+                    if state in ("signed", "billed"):
+                        if va or iop is not None:
+                            want[e]["measured"].append((str(day), va, None if iop is None else str(iop)))
+                        for d in codes[-1:] if codes and codes[-1]["description"].endswith(e) else []:
+                            want[e]["dx"].setdefault(d["code"], []).append(str(day))
+                conn.execute("INSERT INTO encounters (encounter_id, clinic_id, patient_id, provider_id, date_of_service, status, signed_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                             (old, clinic, pid, doctor, day, state, day if state in ("signed", "billed") else None))
+                if state in ("signed", "billed"):
+                    conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, content, created_by) VALUES (%s, %s, 1, 'signed', %s, %s)", (clinic, old, Jsonb({"findings": f, "billing": {"icd10_codes": codes}}), doctor))
+            for _ in range(r.randint(0, 6)):
+                day, eye, drug, gone = today - dt.timedelta(days=r.randint(1, 700)), r.choice(["OD", "OS"]), r.choice(DRUGS), r.random() < 0.2
+                conn.execute("INSERT INTO treatments (clinic_id, patient_id, name, eye, drug, done_on, source, recorded_by, removed_at, removed_by, removed_reason) VALUES (%s, %s, 'Intravitreal injection', %s, %s, %s, 'typed', %s, %s, %s, %s)",
+                             (clinic, pid, eye, drug, day, doctor, day if gone else None, doctor if gone else None, "mistake" if gone else None))
+                if not gone:
+                    want[eye]["treatments"].append((str(day), drug))
+        drug = r.choice(DRUGS)
+        body["findings"]["plan_text"] = f"Tears. Do the prior authorization for {drug}, both eyes."
+        sign(c, h, eid, body)
+        (t,) = desk(c, h, eid)
+        x = page(c, h, t)["content"]
+        for got in x["eyes"]:
+            w = want["OD" if got["eye"] == "right eye" else "OS"]
+            assert [(m["day"], m["cc"], m["iop"]) for m in got["measured"]] == w["measured"]
+            assert sorted((g["day"], next(d for d in DRUGS if d in g["text"])) for g in got["treatments"]) == sorted(w["treatments"])
+            assert {d["code"]: (d["first"], d["last"], d["visits"]) for d in got["diagnoses"] if d["code"].startswith("H35")} == {k: (min(v), max(v), len(v)) for k, v in w["dx"].items()}
+            before = {d: [day for day, x_ in w["treatments"] if x_ == d] for d in DRUGS if d != drug}
+            assert {q["text"].split(":")[0]: (q["first"], q["last"]) for q in got["tried"]} == {d: (min(v), max(v)) for d, v in before.items() if v}
+            for d, v in before.items():
+                assert any(d in m and "No reason" in m and got["eye"] in m for m in x["missing"]) == bool(v)
+
+
+# ---------- other papers of the clinic ----------
+
+def test_the_copy_of_the_record_says_what_went(env, h):
+    import io
+    import zipfile
+    c = env["client"]
+    eid, pid, _ = visit(c, h, "tears. Do the prior authorization for Eylea, right eye. Work note for two days.")
+    a, b = desk(c, h, eid)
+    assert give(c, h, a, page(c, h, a)["content"]["version"]).status_code == 200
+    r = c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "file"})
+    raw = r.content
+    text = zipfile.ZipFile(io.BytesIO(raw)).read(zipfile.ZipFile(io.BytesIO(raw)).namelist()[0]).decode() if raw[:2] == b"PK" else raw.decode()
+    assert ("Facts for the insurer about Eylea" in text) == (a["title"].startswith("Facts")) and ("was seen at this clinic" in text) == a["title"].startswith("Note")
+
+
+def test_long_and_odd_input_is_quick():
+    import time
+    t = time.perf_counter()
+    for s in ("work note for " * 3000, "a" * 50000, "excuse him from gym, " * 2000, "prior auth for " * 3000, "no lifting or " * 3000, "\u201c\u0130\u0307" * 5000):
+        read(s)
+        paper_words.without(s)
+    assert time.perf_counter() - t < 8
+
+
+def test_a_part_that_reads_like_a_request_only_by_itself_is_still_asked_about():
+    """"note for work" alone is a request, "No surgery today, note for work" is not read as one: then somebody has to be asked, it must not vanish."""
+    assert not paper_words.covers("note for work", "No surgery today, note for work.") and not paper_words.covers("Refer to retina", "Refer to retina, work note for two days.")
+    assert paper_words.covers("work note for two days", "Refer to retina, work note for two days.")
+    got = paper_words.read("No heavy lifting, note for work.", dt.date(2026, 12, 23))
+    assert [(p["kind"], p["limits"]) for p in got] == [("work", ["No heavy lifting"])]
+    assert not paper_words.read("No note for work.", dt.date(2026, 12, 23))
+
+
+def test_a_scan_withdrawn_after_the_insurer_got_its_words(env, h, store):  # noqa: F811
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, "Vision 20/80 OD, 20/20 OS. Lens OD 2+ nuclear sclerosis. Assessment: cataract OD. Plan: do the prior authorization for Eylea, right eye.")
+    sid = study(c, h, pid, kind="oct_macula", eye="OD", encounter_id=eid)["study_id"]
+    iid = up(c, h, sid, png(7), "image/png", eye="OD").json()["instances"][0]["instance_id"]
+    rev = c.get(f"/imaging/{sid}", headers=h["provider"]).json()["image_revision"]
+    assert c.put(f"/imaging/{sid}", headers=h["provider"], json={"interpretation": "subretinal fluid", "image_revision": rev}).status_code == 200
+    sign(c, h, eid, body)
+    (t,) = desk(c, h, eid)
+    x = page(c, h, t)["content"]
+    assert [r["text"] for r in x["eyes"][0]["reads"]] == ["subretinal fluid"]
+    assert give(c, h, t, x["version"], "faxed").status_code == 200
+    assert c.post(f"/imaging/instances/{iid}/remove", headers=h["provider"], json={"reason": "wrong patient"}).status_code == 200
+    (t,) = desk(c, h, eid)
+    assert "orrected" in t["title"] and not page(c, h, t)["content"]["eyes"][0]["reads"]

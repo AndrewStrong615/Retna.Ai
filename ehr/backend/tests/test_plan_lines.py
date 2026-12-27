@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app import coverage, order_details, plan_lines as pl, refraction, returns, review_protocol, scribe, scribe_review as sr
+from app import coverage, order_details, paper_words, plan_lines as pl, refraction, returns, review_protocol, scribe, scribe_review as sr
 
 VISITS = json.loads((Path(__file__).parent / "whole_visits.json").read_text(encoding="utf-8"))
 TODAY = dt.date(2026, 12, 24)
@@ -222,7 +222,7 @@ def test_what_somebody_has_to_do_is_never_only_words():
     silent = []
     for s in SENTENCES["staff"]:
         t, d, items = reviewed(s)
-        if not (d.orders or d.medications or d.billing.procedures or returns.return_days(d.follow_up, d.findings.plan_text) or pl._letters(t) or [i for i in items if i.kind in scribe.BLOCKING]):
+        if not (d.orders or d.medications or d.billing.procedures or returns.return_days(d.follow_up, d.findings.plan_text) or pl._letters(t) or paper_words.read(d.findings.plan_text or "", dt.date(2026, 12, 23)) or [i for i in items if i.kind in scribe.BLOCKING]):      # a note for work is a paper of its own (test_papers.py)
             silent.append(s)
     assert set(silent) <= set(SENTENCES["silent"])
 

@@ -22,7 +22,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from . import coverage as cov, drug_labels, order_details, returns, same_again, scribe_review as sr
+from . import coverage as cov, drug_labels, order_details, paper_words, returns, same_again, scribe_review as sr
 from .ambient import lexicon as L
 
 I = re.I
@@ -363,7 +363,7 @@ def _is_work(p: str, s: str) -> bool:
         return bool(re.search(r"\bfor possible\b", bare, I) and work and CARE.search(bare[:m.start()] or bare))
     if cov.RETURN.search(bare) and not (work and (work.re is CONTACT or work.re is TEST and _BLOOD.search(bare) or work.re is TEST and re.search(rf"{_BODY.pattern}|\b(?:fa|icg|\w*angiogra\\w+)\\b", bare, I) or work.re is DESK and _OFFICE.search(bare))) and not (work and work.re is CARE and not staff and re.search(r"today|tomorrow|this|with", bare, I)):
         return False
-    if returns.named_visits(bare) or returns.next_day_return(bare, cov.dt.date(2000, 1, 1)) and not re.search(r"\bcurve\b", bare, I) or _letter(p, s):
+    if returns.named_visits(bare) or returns.next_day_return(bare, cov.dt.date(2000, 1, 1)) and not re.search(r"\bcurve\b", bare, I) or _letter(p, s) or paper_words.covers(p, s):
         return False
     if work and work.re is CARE and _drug(bare) and re.search(r"\bfrom (?:her|his)\b", bare, I):      # "Aspirin 81 mg from her cardiologist"
         return False

@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, claims, db, deid, insured, letters, med_list, next_time, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod
+from . import auth, claims, db, deid, insured, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -320,7 +320,7 @@ def _signed_again(conn, j: dict, user) -> list[str]:
         # orders and referrals: "ordered again" may stand on a task of the other person
         for o in c["orders"]:
             kind = "referral" if o["kind"] == "referral" else "order"
-            if kind == "order" and (c.get("letters") or c.get("letters_off")) and letters.only_a_letter(o["title"]) or conn.execute(
+            if kind == "order" and (c.get("letters") or c.get("letters_off")) and letters.only_a_letter(o["title"]) or c.get("papers") is not None and paper_words.only_a_paper(o["title"]) or conn.execute(
                     "SELECT 1 FROM tasks WHERE patient_id = %s AND kind = %s AND eye IS NOT DISTINCT FROM %s AND rtrim(lower(title), ' .') = rtrim(lower(%s), ' .') "
                     "AND (encounter_id = %s OR status = 'open' OR status = 'done' AND done_at > %s)", (pid, kind, o["eye"], o["title"][:300], eid, e["noted"])).fetchone():
                 continue
@@ -370,6 +370,10 @@ def _sent_out(conn, j: dict) -> list[str]:
             conn.execute("UPDATE letters SET to_name = %s, to_contact = NULL WHERE letter_id = %s", (own, g["letter_id"]))
             conn.execute("UPDATE tasks SET title = %s, detail = concat_ws(E'\\n', detail, %s::text) WHERE task_id = %s",
                          (f"Letter to {g['label']}" + (f": {own}" if own else ""), "It named another person's doctor while two charts were joined by mistake." + ("" if own else " No name on file: ask the patient or the physician."), g["task_id"]))
+    for g in conn.execute("SELECT p.patient_id, p.encounter_id, p.drug, p.given_at::date AS on FROM papers p WHERE p.patient_id IN (%s, %s) AND p.kind = 'insurer' AND p.given_at > %s ORDER BY p.given_at", (*both, j["joined_at"])).fetchall():
+        line = f"The facts for the insurer about {g['drug']}, given out on {_day(g['on'])}, may hold the other person's record"
+        _task(conn, g["patient_id"], g["encounter_id"], "system", "An insurer may have got another person's record", None, "admin", detail=f"{line}: two charts were joined by mistake. Decide who has to be told, and ask for the sheet back.")
+        out.append(f"{line}: the administrator is told.")
     for c in conn.execute("SELECT patient_id, coalesce(given_to, asked_name, 'the patient') AS who, coalesce(given_at, made_at)::date AS on FROM record_copies WHERE patient_id IN (%s, %s) AND made_at > %s ORDER BY made_at", (*both, j["joined_at"])).fetchall():
         line = f"A copy of the whole record, made for {c['who']} on {_day(c['on'])}, holds both persons' records"
         _task(conn, c["patient_id"], None, "system", "A copy of the record holds another person's record too", None, "admin", detail=f"{line}: two charts were joined by mistake. Get it back if you can, and decide who has to be told.")

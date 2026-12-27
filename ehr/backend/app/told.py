@@ -28,7 +28,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import cds, directions, med_list, order_details, order_eye, own_words, plan_lines, returns, scribe
+from . import cds, directions, med_list, order_details, order_eye, own_words, paper_words, plan_lines, returns, scribe
 from . import said_findings as sf
 from . import scribe_review as sr
 from .diagnoses import CONCEPTS
@@ -252,6 +252,8 @@ def rows(words: str) -> list[dict] | None:
     words = " ".join((words or "").split())
     if not words or len(words) > LONG or _FIX.search(words):
         return None
+    if len(paper_words.read(words, paper_words.ANY_DAY)) == 1 and paper_words.only_a_paper(words):      # signing writes it from this sentence (papers.py)
+        return [{"list": "plan", "text": _title(words) + "."}]
     out: list[dict] = []
     for p in _parts(words):
         got = _one(p)
@@ -518,6 +520,9 @@ def _placed(r: dict, *, medications, orders, follow_up: str | None, plan: str | 
             return "there"
         return "unsure" if same else "new"
     if r["list"] == "plan":
+        if paper := paper_words.read(r["text"], paper_words.ANY_DAY):
+            same = [p for p in paper_words.read("\n".join([plan or "", *(o.title for o in orders)]), paper_words.ANY_DAY) if (p["kind"], p["whom"], (p["drug"] or "").lower()) == (paper[0]["kind"], paper[0]["whom"], (paper[0]["drug"] or "").lower())]
+            return "new" if not same else "there" if all(p[k] == paper[0][k] for p in same for k in ("days", "starts", "ends", "limits", "eye")) else "unsure"
         if not (want := next(iter(_letters(r["text"])), None)):      # a sentence of the doctor's own saved plan
             return "there" if any(sr.words(x) == sr.words(r["text"]) for x in plan_sentences(plan)) else "new"
         have = _letters(plan)

@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, coverage, db, deid, glasses
+from . import audit, auth, coverage, db, deid, glasses, paper_words
 from .main import FRONT, _task, app, conn_for
 from .textcheck import required_text, trim
 
@@ -208,9 +208,9 @@ def read(text: str | None) -> tuple[list[dict], set[str]]:
                         d["key"] = d["named"].lower()                    # Dr. Ann Lee and Dr. Bob Lee
                     if d["key"] not in asks or asks[d["key"]]["off"]:
                         asks[d["key"]] = {**d, "said": s[:400], "off": not_to or not sure}
-        if _NOT_A_DOCTOR.search(s) and not _NOT_BEFORE.search(s[:_NOT_A_DOCTOR.search(s).start()]):
+        if _NOT_A_DOCTOR.search(s) and not paper_words.read(s, paper_words.ANY_DAY) and not _NOT_BEFORE.search(s[:_NOT_A_DOCTOR.search(s).start()]):
             asks["other letter"] = {"key": "other letter", "label": "somebody who is not a doctor", "named": None, "role": None, "said": s[:400], "off": True}
-        elif not seen and any(not _CHART.search(s[:m.start()]) and not _NOT_BEFORE.search(s[:m.start()]) and not _OVER.search(s[:m.start()]) for m in _A_LETTER.finditer(s)):
+        elif not seen and not paper_words.read(s, paper_words.ANY_DAY) and any(not _CHART.search(s[:m.start()]) and not _NOT_BEFORE.search(s[:m.start()]) and not _OVER.search(s[:m.start()]) for m in _A_LETTER.finditer(s)):
             asks["letter"] = {"key": "letter", "label": "another doctor", "named": None, "role": None, "said": s[:400], "off": True}      # to whom was not understood
         for k in refused:
             want.pop(k, None)
