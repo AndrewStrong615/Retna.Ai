@@ -16,6 +16,7 @@ import { claim, errText, leaveTo, noteArrived, role, type Role } from "@/lib/api
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
+import { answered } from "./answered";
 import { contentKey, useCorrections, type Undo } from "./useCorrections";
 import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type ExamLine, type Unchanged, type Own, type Rx, type Write, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
@@ -529,14 +530,7 @@ export function useEncounter(id: string) {
     const ds = [...decRef.current.filter((x) => x.item_id !== r.id), { item_id: r.id, decision: "correct" as const, fingerprint: it.fingerprint, scope: scopeOf(noteRef.current, r.id) }];
     decRef.current = ds; setDecisions(ds); touch(); void saveNow();
   };
-  // A correction of the note, pressed (useCorrections.ts, backend/app/corrections.py). The change itself may raise a question ("the dictation never says 3 months"): the press
-  // answers that one, but only a question that was not there before, or the one about words that are in no note and are now taken out on purpose.
-  const settledBy = (f: srv.Fix, was: dr.ServerReview["items"]) => (i: dr.ServerReview["items"][number]) => {
-    if (!i.blocking || i.kind === "alert" || !i.field || !i.actions.includes("correct") || i.code === "exam_vs_assessment" || /: a stopped |to be replaced was/.test(i.message)) return false;
-    const about = f.settles.some((s) => { const [p, must] = s.split("|"); return must ? i.field!.startsWith(p) && i.message.includes(`"${must}"`) : i.field === p || i.field === `${p}]` || i.field!.startsWith(`${p}#`); });
-    const lost = /does not say (.*?) as dictated/.exec(i.message)?.[1];
-    return about && (!lost || f.settles.includes(lost)) && (i.code === "not_in_draft" || !was.some((x) => x.item_id === i.item_id || x.message === i.message));
-  };
+  // A correction of the note, pressed (useCorrections.ts, backend/app/corrections.py). What the press answers beside it: answered.ts
   const applyFix = async (f: srv.Fix, seen: string): Promise<false | Undo> => {
     if (modeRef.current !== "on" || !canEdit.current || signing.current || making.current) throw new Error("The note cannot be changed right now. Press again in a moment.");
     if (seqRef.current !== savedSeqRef.current && !await saveNow()) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again.");
@@ -547,7 +541,7 @@ export function useEncounter(id: string) {
     const after = noteRef.current && contentKey(noteRef.current);
     if (!after || after === seen) throw new Error("The note cannot be changed right now. Press again in a moment.");
     if (await saveNow() && alive.current && noteRef.current && contentKey(noteRef.current) === after) {
-      const mine = (reviewRef.current?.items ?? []).filter(settledBy(f, was));
+      const mine = (reviewRef.current?.items ?? []).filter((i) => answered(f, i, was));
       if (mine.length) {
         const ds = [...decRef.current.filter((d) => !mine.some((i) => i.item_id === d.item_id)), ...mine.map((i) => ({ item_id: i.item_id, decision: "correct" as const, fingerprint: i.fingerprint, scope: scopeOf(noteRef.current, i.item_id) }))];
         decRef.current = ds; setDecisions(ds); touch(); void saveNow();
@@ -559,7 +553,7 @@ export function useEncounter(id: string) {
     if (!canEdit.current || signing.current || !noteRef.current || contentKey(noteRef.current) !== u.after || noteRef.current.draft_version !== u.before.draft_version) return false;
     mutate((n) => ({ ...n, ...dr.noteOnly(u.before) })); decRef.current = u.decisions; setDecisions(u.decisions); void saveNow(); return true;
   };
-  const fixes = useCorrections({ id, note, since: canAdd ? since : "", transcript, made, setText: (t) => setText(t, false), can: editable && mode === "on" && !conflict, apply: applyFix, revert: revertFix });
+  const fixes = useCorrections({ id, note, since: canAdd ? since : "", transcript, made, setText: (t) => setText(t, false), can: editable && mode === "on" && !conflict, visits: (review?.items ?? []).some((i) => i.field === "follow_up" && i.code === "not_in_draft"), apply: applyFix, revert: revertFix });
   const restore = (field: string) => { if (field in baseline) setField(field, String(baseline[field] ?? "")); };
 
   // ---- signing -------------------------------------------------------------------------------------------------------------------------

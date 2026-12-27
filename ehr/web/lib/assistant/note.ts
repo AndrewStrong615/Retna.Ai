@@ -32,15 +32,17 @@ const PARTS: [string[], string][] = [[["lids"], "(?:eye ?)?lids?"], [["conjuncti
   [["vitreous"], "vitreous"], [["macula"], "maculas?|maculae"], [["optic_nerve"], "(?:optic )?(?:nerves?|discs?|disks?)|nerve heads?"], [["vessels"], "(?:retinal )?vessels?"], [["periphery"], "(?:retinal )?periphery"], [["pupils"], "pupils?"], [["visual_fields"], "(?:visual )?fields?"],
   [["vitreous", "macula", "optic_nerve", "vessels", "periphery"], "retinas?|fundus|dilated exam|posterior (?:segment|pole)"], [["lids", "conjunctiva", "cornea", "anterior_chamber", "iris", "lens"], "anterior segment|slit ?lamp(?: exam)?|front of the eye"]];
 
+// Words of another day: then the question is about the record alone
+const EARLIER = new RegExp(`\\b(?:last|previous(?:ly)?|prior|earlier|before that|before (?:the|her|his|their|she|he|they|we|surgery|today)|ago|yesterday|ever|history|years?|months?|weeks?|days?|since|first|initial(?:ly)?|original(?:ly)?|back then|then|(?:visits?|exams?) back|(?:in the|over the) past|other day|(?:19|20)\\d\\d|when (?:i|we|she|he|they) (?:last )?(?:saw|was|were|came|had|did)|(?:in|on|since|from|of|around|until) (?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|nov|dec|spring|summer|fall|autumn|winter)|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`);
 /** The question as one about today's note, or null. Words of another day are about the record alone. */
 export function ofNote(words: string): OfNote | null {
-  const t = flat(bare(words)); if (/\b(?:last|previous|prior|before that|ago|yesterday|earlier visits?|ever|history|year|month|since)\b/.test(t)) return null;
+  const t = flat(bare(words)); if (EARLIER.test(t.replace(/ (?:today|this) then$/, ""))) return null;
   for (const [kind, re] of WHOLE) if (re.test(t)) return { kind };
   const m = ABOUT.exec(t); if (!m || (/^(?:please )?is /.test(t) && !m[2])) return null;
   let topic = ` ${m[1]} `; const has = (re: RegExp) => { const yes = re.test(topic); topic = topic.replace(re, " "); return yes; };
   const both = has(/ (?:in |of |for )?(?:the |her |his )?(?:both eyes|ou|both) /), od = has(/ (?:in |of |for )?(?:the |her |his )?(?:right eye|right|od) /), os = has(/ (?:in |of |for )?(?:the |her |his )?(?:left eye|left|os) /);
-  topic = topic.replace(/ (?:the|her|his|their|a|an|any|my) /g, " ").replace(/ s /g, " ").replace(/ +/g, " ").trim(); if (!topic && !both && !od && !os) return null;
-  const part = PARTS.find(([, w]) => new RegExp(`^(?:${w})(?: exam| findings?)?$`).test(topic));
+  topic = topic.replace(/ (?:the|her|his|their|a|an|any|my) /g, " ").replace(/ s /g, " ").replace(/ +/g, " ").trim(); if (!topic) return null;
+  const part = PARTS.find(([, w]) => new RegExp(`^(?:${w})(?: .*)?$`).test(topic));      // "is the cornea clear": the box of the cornea answers it
   return { kind: "about", topic, fields: part?.[0] ?? [], eyes: both || od === os ? ["od", "os"] : od ? ["od"] : ["os"] };
 }
 
@@ -56,18 +58,24 @@ function boxes(n: Note): { name: string; text: string }[] {
   for (const m of n.medications) add("Prescription", `${m.name}${eye(m.eye, "")}: ${m.sig}`);
   for (const o of n.orders) add(o.kind === "referral" ? "Referral" : "Order", o.title + eye(o.eye, ""));
   for (const d of n.billing.icd10_codes) add("Diagnosis", `${d.code} ${d.description}`);
+  for (const c of [...n.billing.procedures, ...n.billing.diagnostics]) add("Done today, on the claim", `${c.code} ${c.description}${c.modifiers.includes("50") ? ", both eyes" : c.modifiers.includes("RT") ? ", right eye" : c.modifiers.includes("LT") ? ", left eye" : ""}`);
   return out;
 }
 const spoken = (word: string) => new RegExp(`(?:^|[^a-z0-9])${word.toLowerCase().split(/[^a-z0-9./]+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("[^a-z0-9]+")}(?:e?s)?(?![a-z0-9])`, "i");
 
+// The same thing said another way, for the question only
+const ALIKE = ["iop|pressures?|tension", "amd|armd|macular degeneration", "poag|open angle glaucoma", "vision|visual acuity|va", "cme|dme|csme|macular edema", "pvd|posterior vitreous detachment|vitreous detachment", "injections?|injected|intravitreal|shot|eylea|avastin|lucentis|vabysmo|beovu", "erm|epiretinal membrane", "photos?|photography|pictures?"];
+const alike = (w: string) => { const a = ALIKE.find((x) => new RegExp(`^(?:${x})$`, "i").test(w.trim())); return a ? a.split("|").map((x) => new RegExp(`(?:^|[^a-z0-9])(?:${x})(?![a-z0-9])`, "i")) : [spoken(w)]; };
 /** Where today's text holds one of these words: the boxes of the note, and the dictated sentences that no box holds. [] = nowhere. */
 export function todayHolds(words: string[], t: Pick<Today, "note" | "transcript">): string[] {
-  const res = words.filter((w) => /[a-z]{2}/i.test(w)).map(spoken); if (!res.length) return [];
+  const res = words.filter((w) => /[a-z]{2}/i.test(w)).flatMap(alike); if (!res.length) return [];
   const own = t.note ? boxes(t.note) : [], hit = own.filter((b) => res.some((r) => r.test(b.text) || r.test(b.name))), joined = own.map((b) => b.text.toLowerCase()).join("\n");
   const said = sentences(t.transcript).filter((s) => res.some((r) => r.test(s)) && !joined.includes(s.toLowerCase().replace(/[.!?]$/, "").replace(/^(?:assessment|plan|impression)\s*:\s*/, "")));
   return [...hit.map((b) => `In today’s note, ${b.name[0].toLowerCase()}${b.name.slice(1)}: ${b.text}`), ...said.map((s) => `${t.note ? "Said today, not in the note" : "Said today"}: “${s}”`)];
 }
 
+/** The eye an order's own title names. */
+const titled = (t: string) => { const both = /\b(?:both|OU)\b/i.test(t), od = both || /\b(?:right|OD)\b/i.test(t), os = both || /\b(?:left|OS)\b/i.test(t); return od && os ? "OU" : od ? "OD" : os ? "OS" : ""; };
 const list = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** The answer from today's note. Null: there is no note yet and no word that answers. */
 export function fromNote(q: OfNote, t: Today): FromNote | null {
@@ -81,13 +89,23 @@ export function fromNote(q: OfNote, t: Today): FromNote | null {
     const more = empty.length ? sentences([all(f, "assessment_text"), all(f, "plan_text"), all(f, TESTS)].join("\n")).filter((s) => re.test(s)).map((s) => `Elsewhere in the note: “${s}”`) : [], said = empty.length ? sentences(t.transcript).filter((s) => re.test(s)).map((s) => `Said today: “${s}”`) : [];
     return { only: false, lines: [...lines, ...more, ...said.filter((s) => !more.some((m) => m.slice(m.indexOf("“")) === s.slice(s.indexOf("“"))))] };
   }
-  if (q.kind === "about") { const lines = todayHolds([q.topic], t); return lines.length ? { only: false, lines } : { only: false, lines: [`Today’s ${n ? "note does" : "words do"} not hold “${q.topic}”.`] }; }
+  if (q.kind === "about") { let lines = todayHolds([q.topic], t); if (!lines.length) lines = todayHolds(q.topic.split(" ").filter((w) => w.length > 3), t); return lines.length ? { only: false, lines } : { only: false, lines: [`These words stand nowhere in today’s ${n ? "note" : "dictation"}: “${q.topic}”. It may be said there in other words.`] }; }
   if (!n) return t.transcript.trim() && q.kind !== "codes" ? { only: false, lines: [`There is no note yet. Your words so far: “${t.transcript.trim()}”`] } : null;
-  const f = n.findings as Record<string, any>, plan = all(f, "plan_text"), planSays = plan ? [`The plan says: “${plan}”`] : [];
+  const f = n.findings as Record<string, any>, plan = all(f, "plan_text");
+  // what of the plan is on none of the note's lists: an unfiled drug or a second visit must not hide behind the ones that are filed
+  const rows = [...n.orders.map((o) => `${o.title} ${EYES[o.eye] ?? ""}`), ...n.medications.map((m) => `${m.name} ${EYES[m.eye] ?? ""} ${m.sig}`), n.follow_up ?? ""].map((r) => new Set(flat(r).split(" "))), SMALL = new Set("a an the and then with for of in to her his their she he please order get start begin use continue schedule refer return come back see follow up eye eyes od os ou both right left patient at on".split(" "));
+  const loose = sentences(plan).filter((s) => s.split(/[,;]|\bthen\b|\band\b/i).some((c) => { const w = flat(c).split(" ").filter((x) => x && !SMALL.has(x)); return w.length > 0 && !rows.some((r) => w.every((x) => r.has(x))); }));
+  // a sentence that plainly belongs to another list is left out; when in doubt it is shown
+  const RETURNS = /\b(?:return|follow[ -]?up|come back|rtc|recheck|see (?:her|him|them))\b/i, DOSED = /\b(?:times? a day|daily|nightly|bedtime|hourly|every \w+ hours?|[btq]id|qhs|start|continue|prescribe|refill|taper)\b/i, ASKS = /^\W*(?:plan\s*:\s*)?(?:order|refer|schedule|obtain|repeat|get)\b/i;
+  const planSays = (k: "orders" | "medications" | "follow_up", any: boolean) => {
+    if (!any) return plan ? [`The plan says: “${plan}”`] : [];
+    const own = loose.filter((s) => (k === "orders" ? ASKS.test(s) || !(DOSED.test(s) || RETURNS.test(s)) : k === "medications" ? DOSED.test(s) || !(ASKS.test(s) || RETURNS.test(s)) : RETURNS.test(s) || (/\b(?:days?|weeks?|months?|years?)\b/i.test(s) && !DOSED.test(s))));
+    return own.length ? [`Also in the plan, on none of these lists: ${own.map((s) => `“${s}”`).join(" ")}`] : [];
+  };
   const asked = (re: RegExp) => t.open.filter((o) => re.test(o.field ?? "")).map((o) => `Still a question: ${o.message}`);
-  if (q.kind === "orders") return { only: false, lines: [n.orders.length ? `Ordered today, ${list(n.orders.length, "line")} in the note: ${n.orders.map((o) => `${o.kind === "referral" ? "referral, " : ""}${o.title}${new RegExp(EYES[o.eye] ?? "$^", "i").test(o.title) ? "" : /\b(?:eyes?|od|os|ou)\b/i.test(o.title) ? "" : eye(o.eye)}`).join("; ")}.` : "No order stands in today’s note.", ...(n.orders.length ? [] : planSays), ...asked(/^orders|^plan\[tasks/)] };
-  if (q.kind === "medications") return { only: false, lines: [n.medications.length ? `Prescribed today: ${n.medications.map((m) => `${m.name}${eye(m.eye)}: ${m.sig}${m.refill ? " (refill)" : ""}`).join("; ")}.` : "No prescription stands in today’s note.", ...(n.medications.length ? [] : planSays), ...asked(/^medications/)] };
-  if (q.kind === "follow_up") return { only: false, lines: [n.follow_up?.trim() ? `Today’s follow-up: ${n.follow_up.trim()}` : "No return visit stands in today’s note.", ...(n.follow_up?.trim() ? [] : planSays), ...asked(/^follow_up/)] };
+  if (q.kind === "orders") return { only: false, lines: [n.orders.length ? `Ordered today, ${list(n.orders.length, "line")} in the note: ${n.orders.map((o) => `${o.kind === "referral" ? "referral, " : ""}${o.title}${o.eye === titled(o.title) || (!EYES[o.eye] && titled(o.title)) ? "" : titled(o.title) ? ` (filed for the ${EYES[o.eye]})` : eye(o.eye)}`).join("; ")}.` : "No order stands in today’s note.", ...planSays("orders", !!n.orders.length), ...asked(/^orders|^plan\[tasks/)] };
+  if (q.kind === "medications") return { only: false, lines: [n.medications.length ? `Prescribed today: ${n.medications.map((m) => `${m.name}${eye(m.eye)}: ${m.sig}${m.refill ? " (refill)" : ""}`).join("; ")}.` : "No prescription stands in today’s note.", ...planSays("medications", !!n.medications.length), ...asked(/^medications/)] };
+  if (q.kind === "follow_up") return { only: false, lines: [n.follow_up?.trim() ? `Today’s follow-up: ${n.follow_up.trim()}` : "No return visit stands in today’s note.", ...planSays("follow_up", !!n.follow_up?.trim()), ...asked(/^follow_up/)] };
   if (q.kind === "assessment_text") return { only: false, lines: [all(f, "assessment_text") ? `Today’s assessment: ${all(f, "assessment_text")}` : "The assessment is empty in today’s note.", ...asked(/^assessment/)] };
   if (q.kind === "plan_text") return { only: false, lines: [plan ? `Today’s plan: ${plan}` : "The plan is empty in today’s note.", ...(n.follow_up?.trim() && !plan.includes(n.follow_up.trim()) ? [`Follow-up: ${n.follow_up.trim()}`] : [])] };
   const icd = n.billing.icd10_codes.map((d) => `${d.code} ${d.description}`), codes = [`Codes on this visit: ${claimCodes(n.billing).join(", ") || "none yet"}.`, `Diagnoses: ${icd.join("; ") || "none yet"}.`];

@@ -12,6 +12,7 @@ import type { Decision } from "./useEncounter";
 export type Row = { say: string; typed: boolean; fixes: Fix[] };
 type Hands = {
   id: string; note: Note | null; /** the dictated words that are in no note yet ("" = none) */ since: string; transcript: string; made: string; setText: (t: string) => void; can: boolean;
+  /** a return visit was dictated that the note does not hold: then nobody can say which one a new interval is about */ visits: boolean;
   /** makes the change if the note is still `seen`, and answers the questions that the change itself raises. False: the note is another one by now. */
   apply: (f: Fix, seen: string) => Promise<false | Undo>; revert: (u: Undo) => boolean;
 };
@@ -43,10 +44,11 @@ export function useCorrections(h: Hands) {
   // Undo stands until the next change of the note, whoever makes it
   useEffect(() => { if (done && key && key !== done.after) setDone(null); }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  const clear = (f: Fix) => f.what !== "Follow-up" || !now.current.visits;
   /** A typed sentence. True: it is a correction of this note, and its row stands on the page. */
   const ask = async (words: string): Promise<boolean> => {
     const { id, note, can } = now.current, t = words.trim(); if (!note || !can || !t) return false;
-    const r = await correct(id, t, note).catch(() => null); if (!r?.found.length || now.current.id !== id) return false;
+    const r = await correct(id, t, note).catch(() => null); if (!r?.found.some((x) => x.rows.some(clear)) || now.current.id !== id) return false;
     setTyped((all) => (all.some((x) => x.toLowerCase() === t.toLowerCase()) ? all : [...all, t])); setError(""); return true;
   };
   const away = (say: string) => setTyped((all) => all.filter((x) => x !== say));
@@ -70,5 +72,5 @@ export function useCorrections(h: Hands) {
     if (done.typed) setTyped((all) => [...all, done.say]); else now.current.setText(`${now.current.transcript.trimEnd()} ${done.say}`.trim());
     setDone(null); return true;
   };
-  return { rows: found.rows, current: found.key === want, ask, away, press, undo, done, busy, error };
+  return { rows: h.visits ? found.rows.map((r) => ({ ...r, fixes: r.fixes.filter(clear) })).filter((r) => r.fixes.length) : found.rows, current: found.key === want, ask, away, press, undo, done, busy, error };
 }

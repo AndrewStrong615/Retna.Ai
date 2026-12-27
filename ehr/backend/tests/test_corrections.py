@@ -132,3 +132,92 @@ def test_the_route_answers_and_stores_nothing(env, h):
     assert r.status_code == 200 and r.json()["found"][0]["rows"][0]["now"] is None, r.text
     assert owner_rows(env, "SELECT (SELECT count(*) FROM notes), (SELECT count(*) FROM physician_drafts), (SELECT count(*) FROM audit_logs WHERE action <> 'READ')") == before
     assert c.post(f"/encounters/{eid}/correct", headers=h["technician"], json=body).status_code == 403
+
+
+# ---- what the first reviewer got past (2026-12-27): each of these took out, changed or said something nobody meant
+MRI, LABS, NEURO = {"kind": "imaging", "title": "MRI brain and orbits with contrast", "eye": "NA"}, {"kind": "test", "title": "ESR, CRP and CBC", "eye": "NA"}, {"kind": "referral", "title": "Refer to neurology and rheumatology", "eye": "NA"}
+BOTH_OCT = {"kind": "imaging", "title": "OCT macula and optic nerve", "eye": "OU"}
+
+
+@pytest.mark.parametrize("words", ["Cancel the CBC.", "No CBC.", "Cancel the MRI of the orbits.", "Cancel the MRI.", "Cancel the MRI contrast.", "Cancel the neurology referral.", "Cancel neurology.", "Cancel the OCT macula.", "OCT macula right eye only.", "Cancel the macula.",
+                                   "Cancel the photos.", "No visual field, just the photos.", "Cancel the glaucoma."])
+def test_an_order_for_two_things_is_never_taken_for_one_of_them(words):
+    n = note(orders=[MRI, LABS, NEURO, BOTH_OCT, {"kind": "imaging", "title": "Visual field and fundus photos", "eye": "OU"}])
+    assert rows(words, n) == []
+
+
+def test_all_of_a_combined_order_named_is_that_order():
+    assert only("Cancel the ESR, CRP and CBC.", note(orders=[MRI, LABS]))["was"] == LABS["title"]
+
+
+def test_photos_of_the_outside_are_not_photos_of_the_back():
+    n = note(orders=[{"kind": "imaging", "title": "External photos", "eye": "OD"}])
+    assert rows("Cancel the fundus photos.", n) == [] and only("Cancel the external photos.", n)
+
+
+@pytest.mark.parametrize("assessment, words, now", [
+    ("Primary open angle glaucoma both eyes, stable. Mild dry eye syndrome both eyes", "Make the glaucoma moderate.", None),
+    ("Primary open angle glaucoma both eyes, stable. Mild dry eye syndrome both eyes", "Make it moderate.", None),
+    ("Primary open angle glaucoma both eyes, stable. Mild dry eye syndrome both eyes", "Make the dry eye moderate.", "Moderate dry eye syndrome both eyes"),
+    ("Mild glaucoma and mild cataract both eyes", "Make the glaucoma moderate.", None),
+])
+def test_a_stage_goes_to_the_disease_that_was_named(assessment, words, now):
+    out = rows(words, note({"assessment_text": assessment}))
+    assert [r["now"].lower() for r in out] == ([now.lower()] if now else [])
+
+
+def test_a_line_for_each_eye_is_never_made_into_two_for_one_eye():
+    """Two lines of one drug: "timolol for the left eye" would leave two timolols for the left eye and none for the right."""
+    n = note(medications=[{**TIMOLOL, "eye": "OD"}, {**TIMOLOL, "eye": "OS", "sig": "once a day"}])
+    assert rows("The timolol is for the left eye.", n) == []
+    n = note(orders=[{**VF, "title": "Visual field", "eye": "OD"}, {**VF, "title": "Visual field", "eye": "OS"}])
+    assert rows("The visual field is for the left eye only.", n) == []
+    # one of the two taken out: the question about the other one stays the physician's
+    r = only("Take out the timolol right eye.", note(medications=[{**TIMOLOL, "eye": "OD"}, {**TIMOLOL, "eye": "OS"}]))
+    assert r["settles"] == []
+
+
+@pytest.mark.parametrize("words, meds", [
+    ("Take out the pred.", [{"name": "prednisolone acetate 1%", "eye": "OD", "sig": "four times a day"}, {"name": "prednisone 20 mg", "eye": "NA", "sig": "daily"}]),       # which of the two?
+    ("Latanoprost once a day instead.", [{"name": "latanoprost", "eye": "OU", "sig": "refill"}]),
+])
+def test_a_drug_is_not_guessed(words, meds):
+    assert rows(words, note(medications=meds)) == []
+
+
+def test_without_macular_edema_does_not_name_the_edema():
+    n = note(codes=[("E11.3293", "Type 2 diabetes mellitus with mild nonproliferative diabetic retinopathy without macular edema, bilateral", "OU")])
+    assert rows("Remove the macular edema diagnosis.", n) == []
+
+
+@pytest.mark.parametrize("macula, words", [("drusen, 1 disc area of atrophy", "Macula left eye has drusen, sorry."), ("flat, small drusen", "The left macula has drusen, sorry."), ("subretinal fluid 300 microns", "Macula left eye is flat, sorry.")])
+def test_a_finding_that_says_more_is_not_written_over(macula, words):
+    assert rows(words, note({"macula_os": macula})) == []
+
+
+def test_a_test_still_on_the_claim_is_told():
+    n = note()
+    n.billing.diagnostics = [scribe.BillingCode(code="92133", description="OCT of the optic nerve", modifiers=[])] if hasattr(scribe, "BillingCode") else [type(n.billing.visit_code)(code="92133", description="OCT of the optic nerve", modifiers=[])]
+    assert any("claim" in x and "92133" in x for x in only("Cancel the OCT.", n)["notes"])
+
+
+@pytest.mark.parametrize("words", ["We don't need to see him back for one year.", "No need for follow-up until 6 months.", "Do not order the OCT until next month.", "Do not get the MRI with contrast.", "No visual field, just the OCT."])
+def test_a_time_or_a_condition_or_another_test_is_not_only_taking_out(words):
+    assert not sr.TAKES_OUT.fullmatch(words)
+
+
+@pytest.mark.parametrize("words, field", [("No visual field, just the OCT.", "orders[oct]"), ("Just the OCT, no photos.", "orders[oct]"), ("No OCT, only fundus photos right eye.", "orders[fundus photo]")])
+def test_the_test_that_was_wanted_is_asked_about(words, field):
+    text = f"Assessment: glaucoma both eyes. Plan: observe. {words}"
+    d = scribe.structure(text, {})
+    d = getattr(d, "result", d)
+    assert not d.orders and not d.billing.diagnostics
+    from app import coverage
+    assert field in str(coverage.unfiled(d, text))
+
+
+def test_take_out_in_the_plan_asks_about_the_list():
+    from app import med_list
+    row = {"med_id": "1", "medication_id": "1", "name": "dorzolamide 2%", "eye": "OU", "sig": "BID", "status": "active"}
+    assert med_list.questions([row], [], "Take out the dorzolamide.", []) and med_list.questions([row], [], "Skip the dorzolamide.", [])
+    assert not med_list.questions([row], [], "She may skip a dose of dorzolamide.", [])

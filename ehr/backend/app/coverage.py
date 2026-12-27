@@ -378,6 +378,11 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
         elif both and _taken_back(sent, spans[i + 1]):
             continue
         after = spans[i + 1] if i + 1 < len(spans) else ""
+        if m := sr.JUST_THAT.fullmatch(sent):                # "No visual field, just the OCT.": the OCT is wanted
+            want = m["a"] or m["b"]
+            rx = next((rx for _, rx in ORDER_RX if rx.search(want)), None) or re.compile(re.escape(want.split()[0].rstrip("s")), I)
+            heard(f"orders[{next((n for n, x in ORDER_RX if x is rx), want.lower())}]", not rx.search(filed["orders"]) and not rx.search(asked), "an order", sent)
+            continue
         cond = CONDITION.search(sent)
         main = sent[:cond.start()] if cond else sent       # "Come back in a month, sooner if it hurts": the part before "if" stands
         live = parts(main)

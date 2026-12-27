@@ -675,12 +675,17 @@ TAKEN_BACK = re.compile(r"\b(?:scratch that|never ?mind|strike that|cancel that|
 # no code, order or prescription may come from it. One short thing behind the verb; anything more ("Skip dilation, OCT done today") is read like every other sentence.
 _TEST_NAMED = r"(?:(?:repeat )?(?:octs?|visual fields?|fields?|hvfs?|fundus photo\w*|photos?|topography|mri|imaging)(?: (?:of (?:the )?)?(?:macula|optic nerves?|nerves?|discs?|retina|cornea))?)"
 _ITS_EYE = r"(?: (?:in |of |for )?(?:the )?(?:right eye|left eye|both eyes|od|os|ou))?"
-_ONE_THING = r"(?!(?:start|begin|order|get|use|add|continue|switch|prescribe|give|change|do|did|done|and|then|but|instead|put|keep|repeat|schedule|refer|return)\b)"      # a second instruction in the sentence: then it asks for something after all
+# A second instruction in the sentence, or a time or a condition: then it asks for something after all ("We don't need to see him back for one year.", "Do not order the OCT until next month.")
+_ONE_THING = r"(?!(?:start|begin|order|get|use|add|continue|switch|prescribe|give|change|do|did|done|and|then|but|instead|put|keep|repeat|schedule|refer|return|see|recheck|back|visits?|appointments?|until|till|before|after|" \
+             r"unless|except|if|when|with|without|only|just|next|this|tonight|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|days?|weeks?|months?|years?|wks?|mos?|soon|yet|follow[ -]?ups?)\b)"
 TAKES_OUT = re.compile(r"\W*(?:(?:please|actually|sorry|oh|wait|okay|ok|and|then|also|no(?=,)|i mean|let'?s|we (?:can|will))\b[\s,]*)*(?:"
                        rf"(?:take out|leave out|remove|delete|cancel|scratch|strike|never ?mind|forget|skip|no need for|(?:we )?(?:don'?t|do not) (?:need|order|get|do|start|prescribe)) (?!that\b|it\b|this\b)(?:{_ONE_THING}[\w./%-]+ ?){{1,7}}"
                        rf"|take (?:{_ONE_THING}[\w./%-]+ ){{1,6}}out"
-                       rf"|no (?:more |new )?{_TEST_NAMED}{_ITS_EYE}(?: (?:today|now|needed|necessary|please))?(?:,? (?:just|only) (?:the )?{_TEST_NAMED}{_ITS_EYE})?"
-                       rf"|(?:just|only) (?:the )?{_TEST_NAMED}{_ITS_EYE},? no {_TEST_NAMED}{_ITS_EYE})(?:,? (?:please|thanks|thank you|instead))?\W*", re.I)
+                       rf"|no (?:more |new )?{_TEST_NAMED}{_ITS_EYE}(?: (?:today|now|needed|necessary|please))?)(?:,? (?:please|thanks|thank you|instead))?\W*", re.I)
+# "No visual field, just the OCT.": one test is taken out, the other one is wanted. Neither was done, so no code comes from it; the wanted one is asked about if the note lacks it (coverage.py).
+_NOW_OR_NOT = r"(?: (?:today|now|needed|necessary|please))?"
+JUST_THAT = re.compile(rf"\W*(?:(?:please|actually|sorry|oh|okay|ok)\b[\s,]*)*(?:no (?:more |new )?{_TEST_NAMED}{_ITS_EYE}{_NOW_OR_NOT},? (?:just|only) (?:the |an? )?(?P<a>{_TEST_NAMED}{_ITS_EYE}){_NOW_OR_NOT}"
+                       rf"|(?:just|only) (?:the |an? )?(?P<b>{_TEST_NAMED}{_ITS_EYE}){_NOW_OR_NOT},? (?:and )?no {_TEST_NAMED}{_ITS_EYE}{_NOW_OR_NOT})\W*", re.I)
 DISEASE = re.compile(r"\b(?:suspect|scar\w*|ulcer\w*|tears?|torn|holes?|detach\w*|haz[ey]|edema\w*|abrasion|thin\w*|trace|abnormal|dystrophy|h[ae]*morrhages?)\b", re.I)
 ALSO = re.compile(r"\b(?:also|too|as well|both)\b", re.I)
 

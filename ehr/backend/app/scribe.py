@@ -517,7 +517,7 @@ def _mock(text):
             if m:
                 meds.append(MedDraft(name=m.group(1).strip(), eye=m.group(2).upper(), sig=m.group(3).strip() or "as directed"))
             continue
-        if scribe_review.TAKES_OUT.fullmatch(s):      # "Cancel the OCT." is no OCT done and no order for one
+        if scribe_review.TAKES_OUT.fullmatch(s) or scribe_review.JUST_THAT.fullmatch(s):      # "Cancel the OCT." is no OCT done and no order for one
             continue
         if FOLLOW.search(s) and re.search(r"\d|week|month|year", low):
             follow = s
