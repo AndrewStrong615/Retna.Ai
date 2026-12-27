@@ -2672,7 +2672,6 @@ from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant:
 from . import over_time  # noqa: E402,F401   # The visit assistant: one eye over the years, with its drops and treatments: GET .../over-time
 from . import ask_chart  # noqa: E402,F401   # The visit assistant where no visit is open: GET /patients/{id}/ask, POST .../look-up, GET .../over-time
 from . import recap  # noqa: E402,F401   # The visit assistant: what is different since the last visit: GET .../recap
-from . import corrections  # noqa: E402,F401   # One press changes the note on the screen: POST .../correct (stores nothing)
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct

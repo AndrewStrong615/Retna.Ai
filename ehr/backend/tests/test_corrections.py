@@ -285,3 +285,12 @@ def test_taking_out_with_the_drug_in_the_middle_asks_about_the_list():
 @pytest.mark.parametrize("words, out", [("Do not get the eye wet.", False), ("Do not get makeup in the eye.", False), ("Do not get contact lenses.", False), ("Do not get the OCT.", True), ("We don't need the visual field.", True), ("Do not start timolol.", True)])
 def test_advice_is_no_cancelled_test(words, out):
     assert bool(sr.TAKES_OUT.fullmatch(words)) is out
+
+
+@pytest.mark.parametrize("first", ["additions", "physician_drafts", "corrections", "main"])
+def test_whichever_module_is_loaded_first(first):
+    """The public demo loads additions.py first; an import circle here took the whole demo down."""
+    import subprocess
+    import sys
+    done = subprocess.run([sys.executable, "-c", f"import app.{first}, app.main as m; assert any(getattr(r, 'path', '').endswith('/correct') and 'encounters' in r.path for r in m.app.routes)"], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-600:]

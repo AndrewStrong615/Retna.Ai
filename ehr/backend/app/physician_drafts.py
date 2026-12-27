@@ -193,3 +193,6 @@ def put_draft(encounter_id: UUID, body: DraftSave, response: Response, user=Depe
         "RETURNING *", (encounter_id, e["patient_id"], e["provider_id"], have + 1, ai["version"], Jsonb(content),
                         Jsonb(decisions), body.request_id, user["sub"])).fetchone()
     return {**_body(conn, e, ai, row), "replayed": False}
+
+
+from . import corrections  # noqa: E402,F401   # one press changes the note on the screen: POST /encounters/{id}/correct (stores nothing). Here and not in main.py: it needs DraftContent, whoever is imported first
