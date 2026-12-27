@@ -71,7 +71,7 @@ export default function Tasks() {
   const [known, setKnown] = useState(false), [looked, setLooked] = useState(false);   // the tasks have come at least once; the other lists have answered
   const roles = useRef(false);   // whose page this is, is known
   const [stale, setStale] = useState("");   // the list could not be read again: says nothing about what was just saved
-  const put = (x: any[]) => { setRows(x); setFresh(null); setStale(""); setKnown(true); return x; };
+  const put = (x: any[]) => { now.current.rows = x; setRows(x); setFresh(null); setStale(""); setKnown(true); return x; };
   const loadUnread = () => api("/imaging/unread").then((x) => { setUnread(x); setUnreadErr(""); }).catch((x) => setUnreadErr(errText(x)));
   const loadLate = () => api("/tasks/overlooked").then((x) => { setLate(x); setLateErr(""); }).catch((x) => setLateErr(errText(x)));
   const load = (): Promise<any[] | void> => api("/tasks").then(put).catch((x) => setStale(errText(x))).finally(() => {
@@ -84,7 +84,7 @@ export default function Tasks() {
   const read = useRef(0);   // when this page itself last asked: an older answer of the sidebar's must not bring a closed task back
   const [open, setOpen] = useState<{ id: string; kind: string; how: How; text: string; on: string; urgent: boolean; files: File[]; result: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  const now = useRef({ open, busy, rows }); now.current = { open, busy, rows };
+  const now = useRef({ open, busy, rows }); now.current = { open, busy, rows };   // rows: set by put() as well, or the sidebar's equal answer, coming before the page is drawn, counts as a changed list and the next press is refused
   useEffect(() => {   // the sidebar reads the tasks every 20 seconds: an answer to a call must not wait for a reload. While a form is open nothing moves
     const news = (e: Event) => {
       const x = (e as CustomEvent).detail, n = now.current;
