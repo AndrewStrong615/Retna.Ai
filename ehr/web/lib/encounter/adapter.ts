@@ -3,7 +3,7 @@
 // (apart from the access token the api client already keeps), no logging of clinical content.
 import { api, claim } from "@/lib/api";
 import { cannotBe, type Hours } from "@/lib/hours";
-import { diffContent, type Content } from "./drafts";
+import { contentOf, diffContent, type Content } from "./drafts";
 import type { Note, Write } from "./model";
 import type { Over } from "./overTime";
 import { givenToday } from "./treatments";
@@ -31,6 +31,12 @@ export const usePlan = (id: string, plan_id: string, eye: string | null, n: Note
 export const savePlan = (encounter_id: string, name: string, rows: KeptRow[], replaces?: string) => api<{ plan_id: string; name: string }>("/own-plans", { body: { encounter_id, name, rows, ...(replaces && { replaces }) } });
 export const renamePlan = (plan_id: string, name: string) => api<{ name: string }>(`/own-plans/${plan_id}/rename`, { body: { name } });
 export const removePlan = (plan_id: string) => api(`/own-plans/${plan_id}/remove`, { body: {} });
+// A correction of the finished note, worked out from its words (backend/app/corrections.py): what one press would change in the note on the screen. Nothing found = no known correction. Stores nothing.
+/** set: the parts of the note as they stand after the press. settles: the questions which the change itself raises, "field" or "field[|words the question holds". */
+export type Fix = { what: string; was: string; now: string | null; plan: { was: string; now: string | null } | null; notes: string[]; settles: string[];
+  set: { findings?: Note["findings"]; orders?: Note["orders"]; medications?: Note["medications"]; follow_up?: string | null; icd10_codes?: Note["billing"]["icd10_codes"] } };
+export type Correction = { say: string; rows: Fix[] };
+export const correct = (id: string, words: string, note: Note) => api<{ found: Correction[] }>(`/encounters/${id}/correct`, { body: { words, note: contentOf(note, []) } });
 // ICD-10 codes by words, or the best matches for the assessment (backend/app/diagnosis_search.py). Offers only: nothing is stored.
 // problems = the patient's problem list: today's assessment names no stage, the list does, then that code stands first (on_list = the codes that came from there).
 type Dx = Note["billing"]["icd10_codes"][number];

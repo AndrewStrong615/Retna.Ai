@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, calls, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, own_plan_routes as own_plans, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
+from app import additions, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, own_plan_routes as own_plans, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -475,6 +475,7 @@ CALLS = {
     "sign": (main.SignIn, _sign),
     "alerts": (dict, _alerts),
     "listen": (listen.Heard, lambda conn, e, b, u: listen.listen(e, b, u, conn)),      # the visit assistant: today's words against the chart, and what is new since the last visit
+    "correct": (corrections.Look, lambda conn, e, b, u: corrections.correct_the_note(e, b, u, conn)),      # one correction of the finished note, before and after
     "told": (main.told_mod.Told, lambda conn, e, b, u: main.told_the_assistant(e, b, u, conn)),      # what a press on an instruction files
     "own-plans": (dict, lambda conn, e, b, u: own_plans.own_plans(u, conn)),
     "keep-plan": (own_plans.Note, lambda conn, e, b, u: own_plans.keep_plan(e, b, u, conn)),

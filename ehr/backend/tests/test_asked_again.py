@@ -38,6 +38,7 @@ def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path):  # noq
                  (doc, f"/encounters/{eid}/told", {"words": "Order an OCT macula right eye."}),
                  (doc, f"/encounters/{eid}/keep-plan", {"plan_text": "Lid scrubs."}),
                  (doc, f"/encounters/{eid}/use-plan", {"plan_id": plan, "plan_text": "Lid scrubs."}),
+                 (doc, f"/encounters/{eid}/correct", {"words": "Cancel the OCT.", "note": {"findings": {"plan_text": "Order OCT macula right eye."}, "billing": {"visit_code": {"code": "99213", "description": "", "modifiers": []}, "procedures": [], "diagnostics": [], "icd10_codes": [], "ncci_flags": []}}}),
                  (doc, f"/encounters/{eid}/look-up", {"question": "is she allergic to sulfa?"}),
                  (doc, f"/patients/{pid}/look-up", {"question": "is she allergic to sulfa?"})]
         looks_up = re.search(r"const LOOKS_UP = /\^(.+)\$/;", API_TS.read_text())[1].replace("\\/", "/")

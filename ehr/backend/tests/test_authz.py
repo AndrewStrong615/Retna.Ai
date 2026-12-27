@@ -95,6 +95,7 @@ POLICY = {
     ("POST", "/own-plans/{plan_id}/remove"): {"provider"},
     ("POST", "/encounters/{encounter_id}/keep-plan"): {"provider"},
     ("POST", "/encounters/{encounter_id}/use-plan"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/correct"): {"provider"},          # tested in test_corrections
     ("POST", "/diagnosis-codes"): {"provider"},                             # these two: test_diagnosis_search
     ("GET", "/billing-codes"): {"provider"},
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
@@ -360,6 +361,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/encounters/{encounter_id}/use-plan"): {"plan_id": str(uuid.uuid4())},
         ("POST", "/own-plans"): {"encounter_id": str(uuid.uuid4()), "name": "lids", "rows": [{"list": "plan", "text": "Lid scrubs."}]},
         ("POST", "/own-plans/{plan_id}/rename"): {"name": "lids"},
+        ("POST", "/encounters/{encounter_id}/correct"): {"words": "Cancel the OCT.", "note": {"findings": {}, "billing": {"visit_code": {"code": "99213", "description": "", "modifiers": []}, "procedures": [], "diagnostics": [], "icd10_codes": [], "ncci_flags": []}}},
         ("POST", "/encounters/{encounter_id}/medication-list"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/look-up"): {"question": "timolol?"},
         ("PUT", "/encounters/{encounter_id}/physician-draft"): {

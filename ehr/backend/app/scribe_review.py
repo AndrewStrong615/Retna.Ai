@@ -671,6 +671,24 @@ REFERS = re.compile(r"\b(?:refer\w*|send|consult\w*|arrange|request|schedule|boo
 LIMITS = re.compile(rf"(?=.*\b(?:left|right|o[ds]|that|one|other)\b)(?=.*(?:{CORRECTION.pattern}|\b(?:only|just|instead|hold|declin\w*|refus\w*|"
                     r"defer\w*|disregard|delete|done|already|skip|cancel\w*|not|no|don't|doesn't|won't)\b))", re.I | re.S)
 TAKEN_BACK = re.compile(r"\b(?:scratch that|never ?mind|strike that|cancel that|forget that)\b", re.I)      # "that" may be any order
+# A whole sentence that cancels or takes something out ("Cancel the OCT.", "No visual field, just the OCT.", "Take out the timolol."): it names a test or a drug and asks for none, so
+# no code, order or prescription may come from it. One short thing behind the verb; anything more ("Skip dilation, OCT done today") is read like every other sentence.
+_TEST_NAMED = r"(?:(?:repeat )?(?:octs?|visual fields?|fields?|hvfs?|fundus photo\w*|photos?|topography|mri|imaging)(?: (?:of (?:the )?)?(?:macula|optic nerves?|nerves?|discs?|retina|cornea))?)"
+_ITS_EYE = r"(?: (?:in |of |for )?(?:the )?(?:right eye|left eye|both eyes|od|os|ou))?"
+# A second instruction in the sentence, or a time or a condition: then it asks for something after all ("We don't need to see him back for one year.", "Do not order the OCT until next month.")
+_ONE_THING = r"(?!(?:start|begin|order|get|use|add|continue|switch|prescribe|give|change|do|did|done|and|then|but|instead|put|keep|repeat|schedule|refer|return|see|recheck|back|visits?|appointments?|until|till|before|after|" \
+             r"unless|except|if|when|with|without|only|just|next|this|tonight|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|days?|weeks?|months?|years?|wks?|mos?|soon|yet|follow[ -]?ups?)\b)"
+# "Do not get the eye wet.", "Do not get makeup in the eye.": advice, unless a test or a referral is named right behind it
+_A_TEST = r"(?:(?:the|an?|any|her|his|their|another|repeat|more|new|dilated|fundus|disc|external|humphrey|goldmann|optic|nerve|macul\w*|blood|corneal|anterior|segment|brain|retina\w*|glaucoma|cataract|\d\d-\d) )*" \
+          r"(?:octa?s?|octs|(?:visual )?fields?|hvfs?|photo\w*|pictures?|topography|pachymetry|gonioscopy|mr[iav]|cta?|imaging|scans?|b-?scans?|ultrasounds?|angiogra\w+|icg|autofluorescence|faf|biometry|erg|labs?|(?:blood)?work|esr|crp|cbc|a1c|tests?|testing|refraction|referrals?|consults?|orders?|surgery|laser|injections?|biops\w+|cultures?)\b"
+TAKES_OUT = re.compile(r"\W*(?:(?:please|actually|sorry|oh|wait|okay|ok|and|then|also|no(?=,)|i mean|let'?s|we (?:can|will))\b[\s,]*)*(?:"
+                       rf"(?:take out|leave out|remove|delete|cancel|scratch|strike|never ?mind|forget|skip|no need for|(?:we )?(?:don'?t|do not) (?:start|prescribe|need|order|(?:get|do)(?= {_A_TEST}))) (?!that\b|it\b|this\b)(?:{_ONE_THING}[\w./%-]+ ?){{1,7}}"
+                       rf"|take (?:{_ONE_THING}[\w./%-]+ ){{1,6}}out"
+                       rf"|no (?:more |new )?{_TEST_NAMED}{_ITS_EYE}(?: (?:today|now|needed|necessary|please))?)(?:,? (?:please|thanks|thank you|instead))?\W*", re.I)
+# "No visual field, just the OCT.": one test is taken out, the other one is wanted. Neither was done, so no code comes from it; the wanted one is asked about if the note lacks it (coverage.py).
+_NOW_OR_NOT = r"(?: (?:today|now|needed|necessary|please))?"
+JUST_THAT = re.compile(rf"\W*(?:(?:please|actually|sorry|oh|okay|ok)\b[\s,]*)*(?:no (?:more |new )?{_TEST_NAMED}{_ITS_EYE}{_NOW_OR_NOT},? (?:just|only) (?:the |an? )?(?P<a>{_TEST_NAMED}{_ITS_EYE}){_NOW_OR_NOT}"
+                       rf"|(?:just|only) (?:the |an? )?(?P<b>{_TEST_NAMED}{_ITS_EYE}){_NOW_OR_NOT},? (?:and )?no {_TEST_NAMED}{_ITS_EYE}{_NOW_OR_NOT})\W*", re.I)
 DISEASE = re.compile(r"\b(?:suspect|scar\w*|ulcer\w*|tears?|torn|holes?|detach\w*|haz[ey]|edema\w*|abrasion|thin\w*|trace|abnormal|dystrophy|h[ae]*morrhages?)\b", re.I)
 ALSO = re.compile(r"\b(?:also|too|as well|both)\b", re.I)
 

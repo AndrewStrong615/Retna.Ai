@@ -16,6 +16,7 @@ import { AskChart } from "./AskChart";
 import { Assistant, Reminders } from "./Assistant";
 import { MyPlans } from "./MyPlans";
 import { Ready } from "./Ready";
+import { Corrections } from "./Corrections";
 import { ForPatient } from "./ForPatient";
 import { NextTime } from "./NextTime";
 import { Recap } from "./Recap";
@@ -130,9 +131,11 @@ function Inner({ id }: { id: string }) {
     : amb.phase !== "stopped" || (amb.fromThis ? amb.changedSince : (amb.session?.transcript_revision ?? 0) > 0) ? "What was said in the conversation appears here once the note is made from it." : "";
   // the assistant and the dictation are one thing: one microphone, the words right below it (Assistant.tsx)
   const joined = helper.can && !ambientOn;
+  // a correction of the note is one row beside the words it was said in (Corrections.tsx)
+  const fixes = w.open && w.note && !ambientOn && <Corrections w={w} off={dict.pending ? live ? "You are dictating. Stop, then press." : "Your last words are still being written down." : phase === "processing" || w.sign.status === "submitting" || unclear} />;
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
-      <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} panel={joined} /></>;
+      <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} panel={joined} />{!joined && fixes}</>;
   const side = w.open && (joined ? draft || amb.phase !== "off" : w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const review = <NoteReview w={w} writing={writing} setWriting={setWriting} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
@@ -171,7 +174,7 @@ function Inner({ id }: { id: string }) {
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
         {joined && <Assistant a={helper} enc={enc} live={live} off={phase === "processing" || w.sign.status === "submitting"} mic={dict} beside={mid && side} made={!!w.note} words={dictation} start={start}
-          ready={<><MyPlans own={helper.own} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} /><Ready a={helper} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} add={() => { if (w.note && !dict.pending) setFinishing("said"); }} /></>} once={once}
+          ready={<><MyPlans own={helper.own} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} /><Ready a={helper} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} add={() => { if (w.note && !dict.pending) setFinishing("said"); }} />{fixes}</>} once={once}
           button={(first, plain) => <MicButton w={w} dict={dict} phase={phase} onStart={() => once() && start()} onStop={() => once() && stopped()} secs={recSecs} first={first} plain={plain} />} />}
         <div className={mid ? "paperlay" + (side ? "" : joined ? " open" : " closed") : "onecol"}>
           <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} menu={menu} />
