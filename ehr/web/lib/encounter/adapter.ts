@@ -29,8 +29,7 @@ export const keepWords = (id: string, body: { words: string; draft_version: numb
 export type Thing = { kind: "reminder"; item: string; text: string; done?: false } | { kind: "reminder"; item: string; done: true } | { kind: "seen"; item: string };
 /** Kept for the patient's next visit, word for word (backend/app/next_time.py). `place`, on a visit's page: said or put off earlier | said here | put off here | ended here. */
 export type NextTime = { next_id: string; encounter_id: string; words: string; said_on: string; visit_status: string; by: string; written_at: string; again_on: string | null; ended_on: string | null; ended_by_name: string | null; end_kind: string | null; place?: "now" | "kept" | "later" | "done" };
-/** `said`: the words dictated since the note was made, with the sentence in them. The answer's `text`: what is left of them when the sentence can surely be taken out. */
-export const keepNext = (id: string, next_id: string, words: string, said?: string) => api<{ next_time: NextTime[]; text?: string | null }>(`/encounters/${id}/next-time`, { body: { next_id, words, ...(said && { said }) } });
+export const keepNext = (id: string, next_id: string, words: string) => api<{ next_time: NextTime[] }>(`/encounters/${id}/next-time`, { body: { next_id, words } });
 export const pressNext = (next_id: string, act: "done" | "open" | "again" | "take back", encounter_id: string | null) => api<{ next_time: NextTime[] }>(`/next-time/${next_id}`, { body: { do: act, encounter_id } });
 export const keptThings = (id: string) => api<{ reminders: { item: string; text: string }[]; seen: string[] }>(`/encounters/${id}/assistant-kept`, { background: true, once: true, signal: soon() });
 export const keepThing = (id: string, body: Thing) => api<{ kept: boolean }>(`/encounters/${id}/assistant-kept`, { method: "PUT", body, own: 8000 });

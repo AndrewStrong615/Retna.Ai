@@ -3,10 +3,10 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { acuity, agoClips, answer, dateClips, heardSoFar, shortClips } from '../lib/assistant/answer.ts';
 import { allPassed, asksIn, bare, endsAsking, eyeAlone, freely, hangs, other, passed, plainly, plainPassed, questions, read, replied, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
-import { cannot, doing, instructions, noted, onlyEye, spokenTo, stillAsks, withEye } from '../lib/assistant/doing.ts';
+import { asDictated, cannot, doing, instructions, noted, onlyEye, spokenTo, stillAsks, withEye } from '../lib/assistant/doing.ts';
 import { judge, norm, own } from '../lib/assistant/own.ts';
 import { ended, gap, heard, joined, otherEye } from '../lib/assistant/press.ts';
-import { mixed, nextTime } from '../lib/assistant/next.ts';
+import { mixed, nextTime, plain } from '../lib/assistant/next.ts';
 import { scansFor } from '../lib/assistant/records.ts';
 import { reminder } from '../lib/assistant/remind.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
@@ -262,7 +262,16 @@ eq(eyeAlone('Left eye.'), 'Left eye.', 'an eye alone'); eq(eyeAlone('OD'), 'OD',
     const r = instructions('Next time check the angle. ' + s); eq([r.does.map((d) => d.next), r.aside], [['check the angle'], s], 'no part of the note: ' + s); }
   eq(instructions('Retinal tear right eye. Next time check the periphery.').aside, 'Retinal tear right eye.', 'nor in front of it');
   eq(instructions('Next time check the angle. Never mind, do it today.').does.map((d) => d.next), ['Check the angle. Never mind, do it today.'], 'what changes it stands in the line');
-  eq(['check the angle', 'If the pressure is above 21 next time, add timolol', 'check the angle, the left disc is swollen', 'check the angle and get an OCT', 'check the angle plus an MRI'].map(mixed), [false, false, true, true, true], 'said that only the note is kept');
+  eq(['check the angle', 'If the pressure is above 21 next time, add timolol', 'check the angle, the left disc is swollen', 'check the angle and get an OCT', 'check the angle plus an MRI'].map(mixed), [false, false, true, true, true], 'more than one thing');
+  eq(['do gonioscopy', 'check the angle', 'Dilate him.', 'repeat the visual field', 'look at the optic nerve of the left eye', 'check the pressure before drops'].map(plain), Array(6).fill(true), 'no hint needed');
+  eq(['check the angle she has a hyphema', 'check the angle get an OCT', 'check the angle pressure 42 right eye', 'inject the left eye', 'he needs an MRI', 'she is allergic to sulfa', 'dilate him now', 'do not dilate him'].map(plain), Array(8).fill(false), 'the line says that only the note is kept');
+  // asked by a press: what is no note and no question, or was said beside a note, stands in the dictated text
+  const N = 'Remind me next visit to check the angle';
+  for (const t of [`${N}, corneal ulcer left eye.`, `${N}, retinal tear at two o'clock. Macula flat both eyes.`, 'Remember she is allergic to sulfa, stop the Diamox.', 'Never use timolol next visit.', 'Next time dilate, continue the drops.', 'The pressure is 30 next visit check it again.',
+    'Check the angle next visit, no, today.', `${N}. No cell or flare. Never mind. Order an OCT macula both eyes.`, 'Next time dilate her. No timolol. Cancel that. Start latanoprost both eyes.', `${N}. Corneal ulcer left eye. Never mind.`]) eq(!!asDictated(t, true), true, 'dictated, every word: ' + t);
+  for (const t of [`${N}. Corneal ulcer left eye. Never mind.`, `${N}. She is allergic to sulfa. Scratch that.`, 'Next time dilate her. No timolol. Cancel that.', `Retinal tear right eye. ${N}.`]) { eq(!!asDictated(t, false), true, 'also with the microphone off: ' + t); }
+  eq(instructions(`${N}. She is allergic to sulfa. Scratch that.`), { does: [], rest: '', off: true, aside: 'She is allergic to sulfa.' }, 'typed: only the note is taken back'); eq(instructions('Next time dilate her. No timolol. Cancel that.').aside, 'No timolol.', 'not what was joined to it');
+  for (const t of [`${N}.`, 'Remember he is a steroid responder.', 'When is the next visit?', 'What did we plan for next time?', 'Show me the plan for the next visit', 'What was the last pressure?', 'Order an OCT both eyes.']) eq(asDictated(t, true), null, 'as before: ' + t);
   const W = JSON.parse(readFileSync(new URL('../../backend/tests/next_time_wordings.json', import.meta.url)));
   for (const [t, want] of W.kept) eq(kept(t), want, 'kept for the next visit: ' + t);
   for (const t of W.other) eq(kept(t), null, 'not for the next visit: ' + t);

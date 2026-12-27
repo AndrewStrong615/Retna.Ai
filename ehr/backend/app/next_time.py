@@ -1,14 +1,15 @@
 """Notes for the next visit (migration 059): "Remind me next visit to do gonioscopy" is kept word for word on the patient and stands on top of the next visit, for the
 physician and the technician ("dilate him" is the technician's), until somebody presses Done or "Again next time".
 
-  POST /encounters/{id}/next-time   {"next_id", "words", "said"?}        the visit's own physician, while it is open
+  POST /encounters/{id}/next-time   {"next_id", "words"}                 the visit's own physician, while it is open
   POST /next-time/{id}              {"do", "encounter_id" or null}       done | open (Done was a mistake) | again (this visit is not the one) | take back (never meant)
 
 Nothing reads the words to act on them: an "if" is shown, not judged; there is no due date and nobody's queue. Signing, a cancelled visit and a missed appointment do not end
 one; Done pressed at a visit that is then cancelled, or whose patient left, does not count, because nobody was seen. The words are part of the chart: an allergy or a disease said in one counts in
 every drug check like any other spoken word (said_risks.not_on_chart reads them out of `chart_lists`), and signing or Done makes the usual reminder to write it on the list.
 What stands on a visit's page from such a note is never sent to the AI and never on a page for the patient, except in the copy of the record.
-A dictated sentence that is kept is taken out of the dictation only where nothing can be lost by it (`without`); otherwise it is read like every other sentence as well.
+A dictated sentence that is kept stays in the dictation and is read like every other one. Two versions took it out where "nothing could be lost by it", and in both reviews an order or
+a finding of today went with it ("Next time repeat the field. Tell the technician to do it now."): do not bring that back.
 """
 import re
 from typing import Literal
@@ -18,7 +19,7 @@ import psycopg
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, deid, physician_drafts as pd, said_risks, scribe_review as sr, told
+from . import audit, auth, deid, physician_drafts as pd, said_risks
 from .main import CLINICAL, _not_closed, _own_open_encounter, _task, app, chart_lists, conn_for
 from .textcheck import required_text
 
@@ -39,11 +40,11 @@ def of_patient(conn, pid) -> list[dict]:
     return [{k: r[k] for k in SENT} for r in audit.read(conn, "next_time_notes", rows, "next_id")]
 
 
-_OPEN = ("(n.ended_at IS NULL OR n.end_kind = 'done' AND (n.ended_encounter IS NULL AND n.ended_at::date = current_date OR EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = n.ended_encounter AND e.status IN ('queued', 'in-progress'))))")
+_OPEN = ("(n.ended_at IS NULL OR n.end_kind = 'done' AND EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = n.patient_id AND e.status IN ('queued', 'in-progress') AND e.created_at <= n.ended_at))")
 
 
 def spoken(conn, pid, said_at=None) -> list[str]:
-    """The words as the drug checks read them, names of the patient masked: of the open ones, and of those ticked off on the chart today or at a visit that is still going on (the technician's
+    """The words as the drug checks read them, names of the patient masked: of the open ones, and of those ticked off, wherever that was, while a visit was open that still is (the technician's
     Done must not take a warning from the doctor of the same visit). said_at: only what was said at this visit."""
     rows = conn.execute("SELECT n.next_id, n.words FROM next_time_notes n WHERE n.patient_id = %s AND " + ("n.encounter_id = %s AND n.end_kind IS DISTINCT FROM 'taken back'" if said_at else _OPEN)
                         + " ORDER BY n.written_at, n.next_id", (pid, *([said_at] if said_at else ()))).fetchall()
@@ -99,12 +100,11 @@ class Keep(BaseModel):
     model_config = ConfigDict(extra="forbid")
     next_id: UUID
     words: required_text(2, 500)
-    said: str | None = Field(None, max_length=100_000)      # the words dictated since the note was made, with the sentence in them
 
 
 @app.post("/encounters/{encounter_id}/next-time")
 def keep(encounter_id: UUID, body: Keep, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """Kept for the next visit. The same words said again at a later visit are this visit's own note, and the old one is over. `text`: what is left of `said` when the sentence can surely go."""
+    """Kept for the next visit. The same words said again at a later visit are this visit's own note, and the old one is over."""
     e = _own_open_encounter(conn, encounter_id, user)
     conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (e["patient_id"],))
     was = conn.execute("SELECT encounter_id, words FROM next_time_notes WHERE next_id = %s", (body.next_id,)).fetchone()
@@ -126,44 +126,7 @@ def keep(encounter_id: UUID, body: Keep, user=Depends(auth.require_role("provide
                         _end(conn, r, "said again", e, user)
             except psycopg.errors.UniqueViolation:      # a number of another clinic
                 raise pd._err(409, "other_note", "Something else is kept under this number.")
-    left = _cut(body.said, [body.words]) if body.said else body.said
-    return {"next_time": shown(conn, e), "text": left if left != body.said else None}
-
-
-def said_here(conn, encounter_id) -> list[str]:
-    return [r["words"] for r in conn.execute("SELECT words FROM next_time_notes WHERE encounter_id = %s AND end_kind IS DISTINCT FROM 'taken back' ORDER BY written_at", (encounter_id,)).fetchall()]
-
-
-def without(conn, encounter_id, text: str) -> str:
-    """The dictation without the sentences that were kept for the next visit: "Remind me next visit to do gonioscopy" is no order for today. Never without all of it."""
-    left = _cut(text, said_here(conn, encounter_id))
-    return left if re.search(r"\w", left) else text
-
-
-# The whole of a sentence that is surely nothing but a note for the next visit: a known opening that names that visit, and one plain thing to look at or to repeat, every word of it
-# known. Everything else a doctor may say with it (a drug, an order, a finding, a "not", a "now", a second thing run into it without a comma) stays in the dictation and is read there as well.
-_NEXT = r"(?:(?:at|on|for|during) )?(?:(?:the|her|his|their) )?next (?:time|visit|appointment|follow ?up|exam)"
-_EYE = r"(?:(?:in|of|on) )?(?:(?:the|her|his) )?(?:right|left|both) eyes?"
-_WHAT = (r"(?:gonio(?:scopy)?|angles?|pressures?|iops?|(?:visual )?fields?|(?:optic )?(?:nerves?|discs?)|cups?|corneas?|(?:corneal )?thickness|pachymetry|lens(?:es)?|cataracts?|maculas?|retinas?|"
-         r"periphery|vitreous|lids?|pupils?|visions?|refraction|color vision|motility|topography|schirmer(?: test)?)")
-_THING = (rf"(?:(?:do|redo|repeat|check|recheck|double check|measure|remeasure|look at|examine) (?:(?:the|a|an|another|her|his) )?{_WHAT}(?: again)?(?: {_EYE})?(?: again)?(?: before (?:the )?(?:drops|dilating|dilation))?"
-          rf"|dilate(?: (?:him|her|them|the patient|{_EYE}))?)")
-_POLITE = r"(?:(?:please|ok|okay|um|uh) )*"
-_ONLY = [re.compile(rf"{_POLITE}(?:(?:remind me|do not forget|don't forget|don't let me forget|reminder|note(?: to self)?) )?{_NEXT}(?: (?:remind me )?to)? (?P<thing>{_THING})(?: please)?"),
-         re.compile(rf"{_POLITE}(?:(?:remind me to|do not forget to|don't forget to|don't let me forget to) )?(?P<thing>{_THING}) {_NEXT}(?: please)?")]
-
-
-def _cut(text: str, notes: list[str]) -> str:
-    """Only a sentence that is wholly a plain note for the next visit (`_ONLY`) and was kept, that stands there once, and behind which nothing is said that may change it
-    ("Sorry, left eye."). Twice in the record costs a glance; an order or a finding of today that is gone costs an eye."""
-    token = lambda x: re.findall(r"[^\W_]+(?:'[^\W_]+)*|[^\w\s.,:]", x.lower().replace("\u2019", "'").replace("-", " "))      # noqa: E731
-    kept = {" ".join(token(w)) for w in notes}
-    for a, b in reversed(list(sr.sentences(text))):
-        sentence = text[a:b].strip()
-        m = next((m for rx in _ONLY if (m := rx.fullmatch(" ".join(token(sentence))))), None)
-        if m and m["thing"] in kept and (where := told._stands(text, sentence)) >= 0 and not told.against([], text[where + len(sentence):]):
-            text = (text[:where].rstrip(" ") + " " + text[where + len(sentence):].lstrip(" ")).strip(" ")
-    return text
+    return {"next_time": shown(conn, e)}
 
 
 def _again(conn, next_id, encounter_id, user) -> None:
@@ -187,7 +150,7 @@ def press(next_id: UUID, body: Press, user=Depends(auth.require_role(*CLINICAL))
         if not e or e["patient_id"] != n["patient_id"]:
             raise pd._err(409, "other_visit", "This note belongs to another patient. Reload the page.")
         _not_closed(e)
-    if body.do == "open":      # the same lock as `keep`: the same words must not become two open notes
+    if body.do in ("open", "take back"):      # the same lock as `keep`: the same words must not become two open notes
         conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (n["patient_id"],))
     n = conn.execute("SELECT * FROM next_time_notes WHERE next_id = %s FOR UPDATE", (next_id,)).fetchone()
     if body.do == "done" and not n["ended_at"]:
@@ -199,15 +162,17 @@ def press(next_id: UUID, body: Press, user=Depends(auth.require_role(*CLINICAL))
         if n["ended_at"]:
             raise pd._err(409, "done", "Somebody has pressed Done on this note already.")
         _end(conn, n, "taken back", e, user)
-        for r in conn.execute("SELECT next_id, words FROM next_time_notes WHERE ended_encounter = %s AND end_kind = 'said again' FOR UPDATE", (e["encounter_id"],)).fetchall():
-            if _same(r["words"], n["words"]):      # the older one with the same words stands again
-                _open(conn, r["next_id"])
+        older = conn.execute("SELECT * FROM next_time_notes WHERE patient_id = %s AND written_at < %s AND end_kind IS DISTINCT FROM 'taken back' ORDER BY written_at DESC FOR UPDATE", (n["patient_id"], n["written_at"])).fetchall()
+        same = [r for r in older if _same(r["words"], n["words"])]
+        # the one whose place it took stands again; not an older one that somebody has ticked off since
+        if same and same[0]["end_kind"] == "said again" and same[0]["ended_encounter"] == e["encounter_id"] and not _is_open(conn, n):
+            _open(conn, same[0]["next_id"])
     elif body.do == "open" and n["ended_at"]:
         if n["end_kind"] == "taken back":
             raise pd._err(409, "taken_back", "This note was taken back. Say it again to keep it.")
         if n["end_kind"] == "said again":
             raise pd._err(409, "said_again", "The same words were said again since, and that note counts now.")
-        if any(_same(r["words"], n["words"]) for r in conn.execute("SELECT words FROM next_time_notes WHERE patient_id = %s AND ended_at IS NULL", (n["patient_id"],)).fetchall()):
+        if _is_open(conn, n):
             raise pd._err(409, "said_again", "The same words were kept again since, and that note counts now.")
         _open(conn, next_id)
     elif body.do == "open" and e and n["again_encounter"] == e["encounter_id"]:      # put off here, by mistake
@@ -220,6 +185,11 @@ def press(next_id: UUID, body: Press, user=Depends(auth.require_role(*CLINICAL))
         if n["encounter_id"] != e["encounter_id"]:
             _again(conn, next_id, e["encounter_id"], user)
     return {"next_time": shown(conn, e) if e else of_patient(conn, n["patient_id"])}
+
+
+def _is_open(conn, n) -> bool:
+    """These words stand in another note of this patient that is open."""
+    return any(_same(r["words"], n["words"]) for r in conn.execute("SELECT words FROM next_time_notes WHERE patient_id = %s AND ended_at IS NULL", (n["patient_id"],)).fetchall())
 
 
 def _open(conn, next_id) -> None:

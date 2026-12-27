@@ -257,7 +257,7 @@ function visitOf(db: Db, e: Row, user: string) {
   const notes = db.notes.filter((x) => x.encounter_id === e.encounter_id), draft = notes.filter((x) => x.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
   return { today: today(), user, encounter: { ...e, first_name: names("first_name"), last_name: names("last_name"), dob: pt.dob }, patient: { first_name: pt.first_name, last_name: pt.last_name, dob: pt.dob, phone: pt.phone }, corrections: before,
     findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: tasksOf(db, pid), next_time: (db.next ?? []).filter((n) => n.patient_id === pid && n.end_kind !== "taken back").map((n) => ({ words: n.words, here: n.encounter_id === e.encounter_id,
-      counts: !n.ended_at || (n.end_kind === "done" && !n.ended_encounter && ymd(new Date(n.ended_at)) === today()) || (n.end_kind === "done" && db.encounters.some((x) => x.encounter_id === n.ended_encounter && ["queued", "in-progress"].includes(x.status))) })),
+      counts: !n.ended_at || (n.end_kind === "done" && db.encounters.some((x) => x.patient_id === pid && ["queued", "in-progress"].includes(x.status) && x.created_at <= n.ended_at)) })),
     // for "exam unchanged" (backend/app/unchanged.py: history)
     exams: earlierVisits(db, e).slice(0, 30).map((x) => ({ id: x.encounter_id, on: x.date_of_service, provider: "Dr. Demo Provider", findings: db.findings[x.encounter_id] ?? {}, note: signedNote(db, x.encounter_id),
       amended: amendedBy(db, x.encounter_id).filter((n) => !n.content.billing_codes && !n.content.glasses).map((n) => n.content.text ?? "") })),
@@ -740,7 +740,6 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (p[2] === "listen" || p[2] === "told" || p[2] === "recap" || p[2] === "look-up" || p[2] === "over-time") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
   if (p[2] === "next-time") {      // "remind me next visit to do gonioscopy" (backend/app/next_time.py)
     openEnc(p[1]);
-    const said = String(body.said ?? ""), text: string | null = said ? await ask("next-cut", { said, words: String(body.words ?? "").trim() }, p[1]) : null;      // first: an answer of the engine reads the data again
     const e = enc(p[1]), all = (db.next ??= []), words = String(body.words ?? "").trim(), was = all.find((n) => n.next_id === body.next_id), open = all.filter((n) => n.patient_id === e.patient_id && !n.ended_at), same = open.filter((n) => bareWords(n.words) === bareWords(words));
     if (words.length < 2 || words.length > 500) fail("words: 2 to 500 letters", 422);
     if (was) { if (was.encounter_id !== p[1] || was.words !== words) fail("Something else is kept under this number.", 409); }
@@ -750,7 +749,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       all.push({ next_id: body.next_id, patient_id: e.patient_id, encounter_id: p[1], words, by: "Dr. Demo Provider", written_at: now(), ended_at: null });
       for (const n of same) Object.assign(n, { ended_at: now(), ended_encounter: p[1], end_kind: "said again" });
     }
-    return done({ next_time: nextShown(db, e), text: text === said ? null : text });
+    return done({ next_time: nextShown(db, e) });
   }
   if (p[0] === "next-time") {
     need(role, "provider", "technician", "admin");
@@ -765,7 +764,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (role !== "provider" || n.encounter_id !== e?.encounter_id) fail("Only the physician can take it back, at the visit at which it was said. Press Done instead.", 403);
       if (n.ended_at) fail("Somebody has pressed Done on this note already.", 409);
       end("taken back");
-      for (const x of db.next ?? []) if (x.ended_encounter === e!.encounter_id && x.end_kind === "said again" && bareWords(x.words) === bareWords(n.words)) Object.assign(x, OPEN_AGAIN);
+      const all = db.next ?? [], same = all.slice(0, all.indexOf(n)).filter((x) => x.patient_id === n.patient_id && x.end_kind !== "taken back" && bareWords(x.words) === bareWords(n.words)).at(-1);
+      if (same?.end_kind === "said again" && same.ended_encounter === e!.encounter_id && !all.some((x) => x.patient_id === n.patient_id && !x.ended_at && bareWords(x.words) === bareWords(n.words))) Object.assign(same, OPEN_AGAIN);
     } else if (act === "open" && n.ended_at) { if (n.end_kind === "taken back") fail("This note was taken back. Say it again to keep it.", 409); if (n.end_kind === "said again") fail("The same words were said again since, and that note counts now.", 409); if ((db.next ?? []).some((x) => x.patient_id === n.patient_id && !x.ended_at && bareWords(x.words) === bareWords(n.words))) fail("The same words were kept again since, and that note counts now.", 409); Object.assign(n, OPEN_AGAIN); }
     else if (act === "open" && e && n.again_encounter === e.encounter_id) n.again_encounter = null;
     else if (act === "again") {

@@ -361,46 +361,28 @@ def test_said_or_ticked_off_while_two_people_shared_the_chart(env, h):  # noqa: 
         assert "allergic to sulfa" in said, p
 
 
-# ---------- the dictated sentence and the note ----------
+def test_done_at_one_open_visit_warns_at_the_other_as_long_as_it_is_open(env, h):  # noqa: F811
+    """An older visit was never signed. Done is pressed there, and it is signed: today's visit was open all the time, so the allergy still counts in it. Not at a later one: a reminder was made."""
+    _, pid, nid = signed(env, h, words="he is allergic to sulfa")
+    old = visit(env, h, pid)
+    now = visit(env, h, pid)
+    assert press(env, h, nid, "done", old, who="technician").status_code == 200
+    sign_it(env, h, old)
+    assert check(env, h, now, "acetazolamide 250 mg")
+    sign_it(env, h, now)
+    assert owner_rows(env, "SELECT 1 FROM tasks WHERE patient_id = %s AND role = 'technician' AND title ILIKE '%%allerg%%'", pid)
+    assert not check(env, h, visit(env, h, pid), "acetazolamide 250 mg")
 
-BASE = "Cornea clear both eyes. "
 
-
-@pytest.mark.parametrize("text, kept_words, out", [
-    (BASE + "At the next visit, dilate him. Assessment: dry eye. Plan: tears.", "dilate him", BASE + "Assessment: dry eye. Plan: tears."),
-    (BASE + "Next time check the angle.", "check the angle", BASE.strip()),
-    (BASE + "Remind me next visit to do gonioscopy.", GONIO, BASE.strip()),
-    # what is said behind it may change it, so it is read together with the rest
-    (BASE + "At the next visit, dilate the right eye. Sorry, left eye.", "dilate the right eye", None),
-    (BASE + "Next time check the angle. No, skip that.", "check the angle", None),
-    # more than one thing, or something about today in it
-    (BASE + "Next time check the angle and start latanoprost tonight.", "check the angle and start latanoprost tonight", None),
-    (BASE + "Next time do gonioscopy and dilate him.", "do gonioscopy and dilate him", None),
-    (BASE + "Pressure today 24, next time check the angle.", "check the angle", None),
-    # twice, other words, or nothing else: it stays
-    (BASE + "Next time check the angle. Next time check the angle.", "check the angle", None),
-    (BASE + "Next time check the angles.", "check the angle", None),
-    (BASE + "Please remind me at the next visit to look at the optic nerve of the left eye.", "look at the optic nerve of the left eye", BASE.strip()),
-    (BASE + "Check the pressure before drops next time.", "check the pressure before drops", BASE.strip()),
-    # today's words are the same as those of a note: they are today's, whatever was kept
-    (BASE + "Get an MRI of the brain now.", "get an MRI of the brain", None),
-    (BASE + "Dilate him now.", "dilate him", None),
-    (BASE + "Dilate him.", "dilate him", None),
-    (BASE + "Do not dilate him next time.", "dilate him", None),
-    (BASE + "Do not start timolol.", "start timolol", None),
-    (BASE + "He is not allergic to sulfa.", "he is allergic to sulfa", None),
-    # what was said to remember, a condition, a drug or an order may be read for today as well
-    (BASE + "Remember he is allergic to sulfa.", "he is allergic to sulfa", None),
-    (BASE + "Remember she needs an MRI.", "she needs an MRI", None),
-    (BASE + "If the pressure is above 21 next time, add timolol.", "If the pressure is above 21 next time, add timolol", None),
-    (BASE + "Next time start timolol.", "start timolol", None),
-    # written down without a comma, two things look like one
-    (BASE + "Next time check the angle order an MRI of the brain.", "check the angle order an MRI of the brain", None),
-    (BASE + "Next time dilate her there is a retinal tear in the left eye.", "dilate her there is a retinal tear in the left eye", None),
-])
-def test_a_kept_sentence_leaves_the_dictation_only_when_nothing_else_is_in_it(text, kept_words, out):
-    from app.next_time import _cut
-    assert _cut(text, [kept_words]) == (text if out is None else out)
+def test_take_back_opens_only_the_note_whose_place_was_taken(env, h):  # noqa: F811
+    _, pid, first = signed(env, h, words=GONIO)
+    now = visit(env, h, pid)
+    second = kept(env, h, now, GONIO)
+    assert press(env, h, second, "done", now).status_code == 200
+    third = kept(env, h, now, GONIO)
+    assert press(env, h, third, "take back", now).status_code == 200
+    ends = {str(r["next_id"]): r["end_kind"] for r in owner_rows(env, "SELECT next_id, end_kind FROM next_time_notes WHERE patient_id = %s", pid)}
+    assert ends == {first: "said again", second: "done", third: "taken back"}      # it was done here: the old one does not come back
 
 
 def test_done_on_the_chart_keeps_the_warning_for_the_rest_of_the_day(env, h):  # noqa: F811
@@ -414,7 +396,7 @@ def test_done_on_the_chart_keeps_the_warning_for_the_rest_of_the_day(env, h):  #
     assert check(env, h, now, "acetazolamide 250 mg") and "sulfa" in asks().text
 
 
-def test_two_open_notes_never_have_the_same_words(env, h):  # noqa: F811
+def test_undo_does_not_make_two_open_notes_of_the_same_words(env, h):  # noqa: F811
     _, pid, nid = signed(env, h, words=GONIO)
     now = visit(env, h, pid)
     assert press(env, h, nid, "done", now).status_code == 200
@@ -423,15 +405,17 @@ def test_two_open_notes_never_have_the_same_words(env, h):  # noqa: F811
     assert r.status_code == 409 and "kept again" in r.json()["detail"]["message"]
 
 
-def test_the_note_is_made_without_the_kept_sentence_and_never_without_words(env, h):  # noqa: F811
+@pytest.mark.parametrize("behind", ["", " Sorry, left eye.", " Tell the technician to do it now.", " Plan: that, but today."])
+def test_the_dictation_keeps_every_word_whatever_is_kept_for_the_next_visit(env, h, behind):  # noqa: F811
+    """An order or a finding of today with the same words must never go with the note: the dictated sentence is read like every other one."""
     c = env["client"]
     eid = new_visit(c, h, PLAIN)[0]
-    kept(env, h, eid)
-    r = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": BASE + "Assessment: dry eye. Plan: tears. Remind me next visit to do gonioscopy."})
-    assert r.status_code == 200, r.text
-    assert r.json()["transcript"].rstrip() == BASE + "Assessment: dry eye. Plan: tears." and "gonioscopy" not in str(r.json()["findings"])
-    alone = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Remind me next visit to do gonioscopy."})
-    assert alone.status_code == 200 and "transcript" not in alone.json()      # nothing else was said: the words stay as they are
+    for words in ("repeat the visual field", "start timolol", "he is allergic to sulfa"):
+        kept(env, h, eid, words)
+    text = f"Cornea clear both eyes. Assessment: glaucoma suspect. Plan: observe. At the next visit repeat the visual field.{behind} Start timolol. He is not allergic to sulfa."
+    r = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": text})
+    assert r.status_code == 200 and "transcript" not in r.json(), r.text      # "transcript" is only sent when the words changed
+    assert owner_rows(env, "SELECT transcript FROM notes WHERE encounter_id = %s ORDER BY version DESC LIMIT 1", eid)[0]["transcript"] == text
 
 
 # ---------- any order of steps ----------

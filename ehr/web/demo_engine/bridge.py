@@ -342,9 +342,8 @@ main._glasses = lambda *a: None
 unchanged.history = lambda conn, e, audit: (conn.v["exams"], conn.v["given"], {str(x["on"]) for x in conn.v["exams"]})      # the earlier signed visits, as lib/demo.ts keeps them
 same_again.last_visit = lambda conn, e, audit: next((same_again.visit(x["on"], x["provider"], True, x["note"] or {}, x["amended"]) for x in conn.v["exams"]), None)
 same_again.ordered = lambda conn, pid: same_again.by_line({**t, "day": f"{t['created_at']:%b} {t['created_at'].day}"} for t in conn.v["tasks"] if t["status"] == "open" and t["kind"] == "rx" and not t["refill_off"] and (t["refill_of"] and t["title"].startswith("Refill") or t["title"].startswith("Prescription not sent")))
-# the notes for the next visit, kept by lib/demo.ts; here: said at this visit, counts: open, or ticked off at a visit that is still going on
+# the notes for the next visit, kept by lib/demo.ts; here: said at this visit, counts: open, or ticked off while a visit was open that still is
 next_time.spoken = lambda conn, pid, said_at=None: [_masked(conn, n["words"]) for n in conn.v.get("next_time") or () if n["here" if said_at else "counts"]]
-next_time.said_here = lambda conn, encounter_id: [n["words"] for n in conn.v.get("next_time") or () if n["here"]]
 join_charts.mixed_up = lambda *a: None                    # one patient, one chart
 join_charts.others = lambda *a: []
 db.today = lambda conn: conn.v["today"]
@@ -463,7 +462,6 @@ CALLS = {
     "stop-med": (dict, _stop),
     "refill-closed": (dict, _refill_closed),
     "filled": (dict, _filled),
-    "next-cut": (dict, lambda conn, e, b, u: next_time._cut(b["said"], [b["words"]])),      # what is left of the dictation when its sentence was kept for the next visit
     "next-done": (dict, lambda conn, e, b, u: next_time.unrecorded({**main.chart_lists(conn, conn.v["encounter"]["patient_id"], active_only=True), "next_time": []}, _masked(conn, b["words"]))),      # Done on a note for the next visit
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
     "codes": (dict, _codes),

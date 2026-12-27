@@ -1198,7 +1198,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
         said, told = told_mod.again(said, told, old["transcript"], old["content"], wd["content"] if wd and wd["source_draft_version"] == old["version"] else None)
     t0 = time.perf_counter()
     while True:      # a pressed sentence whose row does not go with the rest of the note is read like any other sentence after all
-        text, told = told_mod.take(next_time.without(conn, encounter_id, said), told)
+        text, told = told_mod.take(said, told)
         masked = deid.mask(text, e["first_name"], e["last_name"], e["dob"])
         result = run_scribe(masked, baseline)
         if not (back := told_mod.unsure(result, told)):

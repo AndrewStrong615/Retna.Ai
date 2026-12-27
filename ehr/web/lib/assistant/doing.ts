@@ -3,9 +3,9 @@
 // Pure (e2e/assistant_unit.mjs). Whole known openings only: whatever is in doubt is no instruction, and its words stay where they are.
 import { PARTS } from "../speech/names.ts";
 import { bare, freely, hangs, questions, WAKE } from "./ask.ts";
-import { goesOn, nextTime, nextTimeLast, opens, takenBack } from "./next.ts";
+import { aboutNext, goesOn, mixed, nextTime, nextTimeLast, opens, takenBack } from "./next.ts";
 import { reminder } from "./remind.ts";
-import { holdsFinding, sentences } from "./press.ts";
+import { heard, holdsFinding, sentences } from "./press.ts";
 
 /** `say`: the sentence for the note. `eye`: "ask" = an eye is needed and none was said. Whether the one that was said is the order's own is judged on the server (app/scribe.py `_order_eye`), like in every dictation. */
 export type Doing = { say: string; eye: "said" | "ask" | "none"; /** a tablet has no eye */ drug?: true; /** kept on the patient for the next visit, in these words, and never added to the note */ next?: string };
@@ -123,7 +123,7 @@ export function instructions(text: string): { does: Doing[]; rest: string; off?:
     const { s, raw } = x, lost = /[\ue000-\uf8ff]/.test(raw), eye: Side | null = open && !lost && !(FILLER.test(s) && (x !== last || /\b(?:and|or)\b/i.test(does.at(-1)!.say))) ? onlyEye(s) : null, then = /^\W*(?:and )?then\b/i.test(s) && !!(does.length || before.length),      // "Then start ketorolac.": the order in time stays
       known: Doing | null = s && !eye && !lost ? doing(bare(s)) ?? (!/\?/.test(raw) && DOSED.test(bare(s).replace(/[\s.!]+$/, "")) && drugIn(/^artificial tears|^\S+/i.exec(bare(s))![0]) ? doing(`start ${bare(s)}`) : null) : null, d: Doing | null = known && then && !known.next ? { ...known, say: `Then ${known.say[0].toLowerCase()}${known.say.slice(1)}` } : known;      // words are missing in it: the text shows that, a line to press would not
     if (eye) { const x = does.pop()!; does.push({ ...x, say: withEye(x.say, eye), eye: "said" }); } else if (d) does.push(d);
-    else if (does.at(-1)?.next && takenBack(s)) { does.pop(); off = true; }
+    else if (does.at(-1)?.next && takenBack(s)) { const more = does.pop()!.next!.split(/(?<=[.!?])\s+/).slice(1).join(" "); if (more) aside.push(more); off = true; }      // "No cell or flare.", said between the two, is not taken back with it
     else if (!s || lost || (asks(s) && !also(raw, s))) { rest.push(raw.trim()); if (!s) continue; }
     else if (asked && /^\W*(?:and )?if (?:so\b|(?:not|yes|no)\s*,|(?:she|he) (?:did|has|had)\b)/i.test(s)) return { does: [], rest: text.trim() };      // "Did she have one last year? If so, skip it."
     else if (!does.length) before.push(end(s));
@@ -134,15 +134,21 @@ export function instructions(text: string): { does: Doing[]; rest: string; off?:
     }
     open = !!d && d.eye === "ask"; asked = !!s && !d && !eye && asks(s) && !also(raw, s);
   }
-  const gone = off && !does.length ? { off: true as const } : {};
-  if (!does.length) return off ? { does, rest: [...before, ...rest].filter(Boolean).join(" "), ...gone } : { does, rest: text.trim() };
+  if (!does.length && !off) return { does, rest: text.trim() };
   if (before.length) { const k = does.findIndex((y) => !y.next); if (k < 0) aside.unshift(...before); else does[k] = { ...does[k], say: [...before, does[k].say].join(" ") }; }
-  return { does, rest: rest.filter(Boolean).join(" "), ...(aside.length && { aside: aside.join(" ") }) };
+  return { does, rest: rest.filter(Boolean).join(" "), ...(off && { off: true as const }), ...(aside.length && { aside: aside.join(" ") }) };
 }
 /** Asked by a press while somebody dictates: a note for the next visit is one sentence, and what is said behind it to change it. Everything said in that breath is dictated and stays in the text as it was. */
 export function noted(text: string): { does: Doing[]; alone: boolean } {
   const all = said(text), does = all.flatMap((x, i) => { const d = x.s ? later(x.s, all.slice(i + 1)) : null; return d ? [d] : []; });
   return { does, alone: all.every((x) => !x.s || !!doing(bare(x.s))?.next || asks(x.s)) };
+}
+/** Asked by a press, and whatever is said beside a note for the next visit may be a finding or an order of today, or belong to the sentence in front of it: then every word stands in the dictated
+ *  text, where it was said. The notes that were heard in it, or null when the text is no such thing. A sentence about the next visit that is no note and no question is dictated as well. */
+export function asDictated(text: string, live: boolean): Doing[] | null {
+  const { does, alone } = noted(text), x = instructions(text);
+  if (x.off || (does.length && (live ? !alone : !!x.aside || does.some((d) => mixed(d.next!))))) return does;
+  return live && !x.does.length && heard(text, true).asks.some((q) => q.what === "free" && aboutNext(q.words)) ? [] : null;
 }
 const later = (s: string, behind: { s: string }[]): Doing | null => {
   const d = doing(bare(s)); if (!d?.next) return null;

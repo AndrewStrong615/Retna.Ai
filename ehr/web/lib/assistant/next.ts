@@ -76,7 +76,12 @@ export function nextTimeLast(sentence: string): string | null {
 }
 /** "Remind me next visit." and then, after a breath, "To do gonioscopy.": the opening alone. */
 export const opens = (s: string) => { const t = flat(s).replace(/[\s.,:;]+$/, "") + " "; return [BY_MIND, BY_NEXT, rx(`^${POLITE}${MIND} $`)].some((re) => re.exec(t)?.[0].length === t.length); };
-/** More than one short thing: then the page says that nothing of it happens today, and what was spoken stands in the dictated text as well. */
+const WHAT = "(?:gonio(?:scopy)?|angles?|pressures?|iops?|(?:visual )?fields?|(?:optic )?(?:nerves?|discs?)|cups?|corneas?|(?:corneal )?thickness|pachymetry|lens(?:es)?|maculas?|retinas?|periphery|lids?|pupils?|visions?|refraction|topography|oct|photos?)", EYE = "(?: (?:(?:in|of) )?(?:the )?(?:right|left|both) eyes?)?";
+/** One thing to look at or to repeat, every word of it known. With anything else the line says that nothing of it happens today: "check the angle she has a hyphema", "he needs an MRI". A closed list on purpose: the words of a finding or an order never are one. */
+export const plain = (words: string) => new RegExp(`^(?:(?:do|redo|repeat|check|recheck|measure|look at|examine|get) (?:(?:the|a|an|another|her|his) )?${WHAT}(?: again)?${EYE}(?: before (?:the )?(?:drops|dilating))?|dilate(?: (?:him|her|them|the patient)|${EYE}))[\\s.!]*$`, "i").test(words);
+/** More than one short thing: what was spoken stands in the dictated text as well. */
 export const mixed = (words: string) => /[,;.]\s+\S|\s[-\u2013\u2014]\s|\b(?:and|but|then|plus)\b|^(?!if\b).{60,}/i.test(words) && !/^if\b[^,]*,[^,.;]*$/i.test(words);
 /** Said right behind it and perhaps about it: "Sorry, left eye.", "Unless the field is stable.", "Both eyes." The line shows it, so that nobody keeps the words without it. */
 export const goesOn = (s: string) => /^\W*(?:(?:never ?mind|cancel|scratch|forget|it (?:is|was|looks?|looked|seems?|seemed|did|does|hurts?|hurt)|that (?:is|was)|she (?:was|hates|hated)|he (?:was|hates|hated)|no|not|sorry|actually|wait|oops|correction|i mean|make that|rather|unless|only|if|and|or|but|because)\b|(?:in |for )?(?:the )?(?:right|left|both)(?: eyes?)?\W*$|o[dsu]\W*$)/i.test(flat(s));
+/** Speaks of the next visit or of something to remember, and asks for nothing. */
+export const aboutNext = (s: string) => /\bnext (?:time|visit|appointment|exam|follow.?up)\b|^\W*remember\b/i.test(s) && !/\?|^\W*(?:when|what|which|who|why|how|is|are|was|were|does|did|do we|has|have|can|show|find|open|list|look up)\b/i.test(s);
