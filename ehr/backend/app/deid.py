@@ -1,4 +1,4 @@
-"""Mask identifiers in dictation before it leaves for the cloud LLM.
+"""Mask identifiers in dictation before it leaves for the cloud LLM. Every reader of a dictation gets it from here, so this is also where "Chart," is taken off an instruction.
 
 Removes the patient's own name and date of birth (we know them exactly), plus
 pattern-based identifiers from the HIPAA Safe Harbor list that turn up in speech:
@@ -93,8 +93,28 @@ def _spellings(names: str) -> tuple[set[str], set[str]]:
     return whole, parts
 
 
+# "Chart, order an OCT of the nerve, both eyes.": the first word speaks to the visit assistant (web/lib/assistant/ask.ts). It is no part of the instruction: "Chart, order an OCT" became the
+# name of the order. Only in front of an instruction, at the beginning of a sentence; without a pause behind it, the instruction must go on like one ("Chart order an OCT", not "Chart order reviewed").
+# What was done earlier is history and stays as it was said ("Chart: stop timolol 2022 because of asthma.", "Chart, order OCT was not done.").
+_DO = (r"(?:order|refer|refill|renew|prescribe|start|begin|stop|discontinue|continue|resume|switch|change|increase|decrease|taper|schedule|book|see (?:her|him|them|the patient|patient|pt)|return|follow|recheck|repeat|get|obtain|do (?:an?|another)|send|"
+       r"write|draft|prepare|letter|tell|ask(?! (?:her|him|them|the patient))|remind|call|have|let|give|bring|add|request|arrange|note)")
+_ADDRESSED = re.compile(rf"(^|[.?!;\n]\s*)(?:(?:hey|ok|okay)[ ,]+)?charts?(?!\W*(?!\W|tell\b)(?:(?!\b(?:because|since|that|for)\b)[^.?!;,\n])*(?:\b(?:was|were|did|had|has been|stopped|started|missed|(?:19|20)\d\d)\b)|\s*[,.:]*\s*refer to [^?!;\n]{{0,40}}(?:[\'’]s (?:note|letter|report)))(?:\s*(?:[,.]+|:(?!\s*(?:start|begin|stop|discontinue|continue|resume|switch|change|increase|decrease|taper|refill|renew)\b))\s*(?=(?:(?:please|can you|could you|also|and|now|then)[ ,]+)*{_DO}\b)|\s+(?=(?:please )?{_DO} (?:an?|the|her|him|them|his|this|to|both|oct|visual|back)\b))(\w)", re.IGNORECASE)
+
+
+# "Return in 7 weeks with Dr. Kim" is a time, no street. Only behind a visit or an order, and never where somebody lives
+_IN_WEEKS = re.compile(r"\b(?:return|rtc|recheck|follow[- ]?up|see|back|book|schedule|appointment|visit|repeat|order|refer|oct|fields?|photos)\b(?:(?!\b(?:liv\w+|address|home|house|apt|apartment|moved|resid\w+|staying)\b)[^.?!;\n])*$", re.IGNORECASE)
+_WEEKS = re.compile(r"\d{1,2} (?:more )?(?:days?|weeks?|wks?|months?|mos?|hours?|hrs?|years?|yrs?)\b", re.IGNORECASE)
+
+
+def _address(m: re.Match) -> str:
+    """Behind the weeks only a doctor's name, a CT scan or "okay to drive" makes it no street."""
+    behind = m.string[m.end():]
+    other = re.search(r"\bdr\.?$", m[0], re.IGNORECASE) and re.match(r"\.? [A-Z][a-z]+", behind) or re.search(r"\bct$", m[0], re.IGNORECASE) and re.match(r" (?:scans?|of|head|brain|orbits?|sinus\w*)\b", behind) or re.search(r" to drive\.?$", m[0], re.IGNORECASE)
+    return m[0] if other and _WEEKS.match(m[0]) and _IN_WEEKS.search(m.string[:m.start()]) else "[ADDRESS]"
+
+
 def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
-    out = unicodedata.normalize("NFC", text)
+    out = _ADDRESSED.sub(lambda m: m[1] + m[2].upper(), unicodedata.normalize("NFC", text))
     for pat, tag in PATTERNS[:2]:  # e-mails/URLs first, before a name inside them is masked
         out = re.sub(pat, tag, out, flags=re.IGNORECASE)
     (first, first_parts), (last, last_parts) = _spellings(first_name), _spellings(last_name)
@@ -111,5 +131,5 @@ def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
         for form in dob_forms(dob):
             out = re.sub(r"\b" + re.escape(form) + r"\b", "[DOB]", out, flags=re.IGNORECASE)
     for pat, tag in PATTERNS[2:]:
-        out = re.sub(pat, tag, out, flags=re.IGNORECASE)
+        out = re.sub(pat, _address if tag == "[ADDRESS]" else tag, out, flags=re.IGNORECASE)
     return out

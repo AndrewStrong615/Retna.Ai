@@ -485,6 +485,10 @@ _SENT_ON = re.compile(r"\W*(?:(?:please|then|we will|i will|we'll|i'll) )*(?:tra
 _SCRAPED = re.compile(r"\W*(?:the )?(?:(?:corneal|conjunctival) )?(?:scrap(?:es?|ings?)|smears?|gram stain)\W*", I)
 
 
+# "Tell the front desk to call her daughter", said in the middle of the exam: it stands in no plan, so nobody would be told
+TOLD = re.compile(r"\W*(?:please )?(?:(?:tell|ask|have|remind|let) (?:the )?(?:front desk|front office|reception(?:ist)?|staff|office|technicians?|techs?|nurse|scheduler|billers?) (?:(?:not )?to (?!(?:turn|dim|close|open|wait|hold|step|hurry|stop)\b)|know |that |get |call |book |schedule |send |obtain |order |fax )|(?:tell|remind|advise|instruct) (?:her|him|them|the patient|patient|pt) (?:not to (?!(?:blink|look|move|squeeze|close|open|talk|breathe|worry)\b)|to (?=(?:use|wear|take(?! (?:her|his|their|off))|bring|call|come(?= (?:back|in|right|to|if|immediately|when))|avoid|apply|rinse|wash|clean|get|see|check|make|rub|sleep|schedule|book|finish|buy|order|pick|watch for)\b)))\S", I)
+
+
 def lines(text: str, draft_plan: str | None, plan: str | None, orders, billing, items=()) -> list[str]:
     """The parts of the plan that are nobody's, word for word. text: the physician's words; plan: the submitted one; items: what the other checks ask about."""
     if not (plan or text):
@@ -509,6 +513,10 @@ def lines(text: str, draft_plan: str | None, plan: str | None, orders, billing, 
             else:
                 out.append(p)
                 before = (a, b)
+    held = _key(plan or "")
+    for s in (" ".join(text[a:b].split()).rstrip(" .;") for a, b in sr.sentences(text)):
+        if TOLD.match(s) and len(_key(s) & held) * 2 < len(_key(s)) and s not in out and not _stands(s, entries, asked, resulted):
+            out.append(s)
     return [x for x in dict.fromkeys(x.replace('"', "'") for x in out)]
 
 

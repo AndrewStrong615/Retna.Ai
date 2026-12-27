@@ -44,7 +44,7 @@ export const Round = ({ d, name, ...rest }: { d: string; name: string } & React.
 
 /** One button, one microphone, one place: the line with the microphone and the question box stands across the page and stays there while the page is scrolled; `words` (the dictation) stands
  *  right below it. What is said is written there, what is asked is answered: answers and records open below the words, or, once these are scrolled away, below the line. */
-export function Assistant({ a, enc, live, off, mic, beside, made, words, button, start, once }: { a: Helper; enc: any; live: boolean; off: boolean; mic: Mic; beside: boolean; made: boolean; words: React.ReactNode; button: (first?: string, plain?: boolean) => React.ReactNode; start: () => void; /** the second press of a double click must not undo the first: what lies under the finger has changed meanwhile */ once: () => boolean }) {
+export function Assistant({ a, enc, live, off, mic, beside, made, words, ready, button, start, once }: { a: Helper; enc: any; live: boolean; off: boolean; mic: Mic; beside: boolean; made: boolean; words: React.ReactNode; /** what it was told to do, one line and one press each (Ready.tsx) */ ready: React.ReactNode; button: (first?: string, plain?: boolean) => React.ReactNode; start: () => void; /** the second press of a double click must not undo the first: what lies under the finger has changed meanwhile */ once: () => boolean }) {
   const [q, setQ] = useState(""), [shut, setShut] = useState(true), [ideas, setIdeas] = useState(false), shown = useRef(""), now = useRef({ mic, on: false, open: false }), root = useRef<HTMLDivElement>(null), box = useRef<HTMLInputElement>(null), drop = useRef<HTMLDivElement>(null), line = useRef<HTMLDivElement>(null);
   // what was asked by voice stands in the box, where a misheard word can be corrected; what somebody is typing there stays
   useEffect(() => { const was = shown.current; if (a.said) { setQ((old) => (!old || old === was ? a.said : old)); shown.current = a.said; } }, [a.said]);
@@ -58,6 +58,8 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
   useEffect(() => { if (last) setShut(last.what === "close"); }, [last?.id, last?.lines.join()]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (said) setShut(false); }, [a.left, a.note]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (mic.asking) { setShut(false); setIdeas(false); setQ((old) => (old === shown.current ? "" : old)); } }, [mic.asking]);
+  // an instruction became a line below the words: nothing lies over it
+  const lines = a.prepared.length; useEffect(() => { if (lines && !a.sheet) setShut(true); setIdeas(false); }, [lines]);   // eslint-disable-line react-hooks/exhaustive-deps
   // a new note is what the doctor waits for: an old answer does not stay in front of it
   useEffect(() => { setShut(true); }, [made]);
   const clear = useRef(() => {}); clear.current = () => { if (a.sheet) a.close(); setShut(true); };
@@ -90,7 +92,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
       <span className="muted tell">{live ? "What you say is written. Questions are not answered." : made ? "It answers questions about this patient." : "It writes what you say and answers what you ask."}</span>
       {!live && button(made ? undefined : a.typed ? "Go on dictating" : "Only dictate", !made)}</div></div>
     {words}
-    <div className="askmore">{earlier(a.asked.filter((x) => !x.pressed).reverse())}<Differs a={a} /></div></div>;
+    <div className="askmore">{earlier(a.asked.filter((x) => !x.pressed).reverse())}{ready}<Differs a={a} /></div></div>;
   // the pressed question goes away: with the cursor nowhere the next letter would be a shortcut of the page (K = the next patient). Not on a tablet, where the box would bring up its keyboard over the answer
   const toBox = () => { if (!matchMedia("(pointer: coarse)").matches) box.current?.focus(); };
   const quick = (text: string, words: string, id: string) => <button onClick={() => { a.type(words); toBox(); }} data-testid={id}>{text}</button>;
@@ -113,7 +115,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
       </form></div>
       {words}
       {/* above the answers, never under one: what differs from the chart must be read before "Seen" is pressed. */}
-      <div className="askmore"><Differs a={a} exam={enc.context?.last_exam?.on} /></div>
+      <div className="askmore">{ready}<Differs a={a} exam={enc.context?.last_exam?.on} /></div>
       <div className={"askzone" + (beside ? " beside" : "")}>
       {open && <div className="askdrop" id="ask-drop" role="region" aria-label="The assistant’s answer" ref={drop} data-testid="ask-drop">
         {!a.sheet && <Round d={CLOSE} name="Close" onClick={(e) => { a.close(); setShut(true); if (!e.detail) box.current?.focus(); }} data-testid="ask-close" />}
@@ -125,7 +127,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, button,
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}
         {a.sheet && <RecordSheet a={a} enc={enc} close={() => { a.close(); setShut(true); }} />}
         {ideas && earlier(before)}
-        {ideas && !a.sheet && <details><summary>More examples</summary>{DEMO && <AskByPress a={a} live={live} />}<p>Any question about this patient, typed above, asked by voice (the key A, or F9 while the cursor is in a text box: a foot pedal can be set to F9), or said while you dictate (“When did she stop timolol?”, or beginning with “Chart”): it shows the entries of the record that hold those words. Answered aloud:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It reads this chart only. It writes nothing into the note and sends nothing.</p></details>}
+        {ideas && !a.sheet && <details><summary>More examples</summary>{DEMO && <AskByPress a={a} live={live} />}<p>Any question about this patient, typed above, asked by voice (the key A, or F9 while the cursor is in a text box: a foot pedal can be set to F9), or said while you dictate (“When did she stop timolol?”, or beginning with “Chart”): it shows the entries of the record that hold those words. Answered aloud:</p><ul>{EXAMPLES.map((e) => <li key={e}>{e}</li>)}</ul><p className="muted">It also takes instructions: “Order an OCT of the nerve, both eyes”, “Refill latanoprost, both eyes”, “Refer to retina”, “See her back in 7 weeks”, “Letter to her PCP”, “Tell the front desk to call her daughter”. Each becomes one line to add to the note. It signs and sends nothing.</p></details>}
       </div>}
       </div>
     </div>);

@@ -3,3 +3,5 @@ test_clinic_day.py moves a clinic to other zones."""
 import os
 
 os.environ.setdefault("EHR_DEMO_TIME_ZONE", "UTC")
+
+import app.main  # noqa: E402,F401   # the server starts with it, and its parts import each other: a test file that loads one of them first cannot be run alone
