@@ -306,7 +306,8 @@ def test_a_refill_that_does_not_come_and_one_beside_an_open_prescription(both):
     def story(a):
         pid, eid = new_visit(a, {"medications": [("latanoprost 0.005%", "OU", "at bedtime")]})
         seen = []
-        task = lambda role, title: next(t for t in ok(a(role, "GET", "/tasks")) if t["patient_id"] == pid and t["title"].startswith(title))      # noqa: E731
+        # by title: the refills of one signing have the same moment in the database, so which of them it lists first is chance
+        task = lambda role, title: min((t for t in ok(a(role, "GET", "/tasks")) if t["patient_id"] == pid and t["title"].startswith(title)), key=lambda t: t["title"])      # noqa: E731
         close = lambda role, t, outcome, **more: a(role, "POST", f"/tasks/{t['task_id']}/done", {"resolution": "tried", "outcome": outcome, **more})      # noqa: E731
 
         def visit(say, meds):
