@@ -24,6 +24,7 @@ def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path):  # noq
     eid = visit(env, pid)
     assert c.post(f"/patients/{pid}/allergies", headers=tech, json={"substance": "sulfa"}).status_code in (200, 201)
     assert c.post(f"/encounters/{eid}/process", headers=doc, json={"transcript": "Cornea OD clear. Assessment: dry eye. Plan: return 4 weeks."}).status_code == 200
+    plan = c.post("/own-plans", headers=doc, json={"encounter_id": eid, "name": "lids", "rows": [{"list": "plan", "text": "Lid scrubs."}]}).json()["plan_id"]
     storage.use(storage.LocalStorage(tmp_path))
     try:
         r = up(c, {"technician": tech, "provider": doc}, study(c, {"technician": tech, "provider": doc}, pid)["study_id"], png(1), "image/png", eye="OD")
@@ -35,6 +36,8 @@ def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path):  # noq
                  (doc, f"/encounters/{eid}/medication-list", {"medications": meds}), (tech, f"/encounters/{eid}/urgent-check", {"iop_od": 60}),
                  (doc, f"/encounters/{eid}/listen", {"transcript": "No known allergies. Start acetazolamide 250 mg twice a day."}),
                  (doc, f"/encounters/{eid}/told", {"words": "Order an OCT macula right eye."}),
+                 (doc, f"/encounters/{eid}/keep-plan", {"plan_text": "Lid scrubs."}),
+                 (doc, f"/encounters/{eid}/use-plan", {"plan_id": plan, "plan_text": "Lid scrubs."}),
                  (doc, f"/encounters/{eid}/look-up", {"question": "is she allergic to sulfa?"}),
                  (doc, f"/patients/{pid}/look-up", {"question": "is she allergic to sulfa?"})]
         looks_up = re.search(r"const LOOKS_UP = /\^(.+)\$/;", API_TS.read_text())[1].replace("\\/", "/")

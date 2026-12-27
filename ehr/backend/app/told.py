@@ -17,8 +17,11 @@ Rules
 - What contradicts the note is still said: an eye the assessment is not about (`other_eye`).
 - Nothing is filed twice: `place` says for each row whether it is new, stands there already, or that something like it stands there with
   another eye, dose or time. Then nobody but the old way, which asks, may decide.
+- A row filed from the doctor's own saved plan (own_plans.py) travels in the same list, as the row itself instead of a sentence (`own_row`). It is no dictated word: it stands in no
+  text and is not read by the drug check, which sees the line it became.
 """
 import functools
+import json
 import os
 import re
 from typing import Annotated
@@ -31,7 +34,7 @@ from . import scribe_review as sr
 from .diagnoses import CONCEPTS
 
 I = re.I
-MOST, LONG = 40, 500          # sentences of one visit, characters of one
+MOST, LONG = 80, 500          # sentences of one visit, characters of one
 Sentence = Annotated[str, StringConstraints(max_length=LONG)]
 
 _PT = r"(?:(?:the |this )?patient|pt|her|him|them)"
@@ -261,13 +264,34 @@ def rows(words: str) -> list[dict] | None:
 
 
 # ---------- the review ----------
+@functools.lru_cache(maxsize=512)
+def _own(s: str) -> tuple[str, dict] | None:
+    if not s.startswith('{"own_plan":'):
+        return None
+    try:
+        r = json.loads(s)
+        name, what = str(r.pop("own_plan")), r.pop("list")
+        if what in ("follow_up", "plan"):
+            return (name, {"list": what, "text": r["text"]}) if set(r) == {"text"} and isinstance(r["text"], str) and r["text"].strip() else None
+        line = {"orders": scribe.Order, "medications": scribe.MedDraft}[what](**r)
+        return name, {"list": what, **line.model_dump()}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def own_row(s: str) -> dict | None:
+    """The row of the doctor's own saved plan that this entry stands for (own_plans.token), or None: it is a pressed sentence."""
+    got = _own(s)
+    return dict(got[1]) if got else None
+
+
 def _key(r: dict) -> tuple:
     return (r["list"], *(tuple(sr.words(str(v))) if k in ("title", "name", "sig", "text") else v for k, v in sorted(r.items()) if k != "list"))
 
 
 def answered(told: list[str] | None) -> set[tuple]:
     """The rows of the sentences that were pressed, as keys for `is_told`."""
-    return {_key(r) for s in (told or [])[:MOST] for r in rows(s) or []}
+    return {_key(r) for s in (told or [])[:MOST] for r in _rows(s)}
 
 
 def is_told(keys: set, what: str, line) -> bool:
@@ -488,14 +512,16 @@ def _placed(r: dict, *, medications, orders, follow_up: str | None, plan: str | 
             return "there"
         return "unsure" if same else "new"
     if r["list"] == "plan":
-        have, want = _letters(plan), _letters(r["text"])[0]
+        if not (want := next(iter(_letters(r["text"])), None)):      # a sentence of the doctor's own saved plan
+            return "there" if any(sr.words(x) == sr.words(r["text"]) for x in plan_sentences(plan)) else "new"
+        have = _letters(plan)
         return "there" if any(w["key"] == want["key"] for w in have) else "unsure" if any(re.search(r"\bletter\b", o.title, I) for o in orders) else "new"
     if any(_books(o.title) for o in orders):
         return "unsure"
     have, want = returns.return_days(follow_up, plan), returns.return_days(r["text"], None)
     if not have:
-        return "unsure" if (follow_up or "").strip() else "new"
-    return "there" if len(have) == 1 and returns.same_visit(have[0], want[0]) else "unsure"
+        return "there" if follow_up and sr.words(follow_up) == sr.words(r["text"]) else "unsure" if (follow_up or "").strip() else "new"
+    return "there" if len(have) == len(want) and all(map(returns.same_visit, have, want)) else "unsure"
 
 
 def place(found: list[dict], *, medications=(), orders=(), follow_up: str | None = None, plan: str | None = None) -> list[str]:
@@ -532,11 +558,19 @@ def said_before(found: list[dict], text: str | None) -> bool:
     return False
 
 
+def _rows(s: str) -> list[dict]:
+    return [own] if (own := own_row(s)) else rows(s) or []
+
+
+def plan_sentences(plan: str | None) -> list[str]:
+    return re.split(r"(?<=[.!?])(?<!\b[DM][rs]\.)(?<!\bdr\.)(?<!\bMrs\.)\s+", plan or "")
+
+
 def take(text: str, told: list[str]) -> tuple[str, list[str]]:
     """The dictation without the pressed sentences whose rows can be filed, and those sentences. What is said later may still change one: then it stays."""
-    out, kept = text, []
+    out, kept, own = text, [], [s for s in dict.fromkeys(told) if own_row(s)]
     for s in dict.fromkeys(told):
-        if rows(s) and _stands(text, s) >= 0:
+        if s not in own and rows(s) and _stands(text, s) >= 0:
             kept.append(s)
     for s in list(kept):      # what was said behind it, without the other pressed ones: those were seen as they are
         behind = text[_stands(text, s) + len(s):]
@@ -547,14 +581,14 @@ def take(text: str, told: list[str]) -> tuple[str, list[str]]:
     for s in kept:
         at = out.find(s)
         out = out[:at] + out[at + len(s):].lstrip(" ")
-    return (out, kept) if re.search(r"\w", out) else (text, [])
+    return (out, [*kept, *own]) if re.search(r"\w", out) else (text, own)
 
 
 def unsure(r: scribe.ScribeResult, told: list[str]) -> list[str]:
     """The pressed sentences for which something like it stands in the draft already."""
     r, back = r.model_copy(deep=True), []
     for s in told:
-        found = rows(s)
+        found = _rows(s)
         if "unsure" in (at := place(found, medications=r.medications, orders=r.orders, follow_up=r.follow_up, plan=r.findings.plan_text)):
             back.append(s)
         else:
@@ -580,14 +614,14 @@ def _put(r: scribe.ScribeResult, found: list[dict], at: list[str]) -> None:
 def file(r: scribe.ScribeResult, told: list[str]) -> scribe.ScribeResult:
     r = r.model_copy(deep=True)
     for s in told:
-        found = rows(s)
+        found = _rows(s)
         _put(r, found, place(found, medications=r.medications, orders=r.orders, follow_up=r.follow_up, plan=r.findings.plan_text))
     return r
 
 
 def said(masked: str, *lists) -> str:
     """The dictation and the pressed sentences, for the drug check: an allergy or a disease named in either counts."""
-    return "\n".join([masked, *dict.fromkeys(s for told in lists for s in told or [])])
+    return "\n".join([masked, *dict.fromkeys(s for told in lists for s in told or [] if not own_row(s))])
 
 
 def of(drafted, mine) -> list[str]:
@@ -601,8 +635,9 @@ def again(text: str, told: list[str], transcript: str, drafted: dict, working: d
     of which nothing stands any more stays out: it was taken out."""
     c = working or drafted
     orders, meds = [scribe.Order(**o) for o in c.get("orders") or []], [scribe.MedDraft(**m) for m in c.get("medications") or []]
-    back = [s for s in dict.fromkeys([*(drafted.get("told") or []), *((working or {}).get("told") or [])]) if s not in told and s not in text and (found := rows(s))
+    back = [s for s in dict.fromkeys([*(drafted.get("told") or []), *((working or {}).get("told") or [])]) if s not in told and s not in text and (found := _rows(s))
             and set(place(found, orders=orders, medications=meds, follow_up=c.get("follow_up"), plan=(c.get("findings") or {}).get("plan_text"))) != {"new"}]
+    told, back = [*(s for s in back if own_row(s)), *told], [s for s in back if not own_row(s)]
     if not back:
         return text, told
     same = os.path.commonprefix([text, transcript or ""])
@@ -615,7 +650,7 @@ def without(f: scribe.Exam, told: list[str]) -> scribe.Exam:
     texts = [k[1] for k in answered(told) if k[0] == "plan"]
     if not texts:
         return f
-    return f.model_copy(update={"plan_text": " ".join(x for x in re.split(r"(?<=[.!?])\s+", f.plan_text or "") if tuple(sr.words(x)) not in texts) or None})
+    return f.model_copy(update={"plan_text": " ".join(x for x in plan_sentences(f.plan_text) if tuple(sr.words(x)) not in texts) or None})
 
 
 def less(r: scribe.ScribeResult, told: list[str]) -> scribe.ScribeResult:

@@ -89,6 +89,12 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/add-words"): {"provider"},        # tested in test_additions
     ("POST", "/encounters/{encounter_id}/check-meds"): {"provider"},
     ("POST", "/encounters/{encounter_id}/told"): {"provider"},             # tested in test_told
+    ("GET", "/own-plans"): {"provider"},                                    # these six: tested in test_own_plans
+    ("POST", "/own-plans"): {"provider"},
+    ("POST", "/own-plans/{plan_id}/rename"): {"provider"},
+    ("POST", "/own-plans/{plan_id}/remove"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/keep-plan"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/use-plan"): {"provider"},
     ("POST", "/diagnosis-codes"): {"provider"},                             # these two: test_diagnosis_search
     ("GET", "/billing-codes"): {"provider"},
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
@@ -201,7 +207,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "number")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number")})
 
 
 @pytest.fixture(scope="module")
@@ -284,6 +290,7 @@ def other(env, heads):
             "letter_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"][0]["letter_id"],
             "call_id": c.post(f"/patients/{pid}/calls", headers=h["frontdesk"], json={"call_id": str(uuid.uuid4()), "said": "eye pain"}).json()["call_id"],
             "number": "none",      # a save number is looked for among one's own saves only (test_saves)
+            "plan_id": c.post("/own-plans", headers=h["provider"], json={"encounter_id": open_eid, "name": "theirs", "rows": [{"list": "plan", "text": "Lid scrubs."}]}).json()["plan_id"],
             "copy_id": c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"}).text[-39:-3]}
 
 
@@ -344,6 +351,10 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/look-up"): {"question": "timolol?"},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/told"): {"words": "Refer to retina."},
+        ("POST", "/encounters/{encounter_id}/keep-plan"): {"plan_text": "Lid scrubs."},
+        ("POST", "/encounters/{encounter_id}/use-plan"): {"plan_id": str(uuid.uuid4())},
+        ("POST", "/own-plans"): {"encounter_id": str(uuid.uuid4()), "name": "lids", "rows": [{"list": "plan", "text": "Lid scrubs."}]},
+        ("POST", "/own-plans/{plan_id}/rename"): {"name": "lids"},
         ("POST", "/encounters/{encounter_id}/medication-list"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/look-up"): {"question": "timolol?"},
         ("PUT", "/encounters/{encounter_id}/physician-draft"): {
