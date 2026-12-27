@@ -458,6 +458,8 @@ def _of_chart(chart: dict, today: dt.date) -> list[Entry]:
         if r["standing"]["state"] != "unsigned" if r.get("standing") else True:
             numbers = "; ".join(f"{EYES[e]} {', '.join(f'{k} {x}' for k, x in (r[e.lower()] or {}).items())}" for e in ("OD", "OS"))
             out.append(Entry("Glasses prescription" if r["kind"] == "glasses" else "Contact lens prescription", numbers + ended(r), _day(r["created_at"])))
+    for n in chart.get("next_time") or []:
+        out.append(Entry("Note for the next visit" + (", done" if n["ended_on"] else ""), n["words"] + (f". Done on {_on(_day(n['ended_on']))}" if n["ended_on"] else ""), _day(n["said_on"])))
     for r in chart["recalls"]:
         if r["status"] == "due":
             out.append(Entry("Return visit, not booked", f"due {_on(r['due_on'])}{': ' + r['reason'] if r['reason'] else ''}", r["due_on"]))
@@ -680,7 +682,7 @@ class Ask(BaseModel):
     question: str = Field(min_length=1, max_length=300)
 
 
-SECTIONS = ("encounters", "asked", "notes", "medications", "problems", "allergies", "treatments", "imaging", "calls", "tasks", "appointments", "recalls", "prescriptions")
+SECTIONS = ("encounters", "asked", "notes", "medications", "problems", "allergies", "treatments", "imaging", "calls", "tasks", "appointments", "recalls", "prescriptions", "next_time")
 
 
 @app.post("/encounters/{encounter_id}/look-up")

@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, calls, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, over_time, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
+from app import additions, audit, calls, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -342,6 +342,7 @@ main._glasses = lambda *a: None
 unchanged.history = lambda conn, e, audit: (conn.v["exams"], conn.v["given"], {str(x["on"]) for x in conn.v["exams"]})      # the earlier signed visits, as lib/demo.ts keeps them
 same_again.last_visit = lambda conn, e, audit: next((same_again.visit(x["on"], x["provider"], True, x["note"] or {}, x["amended"]) for x in conn.v["exams"]), None)
 same_again.ordered = lambda conn, pid: same_again.by_line({**t, "day": f"{t['created_at']:%b} {t['created_at'].day}"} for t in conn.v["tasks"] if t["status"] == "open" and t["kind"] == "rx" and not t["refill_off"] and (t["refill_of"] and t["title"].startswith("Refill") or t["title"].startswith("Prescription not sent")))
+next_time.spoken = lambda conn, pid: [_masked(conn, w) for w in conn.v.get("next_time") or ()]      # the open notes for the next visit, kept by lib/demo.ts
 join_charts.mixed_up = lambda *a: None                    # one patient, one chart
 join_charts.others = lambda *a: []
 db.today = lambda conn: conn.v["today"]
@@ -409,6 +410,11 @@ def _refill_closed(conn, visit, body, user):
         med_list.refill_news(conn, user, t["patient_id"])
 
 
+def _masked(conn, words):
+    p = conn.v.get("encounter") or conn.v["patient"]
+    return main.deid.mask(words, p["first_name"], p["last_name"], conn.v["patient"]["dob"])
+
+
 def _met(conn, lists):
     """main._reminders_met: the open reminders to record something that is on the chart now."""
     return [t["task_id"] for t in conn.v["tasks"] if t["status"] == "open" and t["role"] == "technician" and t["kind"] == "clinical" and said_risks.recorded(t["title"], lists)]
@@ -455,6 +461,7 @@ CALLS = {
     "stop-med": (dict, _stop),
     "refill-closed": (dict, _refill_closed),
     "filled": (dict, _filled),
+    "next-done": (dict, lambda conn, e, b, u: next_time.unrecorded(main.chart_lists(conn, conn.v["encounter"]["patient_id"], active_only=True), _masked(conn, b["words"]))),      # Done on a note for the next visit
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
     "codes": (dict, _codes),
     "glasses": (main.FindingsPut, lambda conn, e, b, u: b.model_dump(exclude_unset=True)),      # as the server writes them, or refuses them

@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, claims, db, deid, insured, letters, med_list, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod
+from . import auth, claims, db, deid, insured, letters, med_list, next_time, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -175,6 +175,8 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
     for x in since("patient_calls", "call_id"):
         clinical.append(f"Phone call of {_on(conn, x['taken_at'])} (\u201c{x['said']}\u201d): stands on {{kept}}.")
         desk.append(clinical[-1])
+    for x in next_time.separated(conn, (kept, other), at):
+        clinical.append(f"Note for the next visit (\u201c{x['words']}\u201d) was ticked off or put off while the charts were one: it stands on {where[x['patient_id']]} again.")
     for s in since("imaging_studies", "study_id", "encounter_id IS NULL"):
         clinical.append(f"Images ({s['kind']}{_eye(s)}) filed on {_on(conn, s['created_at'])}: stand on {{kept}}.")
     for v in doubtful:

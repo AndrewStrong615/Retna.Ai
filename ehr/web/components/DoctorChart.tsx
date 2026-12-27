@@ -16,6 +16,7 @@ import { ImagingPanel, KINDS } from "./Imaging";
 import { LanguageChip } from "./Language";
 import { DoneAt, TreatmentHistory, TreatmentsBox } from "./Treatments";
 import { EYE } from "./Shell";
+import { NextTime } from "./encounter/NextTime";
 import "./encounter/encounter.css";
 
 const NUMBERS: [string, string][] = [["va_sc", "Vision sc"], ["va_cc", "Vision cc"], ["iop", "Pressure"]];
@@ -82,6 +83,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
       {top}
       {p.calls && !DEMO && <DoctorCalls patient={id} answered={load} again={again} />}
       <AskChart patient={id} name={p.first_name} />
+      {(p.next_time ?? []).length > 0 && <NextTime rows={p.next_time} visit={null} today={today} provider change={load} />}
       <section className="known3" aria-label="Allergies, medications, problems"><Editable name="allergies, medications and problems">{(edit) => <ChartLists pid={id} lists={p} edit={edit} onChange={load} />}</Editable></section>
       {now ? <section aria-label="Measurements" data-testid="measurements">
         <Measurements chart edit={{ pid: id, done: load }} enc={{ findings: now, encounter_id: now.encounter_id, date_of_service: now.date_of_service, notes: now.amended ? [{ kind: "amendment" }] : [], context: { trend: measured.slice(1), treatments: given, pressure: p.pressure } }} />

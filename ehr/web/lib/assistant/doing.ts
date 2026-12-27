@@ -3,11 +3,12 @@
 // Pure (e2e/assistant_unit.mjs). Whole known openings only: whatever is in doubt is no instruction, and its words stay where they are.
 import { PARTS } from "../speech/names.ts";
 import { bare, freely, hangs, questions, WAKE } from "./ask.ts";
+import { nextTime, nextTimeLast } from "./next.ts";
 import { reminder } from "./remind.ts";
 import { sentences } from "./press.ts";
 
 /** `say`: the sentence for the note. `eye`: "ask" = an eye is needed and none was said. Whether the one that was said is the order's own is judged on the server (app/scribe.py `_order_eye`), like in every dictation. */
-export type Doing = { say: string; eye: "said" | "ask" | "none"; /** a tablet has no eye */ drug?: true };
+export type Doing = { say: string; eye: "said" | "ask" | "none"; /** a tablet has no eye */ drug?: true; /** kept on the patient for the next visit, in these words, and never added to the note */ next?: string };
 export type Side = "OD" | "OS" | "OU";
 export const EYES: Record<Side, string> = { OD: "right eye", OS: "left eye", OU: "both eyes" };
 
@@ -56,6 +57,10 @@ const FILLER = /^\s*(?:right|both)\W*$/i;      // "Right. See her in 2 weeks.", 
 const MORE = /^(.*?)(?:[,;]\s*(?:and |then |also )*|\s+(?:and|then|also)\s+(?:then |also )*)(\S.*)$/i;
 /** One sentence, without "Chart". Null: no instruction that is known. */
 export function doing(sentence: string): Doing | null {
+  const next = (text: string | null): Doing | null => (text ? { say: end(sentence), eye: "none", next: text } : null);
+  return next(nextTime(sentence)) ?? order(sentence) ?? next(nextTimeLast(sentence));
+}
+function order(sentence: string): Doing | null {
   const asked = /\?\s*$/.test(sentence), t = sentence.trim().replace(/[\s?.!]+$/, "").replace(/[\s,]+(?:please|thanks|thank you)$/i, ""), polite = /^(?:please |ok(?:ay)?,? )?(?:(?:can|could|would|will) you|(?:can|could) we)\b/i.test(t), s = t.replace(LEAD, "").replace(/^(get|order|book) (?:me|us) (?=an?\b)/i, "$1 ");
   if (!asked && new RegExp(`^(?:tell|ask|remind) ${STAFF} (?:to|not to|that|about|she|he|they) \\S|^have ${STAFF} (?!(?:been|sent|done|left|told|seen|gone|got|gotten|made|any|already|not|questions?|\\w+ed)\\b)\\w|^let ${STAFF} know(?: that| about)? \\S`, "i").test(s)) return { say: whole(s), eye: "none" };
   if ((!asked || polite) && AGAIN.test(s)) return { say: whole(s), eye: "none" };
@@ -108,16 +113,18 @@ export function instructions(text: string): { does: Doing[]; rest: string } {
   const also = (raw: string, s: string) => !!does.length && !/\?/.test(raw) && ALSO.test(s);
   for (const x of all) {
     const { s, raw } = x, lost = /[\ue000-\uf8ff]/.test(raw), eye: Side | null = open && !lost && !(FILLER.test(s) && (x !== last || /\b(?:and|or)\b/i.test(does.at(-1)!.say))) ? onlyEye(s) : null, then = /^\W*(?:and )?then\b/i.test(s) && !!(does.length || before.length),      // "Then start ketorolac.": the order in time stays
-      known: Doing | null = s && !eye && !lost ? doing(bare(s)) ?? (!/\?/.test(raw) && DOSED.test(bare(s).replace(/[\s.!]+$/, "")) && drugIn(/^artificial tears|^\S+/i.exec(bare(s))![0]) ? doing(`start ${bare(s)}`) : null) : null, d: Doing | null = known && then ? { ...known, say: `Then ${known.say[0].toLowerCase()}${known.say.slice(1)}` } : known;      // words are missing in it: the text shows that, a line to press would not
+      known: Doing | null = s && !eye && !lost ? doing(bare(s)) ?? (!/\?/.test(raw) && DOSED.test(bare(s).replace(/[\s.!]+$/, "")) && drugIn(/^artificial tears|^\S+/i.exec(bare(s))![0]) ? doing(`start ${bare(s)}`) : null) : null, d: Doing | null = known && then && !known.next ? { ...known, say: `Then ${known.say[0].toLowerCase()}${known.say.slice(1)}` } : known;      // words are missing in it: the text shows that, a line to press would not
     if (eye) { const x = does.pop()!; does.push({ ...x, say: withEye(x.say, eye), eye: "said" }); } else if (d) does.push(d);
     else if (!s || lost || (asks(s) && !also(raw, s))) { rest.push(raw.trim()); if (!s) continue; }
     else if (asked && /^\W*(?:and )?if (?:so\b|(?:not|yes|no)\s*,|(?:she|he) (?:did|has|had)\b)/i.test(s)) return { does: [], rest: text.trim() };      // "Did she have one last year? If so, skip it."
     else if (!does.length) before.push(end(s));
+    else if (does.at(-1)!.next) { const x = does.pop()!; does.push({ ...x, say: `${x.say} ${end(s)}`, next: `${whole(x.next!)} ${end(s)}` }); }
+    else if (does.some((x) => x.next)) { const x = does.filter((y) => !y.next); does.splice(0, does.length, ...does.filter((y) => y.next), { say: [...x.map((y) => y.say), end(s)].join(" "), eye: "none" }); }      // a note for the next visit never joins an order: they go to two places
     else does.splice(0, does.length, { say: [...does.map((x) => x.say), end(s)].join(" "), eye: "none" });
     open = !!d && d.eye === "ask"; asked = !!s && !d && !eye && asks(s) && !also(raw, s);
   }
   if (!does.length) return { does, rest: text.trim() };
-  if (before.length) does[0] = { ...does[0], say: [...before, does[0].say].join(" ") };
+  if (before.length) does[0] = { ...does[0], say: [...before, does[0].say].join(" "), ...(does[0].next && { next: [...before, whole(does[0].next)].join(" ") }) };
   return { does, rest: rest.filter(Boolean).join(" ") };
 }
 
@@ -131,7 +138,7 @@ export function spokenTo(text: string, before: string): { text: string; does: Do
   for (const m of text.matchAll(CALLED)) {
     if (m.index < from || (!m.index && hangs(before, text, { start: 0 }))) continue;
     const at = m.index + m[0].length, first = sentences(text.slice(at)).find((x) => x.s), paused = /[,.:?\u2013-]/.test(m[3]);
-    if (!first || !text.slice(at).startsWith(first.raw) || (!paused && (!/chart$/i.test(m[2]) || !DIRECT.test(first.s)))) continue;
+    if (!first || !text.slice(at).startsWith(first.raw) || (!paused && (!/chart$/i.test(m[2]) || !(DIRECT.test(first.s) || nextTime(first.s))))) continue;
     const d = /^(?:ask (?:her|him|them|the patient)|(?:start|stop|continue|switch|change|refill|renew|hold|resume|taper)\b)/i.test(first.s) && (/^ask/i.test(first.s) || /:/.test(m[3])) ? null : doing(first.s); if (!d) continue;
     does.push(d); out += text.slice(from, m.index) + m[1] + d.say; from = at + first.raw.length;
   }

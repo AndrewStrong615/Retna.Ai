@@ -100,6 +100,8 @@ POLICY = {
     ("PUT", "/encounters/{encounter_id}/physician-draft"): {"provider"},
     ("GET", "/encounters/{encounter_id}/spoken-words"): {"provider"},   # tested in test_spoken_words
     ("PUT", "/encounters/{encounter_id}/spoken-words"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/next-time"): {"provider"},   # both: tested in test_next_time
+    ("POST", "/next-time/{next_id}"): CLIN,
     ("GET", "/encounters/{encounter_id}/assistant-kept"): {"provider"},   # these five: tested in test_assistant_kept
     ("PUT", "/encounters/{encounter_id}/assistant-kept"): {"provider"},
     ("GET", "/patients/{patient_id}/ask"): {"provider"},
@@ -201,7 +203,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "number")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "number", "next_id")})
 
 
 @pytest.fixture(scope="module")
@@ -262,6 +264,7 @@ def other(env, heads):
     open_eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
     appt = c.post("/appointments", headers=h["provider"], json={
         "patient_id": pid, "starts_at": (dt.datetime.now() + dt.timedelta(days=1)).isoformat()}).json()
+    next_id = c.post(f"/encounters/{open_eid}/next-time", headers=h["provider"], json={"next_id": str(uuid.uuid4()), "words": "check the angle"}).json()["next_time"][0]["next_id"]
     recall = c.get("/recalls", headers=h["frontdesk"]).json()[0]
     task = c.get("/tasks", headers=h["technician"]).json()[0]
     w.redis_client = w_redis
@@ -283,7 +286,7 @@ def other(env, heads):
             "payment_id": payment["payment_id"], "closure_id": closure["closure_id"], "other": twice[0], "join_id": join["join_id"], "treatment_id": treatment["treatment_id"],
             "letter_id": c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"][0]["letter_id"],
             "call_id": c.post(f"/patients/{pid}/calls", headers=h["frontdesk"], json={"call_id": str(uuid.uuid4()), "said": "eye pain"}).json()["call_id"],
-            "number": "none",      # a save number is looked for among one's own saves only (test_saves)
+            "next_id": next_id, "number": "none",      # a save number is looked for among one's own saves only (test_saves)
             "copy_id": c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"}).text[-39:-3]}
 
 
@@ -327,6 +330,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/calls/check"): {"said": "eye pain"},
         ("POST", "/calls/{call_id}/answer"): {"answer": "today"},
         ("POST", "/calls/{call_id}/mistake"): {"reason": "wrong chart"},
+        ("POST", "/next-time/{next_id}"): {"do": "done"},
         ("POST", "/letters/{letter_id}/sent"): {"how": "mailed", "to_name": "Dr. Lee", "to_contact": "1 Main St", "version": "x"},
         ("POST", "/encounters/{encounter_id}/summary/printed"): {"version": "x"},
         ("POST", "/patients/{patient_id}/record-copies"): {"form": "paper"},
@@ -340,6 +344,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
         ("POST", "/encounters/{encounter_id}/add-words"): {"transcript": "Lens OS clear.", "draft_version": 1, "working_revision": 1},
         ("PUT", "/encounters/{encounter_id}/spoken-words"): {"words": "x"},
+        ("POST", "/encounters/{encounter_id}/next-time"): {"next_id": "00000000-0000-4000-8000-000000000059", "words": "check the angle"},
         ("PUT", "/encounters/{encounter_id}/assistant-kept"): {"kind": "seen", "item": "0123456789abcdef"},
         ("POST", "/patients/{patient_id}/look-up"): {"question": "timolol?"},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
