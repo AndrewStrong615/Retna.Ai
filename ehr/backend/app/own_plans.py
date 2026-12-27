@@ -2,48 +2,42 @@
 
 What is kept is the ROWS of a finished note, because a plan read again from its words is mostly a question: its prescriptions, orders, return visit and the sentences of
 its plan. One card shows them, one press files the ticked ones as the physician's own entries, the way of told.py (`token`: the row itself travels in `told`).
-
-  GET  /own-plans                         this doctor's plans, names and rows
-  POST /encounters/{id}/keep-plan         what of the note on the screen would be kept, and what not and why. Stores nothing
-  POST /own-plans                         keep these rows under this name
-  POST /own-plans/{id}/rename | /remove
-  POST /encounters/{id}/use-plan          the rows of one plan beside THIS patient's chart, note and dictation. Stores nothing
+The routes are in own_plan_routes.py; here is what they decide.
 
 Rules
 - Nothing exists until the doctor saves one, and nobody else sees it. It is never offered by itself and never chosen from a diagnosis: only its name brings it.
-- No eye is kept. Rows that have one ask for it once. No treatment, injection, laser, operation, refill or billing code is ever in a plan.
-- No patient gets into a plan: a row with a name of this patient (former ones too), a date, a number of theirs, or a word about one person ("her daughter") is left out and
-  named with the reason, when it is shown and again when it is saved (`why_not`).
-- Not offered at the next patient: what stands in the note already or is like something in it, a drug that is on the medication list, a drug a label rules out for this chart.
-- What was dictated today about the same thing wins: that row is shown with the sentence, and is not ticked.
+- No eye is kept. Rows that have one ask for it once; words that say something of their own for each eye are left out. No treatment, refill or billing code is ever in a plan.
+- No patient gets into a plan. What surely is about one is left out and named (`why_not`). No list of such words is complete ("Peggy puts them in", "at the bakery"), so a
+  line is TICKED only when every word of it is known (`unknown`: directions, tests, services, general advice). To tick more, add words, never relax that.
+- Not offered at the next patient: what stands in the note already, a drug that is on the medication list, a drug a label rules out for this chart.
+- What was said today about the same thing wins (`heard`): the row is shown with the sentence, and is not ticked. What is not surely about something else stands beside the
+  card (`also`). Said after the press, it is one question before signing (`contradicted`).
 """
+import functools
+import hashlib
 import json
 import re
+import unicodedata
 from typing import Literal
-from uuid import UUID
 
-import psycopg
-from fastapi import Depends, HTTPException
-from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import audit, auth, deid, drug_check, order_eye, own_words, plan_lines, returns, scribe
+from . import cds, deid, drug_check, order_eye, own_words, plan_lines, returns, said_findings, scribe
 from . import scribe_review as sr
 from . import told
-from .main import _latest_draft, _own_open_encounter, app, chart_lists, conn_for
 
 I = re.I
 MOST, LONG = 12, 250          # rows of one plan, characters of one
 
 
 class Row(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     list: Literal["medications", "orders", "follow_up", "plan"]
     kind: Literal["imaging", "referral", "test"] | None = None
-    title: str | None = Field(None, min_length=2, max_length=LONG)
-    name: str | None = Field(None, min_length=2, max_length=LONG)
+    title: str | None = Field(None, min_length=2, max_length=LONG, pattern=r"\w")
+    name: str | None = Field(None, min_length=2, max_length=LONG, pattern=r"\w")
     sig: str | None = Field(None, max_length=LONG)
-    text: str | None = Field(None, min_length=2, max_length=LONG)
+    text: str | None = Field(None, min_length=2, max_length=LONG, pattern=r"\w")
     eyed: bool = False
 
     @model_validator(mode="after")
@@ -51,6 +45,8 @@ class Row(BaseModel):
         need = {"medications": {"name", "sig"}, "orders": {"kind", "title"}}.get(self.list, {"text"})
         if {k for k in ("kind", "title", "name", "sig", "text") if getattr(self, k) is not None} != need or self.eyed and "text" in need:
             raise ValueError("a row of a plan is one prescription, order, return visit or sentence")
+        if len(token(self.line("OU"), "x")) > told.LONG:
+            raise ValueError("this line is too long")
         return self
 
     def kept(self) -> dict:
@@ -62,9 +58,14 @@ class Row(BaseModel):
         return r if self.text is not None else {**r, "eye": (eye or "NA") if self.eyed else "NA"}
 
 
-def token(name: str, line: dict) -> str:
-    """The entry in `told` that says: the physician pressed exactly this row of their own plan."""
-    return json.dumps({"own_plan": name, **line}, ensure_ascii=False)
+def _mark(sentence: str) -> str:
+    return hashlib.sha256(" ".join(sr.words(sentence)).encode()).hexdigest()[:8]
+
+
+def token(line: dict, quote: str | None = None) -> str:
+    """The entry in `told` that says: the physician pressed exactly this row of their own plan. quote: the sentence of today that stood beside it when they did (only its mark
+    travels, so that the same words are not asked about again)."""
+    return json.dumps({"own_plan": _mark(quote) if quote else "", **line}, ensure_ascii=False)
 
 
 _NOTHING = scribe.Billing(visit_code=scribe.Code(code="92012", description="", modifiers=[]), procedures=[], diagnostics=[], icd10_codes=[], ncci_flags=[])
@@ -74,26 +75,10 @@ def label(line: dict) -> str:
     return f"Return visit: {line['text']}" if line["list"] == "follow_up" else told.label(line)
 
 
-# ---------- what may be kept ----------
+# ---------- names ----------
 _LEAD = re.compile(r"^(?:(?:my|the|a|an|our|own|usual|regular|standard|normal|new)\s+)+", I)
 _TAIL = re.compile(r"(?:(?:^|\s+)(?:plan|set|protocol|template))+$", I)
 _NAMED = re.compile(r"[\w][\w '’&/+().,-]*", re.UNICODE)
-_BOTH = re.compile(r"[,;]?\s*\b(?:(?:in|to|for|on|of)\s+)?(?:both|each) eyes?\b", I)
-_SEE = re.compile(r"\b(see|bring|have|get|recheck|dilate)\s+(?:her|him)\b", I)
-# one person: said of this patient, true of no other one
-_PERSON = re.compile(r"\b(?:she|he|her|hers|him|his|herself|himself|mr|mrs|ms|miss|wife|husband|spouse|partner|daughters?|sons?|mother|father|mom|mum|dad|parents?|sister|brother|family|children|grand\w+|aunt|uncle|cousin|niece|nephew|friend|neighbou?r|caregiver|"
-                     r"years?[ -]old|y/?o|husband's|wife's)\b", I)
-_COUNT = re.compile(r"\b\d+(?:[.,/-]\d+)*\s*(?:-?\s*(?:to|or)\s*\d+\s*)?(?:x|times?|drops?|gtts?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|seconds?|secs?|%|percent|mg|mcg|ml|cc|units?|iu|grams?|g)(?!\w)|\bomega[- ]?3s?\b|\b20[ /-]20[ /-]20\b|\bspf \d+|\b(?:q|every )\d+\b", I)
-_MONTH = re.compile(r"\b(?:january|february|march|april|june|july|august|september|october|november|december|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:on|in|until|by|of) may|today|tomorrow|tonight|yesterday|christmas|thanksgiving)\b", I)
-
-
-# advice that holds for anybody: such a sentence is ticked when a plan is saved, any other one is only shown
-_ADVICE = re.compile(r"\b(?:compress\w*|scrubs?|lid hygiene|amsler|sunglasses|shield|humidifier|omega[- ]?3s?|blink\w*|screen breaks?|20[ /-]20[ /-]20|(?:no|avoid) (?:eye rubbing|rubbing|contact lens\w*|heavy lifting|makeup|swimming)|warnings?|precautions|handout|sooner (?:if|with)|if (?:worse|not better))\b", I)
-# what was found or done today, or what this patient has: false at the next one
-_TODAY = re.compile(r"\b(?:performed|removed|taken|injected|completed|placed|done|inserted|obtained|dilated|tolerated|complications?|measured|was|were|has|had|have been|today's|spots|new glasses|glasses prescription)\b", I)
-_HISTORY = re.compile(r"\b(?:asthma|copd|allerg(?:y|ic|ies)|heart (?:block|failure|disease)|diabet\w*|pregnan\w*|kidney|renal|a1c|blood (?:pressure|sugar)|sugars?|stable|unchanged|improv\w+|worsen(?:ed|ing)|resolved|healed|controlled|at (?:target|goal))\b", I)
-_PRN = re.compile(r"\b(?:(?:as|if|when) needed|prn)\b", I)
-_NO_SIDE = re.compile(r"\b(?:dry|red|pink|lazy|watery|itchy) eyes?\b|\b(?:the |your )?eyes\b(?! (?:reversed|swapped|switched))", I)
 
 
 def cleaned(name: str) -> str:
@@ -102,43 +87,151 @@ def cleaned(name: str) -> str:
     return _TAIL.sub("", _LEAD.sub("", t)).strip()
 
 
-def _words_of(e) -> set[str]:
-    """Every word of the patient's names, former ones too."""
-    return {w for w in re.findall(r"[^\W\d_]+", f"{e['first_name']} {e['last_name']}".casefold()) if len(w) > 1}
+def key(name: str) -> str:
+    """One name however it is written: "Dry-eye", "dry eyes" (the same as flat() in web/lib/assistant/ownPlans.ts). "Step 1.5" is not "step 15"."""
+    t = "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(c))
+    return "".join(re.sub(r"(?<=[a-z]{3})s$", "", w) for w in re.findall(r"\d+(?:\.\d+)*|[^\W\d_]+", t.replace("’", "").replace("'", "")))
+
+
+# ---------- whose words they are ----------
+# one person: said of this patient, true of no other one
+_PERSON = re.compile(r"\b(?:she|he|her|hers|him|his|herself|himself|mr|mrs|ms|miss|mister|wife|husband|spouse|partner|daughters?|sons?|mother|father|mom|mum|dad|parents?|sister|brother|family|children|grand\w+|aunt|uncle|cousin|niece|nephew|friend|neighbou?r|caregiver|"
+                     r"years?[ -]old|y/?o|husband's|wife's)\b", I)
+_COUNT = re.compile(r"\b\d+(?:[.,/-]\d+)*\s*(?:-?\s*(?:to|or)\s*\d+\s*)?(?:x|times?|drops?|gtts?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|seconds?|secs?|degrees?|%|percent|mg|mcg|ml|cc|units?|iu|grams?|g)(?!\w)|\bomega[- ]?3s?\b|\b20[ /-]20[ /-]20\b|\bspf \d+|\b(?:q|every )\d+\b", I)
+_MONTH = re.compile(r"\b(?:january|february|march|april|june|july|august|september|october|november|december|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:on|in|until|by|of) may|today|tomorrow|tonight|yesterday|christmas|thanksgiving)\b", I)
+
+
+def _plain(w: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", w.casefold()) if c.isalpha())
+
+
+def _names(e) -> set[str]:
+    """Every name of the patient, former ones too, also as one word: "O'Brien", "De La Cruz" is "Delacruz"."""
+    out = set()
+    for part in f"{e['first_name']}\n{e['last_name']}".split("\n"):
+        words = [x for w in part.split() for x in (w, *re.split(r"[-'’]", w))]
+        out |= {_plain(w) for w in words} | {_plain(part)}
+    return {w for w in out if len(w) > 1}
 
 
 def about_patient(text: str, e) -> str | None:
     """Why these words may say who the patient is."""
-    if hit := next((w for w in re.findall(r"[^\W\d_]+", text) if w.casefold() in _words_of(e)), None):
-        return f"“{hit}” is a name of this patient"
-    if "[" in text or deid.mask(text, e["first_name"], e["last_name"], e["dob"]) != text:
+    mine = _names(e)
+    for n, m in enumerate(re.finditer(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", text)):
+        w = _plain(m[0])
+        for x in {w, w.removesuffix("s"), *map(_plain, re.split(r"['’-]", m[0]))} & mine:
+            if x not in _VOCABULARY or n and m[0][0].isupper():      # "once a day" is no word about Doris Day
+                return f"“{m[0]}” is a name of this patient"
+    bare = re.sub(r"\b20[ /-]20[ /-]20\b", "rule", text)
+    if "[" in text or deid.mask(bare, *(" ".join(w for w in re.findall(r"[^\W\d_]+", e[k]) if _plain(w) not in _VOCABULARY) for k in ("first_name", "last_name")), e["dob"]) != bare:
         return "it holds a name, a date or a number of one person"
     if m := _PERSON.search(text):
         return f"“{m[0]}” is about one person"
     return None
 
 
+# ---------- known words: a line made of these alone is ticked when a plan is saved ----------
+_UNIT = re.compile(r"\b\d+(?:[.,/]\d+)?\s*(?:-|to|or)?\s*(?:\d+(?:\.\d+)?)?\s*(?:%|x\b|(?:mg|mcg|ml|g|gram|unit|iu|cc|day|week|wk|month|mo|hour|hr|h|minute|min|time|drop|tablet|capsule|pill|inch)s?\b)|\bq ?\d+ ?(?:h|hours?)?\b|\b\d{1,2}\b", I)
+_SIG = told._SIG | frozenset("""taper tapering tapered then stop each eye eyes both affected weekly biweekly wk wks mo mos hr hrs hourly nightly first next last q h qh qday qweek q2h qod qac hs ac pc gtts drops drop apply instill place use take insert thin small layer strip lid lids lashes margin eyelid eyelids skin upper lower
+    under tongue preservative free up maximum max least total dose doses pill pills until gone healed clear finished finish course loading start starting by per that dissolved water full glass empty stomach morning evening noon midday breakfast lunch dinner supper bed sleep off on wait minutes minute min apart between
+    after before use directed thereafter afterwards finally fifteen twenty thirty sixty""".split()) - {"directed"}
+_FORM = frozenset("""drop drops eye ophthalmic solution suspension ointment gel gtt tablet tablets tab tabs capsule capsules cap caps pill pills cream lotion foam wipes spray emulsion preservative free pf xr er sr dr la ds acetate sodium hcl hydrochloride maleate tartrate phosphate sulfate calcium magnesium
+    potassium hyclate monohydrate generic brand vitamin vitamins dosepak pack dose oral oil fish omega and with lubricating lubricant artificial tears tear advanced plus ultra complete pm mild forte lid scrubs scrub cleanser""".split())
+_ORDER = told._VISIT_WORDS | frozenset("""order get obtain do run perform schedule book both eye eyes next visit yearly annually every weeks week months month days day year years each time in at with without the patient dilate dilated plates plate color vision differential panel level levels serum free t3 t4 total count
+    refer referral send letter to primary care doctor pcp physician specialist evaluation screening smear gram stain and fungal bacterial viral acanthamoeba antibody antibodies receptor quantiferon gold titer reflex calculation calculations iol osmolarity tearlab inflammadry meibography lissamine rose bengal fluorescein staining
+    ultrasound posterior anterior segment ubm hrt gdx electroretinogram erg mferg multifocal vep perimetry humphrey goldmann confrontation keratometry autorefraction aberrometry corneal tomography pentacam a-scan b-scan glare contrast sensitivity test acuity stereo cover worth""".split())
+_BACK = told._VISIT_WORDS | told._SIG | frozenset("""return rtc follow f/u fu back see recheck come visit week weeks wk wks mo mos month months year years yr day days next sooner earlier if worse worsening any problems problem symptoms changes needed prn as or then and the patient have bring with without dilation dilate dilated undilated both eyes
+    annual annually yearly later than no more""".split())
+_ADVICE = frozenset("""for at home current out swim school recheck lens-free if until a about above advised advice after again all always amsler an and annual annually answered any apart apply around as ask at avoid avoidance away back be bed bedroom bedside bedtime before below bending benefits benign between blink blinking both bottle bottles breaks breathable bruder but by call care case cases cessation
+    change changes clean cleaning clear clears cleanser clinic close closed cloth clouding cold come common compliance compress compresses computer consistent contact contacts contagious continue control cool cosmetics counseled counseling course cover curtain daily damp dark day days decrease decreased decreasing detachment diet dilated discard discharge discussed
+    disposable do don't dosing double drainage drink driving drive dry drops drop during dust each education elevate elevated emergency emergently emphasized encourage encouraged endophthalmitis enough environment eventually every evening exam examination exercise exercises explained expected exposure eye eyelid eyelids eyes eyewear face fan fans few finish finished five
+    flashes flaxseed floaters flourescent food foods four frequent frequently from full full-time gentle gently get give given glare glass glasses goggles good grid ground hand handout hands handwashing hat have head healed healthy heat heating heavy help high history hot hour hours how humidifier humidity hygiene ice if immediately importance in increase increased indoors infection
+    information instructed instructions intake irritation is it itching keep leafy least leaflet lens lenses lid lids lifestyle lifting light lightly lights limit line lines long loose loss low lower lubricate lubrication lying make makeup mask massage may meals mild minimize minutes moist moisture monitor monitoring monthly more morning most natural near needed never new night nightly no not note nothing
+    observation observe occlusion of off office often on once one only onset open oral other out outdoor outdoors over overnight overwear oz packs pads pain part patch patching patient pillow pillows pillowcase pillowcases plenty position possible practice precautions pressing pressure prevent prevention prism prn proper protection protective provided punctal questions quit rag reading reassurance reassured recommend recommended recurrence red reduce reduced regular regularly remove removal
+    replace report rest return reviewed right risk risks rub rubbing rule running rush safety salt screen screens scrub scrubs seconds sensitivity severe shake share sharing shampoo shield shielding shields should shower sign signs sleep sleeping sleep-in smoke smoking soaks soap sooner spf sports stay sterile stop straining strain strenuous stress stressed strict sudden sun sunglasses sunlight
+    support swelling swim swimming symptom symptomatic symptoms take tap tape taping tear tears ten than the then thirty three tight time times tinted to towel towels treatment twenty twice two type understanding understands use using uv vegetables verbal vision visual wait warm warned warning warnings warmth wash washcloth washing water watch wear wearing weekly weight well wet when while wide wind wipe wipes with without worse worsen worsening
+    worsens written yearly you your handouts sugar blood glucose sodium caffeine alcohol hydration hydrate fluids nutrition omega-3 omega-3s omega-3 fish oil supplements supplement leaves greens spinach kale antioxidants vitamins 20-20-20 spf degrees minute second seconds retinal adherence importance missed loss vacuum allergens pollen pets indoors filter filters towel separate sharing school work shared until feel
+    decongestants antihistamines artificial preservative free chlorinated pools lakes hot tubs tub bath steam sauna eyedrops techniques technique instillation demonstrated demo squeeze squeezing press lashes lash baby gel cream ointment lubricating plastic wrap bubble keep airflow vents vent air conditioning conditioner car blowing directly redness blurry blurred persistent persists improves improve progression keeping
+    activity activities bend lift nose blow blowing cough constipation counter reader readers part-time""".split())
+_VOCABULARY = _SIG | _FORM | _ORDER | _BACK | _ADVICE
+
+
+def _left(text: str, known: frozenset) -> list[str]:
+    return [w for w in dict.fromkeys(re.findall(r"[^\s,.;:()/!]+", text)) if w.strip("-'’&+") and w.lower().strip("-'’") not in known]
+
+
+def unknown(r: Row) -> list[str]:
+    """The words of this row that are no known directions, test, service or general advice: they may be about one patient."""
+    if r.list == "medications":
+        name = r.name
+        for a, b, _ in sorted(own_words._drugs(name), reverse=True):
+            name = f"{name[:a]} {name[b:]}"
+        return [*_left(_UNIT.sub(" ", name), _FORM), *_left(_UNIT.sub(" ", r.sig), _SIG)]
+    if r.list == "orders":
+        t = told._SERVICE.sub(lambda m: m[0] if re.search(r"\bdr\b", m[0], I) else " ", r.title)
+        return _left(told._TIME.sub(" ", told._THING.sub(" ", t)), _ORDER)
+    return _left(_UNIT.sub(" ", _COUNT.sub(" ", r.text)), _BACK if r.list == "follow_up" else _ADVICE)
+
+
+# ---------- what may be kept ----------
+_ONE_EYE = re.compile(rf"(?P<both>\b(?:both|each) eyes?\b)|{told._EYE.pattern}", I)
+_BOTH = re.compile(r"[,;]?\s*\b(?:(?:in|to|for|on|of)\s+)?(?:both|each) eyes?\b", I)
+_SEE = re.compile(r"\b(see|bring|have|get|recheck|dilate)\s+(?:her|him)\b", I)
+# what was found or done today, or what this patient has: false at the next one
+_TODAY = re.compile(r"\b(?:performed|removed|taken|injected|completed|placed|done|inserted|obtained|dilated(?! (?:exam|eye|fundus))|tolerated|complications?|measured|was|were|has|had|have been|today's|spots|new glasses|glasses prescription)\b", I)
+_HISTORY = re.compile(r"\b(?:asthma|copd|allerg(?:y|ic|ies)|heart (?:block|failure|disease)|diabet\w*|pregnan\w*|kidney|renal|a1c|stable|unchanged|improv(?:ed|ing)|worsen(?:ed|ing)|resolved|healed|controlled|at (?:target|goal))\b", I)
+_PRN = re.compile(r"\b(?:(?:as|if|when) needed|prn)\b", I)
+_NO_SIDE = re.compile(r"\b(?:dry|red|pink|lazy|watery|itchy|no|avoid|the|your) eyes?\b(?! (?:reversed|swapped|switched|on|that|with))|\beyes?(?=[ -](?:rubbing|shields?|patch\w*|make-?up|drops?|exercises?|strain|protection|wear|masks?|lashes|lids?|hygiene|infection|exam)\b)|\beyes\b(?! (?:reversed|swapped|switched))", I)
+_TREATED = re.compile(rf"{told._CARED.pattern}|{plan_lines.SURGERY.pattern}|\binject|\bimplant|\bplugs?\b|\bintravitreal|\bbiops|\bepilat|\bpterygi|\bphotocoag|\bphotodynamic|\bpdt\b|\bpneumatic|\bretinopexy|\bbotox|\bbotulinum|\bdysport|\bbuckl|\bdebrid|\bpunctal cautery|\bprobing|\bchalazi\w+ (?:remov|excis|incis)|\bneedling", I)
+_PAPER = re.compile(r"\b(?:refills?|refilled|prescri\w+|prior auth\w*|authori[sz]ation|bill(?:ing)?|cpt|modifiers?|\d{5}[a-z]?)\b", I)
+_UNDONE = re.compile(r"\b(?:stop|hold|held|discontinue|d/?c|quit|finish(?!ed)|decrease|reduce|increase|switch|change|resume|restart|as directed|as before|as (?:she|he|patient) (?:is|was|does)|same|unchanged|continue|keep)\b", I)
+_THEN_STOP = re.compile(r"\b(?:then|and(?: then)?|,)\s*(?:stop|discontinue|off)\b", I)
+_FOR = re.compile(r"\b(?:for|x)\s+(?:(?:at least|about|the|first|next)\s+)*(?:\d+|an?|one|two|three|four|five|six|seven|ten)(?:\s*(?:-|to|or)\s*\w+)?[ -](?:days?|weeks?|wks?|months?|hours?)\b", I)
+
+
+def _eyes_in(text: str) -> list[str]:
+    return ["OU" if m["both"] or m["ou"] else "OD" if m["od"] else "OS" for m in _ONE_EYE.finditer(text or "")]
+
+
+def _eye_trouble(text: str, eye: str, oral: bool = False) -> str | None:
+    """Would the words say something else once their eye is taken out? "Four times a day right eye, twice a day left eye", "40 mg od" of a tablet."""
+    seen = _eyes_in(text)
+    if re.search(r"\bod\b", text, I) and (oral or eye == "NA"):
+        return "“od” may mean once a day here"
+    if len(seen) > 1 or seen and eye != "NA" and seen[0] != eye or seen and re.search(r"\b(?:only|except|but|not)\b", text, I):
+        return "it says something of its own about an eye"
+    return None
+
+
 def why_not(r: Row, e) -> str | None:
-    """Why this row is not kept. None: it may be."""
+    """Why this row is never kept. None: it may be, when the doctor ticks it."""
     text = " ".join(x for x in (r.title, r.name, r.sig, r.text) if x)
     if why := about_patient(text, e):
         return why
-    if m := _MONTH.search(text):
+    if (m := _MONTH.search(text)) and not (r.list == "follow_up" and m[0].lower() == "tomorrow"):
         return f"“{m[0]}” is a day"
     if order_eye._EYEISH.search(order_eye._NO_SIDE.sub(" ", _NO_SIDE.sub(" ", text))) or r.list == "medications" and re.search(r"\bo[dsu]\b", r.sig, I):
         return "it names an eye in its words"
-    if r.list in ("orders", "plan", "follow_up") and (told._CARED.search(text) or re.search(r"\binject|\bimplant|\bplugs?\b", text, I)):
-        return "treatments are ordered for one patient at a time"
+    if r.list != "medications":
+        if _TREATED.search(text):
+            return "treatments are ordered for one patient at a time"
+        if m := _PAPER.search(text):
+            return f"“{m[0]}” belongs to one patient's prescriptions or bill"
+    if r.list == "orders" and (d := own_words._drugs(text)) and not told._THING.search(text):
+        return f"it names a drug ({d[0][2]}): a drug is kept as a prescription only"
     if r.list in ("plan", "follow_up") and re.search(r"\d", _COUNT.sub(" ", text)):
         return "it holds a number of this patient"
-    if r.list == "medications" and not re.sub(r"\b(?:continue|start|same|as before|unchanged)\b|\W", "", r.sig, flags=I):
-        return "it has no directions"
+    if r.list == "medications":
+        if m := _UNDONE.search(_THEN_STOP.sub(" ", r.sig)):
+            return f"“{m[0]}” is about what this patient takes now"
+        if not re.search(r"\w", r.sig):
+            return "it has no directions"
     if r.list == "follow_up" and not returns.return_days(r.text, None) and not _PRN.search(r.text):
         return "it names no time for a visit"
     if r.list == "plan":
-        if own_words.drugs_said(text):
+        if not all(w.lower() in _ADVICE for w in re.findall(r"[^\W\d_]+", text)) and own_words.drugs_said(text):
             return "it names a drug: a drug is kept as a prescription only"
-        if returns.return_days(None, text):
+        if returns.return_days(None, _FOR.sub(" ", text)):
             return "a return visit is kept from the follow-up only"
         if m := _HISTORY.search(text) or _TODAY.search(text):
             return f"“{m[0]}” is about this patient today"
@@ -163,13 +256,19 @@ class Note(BaseModel):
 
 def _parts(s: str) -> list[str]:
     """"Artificial tears four times a day both eyes, warm compresses twice a day." -> the parts between its commas. A sentence that holds a condition is never cut."""
-    if re.search(r"\b(?:if|unless|otherwise|except|instead|but|until|then|when)\b", s, I) or _TODAY.search(s):
+    if re.search(r"\b(?:if|unless|otherwise|except|instead|but|until|then|when|because|since|as)\b", s, I) or _TODAY.search(s):
         return [s]
     parts = [x.strip(" .") for x in re.split(r",\s+", s)]
     return parts if len(parts) > 1 and all(len(x.split()) > 1 and not re.match(r"(?:and|or|no|not|to|with|for)\b", x, I) for x in parts) else [s]
 
 
-_SMALL = frozenset("taper continue start begin add keep using use taking prescribe order get obtain return follow recheck see back come in for a an the of and to with at both eyes eye right left ou od os her him up visit check on labs please again".split())
+_SMALL = frozenset("taper continue start begin add keep use using take taking prescribe order get obtain return follow recheck see back come in for a an the of and to with at both eyes eye right left ou od os her him up visit check on labs please again".split())
+_BODY = re.compile(r"\b(?:ct|cta|mri|mra|pet|head|chest|brain|orbits?|carotid|coronary|echo\w*|x-?rays?)\b", I)
+
+
+def _drop(m) -> bool:
+    """Is this a drop or an ointment, which needs an eye? A tablet does not, whatever the draft says."""
+    return not own_words._oral(f"{m.name} {m.sig}") and (m.eye != "NA" or not re.search(r"\b(?:mg|mcg|tab\w*|cap\w*|pills?|mouth|po|orally|pak|dosepak|puffs?|inhale\w*|patch|skin)\b", f"{m.name} {m.sig}", I) and any(cds.DRUGS[i].risks or cds.DRUGS[i].bottle for i in cds.read(m.name).ingredients))
 
 
 def keep(note: Note, e) -> dict:
@@ -187,11 +286,12 @@ def keep(note: Note, e) -> dict:
             rows.append(r)
 
     for m in note.medications:
-        add(label({"list": "medications", **m.model_dump()}), lambda m=m: Row(list="medications", name=_without_eye(m.name), sig=_without_eye(m.sig), eyed=m.eye != "NA" or not own_words._oral(f"{m.name} {m.sig}")),
-            "a refill belongs to this patient's own list" if m.refill else None)
+        add(label({"list": "medications", **m.model_dump()}), lambda m=m: Row(list="medications", name=_without_eye(m.name), sig=_without_eye(m.sig), eyed=_drop(m)),
+            "a refill belongs to this patient's own list" if m.refill else _eye_trouble(f"{m.name} {m.sig}", m.eye, bool(own_words._oral(f"{m.name} {m.sig}")) or bool(re.search(r"\d ?mg\b", f"{m.name} {m.sig}", I))))
     for o in note.orders:
-        add(label({"list": "orders", **o.model_dump()}), lambda o=o: Row(list="orders", kind=o.kind, title=_SEE.sub(r"\1 the patient", re.sub(r"^\W*(?:please )?(?:order|get|obtain) (?:an? )?(?=\w)", "", _without_eye(o.title), flags=I)), eyed=o.eye != "NA" or bool(told._IMAGING.search(o.title))),
-            "treatments are ordered for one patient at a time" if o.kind == "procedure" else None)
+        add(label({"list": "orders", **o.model_dump()}), lambda o=o: Row(list="orders", kind=o.kind, title=_SEE.sub(r"\1 the patient", re.sub(r"^\W*(?:please )?(?:order|get|obtain) (?:an? )?(?=\w)", "", _without_eye(o.title), flags=I)),
+                                                                          eyed=not told._ELSEWHERE.search(o.title) and not _BODY.search(o.title) and (o.eye != "NA" or bool(told._EYED.search(o.title)))),
+            "treatments are ordered for one patient at a time" if o.kind == "procedure" else _eye_trouble(o.title, o.eye if o.eye != "NA" else (_eyes_in(o.title) or ["OU"])[0]))
     sentences = [s.strip() for s in told.plan_sentences(note.plan_text) if re.search(r"\w", s)]
     back = (note.follow_up or "").strip()
     if not returns.return_days(back, None) and not _PRN.search(back) and returns.return_days(back, note.plan_text):       # the visit that signing would book from the plan
@@ -201,48 +301,85 @@ def keep(note: Note, e) -> dict:
     # a sentence that says what a line above says already needs no line of its own
     held = {w for x in [*(r.model_dump_json() for r in rows), *(x["label"] for x in left), note.follow_up or ""] for w in sr.words(x)} | _SMALL
     for s in sentences:
-        parts = _parts(s)
-        for t in parts if why_not(_sentence(s), e) else [s]:
+        try:
+            parts = _parts(s) if why_not(_sentence(s), e) else [s]
+        except ValueError:
+            parts = [s]
+        for t in parts:
             if not set(sr.words(t)) <= held:
                 add(t, lambda t=t: _sentence(t))
     if len(rows) > MOST:
         left += [{"label": label(r.line(None)), "why": f"a plan holds {MOST} lines"} for r in rows[MOST:]]
         rows = rows[:MOST]
-    return {"rows": [{**r.kept(), "label": label(r.line(None)), "tick": r.list != "plan" or bool(_ADVICE.search(r.text) or plan_lines.PATIENT.match(r.text))} for r in rows], "left": left}
+    return {"rows": [{**r.kept(), "label": label(r.line(None)), "tick": not (new := unknown(r)), **({"new": new[:4]} if new else {})} for r in rows], "left": left}
 
 
 def _sentence(s: str) -> Row:
-    t = _BOTH.sub("", s).strip()[:LONG]
+    t = _BOTH.sub("", s).strip()
     return Row(list="plan", text=t[:1].upper() + t[1:] + ("" if t[-1:] in ".!?" else "."))
 
 
 # ---------- beside another patient ----------
 _FILLER = frozenset("visual visit next use take continue start keep twice once daily day days times time every hour hours minutes week weeks month months apply avoid advised discussed recommend recommended patient eye eyes needed morning night bedtime per each with for and or as the".split())
-
-
 # words that are about the medicines, or the tests, as a whole, and what makes such a sentence count: "She wants no drops."
-_ANY = {"medications": re.compile(r"\b(?:drops?|drugs?|medic\w+|meds|steroids?|antibiotics?|ointments?|treat\w*|therapy|prescri\w+|bottles?|anything|beta[- ]?blockers?|prostaglandins?|nsaids?|anti[- ]?inflammator\w+|antivirals?)\b", I),
+_ANY = {"medications": re.compile(r"\b(?:drops?|drugs?|medic\w+|meds|steroids?|antibiotics?|ointments?|treat\w*|therapy|prescri\w+|bottles?|anything|beta[- ]?blockers?|prostaglandins?|nsaids?|anti[- ]?inflammator\w+|antivirals?|tears|preservatives?|pills?|tablets?)\b", I),
         "orders": re.compile(r"\b(?:test(?:s|ing)?|imaging|scans?|pictures?|photos?|labs?|blood ?work|work[- ]?up|referrals?|orders?|anything)\b", I)}
-_AGAINST = re.compile(r"\b(?:no|not|never|none|nothing|without|\w+n't|cannot|stop\w*|hold\w*|skip\w*|avoid\w*|declin\w*|refus\w*|prefer\w*|instead|only|unless|if|until|wait\w*|observ\w*|off|allerg\w*|intoleran\w*|react\w*|burn\w*|sting\w*|respon\w*|side effects?|"
-                      r"already|enough|too many|afford|cost\w*|expensive|elsewhere|other|another|different|same|change\w*|switch\w*|start\w*|continu\w*|refill\w*)\b", I)
-_FINE = re.compile(r"\W*(?:no missed (?:drops|doses)|medications? (?:list )?reviewed|(?:new )?glasses prescription given|stable on treatment)\W*", I)
+_AGAINST = re.compile(r"\b(?:no|not|never|none|nothing|without|\w+n't|cannot|stop\w*|hold\w*|skip\w*|avoid\w*|declin\w*|refus\w*|prefer\w*|instead|only|unless|if|until|wait\w*|observ\w*|off|allerg\w*|intoleran\w*|react\w*|burn\w*|sting\w*|stung|respon\w*|induced|side effects?|bother\w*|hates?|"
+                      r"already|enough|too many|afford|cost\w*|expensive|elsewhere|other|another|different|same|change\w*|switch\w*|start\w*|continu\w*|refill\w*|went up|done|was|were|last|previous\w*|prior|tried)\b", I)
+# said of the whole plan, whatever it holds
+_NOTHING_NOW = re.compile(r"\b(?:hold(?:ing)? (?:off|on|everything)|come off (?:everything|all)|not (?:today|now|yet)|nothing (?:today|now|new|for now|more)|no (?:new )?treatment|no change\w*|change nothing|observ(?:e|ation)(?: only)?|just (?:watch|observe|monitor)|watch(?:ful)? wait\w*|hospice|comfort care|declin\w+|refus\w+|wants? to (?:wait|think)|think about it|"
+                          r"defer\w*|postpone\w*|on hold|leave (?:it|things|everything)|stays? the same|(?:do|does) not want|doesn't want|don't want|at (?:target|goal)|discharged?|instead\W*$|rather|admit\w*|stay(?:s|ing)? (?:with|on)|one (?:drop|drug|thing) at a time|(?:wants?|prefers?) .* first)\b", I)
+_FINE = re.compile(r"\W*(?:no missed (?:drops|doses)|medications? (?:list )?reviewed|(?:new )?glasses prescription given|stable on treatment|not using any (?:eye )?drops|no (?:eye )?drops at home|no new complaints)\W*", I)
+_SOON = re.compile(r"^\W*(?:in )?(?:\d+|an?|one|two|three|four|five|six|eight|ten|twelve)(?: (?:to|or) \w+)? (?:days?|weeks?|months?)\b(?! (?:ago|old|after|of|post|history|now|out))", I)
+_CORRECTS = re.compile(r"\b(?:sorry|correction|i mean|i meant|scratch|actually|no,)\b", I)
+
+_CLASSES = {"steroid": {"corticosteroid"}, "prostaglandin drop": {"prostaglandin", "latanoprost"}, "beta blocker": {"beta blocker"}, "carbonic anhydrase inhibitor": {"carbonic drops", "carbonic tablets"}, "antiviral": {"acyclovir", "penciclovir", "ganciclovir"},
+            "tetracycline": {"tetracycline"}, "antibiotic drop": {"fluoroquinolone", "aminoglycoside", "macrolide"}, "dilating drop": {"dilating"}, "anti-inflammatory (NSAID)": {"nsaid"}, "miotic": {"miotic"}}
+_MEMBERS = {"antibiotic drop": {"polymyxin", "bacitracin", "trimethoprim", "vancomycin", "chloramphenicol"}, "antiviral": {"trifluridine"}, "dry eye drop": {"cyclosporine", "lifitegrast", "perfluorohexyloctane", "varenicline", "acoltremon"}, "allergy drop": {"olopatadine", "ketotifen", "azelastine", "epinastine", "bepotastine", "alcaftadine", "emedastine", "cetirizine", "cromolyn"},
+            "alpha agonist": {"brimonidine", "apraclonidine"}, "rho kinase inhibitor": {"netarsudil"}, "antifungal": {"natamycin", "voriconazole", "amphotericin", "fluconazole"}}
 
 
-def _said(row: dict, sentences: list[str]) -> str | None:
-    """The sentence of today that speaks about the same thing."""
+@functools.lru_cache(512)
+def kinds(name: str) -> frozenset:
+    """What kind of drug this is: another one of the kind on the list, or named today, is news about it ("She is happy with Cequa." beside Restasis)."""
+    got = cds.read(name).ingredients
+    traits = {x for i in got for x in (*cds.DRUGS[i].families, *cds.DRUGS[i].risks)}
+    out = {k for k, v in _CLASSES.items() if v & traits} | {k for k, v in _MEMBERS.items() if v & set(got)}
+    return frozenset(out | ({"eye vitamins"} if re.search(r"\bareds|preservision|ocuvite|i-?caps|eye vitamins?|macuhealth", name, I) else set()))
+
+
+def heard(row: dict, sentences: list[str], skip: str = "") -> str | None:
+    """The sentence of today that speaks about the same thing. skip: the mark of one that the physician has seen beside this row already."""
     what = row["list"]
     if what == "follow_up":
-        hit = lambda s: returns.named_visits(s) or re.search(returns._RETURN, s, I)      # noqa: E731
+        hit = lambda s: returns.named_visits(s) or re.search(returns._RETURN, s, I) or _SOON.search(s) or re.search(r"\b(?:her|him|them|patient) back\b|\bphone|\bmoves? (?:to|away)\b", s, I)      # noqa: E731
     elif what == "plan":
         mine = set(sr.content(row["text"])) - _FILLER
         hit = lambda s: mine and len(mine & set(sr.content(s))) >= min(2, len(mine))      # noqa: E731
     elif what == "medications":
-        hit = lambda s: any(told._related(s[a:b], row["name"]) for a, b, _ in own_words.drugs_said(s)) or set(re.findall(r"[a-z]{5,}", row["name"].lower())) - _FILLER & set(re.findall(r"[a-z]{5,}", s.lower()))      # noqa: E731
+        words, mine = set(re.findall(r"[a-z]{5,}", row["name"].lower())) - _FILLER - _FORM, kinds(row["name"])
+        hit = lambda s: any(told._related(s[a:b], row["name"]) or kinds(s[a:b]) & mine for a, b, _ in own_words.drugs_said(s)) or words & set(re.findall(r"[a-z]{5,}", s.lower())) or "eye vitamins" in mine and "eye vitamins" in kinds(s)      # noqa: E731
     else:
-        about = told._about(row["title"]) - _FILLER
-        hit = lambda s: told._things(s) & told._things(row["title"]) or about & told._about(s)      # noqa: E731
-    wide = _ANY.get(what)
-    return next((s for s in sentences if not _FINE.fullmatch(s) and (hit(s) or wide and wide.search(s) and _AGAINST.search(s))), None)
+        about = {w for w in told._about(row["title"]) - _FILLER - _EXAM if w.isalpha()}
+        hit = lambda s: told._things(s) & told._things(row["title"]) - {("test", "OCT")} or about & told._about(s)      # noqa: E731
+    wide, eye = _ANY.get(what), row.get("eye")
+    for s in sentences:
+        if _FINE.fullmatch(s) or what == "follow_up" and re.search(r"\bback (?:pain|surgery)\b", s, I) or skip and _mark(s) == skip:
+            continue
+        if hit(s) or wide and wide.search(s) and _AGAINST.search(s) or _NOTHING_NOW.search(s) or eye in ("OD", "OS", "OU") and _CORRECTS.search(s) and sr.sides(s) and sr.sides(s) != told._eyes(eye):
+            return s
+    return None
+
+
+def _elsewhere(line: dict, s: str) -> bool:
+    """Is this sentence surely about something else than this row: a plain finding, a complaint, a disease, a number? Else it stands beside the card."""
+    if all(w in _EXAM for w in re.findall(r"[a-z]+", s.lower())) or _FINE.fullmatch(s):
+        return True
+    return not told._clash(s, [line]) and (told._harmless(s, [line]) or (told._topic(s, [line]) or told._subject(s, [line])) and not told._speaks(s, [line]) and not told._BINDS.search(s))
+
+
+_EXAM = said_findings.KNOWN | frozenset("""assessment both eye eyes right left od os ou the is are of in on with no and a an spk ac kp iop pachymetry punctum punctal discs disc fundus photophobia metamorphopsia glands capped quiet normal none first time open present absent trace plus mild moderate severe today patient has
+    pain redness itching burning tearing discharge vision blurry corneal ulcer dry syndrome""".split())
 
 
 def _like(line: dict, note: Note) -> str:
@@ -253,127 +390,71 @@ def _like(line: dict, note: Note) -> str:
     return (note.follow_up or "").strip(" .") or "a visit"
 
 
+def spoken(masked: str, *typed: str | None, but=()) -> list[str]:
+    """The sentences of today: dictated, and typed into the note (the physician's own plan lines are no news)."""
+    out: list[str] = []
+    for a, b in sr.sentences(masked):
+        part = " ".join(masked[a:b].split())
+        if out and re.search(r"\b(?:Dr|Mrs?|Ms|St)\.$", out[-1]):      # "Refer to Dr. Kim." is one sentence
+            out[-1] += " " + part
+        else:
+            out.append(part)
+    mine = {tuple(sr.words(x)) for x in but}
+    return list(dict.fromkeys([*out, *(" ".join(s.split()) for t in typed for s in told.plan_sentences(t) if re.search(r"\w", s) and tuple(sr.words(s)) not in mine)]))
+
+
 def beside(rows: list[Row], name: str, eye: str | None, note: Note, masked: str, lists: dict, plan_words: str, dob, day, drafted=()) -> dict:
     """The card: which rows one press files, which are shown unticked because something was said today, and which are not offered, each with its reason."""
+    from . import may_have      # late: it reads the letters, which read this
     out, off = [], []
-    sentences = [" ".join(masked[a:b].split()) for a, b in sr.sentences(masked)]
-    words = told.said(masked, drafted)
+    filed = [r["text"] for t in drafted or () if (r := told.own_row(t)) and r["list"] == "plan"]
+    sentences = spoken(masked, note.assessment_text, note.plan_text, but=filed)
+    words = "\n".join(x for x in (told.said(masked, drafted), note.assessment_text) if x)
     before = {a["id"] for a in drug_check.visit(lists, words, note.medications, [], None, [], plan_words, dob, day)}
+    problems = [p["description"] for p in lists["problems"] if p.get("description")]
+    unread = may_have._unread(lists, [{"name": m["name"], "lines": [], "until": None} for m in lists["medications"]])["medications"]
     for r in rows:
         line = r.line(eye)
         says = label(line)
         where = told.place([line], medications=note.medications, orders=note.orders, follow_up=note.follow_up, plan=note.plan_text)[0]
-        why = "In this note already." if where == "there" else f"This note has something like it already: {_like(line, note)}." if where == "unsure" else None
-        tips = []
+        why, tips, news = None, [], None
+        if where == "there":
+            why = "In this note already."
+        elif where == "unsure" and r.list == "orders" and (same := [o for o in note.orders if told._alike(o, line)]) and all(told._things(o.title) != told._things(r.title) for o in same):
+            news = f"In this note already: {_like(line, note)}."      # OCT of the nerve beside OCT of the macula: two scans
+        elif where == "unsure":
+            why = f"This note has something like it already: {_like(line, note)}."
         if r.list == "medications" and not why:
+            listed = lambda ms: "; ".join(f"{m['name']}{told._EYES.get(m['eye'] or 'NA', '')} {m['sig'] or ''}".strip() for m in ms)      # noqa: E731
             if has := [m for m in lists["medications"] if told._related(m["name"], r.name)]:
-                why = "On the medication list already: " + "; ".join(f"{m['name']}{told._EYES.get(m['eye'] or 'NA', '')} {m['sig'] or ''}".strip() for m in has) + "."
+                why = f"On the medication list already: {listed(has)}."
             else:
+                kin = [m for m in lists["medications"] if kinds(m["name"]) & kinds(r.name)]
+                drafted_kin = [m for m in note.medications if kinds(m.name) & kinds(r.name)]
                 fresh = [a for a in drug_check.visit(lists, words, [*note.medications, scribe.MedDraft(name=r.name, eye=line["eye"], sig=r.sig)], [], None, [], plan_words, dob, day) if a["id"] not in before]
                 why = " ".join(a["message"] for a in fresh if a["severity"] == "stop") or None
                 tips = [a["message"] for a in fresh if a["severity"] != "stop"]
+                news = (f"On the medication list, of the same kind: {listed(kin)}." if kin else f"In this note, of the same kind: {', '.join(m.name for m in drafted_kin)}." if drafted_kin
+                        else f"This line of the medication list cannot be read, so nobody knows whether it is the same drug: {'; '.join(unread)}." if unread else next((t for t in tips if not re.search(r"(?i)^not checked|: checked for allergies only", t)), None))
         if why:
             off.append({"label": says, "why": why})
             continue
-        quote = _said(line, sentences)
-        out.append({"row": line, "label": says, "told": token(name, line), "tick": not quote, "said": quote, "tips": tips})
-    return {"name": name, "eyed": any(r.eyed for r in rows), "eye": eye, "rows": out, "out": off}
+        quote = heard(line, sentences) or heard(line, problems)
+        tips = [t for t in ([] if news in tips else [news] if news else []) if t] + tips
+        out.append({"row": line, "label": says, "told": token(line, quote), "tick": not quote and not news, "said": quote, "tips": tips})
+    said = {r["said"] for r in out}
+    also = [s for s in sentences if s not in said and any(not _elsewhere(r["row"], s) for r in out)]
+    return {"name": name, "eyed": any(r.eyed for r in rows), "eye": eye, "rows": out, "out": off, "also": also[:6]}
 
 
-# ---------- routes ----------
-def _mine(conn, plan_id=None) -> list[dict]:
-    rows = conn.execute("SELECT plan_id, name, rows, created_at FROM own_plans WHERE gone_at IS NULL AND (%(p)s::uuid IS NULL OR plan_id = %(p)s::uuid) ORDER BY lower(name)", {"p": plan_id}).fetchall()
-    if plan_id and not rows:
-        raise HTTPException(404, "this plan is not saved any more")
-    return rows
-
-
-@app.get("/own-plans")
-def own_plans(user=Depends(auth.require_role("provider")), conn=conn_for):
-    return [{"plan_id": p["plan_id"], "name": p["name"], "eyed": any(r.get("eyed") for r in p["rows"]), "rows": [label(Row(**r).line(None)) for r in p["rows"]]} for p in _mine(conn)]
-
-
-@app.post("/encounters/{encounter_id}/keep-plan")
-def keep_plan(encounter_id: UUID, body: Note, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """What would be kept of the note on the screen. Stores nothing."""
-    e = _own_open_encounter(conn, encounter_id, user, lock=False)
-    audit.read(conn, "patients", [e], "patient_id")      # the names, to keep them out
-    return keep(body, e)
-
-
-class Save(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    encounter_id: UUID                         # whose names must not be in it
-    name: str = Field(max_length=100)
-    rows: list[Row] = Field(min_length=1, max_length=MOST)
-    replaces: UUID | None = None               # the plan of the same name that was shown
-
-
-def _name(name: str, e=None) -> str:
-    t = cleaned(name)
-    if not 2 <= len(t) <= 60 or not _NAMED.fullmatch(t):
-        raise HTTPException(422, "Give the plan a name of its own, for example “dry eye”.")
-    if e and (why := about_patient(t, e)):
-        raise HTTPException(422, f"Choose another name for the plan: {why}.")
-    return t
-
-
-def _taken(conn, name: str, but=None):
-    if old := conn.execute("SELECT plan_id, name FROM own_plans WHERE gone_at IS NULL AND lower(name) = lower(%s) AND plan_id IS DISTINCT FROM %s", (name, but)).fetchone():
-        raise HTTPException(409, {"code": "name_taken", "message": f"You have a plan called “{old['name']}” already.", "plan_id": str(old["plan_id"])})
-
-
-@app.post("/own-plans", status_code=201)
-def save_plan(body: Save, user=Depends(auth.require_role("provider")), conn=conn_for):
-    e = _own_open_encounter(conn, body.encounter_id, user, lock=False)
-    audit.read(conn, "patients", [e], "patient_id")
-    name = _name(body.name, e)
-    for r in body.rows:
-        if why := why_not(r, e):
-            raise HTTPException(422, f"Not saved: “{label(r.line(None))}”: {why}.")
-    if sum(r.list == "follow_up" for r in body.rows) > 1:
-        raise HTTPException(422, "a plan has one return visit")
-    if body.replaces:
-        _mine(conn, body.replaces)
-        conn.execute("UPDATE own_plans SET gone_at = now() WHERE plan_id = %s", (body.replaces,))
-    _taken(conn, name)
-    try:
-        return conn.execute("INSERT INTO own_plans (name, rows) VALUES (%s, %s) RETURNING plan_id, name", (name, Jsonb([r.kept() for r in body.rows]))).fetchone()
-    except psycopg.errors.UniqueViolation:      # saved in another window at the same moment
-        raise HTTPException(409, "You have saved a plan with this name in another window.")
-
-
-class Name(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str = Field(max_length=100)
-
-
-@app.post("/own-plans/{plan_id}/rename")
-def rename_plan(plan_id: UUID, body: Name, user=Depends(auth.require_role("provider")), conn=conn_for):
-    _mine(conn, plan_id)
-    name = _name(body.name)
-    _taken(conn, name, plan_id)
-    return conn.execute("UPDATE own_plans SET name = %s WHERE plan_id = %s RETURNING plan_id, name", (name, plan_id)).fetchone()
-
-
-@app.post("/own-plans/{plan_id}/remove")
-def remove_plan(plan_id: UUID, user=Depends(auth.require_role("provider")), conn=conn_for):
-    _mine(conn, plan_id)
-    conn.execute("UPDATE own_plans SET gone_at = now() WHERE plan_id = %s", (plan_id,))
-    return {"ok": True}
-
-
-class Use(Note):
-    plan_id: UUID
-    eye: Literal["OD", "OS", "OU"] | None = None
-    transcript: str | None = Field(None, max_length=100000)      # what was dictated and is in no note yet
-
-
-@app.post("/encounters/{encounter_id}/use-plan")
-def use_plan(encounter_id: UUID, body: Use, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """The rows of a plan beside this patient. Stores nothing: the page files the ticked ones into the note, with their tokens."""
-    e = _own_open_encounter(conn, encounter_id, user, lock=False)
-    p = _mine(conn, body.plan_id)[0]
-    draft = _latest_draft(conn, e)
-    masked = "\n".join(x for x in (draft["transcript"], deid.mask(body.transcript or "", e["first_name"], e["last_name"], e["dob"])) if x)
-    return beside([Row(**r) for r in p["rows"]], p["name"], body.eye, body, masked, chart_lists(conn, e["patient_id"], active_only=True), f"{body.assessment_text or ''}\n{body.plan_text or ''}", e["dob"], e["date_of_service"], draft["content"].get("told"))
+# ---------- before signing ----------
+def contradicted(entries: list[str], stands, masked: str, *typed: str | None) -> list[dict]:
+    """What was said about a filed row and did not stand beside it when it was pressed: "Start timolol left eye." after the plan filed it for the right one. One question each.
+    stands: is this row still in the note?"""
+    out = []
+    lines = [(told._own(t)[0], r) for t in dict.fromkeys(entries or ()) if (r := told.own_row(t))]
+    sentences = spoken(masked, *typed, but=[r["text"] for _, r in lines if r["list"] == "plan"]) if lines else []
+    for mark, r in lines:
+        if stands(r) and (quote := heard(r, sentences, skip=mark)):
+            out.append({"row": r, "said": quote, "message": f"From your own plan: {label(r)}. Also said today: “{quote[:300]}”"})
+    return out

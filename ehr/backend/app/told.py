@@ -270,11 +270,13 @@ def _own(s: str) -> tuple[str, dict] | None:
         return None
     try:
         r = json.loads(s)
-        name, what = str(r.pop("own_plan")), r.pop("list")
+        mark, what = str(r.pop("own_plan")), r.pop("list")
         if what in ("follow_up", "plan"):
-            return (name, {"list": what, "text": r["text"]}) if set(r) == {"text"} and isinstance(r["text"], str) and r["text"].strip() else None
+            return (mark, {"list": what, "text": r["text"]}) if set(r) == {"text"} and isinstance(r["text"], str) and r["text"].strip() else None
         line = {"orders": scribe.Order, "medications": scribe.MedDraft}[what](**r)
-        return name, {"list": what, **line.model_dump()}
+        if getattr(line, "kind", "") == "procedure" or getattr(line, "refill", False):      # never in a plan
+            return None
+        return mark, {"list": what, **line.model_dump()}
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
 
@@ -299,6 +301,10 @@ def is_told(keys: set, what: str, line) -> bool:
     if not keys or line is None:
         return False
     return _key({"list": what, **({"text": line} if isinstance(line, str) else line.model_dump())}) in keys
+
+
+def same_row(r: dict, line) -> bool:
+    return is_told({_key(r)}, r["list"], line)
 
 
 def other_eye(keys: set, orders, medications, assessment: str | None) -> list[dict]:
@@ -584,10 +590,24 @@ def take(text: str, told: list[str]) -> tuple[str, list[str]]:
     return (out, [*kept, *own]) if re.search(r"\w", out) else (text, own)
 
 
+def _taken_over(x: dict, r: scribe.ScribeResult) -> bool:
+    """Was something like this row of the doctor's own plan dictated as well? Then the dictated one stands. Two scans are two orders, unless they are the same thing."""
+    if place([x], medications=r.medications, orders=r.orders, follow_up=r.follow_up, plan=r.findings.plan_text) != ["unsure"]:
+        return False
+    return x["list"] != "orders" or any(_things(o.title) == _things(x["title"]) and _eyes(o.eye) & _eyes(x["eye"]) for o in r.orders)
+
+
 def unsure(r: scribe.ScribeResult, told: list[str]) -> list[str]:
-    """The pressed sentences for which something like it stands in the draft already."""
-    r, back = r.model_copy(deep=True), []
+    """The pressed sentences for which something like it stands in the draft already. The rows of an own plan stood on one card together (two steps of a steroid, OCT of the nerve
+    and of the macula), so they are compared with what was dictated, never with each other."""
+    back = [s for s in told if (x := own_row(s)) and _taken_over(x, r)]
+    r = r.model_copy(deep=True)
     for s in told:
+        if s not in back and (x := own_row(s)):
+            _put(r, [x], ["new"])
+    for s in told:
+        if own_row(s):
+            continue
         found = _rows(s)
         if "unsure" in (at := place(found, medications=r.medications, orders=r.orders, follow_up=r.follow_up, plan=r.findings.plan_text)):
             back.append(s)
@@ -632,11 +652,15 @@ def of(drafted, mine) -> list[str]:
 def again(text: str, told: list[str], transcript: str, drafted: dict, working: dict | None) -> tuple[str, list[str]]:
     """The note is made again: the sentences pressed for the last one stand in no dictation, so they are put back behind the words that note was made from. What was
     said since then still comes after them, and may change them. A new draft replaces what was corrected by hand, as it does for dictated words; only a sentence
-    of which nothing stands any more stays out: it was taken out."""
+    of which nothing stands any more stays out: it was taken out. A row of the doctor's own plan comes back only as it was filed: one that was changed or taken out does not."""
     c = working or drafted
     orders, meds = [scribe.Order(**o) for o in c.get("orders") or []], [scribe.MedDraft(**m) for m in c.get("medications") or []]
-    back = [s for s in dict.fromkeys([*(drafted.get("told") or []), *((working or {}).get("told") or [])]) if s not in told and s not in text and (found := _rows(s))
-            and set(place(found, orders=orders, medications=meds, follow_up=c.get("follow_up"), plan=(c.get("findings") or {}).get("plan_text"))) != {"new"}]
+    def stands(s: str) -> bool:
+        if not (found := _rows(s)):
+            return False
+        at = set(place(found, orders=orders, medications=meds, follow_up=c.get("follow_up"), plan=(c.get("findings") or {}).get("plan_text")))
+        return at == {"there"} if own_row(s) else at != {"new"}
+    back = [s for s in dict.fromkeys([*(drafted.get("told") or []), *((working or {}).get("told") or [])]) if s not in told and s not in text and stands(s)]
     told, back = [*(s for s in back if own_row(s)), *told], [s for s in back if not own_row(s)]
     if not back:
         return text, told

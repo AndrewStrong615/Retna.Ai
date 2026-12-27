@@ -35,7 +35,7 @@ def test_a_dry_eye_plan_is_kept_without_its_eye():
 
 
 @pytest.mark.parametrize("plan, why", [
-    ("Ruth will use warm compresses.", "name"), ("Compresses as discussed with Mrs. Marsh.", "Marsh"), ("Call the field house.", "name"), ("Her daughter helps with the compresses.", "one person"),
+    ("Ruth will use warm compresses.", "name"), ("Compresses as discussed with Mrs. Marsh.", "Marsh"), ("Ask Field about compresses.", "name"), ("Her daughter helps with the compresses.", "one person"),
     ("Warm compresses until March.", "day"), ("Warm compresses to the left lid.", "eye"), ("Call 555-201-3344 with questions.", "number"), ("Compresses, she is 74 years old.", "one person"),
     ("Pressure goal under 18.", "number"), ("No asthma.", "this patient"), ("Avastin injected without complication.", "treatments"), ("Discussed cataract surgery.", "treatments"),
     ("Cultures taken.", "this patient"), ("Continue timolol.", "drug"), ("Refer to retina.", "told about it"), ("Get a chest x-ray.", "told about it"), ("Refer to Dr. Smith.", "told about it"),
@@ -57,8 +57,8 @@ def test_none_of_the_38_visits_puts_a_treatment_an_eye_or_a_day_into_a_plan():
         k = op.keep(op.Note(medications=[M(name=n, eye=e, sig=s) for n, e, s in x["meds"]], orders=[O(kind=a, title=t, eye=e) for a, t, e in x["orders"]], follow_up=x["fu"], plan_text=x["p"]), E)
         kept += len(k["rows"])
         for r in k["rows"]:
-            row = op.Row(**{a: b for a, b in r.items() if a not in ("label", "tick")})
-            assert not op.why_not(row, E) and told.own_row(op.token("x", row.line("OD"))) == row.line("OD")      # the entry says exactly the row
+            row = op.Row(**{a: b for a, b in r.items() if a not in ("label", "tick", "new")})
+            assert not op.why_not(row, E) and told.own_row(op.token(row.line("OD"))) == row.line("OD")      # the entry says exactly the row
             assert not told._CARED.search(r["label"]) and not any(w in r["label"].lower() for w in ("right eye", "left", "today", "eylea", "avastin")), r
     assert kept >= 70
 
@@ -108,12 +108,53 @@ def test_an_allergy_said_today_counts_too():
     assert "Pred Forte" in beside("Allergic to prednisolone.")["out"][0]["label"]
 
 
+# ---------- the reviewers' sentences ----------
+SAID = json.loads((pathlib.Path(__file__).parent / "own_plans_sentences.json").read_text(encoding="utf-8"))
+ROWS = {p: [op.Row(**r) for r in rows] for p, rows in SAID["plans"].items()}
+
+
+def test_lines_about_one_patient_are_never_kept_without_a_look():
+    who = {"first_name": "Margaret", "last_name": "Delacroix", "dob": dt.date(1948, 6, 9)}
+    got = {r["label"] for t in SAID["personal"] for r in op.keep(op.Note(plan_text=t), who)["rows"] if r["tick"]}
+    assert got <= set(SAID["personal_fine"]), got - set(SAID["personal_fine"])
+
+
+def test_ordinary_advice_is_kept():
+    lost = [t for t in SAID["advice"] if not any(r["tick"] for r in keep(t)["rows"])]
+    assert not lost
+
+
+def test_what_was_said_against_a_line_unticks_it():
+    missed = []
+    for plan, said, bad in SAID["against"]:
+        c = beside("Assessment: as above. " + said, rows=ROWS[plan], eye="OD")
+        missed += [[plan, said, r["label"], said in c["also"]] for r in c["rows"] if r["tick"] and any(b in r["label"] for b in bad)]
+    known = [x[:3] for x in SAID["missed"]]
+    assert not [m for m in missed if m[:3] not in known]
+    assert not [m for m in missed if not m[3] and m not in SAID["missed"]]      # nor does a sentence that stood beside the card leave it
+
+
+def test_an_ordinary_dictation_leaves_the_plan_alone():
+    off = [(said[:60], r["label"], r["said"]) for plan, said in SAID["ordinary"] for r in beside(said, rows=ROWS[plan], eye="OD")["rows"] if not r["tick"]]
+    assert len(off) <= SAID["ordinary_unticked"], off
+
+
+@pytest.mark.parametrize("lists, note, unticked", [
+    ({"medications": [{"med_id": "1", "name": "Miebo", "eye": "OU", "sig": "qid", "status": "active"}]}, {}, "of the same kind: Miebo"),
+    ({"medications": [{"med_id": "1", "name": "white pill for the heart", "eye": "NA", "sig": "bid", "status": "active"}]}, {}, "cannot be read"),
+    ({}, {"medications": [M(name="Xiidra", eye="OU", sig="twice a day")]}, "of the same kind: Xiidra"),
+])
+def test_a_drug_of_the_same_kind_or_one_nobody_can_read(lists, note, unticked):
+    r = beside(lists=lists, **note)["rows"][0]
+    assert not r["tick"] and unticked in r["tips"][0]
+
+
 # ---------- the routes ----------
 PLAN = "Cornea 1+ SPK both eyes. Assessment: dry eye both eyes. Plan: Restasis twice a day both eyes. Order Schirmer test both eyes. Warm compresses twice a day. Return in 3 months."
 
 
 def rows_of(k):
-    return [{a: b for a, b in r.items() if a not in ("label", "tick")} for r in k["rows"] if r["tick"]]
+    return [{a: b for a, b in r.items() if a not in ("label", "tick", "new")} for r in k["rows"] if r["tick"]]
 
 
 def shown(note, **more):
@@ -180,7 +221,7 @@ def test_saved_at_one_visit_and_used_at_another_it_files_the_same_rows(env, h, c
     assert ("Schirmer test", "OD") in [(t["title"], t["eye"]) for t in owner_rows(env, "SELECT title, eye FROM tasks WHERE patient_id = %s", pid)]
     assert len(owner_rows(env, "SELECT 1 FROM recalls WHERE patient_id = %s", pid)) == 1
     signed = owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s AND kind = 'signed'", eid)[0]["content"]
-    assert [json.loads(t)["own_plan"] for t in signed["told"]] == ["dry eye"] * 4 and "Warm compresses twice a day." in signed["findings"]["plan_text"]
+    assert [json.loads(t)["own_plan"] for t in signed["told"]] == [""] * 4 and "Warm compresses twice a day." in signed["findings"]["plan_text"]
 
 
 def test_the_note_made_again_keeps_the_rows(env, h, clean):  # noqa: F811
@@ -200,6 +241,47 @@ def test_the_note_made_again_keeps_the_rows(env, h, clean):  # noqa: F811
     assert "transcript" not in new and "own_plan" not in owner_rows(env, "SELECT transcript FROM notes WHERE encounter_id = %s ORDER BY version DESC LIMIT 1", eid)[0]["transcript"]      # the dictated words stay as they are
 
 
+@pytest.mark.parametrize("line, then", [
+    ({"list": "medications", "name": "timolol 0.5%", "eye": "OD", "sig": "twice a day"}, "Start timolol twice a day left eye."), ({"list": "medications", "name": "timolol 0.5%", "eye": "OD", "sig": "twice a day"}, "Skip the timolol."),
+    ({"list": "medications", "name": "timolol 0.5%", "eye": "OD", "sig": "twice a day"}, "Sorry, left eye."), ({"list": "orders", "kind": "test", "title": "Schirmer test", "eye": "OU"}, "Schirmer was done last week."),
+    ({"list": "orders", "kind": "referral", "title": "Refer to retina", "eye": "OD"}, "Refer to Dr. Kim."), ({"list": "follow_up", "text": "Return in 3 months"}, "See me tomorrow."), ({"list": "plan", "text": "Warm compresses twice a day."}, "No warm compresses, she has rosacea."),
+])
+def test_words_said_after_the_press_ask_before_the_signature(env, h, clean, line, then):  # noqa: F811
+    """A filed line answers no question about what was dictated beside it: it asks one, and seen beside the card it does not ask again."""
+    c, base = env["client"], "Cornea clear both eyes. Assessment: dry eye both eyes."
+    eid, _, note = visit(c, h, base)
+    put_in(note, {"rows": [{"tick": True, "row": line, "told": op.token(line)}]})
+    assert not [q for q in asked(c, h, eid, note, told=note["told"]) if "own plan" in q]
+    new = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": f"{base} {then}", "told": note["told"]}).json()
+    assert len(new["told"]) == 1      # the line stands
+    assert [q for q in asked(c, h, eid, new, 1, told=new["told"]) if q.startswith("From your own plan: ") and then.strip(".") in q]
+    # the same words read beside the card, and pressed all the same
+    eid, _, note = visit(c, h, f"{base} {then}")
+    note |= {"orders": [], "medications": [], "follow_up": None}
+    r = op.beside([op.Row(**{k: v for k, v in line.items() if k != "eye"}, **({"eyed": True} if "eye" in line else {}))], "x", line.get("eye"), op.Note(), f"{base} {then}", {"allergies": [], "problems": [], "medications": []}, "", dt.date(1960, 1, 1), dt.date(2026, 12, 27))["rows"][0]
+    assert not r["tick"] and r["said"]
+    put_in(note, {"rows": [r | {"tick": True}]})
+    assert not [q for q in asked(c, h, eid, note, told=note["told"]) if "own plan" in q]
+
+
+def test_a_line_taken_out_or_changed_by_hand_does_not_come_back(env, h, clean):  # noqa: F811
+    c, base = env["client"], "Cornea clear both eyes. Assessment: dry eye both eyes."
+    eid, _, note = visit(c, h, base)
+    lines = [{"list": "orders", "kind": "imaging", "title": t, "eye": "OU"} for t in ("OCT optic nerve", "OCT macula")] + [{"list": "medications", "name": "prednisolone acetate 1%", "eye": "OU", "sig": s} for s in ("four times a day for 1 week", "twice a day for 1 week")]
+    put_in(note, {"rows": [{"tick": True, "row": x, "told": op.token(x)} for x in lines]})
+    keep_ = lambda n, rev: c.put(url(eid), headers=h["provider"], json={"source_draft_version": n["draft_version"], "expected_revision": rev, "request_id": str(uuid.uuid4()), "review_decisions": [], "content": {k: n[k] for k in (*NOTE[1:], "told")}})      # noqa: E731
+    again = lambda: c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": base + " Lens clear both eyes.", "told": []}).json()      # noqa: E731
+    assert keep_(note, 0).status_code == 200
+    new = again()
+    assert [o["title"] for o in new["orders"]] == ["OCT optic nerve", "OCT macula"] and len(new["medications"]) == 2      # two scans, two steps: none swallows the other
+    del new["orders"][0]
+    new["medications"][0]["sig"] = "once a day"
+    r = keep_(new, 1)
+    assert r.status_code == 200, r.text
+    new = again()
+    assert [o["title"] for o in new["orders"]] == ["OCT macula"] and [m["sig"] for m in new["medications"]] == ["twice a day for 1 week"]
+
+
 def test_an_allergy_stops_it_at_signing_as_well(env, h, clean):  # noqa: F811
     c = env["client"]
     plan, _ = save_plan(c, h)
@@ -210,7 +292,7 @@ def test_an_allergy_stops_it_at_signing_as_well(env, h, clean):  # noqa: F811
     # pressed on an older screen all the same: the signature is held
     line = {"list": "medications", "name": "Restasis", "eye": "OU", "sig": "twice a day"}
     note["billing"]["icd10_codes"] = [{"code": "H04.123", "description": "Dry eye syndrome of bilateral lacrimal glands", "eye": "OU"}]
-    put_in(note, {"rows": [{"tick": True, "row": line, "told": op.token("dry eye", line)}]})
+    put_in(note, {"rows": [{"tick": True, "row": line, "told": op.token(line)}]})
     r = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json={**{k: note[k] for k in NOTE}, "told": note["told"]})
     assert r.status_code == 422 and "cyclosporine" in r.text
 
@@ -265,6 +347,6 @@ def test_the_database_keeps_the_rows_of_a_plan_as_they_were_saved(env, h, clean)
             conn.execute("UPDATE own_plans SET rows = '[]' WHERE plan_id = %s", (plan,))
 
 
-@pytest.mark.parametrize("entry", ['{"own_plan": "x"}', '{"own_plan":"x","list":"medications","name":"timolol"}', '{"own_plan":"x","list":"billing","code":"67028"}', '{"own_plan":"x","list":"plan","text":7}', '{"own_plan":', '{"own_plan":"x","list":"plan","text":"a","eye":"OD"}'])
+@pytest.mark.parametrize("entry", ['{"own_plan":"x","list":"orders","kind":"procedure","title":"Cataract surgery","eye":"OD"}', '{"own_plan":"x","list":"medications","name":"timolol","eye":"OD","sig":"twice a day","refill":true}', '{"own_plan": "x"}', '{"own_plan":"x","list":"medications","name":"timolol"}', '{"own_plan":"x","list":"billing","code":"67028"}', '{"own_plan":"x","list":"plan","text":7}', '{"own_plan":', '{"own_plan":"x","list":"plan","text":"a","eye":"OD"}'])
 def test_a_made_up_entry_is_no_row(entry):
     assert told.own_row(entry) is None and told.look(told.Told(words=entry))["rows"] == []

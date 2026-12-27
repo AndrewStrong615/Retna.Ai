@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, calls, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, over_time, own_plans, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
+from app import additions, audit, calls, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, over_time, own_plan_routes as own_plans, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -235,12 +235,10 @@ class Db:
                 return rows()
 
     def _own_plans(self, q, args):
-        """The doctor's own plans (own_plans.py)."""
+        """The doctor's own plans (own_plan_routes.py)."""
         here = [p for p in self.v["own_plans"] if not p["gone_at"]]
         if q.startswith("SELECT plan_id, name, rows, created_at FROM own_plans WHERE gone_at IS NULL AND"):
             return sorted((p for p in here if args["p"] is None or str(p["plan_id"]) == str(args["p"])), key=lambda p: p["name"].lower())
-        if q.startswith("SELECT plan_id, name FROM own_plans WHERE gone_at IS NULL AND lower(name) = lower(%s)"):
-            return [p for p in here if p["name"].lower() == args[0].lower() and str(p["plan_id"]) != str(args[1])]
         if q.startswith("INSERT INTO own_plans (name, rows)"):
             row = {"plan_id": uuid.uuid4(), "name": args[0], "rows": args[1], "created_at": self.moment, "gone_at": None}
             self.v["own_plans"].append(row)
