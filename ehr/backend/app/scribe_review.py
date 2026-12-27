@@ -583,7 +583,7 @@ def _one_drug(sent: str) -> bool:
 
 
 _THEN_EYE = re.compile(r"\W*(?:(?:oh|and|well|but|i|we)\W+)*(?:sorry|oops|whoops|(?:no|nope|wait)(?=\s*[,.;:!\u2013\u2014-])|actually|correction|(?:i|we) (?:mean|meant)|make that|rather|my mistake|scratch that)\b"
-                       r"(?:\W+(?:sorry|no|wait|actually|i|we|mean|meant|make|that|that's|it's|is|it|should|be|the|in|for|to|not|only|patient's|his|her))*\W+(?:(?:right|left|both) eyes?|right|left|od|os|ou)"
+                       r"(?:\W+(?:sorry|no|wait|actually|i|we|mean|meant|make that|the|in|for|to|not|only|patient's|his|her))*\W+(?:(?:right|left|both) eyes?|right|left|od|os|ou)"
                        r"(?:\W+(?:only|not|the|right|left|eye|od|os|sorry|please))*\W*", re.I)
 _NOT_THAT = re.compile(r"\bnot\W+(?:(?:in|for|on|to|the|his|her|patient's)\W+)*(?:(?:right|left|both) eyes?|right|left|od|os|ou)\b", re.I)
 
@@ -611,14 +611,15 @@ def medication_issues(meds, transcript: str) -> list[dict]:
         last = mine[-1]                                   # a later sentence is a correction of an earlier one
         want, quote = sides(last), " ".join(last.split())
         after = " ".join(sents[k + 1].split()) if (k := max(i for i, t in enumerate(sents) if t is last)) + 1 < len(sents) else ""
-        if want and _THEN_EYE.fullmatch(after) and (then := sides(_NOT_THAT.sub(" ", after))) and then != want:      # "Start timolol OD twice daily. Sorry, left eye."
-            want, quote = then, f"{quote} {after}"
+        then = sides(_NOT_THAT.sub(" ", after)) if _THEN_EYE.fullmatch(after) else set()      # "Start timolol OD twice daily. Sorry, left eye."
         if m.eye == "NA" and want:
             add("laterality", "eye_missing", f"{m.name}: dictated for {'/'.join(sorted(want))}, filed without an eye", dictated=quote)
         elif m.eye != "NA":
             have = {"OD"} if m.eye == "OD" else {"OS"} if m.eye == "OS" else {"OD", "OS"}
             if want and want != have:
                 add("laterality", "eye_mismatch", f"{m.name}: dictated \"{quote}\" ({'/'.join(sorted(want))}), filed as {m.eye}", dictated=quote)
+            elif want and then and then != have:      # it only adds a question: whatever was asked without that sentence is asked still
+                add("laterality", "eye_mismatch", f"{m.name}: dictated \"{quote} {after}\", filed as {m.eye}", dictated=f"{quote} {after}")
             elif not want and not any(sides(t) for t in mine):
                 add("uncertain", "eye_not_dictated", f"{m.name}: no eye in the dictation, filed as {m.eye}")
         said_all = " ".join(mine)

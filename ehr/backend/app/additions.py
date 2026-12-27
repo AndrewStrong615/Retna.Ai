@@ -15,6 +15,7 @@ Before, one forgotten sentence meant making the whole note again, which threw aw
 them quite as the first did ("Timoptic" for timolol, one line per eye), and every rule that tried to find the correction again in the new draft let an old eye back in.
 So nothing old is read twice: only what was said after the end of the old dictation is filed; every change inside it is one question, and the note stays as it is."""
 import difflib
+import functools
 import re
 import time
 from dataclasses import dataclass, field
@@ -198,19 +199,23 @@ def _plainly_normal(finding: str, structure: str) -> bool:
     return agreement.is_normal(finding, structure) and not re.search(r"\d", finding) and not (structure == "anterior_chamber" and re.search(r"\bflat\b", finding, I))
 
 
-def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scribe.ScribeResult) -> Steps:
+def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scribe.ScribeResult, above: str = "") -> Steps:
     """What of `more` (the new words, structured) fits into the note as the physician has it, and what meets something that stands there. A model may
-    report the earlier dictation once more: what the old draft held already counts only if the new words name it."""
+    report the earlier dictation once more: what the old draft held already counts only if the new words name it. above: the earlier dictation as it reads now, when it was changed."""
     st, said, stems = Steps(), scribe._norm(added), _stems(added)
     quotes: dict[str, list[str]] = {}
     for e in more.evidence:
         quotes.setdefault(e.field, []).append(scribe._norm(e.quote))
     swept = normal_exam.covered(more)                                    # "normal" from one sentence about many structures
     # and what it fills when the earlier dictation is read with it, then also the assessment as the physician has it (typed by hand)
-    heard, typed = (ai.model_copy(deep=True, update={"findings": mine.findings.model_copy()}) for _ in range(2))
-    if swept:
-        normal_exam.fill(heard, earlier.rstrip() + "\n" + added, scribe.Evidence)
-        normal_exam.fill(typed, f"{earlier.rstrip()}\nAssessment: {mine.findings.assessment_text or ''}\n{added}", scribe.Evidence)
+    def normal(k: str, last: str = "") -> bool:
+        return all(getattr(filled(t, last).findings, k) == "normal" for t in {earlier, above or earlier})      # a finding just written into the text above is not "the rest" either
+
+    @functools.cache
+    def filled(before: str, last: str):
+        r = ai.model_copy(deep=True, update={"findings": mine.findings.model_copy()})
+        normal_exam.fill(r, f"{before.rstrip()}\n{last}{added}", scribe.Evidence)
+        return r
     for k, new in more.findings.model_dump().items():
         old, qs, first = getattr(mine.findings, k), quotes.get(k, []), getattr(ai.findings, k)
         if not new or k not in TEXTS and qs and not any(q in said for q in qs) and any(q in scribe._norm(earlier) for q in qs):
@@ -224,8 +229,8 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
             continue
         if old and k in swept and (_plainly_normal(old, sr.family(k)) or any(_only_the_rest(q, said) for q in qs)):
             continue                                                     # "Exam normal" beside "clear"; "the rest of the exam is normal": what stands there is not the rest
-        if not old and k in swept and getattr(typed.findings, k) != "normal":
-            if first or getattr(heard.findings, k) == "normal":          # taken out by hand, or against the assessment typed by hand: both are asked about
+        if not old and k in swept and not normal(k, f"Assessment: {mine.findings.assessment_text or ''}\n"):
+            if first or normal(k):          # taken out by hand, or against the assessment typed by hand: both are asked about
                 st.conflicts.append({"field": k, "old": "", "new": new, "was": "nothing", "say": new})
             continue                                                     # "Trace cell right eye." was said before: it stays empty and normal_exam asks
         new = OPENS.sub("", new) or new                                  # "Sorry, 3+ NS" is filed without the "sorry": the sentence is asked about
@@ -525,7 +530,10 @@ def _answered(state: dict) -> set[str]:
 def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: str, added: str, whole: str, baseline: dict, before: dict, on_file: dict | None = None, answered: set = frozenset(), before_told=(), changed=()):
     """The two notes with the additions: (AI draft, physician's copy, what came in). Texts are de-identified. before: content["added"] of the old draft.
     answered: "kind:field|message" of the questions that have been answered, and the ids of answered ones about a line that is gone."""
-    st = compare(mine, more, added, earlier, ai)
+    above = whole.rstrip().removesuffix(added) if changed else earlier      # the earlier dictation as it reads now
+    if changed:      # words that were changed or taken out are not offered any more: the question about the text quotes them
+        before = {**before, "choices": [p for p in before.get("choices", []) if _flat(p["say"]).lower() not in _flat(earlier).lower() or _flat(p["say"]).lower() in _flat(above).lower()]}
+    st = compare(mine, more, added, earlier, ai, above)
     new_ai, new_mine = apply(ai, st, more), apply(mine, st)
     # Items the provider reported itself are kept; what the checks computed is computed again, on the whole dictation. Questions of an earlier
     # addition come back last: scribe.review must not take them for its own.
@@ -559,7 +567,9 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     state = {(i["kind"], i["field"]): i for i in signing.review_submission(new_ai, new_mine.findings, whole, on_file or {}, [], medications=new_mine.medications, orders=new_mine.orders,
                                                                            billing=new_mine.billing, follow_up=new_mine.follow_up, told=pressed)["items"]}
     seen = {(i.kind, i.field, i.message) for i in ai.review}
-    picks = question(st, doubts(added, more, mine, st, earlier, on_file), review, lambda k, f: next((i for i in review if (i.kind, i.field) == (k, f)), None) if (k, f) in state else None,
+    # "Sorry, the left eye." right behind a drug is asked about with that drug (scribe_review.medication_issues), once is enough
+    odd = [d for d in doubts(added, more, mine, st, earlier, on_file) if not any(i.kind == "laterality" and (i.field or "").startswith("medications[") and f'. {d[0]}", filed as' in i.message for i in review)]
+    picks = question(st, odd, review, lambda k, f: next((i for i in review if (i.kind, i.field) == (k, f)), None) if (k, f) in state else None,
                      asked, ai, taken, new_mine.findings.plan_text or "", answered)
     if changed:      # the dictated text itself was changed. Nothing of that is filed or taken out: the physician says what it means for the note
         said = "; ".join(f"“{a}” now reads “{b}”" if a and b else f"“{a}” was taken out" if a else f"“{b}” was put in" for a, b in changed)

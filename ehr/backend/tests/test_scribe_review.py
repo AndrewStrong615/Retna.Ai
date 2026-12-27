@@ -493,11 +493,11 @@ def test_keep_using_behind_a_spoken_plan_is_an_instruction(said, asked):
     assert ("reported_use" in got) is asked, got
 
 
-@pytest.mark.parametrize("behind, eye, asked", [("Sorry, left eye.", "OD", True), ("Sorry, left eye.", "OS", False), ("I mean OS.", "OD", True), ("Actually left eye, not right.", "OD", True),
+@pytest.mark.parametrize("behind, eye, asked", [("Sorry, left eye.", "OD", True), ("Sorry, left eye.", "OS", True), ("I mean OS.", "OD", True), ("Actually left eye, not right.", "OD", True),
                                                 ("Left eye.", "OD", False), ("No edema left eye.", "OD", False), ("Sorry about the wait.", "OD", False), ("Return in 4 months. Sorry, left eye.", "OD", False),
                                                 ("Sorry, not the left eye.", "OS", True), ("No, not the left eye.", "OS", True), ("No left eye.", "OS", True), ("Sorry, left eye, not the right.", "OD", True),
                                                 ("Sorry, not the left eye.", "OD", False), ("No, not left.", "OD", False), ("No left eye.", "OD", False), ("Wait for the left eye.", "OD", False),
-                                                ("No to the left eye.", "OD", False), ("No, left eye.", "OD", True)])
+                                                ("No to the left eye.", "OD", False), ("No, left eye.", "OD", True), ("No, that's right.", "OD", False), ("Actually, it is right.", "OD", False), ("Actually, left eye only.", "OD", True)])
 def test_the_eye_of_a_drug_corrected_in_the_next_sentence(behind, eye, asked):
     issues = {i["code"] for i in scribe_review.medication_issues([scribe.MedDraft(name="timolol", eye=eye, sig="twice daily")], f"Start timolol OD twice daily. {behind}")}
-    assert ("eye_mismatch" in issues) is asked
+    assert ("eye_mismatch" in issues) is asked      # filed as OS is asked about whatever stands behind it: such a sentence only ever adds a question

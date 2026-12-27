@@ -130,11 +130,12 @@ async function apiLogin(seeded) {
     if (isNew) {      // the new screen keeps the correction, so there is nothing to ask; the old one still replaces it, after its warning
       check(await again() === 0, 'opened again, "make the note again" needs no warning'); await page.locator('text=your note stays as it is').waitFor();
       check(drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'nothing new was said: the corrected note stays as it is');
-      await box.fill('Vitreous clear OU. ' + await box.inputValue()); await make.click();
+      await box.fill(await box.inputValue() + ' Vitreous clear OU.'); await make.click();
       for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
       await signable(); check(drafts() === v + 1 && await assessment.inputValue() === 'cataract OU, my own words' && /clear/.test(psql(`SELECT content->'findings'->>'vitreous_od' FROM physician_drafts WHERE encounter_id = '${E}' ORDER BY revision DESC LIMIT 1`)), 'made again: the correction and the new finding stand in it'); check(await page.locator('text=your note stays as it is').count() === 0, 'and the line about nothing new is gone');
     } else check(await again() === 1 && drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'opened again, "make the note again" asks before it replaces the correction');
     await assessment.fill(before); saved(before);
+    if (isNew) await box.fill('Vitreous clear OU. ' + FIRST + ' Start timolol OS twice daily.');      // an exam finding said behind the plan is asked about
     v = drafts(); check(await again() === 0, 'nothing corrected: it does not ask');
     for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
     check(drafts() === v + 1, 'and makes the note'); await signable();
@@ -187,7 +188,7 @@ async function apiLogin(seeded) {
       window.__sound = (level) => window.__node.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4800).fill(level) } }); });
     await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0)); await page.waitForTimeout(500); /* sooner it is a double click */ await mic.click(); await signable();
     check(await posts() === 0, 'a third of a second of silence: nothing to write down');
-    await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0.3)); await page.waitForTimeout(500); await mic.click(); await page.waitForTimeout(200);
+    await page.waitForTimeout(500); await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0.3)); await page.waitForTimeout(500); await mic.click(); await page.waitForTimeout(200);
     check(await posts() === 1 && await sign.isDisabled(), 'a third of a second of speech right before Stop is written down as well');
     // a draft that failed: trying again asks about what was corrected meanwhile
     if (isNew) {

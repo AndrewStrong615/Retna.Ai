@@ -229,6 +229,54 @@ def test_what_is_not_said_at_the_end_is_asked_in_full(env, h, now):
     assert any(put_in in i["message"] for i in r["review"]["open_items"]), r["review"]["open_items"]
 
 
+@pytest.mark.parametrize("change, field", [((" Macula OD drusen.", " Macula OD drusen. Anterior chamber OS 2+ cell."), "anterior_chamber_os"), (("Macula OD drusen", "Macula OS drusen"), "macula_os")])
+def test_the_rest_is_not_normal_where_the_changed_text_says_something(env, h, change, field):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=BASE)
+    save(c, h, eid, body, edit={"cornea_od": "clear, small scar"})
+    k = make(c, h, eid, f"{BASE.replace(*change)} The rest of the exam is normal.", 1).json()["kept"]
+    f, q = k["working"]["content"]["findings"], " ".join(i["message"] for i in k["review"]["open_items"])
+    assert f[field] is None and f["iris_od"] == "normal" and change[1].split(". ")[-1].strip(" .") in q, (f, q)
+
+
+def test_the_corrected_eye_of_a_drug_is_asked_about_once(env, h):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text="Cornea OU clear. Start timolol OD twice daily.")
+    put(c, h, eid, body["draft_version"], 0, content(body))
+    r = c.post(f"/encounters/{eid}/add-words", headers=h["provider"], json={"transcript": "Cornea OU clear. Start timolol OD twice daily.\nSorry, the left eye.", "draft_version": body["draft_version"], "working_revision": 1}).json()
+    items = [i for i in r["review"]["open_items"] if "Sorry, the left eye." in i["message"]]
+    assert len(items) == 1 and items[0]["message"].startswith("timolol"), r["review"]["open_items"]
+
+
+def test_words_taken_out_again_are_not_offered(env, h):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=BASE)
+    put(c, h, eid, body["draft_version"], 0, content(body))
+    r = c.post(f"/encounters/{eid}/add-words", headers=h["provider"], json={"transcript": f"{BASE}\nReturn in 6 weeks.", "draft_version": body["draft_version"], "working_revision": 1}).json()
+    assert r["draft"]["added"]["choices"], r["draft"]["added"]
+    put(c, h, eid, r["draft"]["draft_version"], 2, {**r["working"]["content"], "findings": {**r["working"]["content"]["findings"], "cornea_od": "scar"}})
+    d = make(c, h, eid, f"{BASE} Return.", 3).json()
+    assert not d["added"]["choices"] and any("Return in 6 weeks" in i["message"] for i in d["kept"]["review"]["open_items"]), d["added"]
+
+
+def test_a_correction_made_in_another_window_meanwhile_is_never_left_behind(env, h, monkeypatch):
+    """The note was untouched when it was asked for; while it is being made, another window corrects it."""
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=BASE)
+    put(c, h, eid, body["draft_version"], 0, content(body))
+    from app import main
+    real = main.run_scribe
+
+    def slow(*a):
+        monkeypatch.setattr(main, "run_scribe", real)
+        save(c, h, eid, body, expected=1, edit={"cornea_od": "scar"})
+        return real(*a)
+    monkeypatch.setattr(main, "run_scribe", slow)
+    r = make(c, h, eid, f"{BASE}\n{MORE}", 1)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "revision_conflict"
+    assert len(owner_rows(env, "SELECT 1 AS x FROM notes WHERE encounter_id = %s", eid)) == 1
+
+
 def test_only_the_note_on_the_screen_is_replaced(env, h):
     c = env["client"]
     eid, _, _, body = new_visit(c, h, text=BASE)
