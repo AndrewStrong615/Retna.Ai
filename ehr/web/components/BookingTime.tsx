@@ -4,7 +4,7 @@
 // unusual about it. A warning, never a refusal: clinics do put two patients in one place, and see an emergency on a Sunday.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { days, dayWith, holiday, nextOpen, notFilled, oddTime, offers, opening, places, plusDays, visitMinutes, type Hours, type Offer } from "@/lib/hours";
+import { days, dayWith, GONE, holiday, nextOpen, notFilled, oddTime, offers, opening, places, plusDays, taken, type Hours, type Offer } from "@/lib/hours";
 import { clock } from "@/lib/time";
 import { TryAgain } from "@/components/TryAgain";
 
@@ -12,11 +12,6 @@ import { TryAgain } from "@/components/TryAgain";
 export type Slot = { at: string; provider: string; auto?: "looking" | "ours" };
 export type Doctor = { user_id: string; full_name: string };
 export const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
-const GONE = ["cancelled", "no-show", "left"];
-
-const taken = (h: Hours, rows: any[], at: string, provider: string) => rows.filter((a) => a.provider_id === provider && !GONE.includes(a.status)
-  && Math.abs(new Date(a.starts_at).getTime() - new Date(at).getTime()) < visitMinutes(h, provider) * 6e4);
-
 /** Nothing is booked on a day that is over, at half a date, or before the first free time is known. */
 export const canBook = (s: Slot) => !!s.provider && s.auto !== "looking" && /^20\d\d-\d\d-\d\dT\d\d:\d\d/.test(s.at) && s.at.slice(0, 10) >= ymd(new Date());
 /** The day as it is told after booking; the year only when it is another one. */

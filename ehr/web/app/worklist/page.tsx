@@ -10,6 +10,7 @@
 // Above it, for a physician only: their own visits from earlier days that were never signed, and those of a physician who no longer can (GET /encounters/unsigned).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
+import dynamic from "next/dynamic";
 import { AssistantHint, LEFT_OUT } from "@/components/Demo";
 import { DemoReset, Shell } from "@/components/Shell";
 import { saidNone } from "@/components/ChartLists";
@@ -22,6 +23,7 @@ import { Reason } from "@/components/UrgentLine";
 import { TryAgain } from "@/components/TryAgain";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 
+const ClinicBox = dynamic(() => import("@/components/encounter/Clinic").then((m) => m.ClinicBox), { ssr: false });
 const done = (e: any) => e.status === "signed" || e.status === "billed";
 const stage = (e: any) => done(e) ? e.status : e.left_unseen ? "left unseen" : e.intake_done_at ? "ready for doctor" : "waiting for intake";
 // one status vocabulary everywhere (same words and dots as the sidebar): ready / in intake / signed
@@ -118,6 +120,7 @@ export default function Worklist() {
           {me === "provider" && <button onClick={() => setWalkIn(!walkIn)} aria-expanded={walkIn}>{walkIn ? "Close" : "+ Walk-in"}</button>}
         </div></div>
       {walkIn && <div className="card"><PatientPicker action="Start visit" onPick={(p) => startWalkIn(p.patient_id)} /></div>}
+      {ASSISTANT_ENABLED && me === "provider" && <ClinicBox />}
       {DEMO && me === "provider" && <AssistantHint />}
       {err && <p className="bad" role="alert">{err}</p>}
       <TryAgain what={rows ? "Today's list may be out of date." : "Today's visits could not be loaded."} err={lost} again={() => now.current()} />

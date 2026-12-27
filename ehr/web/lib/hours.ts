@@ -16,6 +16,11 @@ const time = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${St
 const clock = (t: string) => `${mins(t) < 60 || mins(t) >= 780 ? Math.abs(Math.floor(mins(t) / 60) - 12) : Math.floor(mins(t) / 60)}:${t.slice(3)} ${mins(t) < 720 ? "AM" : "PM"}`;
 
 export const visitMinutes = (h: Hours, provider: string) => h.hours?.minutes?.[provider] ?? 20;
+/** Bookings that hold no place any more. */
+export const GONE = ["cancelled", "no-show", "left"];
+/** Who already has that time with this doctor. */
+export const taken = (h: Hours, rows: any[], at: string, provider: string) => rows.filter((a) => a.provider_id === provider && !GONE.includes(a.status)
+  && Math.abs(new Date(a.starts_at).getTime() - new Date(at).getTime()) < visitMinutes(h, provider) * 6e4);
 const GUESS = "This is outside Monday to Friday, 9 to 5 (no opening hours are entered yet).";
 const shut = (h: Hours, day: string) => h.closures.filter((x) => x.from_day <= day && day <= x.to_day);
 /** The clinic's own closed days, in one sentence; "" when it is open. */

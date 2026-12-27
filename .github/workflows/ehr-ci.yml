@@ -45,7 +45,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ehr == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15   # a hang must fail, not run for hours
+    timeout-minutes: 20   # a hang must fail, not run for hours; the suite itself takes 9 to 14 minutes, by machine and by how the files are dealt
     services:   # three servers: run_tests.sh runs a third of the test files on each, at the same time
       postgres:
         image: postgres:16
@@ -111,6 +111,7 @@ jobs:
       - run: node --experimental-transform-types e2e/hours_unit.mjs        # opening hours: the same answers as the server
       - run: node --experimental-transform-types e2e/unchanged_unit.mjs    # "same drops": when the names may be written into the plan
       - run: node --experimental-transform-types e2e/assistant_unit.mjs    # the assistant: what is a question, what is answered, its own voice
+      - run: node --experimental-transform-types e2e/ask_clinic_unit.mjs   # questions about the doctor's day: which they are, 400 made-up days against a second count
       - run: node --experimental-transform-types e2e/speech_unit.mjs       # dictated speech: where it is cut, lost passages, drug names
       - run: node e2e/save_unit.mjs                                         # saves on a lossy line: thousands of random sequences of presses
       - uses: actions/cache@v4      # the speech model, for the demo too (speech_files.mjs checks every file's fingerprint)
@@ -195,7 +196,7 @@ jobs:
           - { group: weak wireless, scripts: weak_wireless_real.js lost_saves_real.js }
           # a recording is spoken into the page; the only two groups with the real speech model, and the only ones with the assistant built in (off on a device until chosen)
           - { group: speech, speech: '1', assistant: '1', scripts: speech_real.js assistant_real.js listen_real.js recap_real.js leaving_real.js }
-          - { group: assistant questions, speech: '1', assistant: '1', scripts: injection_real.js look_up_real.js ask_voice_real.js assistant_goes_real.js doing_real.js }
+          - { group: assistant questions, speech: '1', assistant: '1', scripts: injection_real.js look_up_real.js ask_voice_real.js assistant_goes_real.js doing_real.js ask_clinic_real.js }
           # the listening mode is switched on for these test builds only: the real API, then a server that has it off, then the page's own stand-in
           - { group: listening, ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js treatments_real.js }
           - { group: listening off, ambient: '1', scripts: ambient_http_contract.js }

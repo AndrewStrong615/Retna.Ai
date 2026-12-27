@@ -16,6 +16,7 @@ import { dateWords } from "@/lib/time";
 import { Found, writtenToday } from "./Found";
 import { OverTime } from "./OverTime";
 import { LastExam } from "./Unchanged";
+import { ClinicSheet } from "./Clinic";
 import { Menu, MenuItem } from "./Menu";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dialogOpen, shortcutBlocked } from "@/lib/keys";
@@ -148,9 +149,13 @@ export function Differs({ a, exam }: { a: Helper; exam?: string }) {
     {open.length > 0 && <section className="asst facts" aria-labelledby="leaving"><h3 id="leaving">{LEAVING}</h3><ul aria-live={live}>{open.map((f) => <li key={f.id} data-testid="leaving"><span className="say"><FactLine f={f} /></span><span className="acts">{seen(f)}</span></li>)}</ul></section>}</>;
 }
 
-const TITLE = { visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports", before: "Before the injection", found: "Found in this record", pressures: "Over time", visions: "Over time" };
+const TITLE = { clinic: "", visit: "Last visit", exam: "Last exam", medicines: "Medications", treatments: "Treatments", oct: "OCT", photo: "Photos", field: "Visual fields", report: "Outside reports", before: "Before the injection", found: "Found in this record", pressures: "Over time", visions: "Over time" };
 /** The record that was asked for, below the line it was asked in. "Chart, close", Escape or the button closes it. The dictation goes on. */
-export function RecordSheet({ a, enc, close }: { a: Helper; enc: any; close: () => void }) {
+export function RecordSheet(p: { a: Helper; enc: any; close: () => void }) {
+  const s = p.a.sheet!;
+  return s.show === "clinic" ? <ClinicSheet key={s.n} c={s.clinic} err={s.err} hide again={() => p.a.type(s.asked!, false, true)} own={{ name: p.enc.first_name, ask: () => p.a.type(s.asked!, true) }} close={p.close} /> : <Record {...p} />;
+}
+function Record({ a, enc, close }: { a: Helper; enc: any; close: () => void }) {
   const s = a.sheet!, { urls, get } = useLinks(), c = enc.context ?? {}, last = c.previous?.[0], doubt = unsure(enc);
   return (
     <section className="asheet" role="region" aria-label={TITLE[s.show]} data-testid="record-sheet" data-show={s.show}>
