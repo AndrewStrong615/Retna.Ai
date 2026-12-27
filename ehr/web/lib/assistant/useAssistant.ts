@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceTime, KINDS, when } from "@/components/Imaging";
 import { claim, DEMO, errText } from "@/lib/api";
 import { askBeforeLeaving, dialogOpen } from "@/lib/keys";
-import { getImaging, lookUp, overTime, type Look } from "@/lib/encounter/adapter";
+import { getImaging, lookUp, overTime, told as whatItFiles, type Look } from "@/lib/encounter/adapter";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 import { lately, todaysLine, type Over, type Measure } from "@/lib/encounter/overTime";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -63,7 +63,7 @@ export const foundLine = (l: Look) => {
 };
 export const takenOn = (s: Scan["s"]) => when(s.study_at) ?? deviceTime(s.study_local) ?? "date not recorded";
 /** An instruction that was understood. `typed`: it stands nowhere else yet and waits for its press. Otherwise it was dictated, stands in the text already, and only its eye is missing. */
-export type Prepared = Doing & { id: number; visit: string; typed: boolean };
+export type Prepared = Doing & { id: number; visit: string; typed: boolean; /** what the press files, in the server's words */ files?: string; busy?: boolean };
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export const titleOf = (x: Scan) => `${KINDS[x.s.kind] ?? x.s.kind}, ${EYE[x.eye]}, ${takenOn(x.s)}`;
 
@@ -276,12 +276,22 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const putBack = (id: number) => { const q = asked.find((x) => x.id === id); if (!q || q.back) return; if (last.current?.id === id) last.current.back = true; if (q.what === "remind") for (const r of kept.now().reminders) if (q.lines[0]?.includes(`“${r.text}”`)) kept.done(r.item); voice.current?.hush(); w.setText((w.transcript.trimEnd() + " " + q.words).trim()); setAsked((a) => a.map((x) => (x.id === id ? { ...x, back: true, ...(x.what === "remind" && { lines: ["Not kept as a reminder."] }) } : x))); if (q.what !== "remind") { drop(); setSheet(null); } };
   // Until it is pressed or put away it stands on the page, holds the signature and is asked about on the way out. A dictated one is over once its eye is there, its words are gone or the note is made
   const prepared = can && w.open ? ready.filter((d) => d.visit === w.enc?.encounter_id && (d.typed || (!w.made.includes(d.say) && stillAsks(w.transcript, d.say)))) : [], putAway = (id: number) => setReady((all) => all.filter((d) => d.id !== id));
-  /** The press. A typed one goes to the end of the dictated text; the eye of a dictated one goes into its own sentence. True: the text has a new sentence. */
-  const accept = (id: number, eye?: Side): boolean => {
-    const d = prepared.find((x) => x.id === id); if (!d) return false;
-    const t = w.transcript.trimEnd(), say = eye ? withEye(d.say, eye) : d.say, at = t.lastIndexOf(d.say); putAway(id);
-    if (!d.typed) { if (at >= 0) w.setText(t.slice(0, at) + say + t.slice(at + d.say.length)); return false; }
-    w.setText(!t ? say : /[.?!]$/.test(t) ? `${t} ${say}` : `${t}\n${say}`); return true;
+  const patch = (id: number, x: Partial<Prepared>) => setReady((all) => all.map((d) => (d.id === id ? { ...d, ...x } : d)));
+  // the line says what its press files, worked out by the server (backend/app/told.py); until then, and when it is not sure, the words themselves stand there
+  const asking = useRef(new Set<number>());
+  useEffect(() => { for (const d of prepared) if (d.typed && d.eye !== "ask" && !asking.current.has(d.id)) { asking.current.add(d.id); whatItFiles(d.visit, d.say, w.note).then(({ rows }) => { if (rows.length) patch(d.id, { files: rows.map((r) => r.label).join(". ") }); }).catch(() => {}); } });
+  /** The press. With a note its rows go straight into it. Before one, or when the server is not sure, a typed one goes to the end of the dictated text and the eye of a dictated
+   *  one into its own sentence. True: the text has a new sentence that is to be read like dictated words. */
+  const accept = async (id: number, eye?: Side): Promise<boolean> => {
+    const d = prepared.find((x) => x.id === id); if (!d || d.busy) return false;
+    const say = eye ? withEye(d.say, eye) : d.say, where = () => { const t = now.current.w.transcript.trimEnd(), at = d.typed ? -1 : t.lastIndexOf(d.say); return { t, at, behind: at < 0 ? "" : t.slice(at + d.say.length) }; };
+    let did: Awaited<ReturnType<typeof w.tell>>; const had = !!w.note; patch(id, { busy: true });
+    try { did = await w.tell(say, where().behind); } catch (x) { patch(id, { busy: false }); tell(`Not added: ${errText(x)}`); return false; }
+    if (now.current.w.enc?.encounter_id !== d.visit) return false;
+    const { t, at, behind } = where(); putAway(id);
+    if (did !== "text") { if (at >= 0) w.setText((t.slice(0, at).trimEnd() + " " + behind.trimStart()).trim()); tell(did === "there" ? `This stands in the note already: “${say}”` : ""); return false; }
+    if (!d.typed) { if (at >= 0) w.setText(t.slice(0, at) + say + behind); return false; }
+    w.setText(!t ? say : /[.?!]$/.test(t) ? `${t} ${say}` : `${t}\n${say}`); return had;
   };
   // a prepared line that was not pressed, and a reminder the server does not have yet (no connection): only these would be lost
   const undone = useRef(prepared); undone.current = prepared.filter((d) => d.typed);

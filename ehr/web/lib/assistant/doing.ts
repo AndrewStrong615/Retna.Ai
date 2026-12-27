@@ -20,7 +20,11 @@ const BODY = "(?:mris?|mras?|ct|cta|cat scans?|x-?rays?|blood (?:work|tests?)|bl
 const word = (w: string) => new RegExp(`\\b${w}\\b`, "i"), ANY = word(`(?:${TEST}|${CARE}|${BODY})`), EYED = word(`(?:${TEST}|${CARE})`), OLD = /\b(?:last|latest|previous|prior|old|older|earlier|recent|first|past)\b/i;
 const NO_ORDER = /^order(?:s|ed|ing)?\s+(?:history|status|results?|reviewed|review|pending|placed|was|is|were|are|has|had|have|of|number|set|entry|list|in|to|from|by|for|on|that|this|it|them|something|anything)\b/i;
 const STAFF = "(?:the )?(?:front desk|front office|reception(?:ist)?|staff|office|desk|technicians?|techs?|nurse|scheduler|billers?|assistant)";
-const START = /^(?:refill|renew|prescribe|start|restart|begin|continue|resume|stop|discontinue|hold|increase|decrease|reduce|taper|add|switch|change)\b(?! (?:of|in|to|date|time)\b)/i, TABLET = /\b(?:by mouth|orally|oral|po|tablets?|tabs?|pills?|capsules?|mg|milligrams?|diamox|acetazolamide|methazolamide|valacyclovir|valtrex|acyclovir|prednisone|doxycycline|azithromycin|areds|vitamins?)\b/i;
+const START = /^(?:give (?:(?:the |this )?patient|pt|her|him|them)|put (?:(?:the |this )?patient|pt|her|him|them) on|refill|renew|prescribe|start|restart|begin|continue|resume|stop|discontinue|hold|increase|decrease|reduce|taper|add|switch|change)\b(?! (?:of|in|to|date|time)\b)/i, TABLET = /\b(?:by mouth|orally|oral|po|tablets?|tabs?|pills?|capsules?|mg|milligrams?|diamox|acetazolamide|methazolamide|valacyclovir|valtrex|acyclovir|prednisone|doxycycline|azithromycin|areds|vitamins?)\b/i;
+const DAY = new RegExp(`^(?:see|bring|have|get|book|schedule) ${PT}(?: come)?(?: back)?(?: in)?,? (?:on |next |this )?(?:mon|tues|wednes|thurs|fri|satur)day(?: (?:morning|afternoon))?$`, "i"), DILATE = new RegExp(`^dilate ${PT}(?: now| today| again)?$`, "i"), SET_UP = new RegExp(`^set ${PT} up (?:for|with) \\S`, "i");
+const CONSULT = /^(?:get|order|obtain|request|arrange|schedule|book) (?:an? )?(?:[\w-]+ ){1,3}(?:consult(?:ation)?|evaluation|second opinion)(?: for \S.*)?$/i, WRITE_TO = /^write (?:back )?to (?=(?:(?:the|her|his|their) )?(?:dr\.? [\w-]+|pcp|gp|(?:[\w-]+ ){0,2}(?:doctor|physician|provider|optometrist|surgeon|specialist|\w+ologist))\b)/i;
+// typed or asked by press only: in a dictation "timolol twice a day" is as often what the patient uses already
+const DOSED = /^(?:[a-z][\w./%-]* ){1,4}(?:(?:once|twice|three times|four times|six times|\d times) (?:a|per) day|(?:once|twice) daily|daily|hourly|every (?:\w+ )?hours?|bid|tid|qid|qhs|at (?:bedtime|night)|nightly)(?:,? (?:in |to )?(?:the )?(?:right|left|both) eyes?)?(?: for (?:\w+ ){1,2}(?:days?|weeks?|months?))?(?:,? (?:in |to )?(?:the )?(?:right|left|both) eyes?)?$/i;
 const NOT_THERE = /^(?:(?:the|her|his|my|our|this|that) )?(?:last|latest|previous|prior|old|note|notes|chart|image|picture|photo|scan|oct|report|above|below|visit|exam|(?:outside )?(?:records?|imaging|images?)|fundus|photos?|figure|table|page|it)\b/i;
 
 // about the record, or taken back in the same breath: "referral to retina status", "stop timolol 2022 because of asthma", "start timolol but she refuses". Only in the words before a reason: "refer to retina, she had a tear last year"
@@ -32,8 +36,9 @@ const NOT_SO = /\b(?:but|refus\w*|declin\w*|(?:does not|doesn['\u2019]t) want|sh
 const head = (s: string) => s.split(REASON)[0].trim();
 // a test of another part of the body: "CT angiogram", "carotid ultrasound". Not "OCT of the optic nerve head"
 const ELSEWHERE = /\b(?:ct|mr|cerebral|coronary|cardiac|carotid|temporal artery|neck|thyroid|renal|abdominal|chest)\W+(?:\w+ )?(?:angiogra\w+|ultrasounds?|scans?|photos?)|\b(?:angiogra\w+|ultrasounds?|scans?) of (?:the |her |his )?(?:head|neck|brain|carotid\w*|temporal arter\w+|chest|abdomen|thyroid|kidneys?)\b/gi;
-const eyed = (s: string) => EYED.test(s.replace(ELSEWHERE, "")) || (drugIn(s) && !word(BODY).test(s));
-const drugIn = (s: string) => s.toLowerCase().split(/[\s,]+/).some((w) => PARTS.has(w));
+const OFFICE = /\b(?:(?:prior )?auth(?:ori[sz]ation)?|approval|records)\b/i;      // paperwork has no eye
+const eyed = (s: string) => !OFFICE.test(s) && (EYED.test(s.replace(ELSEWHERE, "")) || (drugIn(s) && !word(BODY).test(s)));
+const drugIn = (s: string) => s.toLowerCase().split(/[\s,]+/).some((w) => PARTS.has(w)) || /\bartificial tears\b/i.test(s);
 const SIDES = /\b(?:right|left(?! (?:it|them|over|behind)\b)|both(?= (?:the |her |his |of )?(?:\w+ )?(?:eyes?|sides?)\b|\W*$)|bilateral|either|(?:other|second|fellow) eye|od|os|ou)\b/i, SIDE_WORD = { test: (s: string) => SIDES.test(s.replace(/\bright (?:away|now|after|before)\b|\ball right\b|\b(?:\d+|one|two|three|bottles?|drops?|refills?|any|nothing|none|some|few|much|many|weeks?|days?) left\b(?! eye)/gi, "")) };
 const upper = (s: string) => drugIn(s) ? s : s.replace(/\b(?:od|os|ou)(?=\s*$)/, (x) => x.toUpperCase());      // typed "oct macula od"; behind a drug it is "once a day"
 const end = (s: string) => { const t = s.trim(); return `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? "" : "."}`; };
@@ -64,10 +69,13 @@ export function doing(sentence: string): Doing | null {
   if (/^(?:(?:draft|write|send|prepare|do|dictate|make) )?(?:an? |the |another )?(?:(?:short|brief|quick|thank[- ]you|referral|consult|follow[ -]?up) )*letter to \S/i.test(s)) return is(s.replace(/^.*?\bletter to /i, "Letter to "));
   if ((m = new RegExp(`^(?:refer(?: ${PT})?(?: back| out| urgently)*|(?:send|make|place|write) (?:an? |the )?(?:urgent )?referral|referral|send ${PT}(?: back)?(?: urgently)?) to (.+)$`, "i").exec(s)) && !NOT_THERE.test(m[1]) && !new RegExp(`^${STAFF}\\b`, "i").test(m[1])) return is(s);
   if (new RegExp(`^(?:tell|ask|remind|advise|instruct) ${PT} (?:to|not to|that|about) \\S`, "i").test(s)) return is(s);
+  if (DAY.test(s) || DILATE.test(s) || (CONSULT.test(s) && !OLD.test(head(s)))) return is(s);
+  if (WRITE_TO.test(s)) return is(s.replace(WRITE_TO, "Letter to "));
+  if (SET_UP.test(s) && (ANY.test(s) || drugIn(s)) && !OLD.test(head(s))) return is(upper(s), eyed(s));
   if (/^order\s+\S/i.test(s) && !NO_ORDER.test(s) && !OLD.test(head(s))) return is(upper(s), eyed(s));
   if (/^(?:get|obtain|do(?= an?\b| another\b| the\b)|run|repeat|schedule|book)\s+(?!the\b(?!.*\b(?:today|again|next|in|both eyes)\b))/i.test(s) && (ANY.test(s) || (/^(?:schedule|book)\b/i.test(s) && drugIn(s))) && !OLD.test(head(s))) return is(upper(s), eyed(s));
   // a drug: only one whose name is known, and in the first words
-  if (START.test(s) && drugIn(s.split(/[\s,]+/).slice(1, 8).join(" "))) return { ...is(s, !/^(?:stop|discontinue|hold)\b/i.test(s) && !TABLET.test(s.split(/,|\band\b/i)[0])), drug: true };
+  if (START.test(s) && drugIn(s.split(/[\s,]+/).slice(1, 8).join(" "))) return { ...is(s, !/^(?:stop|discontinue|hold)\b/i.test(s) && !OFFICE.test(s) && !TABLET.test(s.split(/,|\band\b/i)[0])), drug: true };
   return null;
 }
 
@@ -96,7 +104,7 @@ export function instructions(text: string): { does: Doing[]; rest: string } {
   const also = (raw: string, s: string) => !!does.length && !/\?/.test(raw) && ALSO.test(s);
   for (const x of all) {
     const { s, raw } = x, lost = /[\ue000-\uf8ff]/.test(raw), eye: Side | null = open && !lost && !(FILLER.test(s) && (x !== last || /\b(?:and|or)\b/i.test(does.at(-1)!.say))) ? onlyEye(s) : null, then = /^\W*(?:and )?then\b/i.test(s) && !!(does.length || before.length),      // "Then start ketorolac.": the order in time stays
-      known: Doing | null = s && !eye && !lost ? doing(bare(s)) : null, d: Doing | null = known && then ? { ...known, say: `Then ${known.say[0].toLowerCase()}${known.say.slice(1)}` } : known;      // words are missing in it: the text shows that, a line to press would not
+      known: Doing | null = s && !eye && !lost ? doing(bare(s)) ?? (!/\?/.test(raw) && DOSED.test(bare(s).replace(/[\s.!]+$/, "")) && drugIn(/^artificial tears|^\S+/i.exec(bare(s))![0]) ? doing(`start ${bare(s)}`) : null) : null, d: Doing | null = known && then ? { ...known, say: `Then ${known.say[0].toLowerCase()}${known.say.slice(1)}` } : known;      // words are missing in it: the text shows that, a line to press would not
     if (eye) { const x = does.pop()!; does.push({ ...x, say: withEye(x.say, eye), eye: "said" }); } else if (d) does.push(d);
     else if (!s || lost || (asks(s) && !also(raw, s))) { rest.push(raw.trim()); if (!s) continue; }
     else if (asked && /^\W*(?:and )?if (?:so\b|(?:not|yes|no)\s*,|(?:she|he) (?:did|has|had)\b)/i.test(s)) return { does: [], rest: text.trim() };      // "Did she have one last year? If so, skip it."
