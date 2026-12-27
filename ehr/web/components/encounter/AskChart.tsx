@@ -59,7 +59,7 @@ function Box({ patient, name, busy }: { patient: string; name: string; busy?: (b
 
 /** Stays in the page while it is closed: "and the left eye?" belongs to the question before. */
 function Answer({ x, open, ask, close, read }: { x: Asked; open: boolean; ask: (words: string) => void; close: (back?: boolean) => void; read: (text: string) => void }) {
-  const { enc } = x, nobody = { open: true, provider: true, fromRecording: false, enc, note: null, transcript: "", setText: () => {} } as unknown as ReturnType<typeof useEncounter>;      // all that a question needs of a visit
+  const { enc } = x, nobody = { open: true, provider: true, fromRecording: false, enc, note: null, transcript: "", setText: () => {}, onCommit: () => {}, fixes: { rows: [], done: null }, readiness: { blockers: [], headline: "", ready: false } } as unknown as ReturnType<typeof useEncounter>;      // all that a question needs of a visit
   const a = useAssistant(nobody), last = a.asked.at(-1), done = useRef(0), now = useRef(0), from = useRef(0);
   const mine = a.asked.filter((q) => q.id > from.current), lines = mine.at(-1)?.lines.join(" ") ?? "";      // "Any allergies? Last pressure right eye?": both
   useEffect(() => { if (done.current === x.n) return; done.current = x.n; from.current = last?.id ?? 0; a.type(x.words, x.own); }, [x.n]);   // eslint-disable-line react-hooks/exhaustive-deps

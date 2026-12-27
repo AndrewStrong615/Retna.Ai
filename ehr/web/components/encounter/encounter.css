@@ -578,6 +578,9 @@
 .ws .asheet { margin-top: 14px; border-top: 1px solid var(--line); } .ws .asheet .head { position: sticky; top: -16px; z-index: 1; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; margin: 0 -22px 10px; padding: 10px 14px 10px 22px; background: #fff; border-bottom: 1px solid var(--line2); } .ws .asheet h2 { flex: 1 1 0; min-width: 150px; margin: 0; font: 650 18px/1.3 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); } .ws .asheet .head .acts { display: flex; align-items: center; gap: 8px; }
 .ws .askdrop .ans.sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); }
 .ws .asst.facts { border-radius: 12px; background: var(--teal-tint); }
+/* corrections of the note: what stands there struck through, what will stand there beside it */
+.ws .asst.fixes { margin: 0 0 14px; padding: 8px 14px; border-radius: 12px; background: var(--teal-tint); font-size: 14px; } .ws .asst.fixes p { margin: 4px 0; } .ws .asst.fixes ul { list-style: none; margin: 0; padding: 0; }
+.ws .asst.fixes li button + button { margin-left: 6px; } .ws .asst.fixes li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; padding: 6px 0; } .ws .asst.fixes .say { flex: 1 1 260px; overflow-wrap: anywhere; } .ws .asst.fixes .was, .ws .asst.fixes .gone { color: var(--muted); } .ws .asst.fixes .gone { text-decoration: line-through; }
 .ws:has(.helper) .actions { z-index: 18; }   /* Stop, Make the note and Sign are never under an answer */
 html:has(.helper:not(.off)) { scroll-padding-top: 84px; } .ws:has(.helper:not(.off)) .margin { top: 76px; max-height: calc(100vh - 84px); } .ws .paperlay.open { grid-template-columns: minmax(0, 1fr); }
 /* one button at a time in the bar at the bottom, and no bar while it has nothing to say */

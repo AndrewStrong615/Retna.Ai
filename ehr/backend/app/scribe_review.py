@@ -671,6 +671,16 @@ REFERS = re.compile(r"\b(?:refer\w*|send|consult\w*|arrange|request|schedule|boo
 LIMITS = re.compile(rf"(?=.*\b(?:left|right|o[ds]|that|one|other)\b)(?=.*(?:{CORRECTION.pattern}|\b(?:only|just|instead|hold|declin\w*|refus\w*|"
                     r"defer\w*|disregard|delete|done|already|skip|cancel\w*|not|no|don't|doesn't|won't)\b))", re.I | re.S)
 TAKEN_BACK = re.compile(r"\b(?:scratch that|never ?mind|strike that|cancel that|forget that)\b", re.I)      # "that" may be any order
+# A whole sentence that cancels or takes something out ("Cancel the OCT.", "No visual field, just the OCT.", "Take out the timolol."): it names a test or a drug and asks for none, so
+# no code, order or prescription may come from it. One short thing behind the verb; anything more ("Skip dilation, OCT done today") is read like every other sentence.
+_TEST_NAMED = r"(?:(?:repeat )?(?:octs?|visual fields?|fields?|hvfs?|fundus photo\w*|photos?|topography|mri|imaging)(?: (?:of (?:the )?)?(?:macula|optic nerves?|nerves?|discs?|retina|cornea))?)"
+_ITS_EYE = r"(?: (?:in |of |for )?(?:the )?(?:right eye|left eye|both eyes|od|os|ou))?"
+_ONE_THING = r"(?!(?:start|begin|order|get|use|add|continue|switch|prescribe|give|change|do|did|done|and|then|but|instead|put|keep|repeat|schedule|refer|return)\b)"      # a second instruction in the sentence: then it asks for something after all
+TAKES_OUT = re.compile(r"\W*(?:(?:please|actually|sorry|oh|wait|okay|ok|and|then|also|no(?=,)|i mean|let'?s|we (?:can|will))\b[\s,]*)*(?:"
+                       rf"(?:take out|leave out|remove|delete|cancel|scratch|strike|never ?mind|forget|skip|no need for|(?:we )?(?:don'?t|do not) (?:need|order|get|do|start|prescribe)) (?!that\b|it\b|this\b)(?:{_ONE_THING}[\w./%-]+ ?){{1,7}}"
+                       rf"|take (?:{_ONE_THING}[\w./%-]+ ){{1,6}}out"
+                       rf"|no (?:more |new )?{_TEST_NAMED}{_ITS_EYE}(?: (?:today|now|needed|necessary|please))?(?:,? (?:just|only) (?:the )?{_TEST_NAMED}{_ITS_EYE})?"
+                       rf"|(?:just|only) (?:the )?{_TEST_NAMED}{_ITS_EYE},? no {_TEST_NAMED}{_ITS_EYE})(?:,? (?:please|thanks|thank you|instead))?\W*", re.I)
 DISEASE = re.compile(r"\b(?:suspect|scar\w*|ulcer\w*|tears?|torn|holes?|detach\w*|haz[ey]|edema\w*|abrasion|thin\w*|trace|abnormal|dystrophy|h[ae]*morrhages?)\b", re.I)
 ALSO = re.compile(r"\b(?:also|too|as well|both)\b", re.I)
 

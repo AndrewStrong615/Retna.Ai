@@ -16,6 +16,7 @@ import { claim, errText, leaveTo, noteArrived, role, type Role } from "@/lib/api
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
+import { contentKey, useCorrections, type Undo } from "./useCorrections";
 import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type ExamLine, type Unchanged, type Own, type Rx, type Write, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 import { givenToday, warnedAbout } from "./treatments";
@@ -26,7 +27,7 @@ export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" |
 export type Mode = "unknown" | "on" | "off";
 export type SyncStatus = "none" | "modified" | "saving" | "saved" | "failed" | "conflict";
 export type Conflict = { kind: "revision" | "source" | "signed" | "stale_sign" | "remote"; working?: dr.Working | null; current?: number; latestSource?: number };
-type Decision = { item_id: string; decision: dr.DecisionKind; fingerprint: string; scope: string };
+export type Decision = { item_id: string; decision: dr.DecisionKind; fingerprint: string; scope: string };
 export type ItemState = "open" | "confirmed" | "reopened" | "checking";
 export type ReviewRow = { id: string; kind: string; field: string | null; message: string; fingerprint: string | null; actions: string[]; category: string; blocking: boolean; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: Item["test"]; tasks?: Item["tasks"]; again?: Item["again"]; state: ItemState; decision?: dr.DecisionKind } & Unchanged;
 const IDLE_AFTER_MS = 15000, DEBOUNCE_MS = 1200, POLL_MS = 15000;
@@ -528,6 +529,37 @@ export function useEncounter(id: string) {
     const ds = [...decRef.current.filter((x) => x.item_id !== r.id), { item_id: r.id, decision: "correct" as const, fingerprint: it.fingerprint, scope: scopeOf(noteRef.current, r.id) }];
     decRef.current = ds; setDecisions(ds); touch(); void saveNow();
   };
+  // A correction of the note, pressed (useCorrections.ts, backend/app/corrections.py). The change itself may raise a question ("the dictation never says 3 months"): the press
+  // answers that one, but only a question that was not there before, or the one about words that are in no note and are now taken out on purpose.
+  const settledBy = (f: srv.Fix, was: dr.ServerReview["items"]) => (i: dr.ServerReview["items"][number]) => {
+    if (!i.blocking || i.kind === "alert" || !i.field || !i.actions.includes("correct") || i.code === "exam_vs_assessment" || /: a stopped |to be replaced was/.test(i.message)) return false;
+    const about = f.settles.some((s) => { const [p, must] = s.split("|"); return must ? i.field!.startsWith(p) && i.message.includes(`"${must}"`) : i.field === p || i.field === `${p}]` || i.field!.startsWith(`${p}#`); });
+    const lost = /does not say (.*?) as dictated/.exec(i.message)?.[1];
+    return about && (!lost || f.settles.includes(lost)) && (i.code === "not_in_draft" || !was.some((x) => x.item_id === i.item_id || x.message === i.message));
+  };
+  const applyFix = async (f: srv.Fix, seen: string): Promise<false | Undo> => {
+    if (modeRef.current !== "on" || !canEdit.current || signing.current || making.current) throw new Error("The note cannot be changed right now. Press again in a moment.");
+    if (seqRef.current !== savedSeqRef.current && !await saveNow()) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again.");
+    const before = noteRef.current, was = reviewRef.current?.items ?? [], held = decRef.current;
+    if (!before || contentKey(before) !== seen) return false;
+    const { icd10_codes, findings, ...more } = f.set;
+    mutate((n) => ({ ...n, ...more, findings: { ...n.findings, ...findings }, ...(icd10_codes && { billing: { ...n.billing, icd10_codes } }) }));
+    const after = noteRef.current && contentKey(noteRef.current);
+    if (!after || after === seen) throw new Error("The note cannot be changed right now. Press again in a moment.");
+    if (await saveNow() && alive.current && noteRef.current && contentKey(noteRef.current) === after) {
+      const mine = (reviewRef.current?.items ?? []).filter(settledBy(f, was));
+      if (mine.length) {
+        const ds = [...decRef.current.filter((d) => !mine.some((i) => i.item_id === d.item_id)), ...mine.map((i) => ({ item_id: i.item_id, decision: "correct" as const, fingerprint: i.fingerprint, scope: scopeOf(noteRef.current, i.item_id) }))];
+        decRef.current = ds; setDecisions(ds); touch(); void saveNow();
+      }
+    }
+    return { before, after, decisions: held };
+  };
+  const revertFix = (u: Undo): boolean => {
+    if (!canEdit.current || signing.current || !noteRef.current || contentKey(noteRef.current) !== u.after || noteRef.current.draft_version !== u.before.draft_version) return false;
+    mutate((n) => ({ ...n, ...dr.noteOnly(u.before) })); decRef.current = u.decisions; setDecisions(u.decisions); void saveNow(); return true;
+  };
+  const fixes = useCorrections({ id, note, since: canAdd ? since : "", transcript, made, setText: (t) => setText(t, false), can: editable && mode === "on" && !conflict, apply: applyFix, revert: revertFix });
   const restore = (field: string) => { if (field in baseline) setField(field, String(baseline[field] ?? "")); };
 
   // ---- signing -------------------------------------------------------------------------------------------------------------------------
@@ -643,5 +675,5 @@ export function useEncounter(id: string) {
     rescued, setRescued, next, editable, setField, upd, structure, tell, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
-    readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, words, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
+    readiness, recheckAtSign, fixes, finalizeBasis, setExternal, leaveOut, words, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
 }

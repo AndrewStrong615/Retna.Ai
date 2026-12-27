@@ -419,7 +419,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             cues = [c.group(0) for c in MED_CUE.finditer(lead)] or [clause]
             said = clause[:m.start()] if m else ""
             # "stop brimonidine, timolol twice a day": that stop is another drug's
-            stop_here = bool(STOPS.search(cues[-1])) and (bool(MED_CUE.search(said)) or not (sr.FREQ.search(clause) or NEW_ONE.search(clause))) and not KEEP_ON.search(clause) and not NOT_THAT_ONE.search(lead)
+            stop_here = bool(sr.TAKES_OUT.fullmatch(sent)) or bool(STOPS.search(cues[-1])) and (bool(MED_CUE.search(said)) or not (sr.FREQ.search(clause) or NEW_ONE.search(clause))) and not KEEP_ON.search(clause) and not NOT_THAT_ONE.search(lead)
             where = filed["meds"] + (" ; " + filed["plan"] if stop_here else "")
             have = rx.search(where) or n in where.lower()          # a brand name may be filed under its generic name
             heard(f"medications[{n}]", not have and not rx.search(asked), "a stopped medication" if stop_here else "a prescription" if _plain_rx(n, rx, sent, after, text) else "a medication", sent)
@@ -497,7 +497,8 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     for f, words in own_words.in_the_plan(text):
         n = f[f.index("[") + 1:-1]
         if not any(missing for k in (n, *n.split("-")) for missing, *_ in out.get(f"medications[{k}]", [])) and not own_words.names(n, filed["meds"]) and not own_words.names(n, asked):
-            out[f] = [(True, "a medication", words)]
+            back = next((x for x in spans if sr.TAKES_OUT.fullmatch(x) and own_words.names(n, x)), None)      # taken out again later on: still asked about, but no prescription is offered
+            out[f] = [(True, "a stopped medication", " ".join(back.split())) if back else (True, "a medication", words)]
     title = lambda f: "Follow-up" if f == "follow_up" else (n := f[f.index("[") + 1:-1])[0].upper() + n[1:]  # noqa: E731
     items = []
     for f, said in out.items():

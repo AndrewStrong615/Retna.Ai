@@ -89,6 +89,7 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/add-words"): {"provider"},        # tested in test_additions
     ("POST", "/encounters/{encounter_id}/check-meds"): {"provider"},
     ("POST", "/encounters/{encounter_id}/told"): {"provider"},             # tested in test_told
+    ("POST", "/encounters/{encounter_id}/correct"): {"provider"},          # tested in test_corrections
     ("POST", "/diagnosis-codes"): {"provider"},                             # these two: test_diagnosis_search
     ("GET", "/billing-codes"): {"provider"},
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
@@ -344,6 +345,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/look-up"): {"question": "timolol?"},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/told"): {"words": "Refer to retina."},
+        ("POST", "/encounters/{encounter_id}/correct"): {"words": "Cancel the OCT.", "note": {"findings": {}, "billing": {"visit_code": {"code": "99213", "description": "", "modifiers": []}, "procedures": [], "diagnostics": [], "icd10_codes": [], "ncci_flags": []}}},
         ("POST", "/encounters/{encounter_id}/medication-list"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/look-up"): {"question": "timolol?"},
         ("PUT", "/encounters/{encounter_id}/physician-draft"): {

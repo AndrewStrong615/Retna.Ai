@@ -577,6 +577,17 @@ def test_instructions_pressed_at_the_assistant(both):
     same(both, "told the assistant", story)
 
 
+def test_corrections_of_the_finished_note(both):
+    """backend/app/corrections.py: a row for the note, and none for an instruction about a drug on the list."""
+    def story(a):
+        pid, eid = new_visit(a, {"medications": [("timolol 0.5%", "OU", "BID")]})
+        note = ok(a("provider", "POST", f"/encounters/{eid}/process", {"transcript": "Macula flat both eyes. Assessment: glaucoma both eyes, mild. Plan: Order OCT optic nerve both eyes. Return in 4 months."}))
+        out = [a("provider", "POST", f"/encounters/{eid}/correct", {"words": w, "note": {k: note[k] for k in NOTE[1:]}}) for w in ("Cancel the OCT.", "Return in 3 months instead.", "Stop timolol.")]
+        assert [len(ok(x)["found"]) for x in out] == [1, 1, 0]
+        return out
+    same(both, "corrections", story)
+
+
 def test_two_tabs_never_hide_the_newest_edits_or_a_new_warning(both):
     """The demo keeps the last answer about a working copy: one that was on its way while something changed must not be kept as the newest."""
     demo = both[1]

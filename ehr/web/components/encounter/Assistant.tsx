@@ -60,7 +60,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, ready, 
   useEffect(() => { if (said) setShut(false); }, [a.left, a.note]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (mic.asking) { setShut(false); setIdeas(false); setQ((old) => (old === shown.current ? "" : old)); } }, [mic.asking]);
   // an instruction became a line below the words: nothing lies over it
-  const lines = a.prepared.length; useEffect(() => { if (lines && !a.sheet) setShut(true); setIdeas(false); }, [lines]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const lines = a.prepared.length + a.fixing; useEffect(() => { if (lines && !a.sheet) setShut(true); setIdeas(false); }, [lines]);   // eslint-disable-line react-hooks/exhaustive-deps
   // a new note is what the doctor waits for: an old answer does not stay in front of it
   useEffect(() => { setShut(true); }, [made]);
   const clear = useRef(() => {}); clear.current = () => { if (a.sheet) a.close(); setShut(true); };
@@ -85,7 +85,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, ready, 
   useEffect(() => { const away = (e: PointerEvent) => { const t = e.target as Element; if (!stays.current && !root.current?.contains(t) && t.closest?.(".paper, .margin")) setShut(true); }; addEventListener("pointerdown", away); return () => removeEventListener("pointerdown", away); }, []);
   // words that were taken for a question can be put back, also after it was turned off
   const back = (x: (typeof a.asked)[number]) => x.pressed ? null : x.back ? <span className="muted"> put {x.voice ? "" : "back "}at the end of the text</span> : <button className="mini" onClick={() => a.putBack(x.id)} disabled={off} data-testid="not-asked">Not a question: put the words {x.voice ? "into the text" : "back"}</button>;
-  const earlier = (rows: typeof before) => rows.length > 0 && <details data-testid="asked-before"><summary>Asked before ({rows.length})</summary><ul>{rows.map((x) => <li key={x.id}>“{x.words}” {x.lines.join(" · ")} {back(x)}</li>)}</ul></details>;
+  const earlier = (rows: typeof before) => rows.length > 0 && <details data-testid="asked-before"><summary>Asked before ({rows.length})</summary><ul>{rows.map((x) => <li key={x.id}>“{x.words}” {[...(x.today ?? []), ...x.lines].join(" · ")} {back(x)}</li>)}</ul></details>;
   const on = () => { if (!once()) return; a.setMode(a.first()); if (!live && !made) start(); if (!matchMedia("(pointer: coarse)").matches) requestAnimationFrame(() => box.current?.focus()); };
   if (a.mode === "off") return <div className="helper off" data-testid="assistant" data-mode="off" data-asking="" ref={root}>
     <div className="askrow"><div className="askbar">{live && button()}
@@ -122,7 +122,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, ready, 
         {!a.sheet && <Round d={CLOSE} name="Close" onClick={(e) => { a.close(); setShut(true); if (!e.detail) box.current?.focus(); }} data-testid="ask-close" />}
         {ideas && <div className="quick">{quicks}</div>}
         {(hears || mic.asking === "reading") && <p className="hearing" role="status">{hears ? <>Listening. Ask, then pause. {live && "This is not dictated; the dictation goes on afterwards."}</> : "Reading your question…"}</p>}
-        {last ? <div aria-live={a.mode === "screen" || last.pressed ? "polite" : "off"}>{last.lines.map((l, i) => <p key={i} className={"ans" + (a.sheet && l.startsWith("On the screen") ? " sr" : "")} data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>
+        {last ? <div aria-live={a.mode === "screen" || last.pressed ? "polite" : "off"}>{last.today && <div className="oftoday" data-testid="answer-today">{last.today.map((l, i) => <p key={i} className="ans">{l}</p>)}<p className="muted small">Above: today, not signed yet. Below: the record.</p></div>}{last.lines.map((l, i) => <p key={i} className={"ans" + (a.sheet && l.startsWith("On the screen") ? " sr" : "")} data-testid="answer">{l}</p>)}<p className="q small">You asked: “{last.words}” {back(last)}</p></div>
           : ideas && !hears && <p className="muted small">Or just ask while the microphone is on: “What was her last pressure?” If a question stays in your text, begin it with “Chart”.</p>}
         {a.left && <p className="small warn" role="status" data-testid="not-understood">{WHY[a.left.why][0]} “{a.left.words}” {WHY[a.left.why][1]} {(a.left.q || a.left.why === "eye") && <button className="mini" onClick={a.answerLeft} disabled={off} data-testid="answer-left">{a.left.q?.what === "remind" ? "Keep it as a reminder, take it out of the text" : a.left.q ? a.left.why === "unknown" ? "Look it up, take it out of the text" : "Answer it, take it out of the text" : "It belonged to the question: take it out"}</button>}{a.left.also && <> Not answered either, and still in your text: {a.left.also.map((x) => `“${x}”`).join(", ")}.</>}</p>}
         {a.note && <p className="small warn" role="status" data-testid="assistant-note">{a.note}</p>}

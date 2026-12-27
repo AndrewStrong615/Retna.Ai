@@ -7,6 +7,7 @@ import { cannot, doing, instructions, onlyEye, spokenTo, stillAsks, withEye } fr
 import { judge, norm, own } from '../lib/assistant/own.ts';
 import { ended, gap, heard, joined, otherEye } from '../lib/assistant/press.ts';
 import { scansFor } from '../lib/assistant/records.ts';
+import { fromNote, ofNote, todayHolds } from '../lib/assistant/note.ts';
 import { reminder } from '../lib/assistant/remind.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
 let n = 0, bad = 0; const eq = (a, b, msg) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.error(`FAILED ${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); } };
@@ -580,4 +581,21 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   const dir = new URL('../../backend/tests/', import.meta.url), strs = [], walk = (x) => { if (typeof x === 'string') strs.push(x); else if (x && typeof x === 'object') Object.values(x).forEach(walk); };
   for (const f of readdirSync(dir)) if (f.endsWith('.json')) walk(JSON.parse(readFileSync(new URL(f, dir))));
   eq([strs.length > 40000, strs.filter((s) => spokenTo(s, '').text !== s)], [true, []], 'an ordinary dictation stays as it is'); }
+// ---- questions about today's note (lib/assistant/note.ts): its own boxes, word for word; another day's question is never answered from it
+{
+  const note = { findings: { optic_nerve_od: '0.7', optic_nerve_os: '0.6', macula_od: 'flat', assessment_text: 'primary open angle glaucoma both eyes, mild', plan_text: 'start timolol twice a day both eyes. Order OCT optic nerve both eyes' },
+    orders: [{ kind: 'imaging', title: 'OCT optic nerve', eye: 'OU' }], medications: [], follow_up: 'Return in 4 months', billing: { visit_code: { code: '92014', modifiers: [] }, procedures: [], diagnostics: [], icd10_codes: [{ code: 'H40.1131', description: 'POAG', eye: 'OU' }], ncci_flags: [] } };
+  const t = { note, transcript: 'Macula flat right eye. Macula left eye small drusen. Assessment: glaucoma.', open: [{ message: 'timolol is not in the draft', field: 'medications[timolol]' }], headline: '1 review item to resolve before signing.', ready: false };
+  const line = (q, was, x = t) => eq(ofNote(q) && fromNote(ofNote(q), x)?.lines, was, q);
+  line('What did I order today?', ['Ordered today, 1 line in the note: OCT optic nerve, both eyes.']); line('Chart, did I order the OCT?', ['Ordered today, 1 line in the note: OCT optic nerve, both eyes.']);
+  line('Did I say anything about the left macula?', ['Empty in today’s note: macula, left eye.', 'Said today: “Macula flat right eye.”', 'Said today: “Macula left eye small drusen.”']); line('What did I say about the right macula?', ['Macula, right eye: flat']);
+  line('What have I prescribed today?', ['No prescription stands in today’s note.', 'The plan says: “start timolol twice a day both eyes. Order OCT optic nerve both eyes”', 'Still a question: timolol is not in the draft']);
+  for (const q of ['What is left before I can sign?', 'What do you still need from me?', 'Is the note ready to sign?', 'Can I sign?']) line(q, ['1 review item to resolve before signing.', 'timolol is not in the draft']);
+  line('What is left before I can sign?', ['Nothing known holds the signature. The signing window shows once more what is signed.'], { ...t, open: [], ready: true });
+  line('What is the follow-up?', ['Today’s follow-up: Return in 4 months']); line('Read me the plan.', ['Today’s plan: start timolol twice a day both eyes. Order OCT optic nerve both eyes', 'Follow-up: Return in 4 months']);
+  line('Show me the assessment.', ['Today’s assessment: primary open angle glaucoma both eyes, mild']); line('What will be billed?', ['Codes on this visit: 92014.', 'Diagnoses: H40.1131 POAG.']); line('What have I dictated so far?', [`Your words so far: “${t.transcript}”`]);
+  line('What did I order today?', ['There is no note yet. Your words so far: “Order an OCT.”'], { ...t, note: null, transcript: 'Order an OCT.' });
+  for (const q of ['What did I order last time?', 'What did I order last year?', 'What was the plan last visit?', 'What did Dr. Kim order?', 'Did I ever prescribe timolol?', 'What is the last pressure?', 'Is the macula flat?', 'Is she on timolol?', 'What did I say about the macula in March last year?', 'Take out the timolol.', 'Why did I order the OCT?']) eq(ofNote(q), null, 'not about today: ' + q);
+  eq(todayHolds(['drusen'], t), ['Said today, not in the note: “Macula left eye small drusen.”'], 'words no entry holds, said today'); eq(todayHolds(['timolol'], t).length, 1, 'in the plan'); eq(todayHolds(['cataract'], t), [], 'nowhere'); eq(todayHolds(['eye d'], t), [], 'no part of a word');
+}
 console.log(bad ? `${bad} of ${n} FAILED` : `ok: ${n} checks of the assistant's questions, answers and voice`); process.exit(bad ? 1 : 0);
