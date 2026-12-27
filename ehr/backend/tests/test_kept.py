@@ -1,4 +1,4 @@
-"""The note is made again (additions.keep): what the physician corrected stays as it stands, and only words that are new or were changed are read. An old value never comes back in silence.
+"""The note is made again (additions.keep): what the physician corrected stays as it stands, and only words that are plainly new are read. An old value never comes back in silence.
 First the comparison alone, with drafts that say old things in other words, then POST /encounters/{id}/process on a real PostgreSQL. Synthetic patients only."""
 import os
 import random
@@ -26,13 +26,37 @@ LISTS = {"medications": lambda c: c["medications"], "orders": lambda c: c["order
     (BASE.replace(". ", ".\n"), ("", [])),                                                          # other line breaks
     (f"{BASE}\n{MORE}", (MORE, [])),
     (f"{BASE} Cornea OU clear.", ("Cornea OU clear.", [])),                                          # said twice is said again
-    (BASE.replace("clear.", "clear"), ("Cornea OU clear Lens OS 2+ NS.", ["Cornea OU clear.", "Lens OS 2+ NS."])),
-    (BASE.replace("OU twice", "OS twice"), ("Start timolol OS twice daily.", ["Start timolol OU twice daily."])),
-    (BASE.replace(" Macula OD drusen.", ""), ("", ["Macula OD drusen."])),
+    (BASE.replace("clear.", "clear"), ("", [("Cornea OU clear. Lens OS 2+ NS.", "Cornea OU clear Lens OS 2+ NS.")])),
+    (BASE.replace("OU twice", "OS twice"), ("", [("Start timolol OU twice daily.", "Start timolol OS twice daily.")])),
+    (BASE.replace("Order OCT", "Order an OCT"), ("", [("Order OCT macula OU.", "Order an OCT macula OU.")])),
+    (BASE.replace(" Macula OD drusen.", ""), ("", [("Macula OD drusen.", "")])),
+    (BASE.replace("cataract OS", "glaucoma OS"), ("", [("cataract OS.", "glaucoma OS.")])),                       # nothing in common, and still the same place
+    (BASE.replace("4 months.", "5 months. Pupils round OU."), ("Pupils round OU.", [("Return in 4 months.", "Return in 5 months.")])),
+    (BASE.replace("Plan: observe.", "Plan: Take vitamins. observe."), ("Take vitamins.", [])),
+    (BASE.replace(" Macula OD drusen.", "") + " Macula OD drusen.", ("", [("Macula OD drusen.", ""), ("", "Macula OD drusen.")])),       # moved
+    (BASE.replace("OU clear.", "OU clear, tears.") + " Start timolol OU twice daily.", ("Start timolol OU twice daily.", [("Cornea OU clear.", "Cornea OU clear, tears.")])),      # said again
     (f"{MORE} {BASE}", (MORE, [])),
 ])
-def test_only_new_and_changed_sentences_are_read(now, want):
+def test_only_plainly_new_sentences_are_read(now, want):
     assert A.changed_words(now, BASE) == want
+
+
+EYES = "Right eye. Macula drusen. Cornea clear. Left eye. Macula flat. Cornea scar. Assessment: cataract OS. Plan: Return in 4 months."
+
+
+@pytest.mark.parametrize("now", [
+    EYES.replace("Macula drusen", "x").replace("Macula flat", "Macula drusen").replace("x", "Macula flat"),
+    EYES.replace("Right eye", "x").replace("Left eye", "Right eye").replace("x", "Left eye"),
+    EYES.replace("Left eye. ", "Left eye. Macula drusen. "), EYES.replace("Left eye. Macula flat", "Left eye"), EYES.replace("clear. Left eye.", "clear. Lens clear. Left eye."),
+])
+def test_what_stands_under_an_eye_is_never_read_alone(now):
+    added, changed = A.changed_words(now, EYES)
+    assert not added and changed
+
+
+def test_a_sign_counts():
+    was = "Refraction right eye 2.00 -0.50 x 90. " + BASE
+    assert A.changed_words(was.replace("eye 2", "eye -2"), was)[1] == [("Refraction right eye 2.00 -0.50 x 90.", "Refraction right eye -2.00 -0.50 x 90.")]
 
 
 # ---------- a model says the old dictation once more, in other words ----------
@@ -141,22 +165,24 @@ def test_the_old_eye_said_again_is_a_question_and_holds_the_signature(env, h):
     assert s.status_code == 422 and "filed as OS" in s.text, s.text
 
 
-@pytest.mark.parametrize("change, gone", [((" Macula OD drusen.", ""), ["Macula OD drusen."]), (("Start timolol OU twice daily.", "Start latanoprost OU at bedtime."), ["Start timolol OU twice daily."])])
-def test_words_taken_out_of_the_dictated_text_are_asked_about(env, h, change, gone):
-    """What they had put into the note stays: nobody can tell whether the physician wanted it gone."""
+@pytest.mark.parametrize("change, said", [
+    ((" Macula OD drusen.", ""), "“Macula OD drusen.” was taken out"),
+    (("Start timolol OU twice daily.", "Start latanoprost OU at bedtime."), "“Start timolol OU twice daily.” now reads “Start latanoprost OU at bedtime.”"),
+    (("Order OCT", "Order an OCT"), "“Order OCT macula OU.” now reads “Order an OCT macula OU.”"),                 # the order had been taken out
+    (("cataract OS", "cataract OD"), "“cataract OS.” now reads “cataract OD.”")])
+def test_a_change_inside_the_dictated_text_is_one_question_and_changes_nothing(env, h, change, said):
     c = env["client"]
     eid, _, _, body = new_visit(c, h, text=BASE)
     x = content(body)
-    x["findings"]["cornea_od"] = "clear, small scar"
-    put(c, h, eid, body["draft_version"], 0, x)
+    x["findings"]["cornea_od"], x["orders"] = "clear, small scar", []
+    x = put(c, h, eid, body["draft_version"], 0, x)["working"]["content"]
     now = BASE.replace(*change)
     r = make(c, h, eid, now, 1).json()
-    w, open_ = r["kept"]["working"]["content"], [i["message"] for i in r["kept"]["review"]["open_items"]]
-    assert w["findings"]["macula_od"] == "drusen" and w["findings"]["cornea_od"] == "clear, small scar" and w["medications"][0]["name"] == "timolol"
-    assert all(sum(f"“{g}” was changed or taken out" in m for m in open_) == 1 for g in gone), open_
-    assert r["transcript"] == now
-    then = make(c, h, eid, f"{now}\n{MORE}", 2).json()["kept"]["review"]["open_items"]                 # nobody answered: it stays open
-    assert all(sum(f"“{g}” was changed or taken out" in i["message"] for i in then) == 1 for g in gone)
+    open_ = [i["message"] for i in r["kept"]["review"]["open_items"]]
+    assert r["kept"]["working"]["content"] == x and r["transcript"] == now
+    assert sum(said in m for m in open_) == 1 and sum("the dictated text was changed, the note was not" in m for m in open_) == 1, open_
+    r = make(c, h, eid, f"{now}\n{MORE}", 2).json()["kept"]                                             # nobody answered: it stays open, and what is new is filed
+    assert sum(said in i["message"] for i in r["review"]["open_items"]) == 1 and r["working"]["content"]["findings"]["vitreous_od"] == "clear"
 
 
 def test_only_the_note_on_the_screen_is_replaced(env, h):
@@ -215,7 +241,10 @@ def test_no_order_of_steps_changes_what_the_physician_wrote(env, h, seed):
             since = rnd.sample(SAY, rnd.randrange(1, 3))
             text += "\n" + "\n".join(since)
         if rnd.random() < .25:
-            text = text.replace(rnd.choice(["Macula OD drusen. ", "OU twice", "Order OCT macula OU. "]), "")
+            text = text.replace(rnd.choice(["Macula OD drusen. ", "OU twice", "Order OCT macula OU. "]), rnd.choice(["", "Order an OCT macula OU. ", "OS twice"]))
+        if rnd.random() < .25:
+            a, b = text.split(". ", 1)
+            text = f"{b}\n{a}."                                      # the first sentence moves to the end
         r = make(c, h, eid, text, revision)
         assert r.status_code == 200, r.text
         if "kept" not in r.json():                                   # the steps undid each other: nobody's words stand there

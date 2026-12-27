@@ -582,6 +582,11 @@ def _one_drug(sent: str) -> bool:
     return len({m.start() for _, rx in MED_RE for m in rx.finditer(sent)}) == 1 and not NEGATED.search(sent)
 
 
+_THEN_EYE = re.compile(r"\W*(?:(?:oh|and|well|but|i|we)\W+)*(?:sorry|oops|whoops|no|nope|wait|actually|correction|(?:i|we) (?:mean|meant)|make that|rather|my mistake|scratch that)\b"
+                       r"(?:\W+(?:sorry|no|wait|actually|i|we|mean|meant|make|that|that's|it's|is|it|should|be|the|in|for|to|not|only|patient's|his|her))*\W+(?:(?:right|left|both) eyes?|right|left|od|os|ou)"
+                       r"(?:\W+(?:only|not|the|right|left|eye|od|os|sorry|please))*\W*", re.I)
+
+
 def medication_issues(meds, transcript: str) -> list[dict]:
     """Every discrepancy between each listed medication and the dictation. One dict per issue:
     kind, field ("medications[<key>]"), code (machine name of the discrepancy), message, bound (the values it is about)."""
@@ -604,6 +609,9 @@ def medication_issues(meds, transcript: str) -> list[dict]:
             continue
         last = mine[-1]                                   # a later sentence is a correction of an earlier one
         want, quote = sides(last), " ".join(last.split())
+        after = " ".join(sents[k + 1].split()) if (k := max(i for i, t in enumerate(sents) if t is last)) + 1 < len(sents) else ""
+        if want and _THEN_EYE.fullmatch(after) and sides(after) != want:      # "Start timolol OD twice daily. Sorry, left eye."
+            want, quote = sides(re.split(r"\bnot\b", after, flags=re.I)[0]) or sides(after), f"{quote} {after}"
         if m.eye == "NA" and want:
             add("laterality", "eye_missing", f"{m.name}: dictated for {'/'.join(sorted(want))}, filed without an eye", dictated=quote)
         elif m.eye != "NA":

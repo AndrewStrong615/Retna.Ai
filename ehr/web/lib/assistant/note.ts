@@ -25,7 +25,7 @@ const ALL: [Kind, string][] = [
   ["note", `(?:read|show) (?:me )?(?:my|the|today s) note(?: back)?(?: to me)?|(?:read|say) (?:it|that|everything) back(?: to me)?|what (?:is|s|does) (?:in )?(?:my|the|today s) note(?: say)?|what did ${I} write`],
   ["words", `what (?:have|did) ${I} (?:dictated?|said|say)|(?:read|show) (?:me )?(?:back )?(?:my|the) (?:dictation|words)(?: back)?|what did you hear`]];
 // "What did I note for the next visit?": the words that are kept on the patient, not the note of today
-const NEXT = new RegExp(`^(?:please |and |so |ok |okay )?(?:what (?:did|have|had) ${I} (?:note|noted|keep|kept|write|written|put|say|said|leave|left|want|plan|planned)(?: down)?(?: to do| to check)? (?:for|at|on|about) |(?:(?:show|read) me |what (?:is|are|s) )?(?:${MY} |there |our )?(?:notes?|reminders?|kept)(?: (?:kept|there|open))? (?:for|about) |what (?:is|s) (?:kept|noted|planned) for )(?:the |her |his |their )?next (?:visit|time|appointment)(?: please)?$`);
+const NEXT = new RegExp(`^(?:please |and |so |ok |okay )?(?:what (?:did|have|had) ${I} (?:note|noted|keep|kept|write|written|put|leave|left)(?: down)?(?: to do| to check)? (?:for|at|on|about) |(?:(?:show|read) me |what (?:is|are|s) )?(?:${MY} |there |our )?(?:notes?|reminders?|kept)(?: (?:kept|there|open))? (?:for|about) |what (?:is|s) (?:kept|noted) for )(?:the |her |his |their )?next (?:visit|time|appointment)(?: please)?$`);
 const WHOLE = ALL.map(([k, r]) => [k, new RegExp(`^(?:please |and |so |ok |okay )?(?:${r})${TODAY}(?: please)?$`)] as const);
 
 // "Did I say anything about the left macula?": the boxes of the exam, or any other word in today's text. It must speak of the doctor's own words of today.
@@ -69,12 +69,14 @@ const spoken = (word: string) => new RegExp(`(?:^|[^a-z0-9])${word.toLowerCase()
 // The same thing said another way, for the question only
 const ALIKE = ["iop|pressures?|tension", "amd|armd|macular degeneration", "poag|open angle glaucoma", "vision|visual acuity|va", "cme|dme|csme|macular edema", "pvd|posterior vitreous detachment|vitreous detachment", "injections?|injected|intravitreal|shot|eylea|avastin|lucentis|vabysmo|beovu", "erm|epiretinal membrane", "photos?|photography|pictures?"];
 const alike = (w: string) => { const a = ALIKE.find((x) => new RegExp(`^(?:${x})$`, "i").test(w.trim())); return a ? a.split("|").map((x) => new RegExp(`(?:^|[^a-z0-9])(?:${x})(?![a-z0-9])`, "i")) : [spoken(w)]; };
+const asSaid = (s: string) => s.trim().toLowerCase().replace(/[.!?]$/, "").replace(/^(?:assessment|plan|impression)\s*:\s*/, "");
 const EYE_WORD = /^(?:right|left|both|eyes?|od|os|ou|bilateral)$/, SMALL_WORD = new Set("a an the and of in on is are at with for to plan assessment impression order orders please return".split(" "));
+const AGAINST_IT = /^(?:no|not|never|without|don|dont|stop|hold|avoid|denies|cancel)$/;
 /** Does one box hold what this part of a sentence says, for each eye that it names? "Optic nerve right eye 0.7": the box "Optic nerve, right eye" with 0.7. */
 const holds = (own: ReturnType<typeof boxes>, part: string, eyes: Set<string>) => {
-  const w = flat(part).split(" ").filter((x) => x && !EYE_WORD.test(x) && !SMALL_WORD.has(x)); if (!w.length) return true;
-  const fit = own.filter((b) => { const has = new Set(flat(`${b.name} ${b.text}`).split(" ")); return w.every((x) => has.has(x)); });
-  return fit.length > 0 && [...eyes].every((e) => fit.some((b) => sidesOf(`${b.name} ${b.text}`).has(e)));
+  const of = (s: string) => flat(s.replace(/\+/g, " plus ")).split(" "), w = of(part).filter((x) => x && !EYE_WORD.test(x) && !SMALL_WORD.has(x)); if (!w.length) return true;
+  const fit = own.filter((b) => { const has = new Set(of(`${b.name} ${b.text}`)); return w.every((x) => has.has(x)) && [...has].every((x) => !AGAINST_IT.test(x) || w.includes(x)); }), sides = fit.map((b) => sidesOf(`${b.name} ${b.text}`));
+  return fit.length > 0 && (eyes.size ? [...eyes].every((e) => sides.some((x) => x.has(e))) : sides.some((x) => x.size !== 1) || new Set(sides.flatMap((x) => [...x])).size > 1);      // no eye said, and only one eye's box: it is shown
 };
 const sidesOf = (s: string) => { const t = ` ${flat(s)} `, both = / (?:both|ou|bilateral) /.test(t); return new Set([...(both || / (?:right|od) /.test(t) ? ["od"] : []), ...(both || / (?:left|os) /.test(t) ? ["os"] : [])]); };
 /** Every part of the sentence stands in a box. A part without an eye of its own ("0.7" behind "optic nerve right eye") is read with the whole, so when in doubt the sentence is shown. */
@@ -82,8 +84,8 @@ const stands = (own: ReturnType<typeof boxes>, s: string) => holds(own, s, sides
 /** Where today's text holds one of these words: the boxes of the note, and the dictated sentences that no box holds. [] = nowhere. */
 export function todayHolds(words: string[], t: Pick<Today, "note" | "transcript">): string[] {
   const res = words.filter((w) => /[a-z]{2}/i.test(w)).flatMap(alike); if (!res.length) return [];
-  const own = t.note ? boxes(t.note) : [], hit = own.filter((b) => res.some((r) => r.test(b.text) || r.test(b.name))), joined = own.map((b) => b.text.toLowerCase()).join("\n");
-  const said = sentences(t.transcript).filter((s) => res.some((r) => r.test(s)) && !joined.includes(s.toLowerCase().replace(/[.!?]$/, "").replace(/^(?:assessment|plan|impression)\s*:\s*/, "")) && !stands(own, s));
+  const own = t.note ? boxes(t.note) : [], hit = own.filter((b) => res.some((r) => r.test(b.text) || r.test(b.name))), joined = own.flatMap((b) => sentences(b.text)).map(asSaid);
+  const said = sentences(t.transcript).filter((s) => res.some((r) => r.test(s)) && !joined.includes(asSaid(s)) && !stands(own, s));
   return [...hit.map((b) => `In today’s note, ${b.name[0].toLowerCase()}${b.name.slice(1)}: ${b.text}`), ...said.map((s) => `${t.note ? "Said today, not in the note" : "Said today"}: “${s}”`)].filter((x, i, all) => all.indexOf(x) === i);
 }
 

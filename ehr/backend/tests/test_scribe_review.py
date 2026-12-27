@@ -491,3 +491,10 @@ def test_where_a_pressure_can_still_follow_the_question_stays(said):
 def test_keep_using_behind_a_spoken_plan_is_an_instruction(said, asked):
     got = [i["code"] for i in scribe_review.medication_issues([scribe.MedDraft(name="latanoprost", eye="OU", sig="at night")], said)]
     assert ("reported_use" in got) is asked, got
+
+
+@pytest.mark.parametrize("behind, eye, asked", [("Sorry, left eye.", "OD", True), ("Sorry, left eye.", "OS", False), ("I mean OS.", "OD", True), ("Actually left eye, not right.", "OD", True),
+                                                ("Left eye.", "OD", False), ("No edema left eye.", "OD", False), ("Sorry about the wait.", "OD", False), ("Return in 4 months. Sorry, left eye.", "OD", False)])
+def test_the_eye_of_a_drug_corrected_in_the_next_sentence(behind, eye, asked):
+    issues = {i["code"] for i in scribe_review.medication_issues([scribe.MedDraft(name="timolol", eye=eye, sig="twice daily")], f"Start timolol OD twice daily. {behind}")}
+    assert ("eye_mismatch" in issues) is asked

@@ -718,6 +718,7 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   // "Use" finds the old line in whatever order the database gives its fields back
   const swapped = Object.fromEntries(Object.entries(base.medications[0]).reverse()), left = { ...base.medications[0], eye: 'OS' }; eq(useNew(base, { item: ['', ''], list: 'medications', old: swapped, new: left, message: '', was: '', say: '' }).medications, [left], 'the line is found in any order of its fields');
   for (const t of ['Remove the sutures and note the pressure next visit', 'Remove the follow up suture']) eq(/next visit is ended|return visit was not/.test(cannot(t) ?? ''), false, 'no line about something else: ' + t);
+  eq(/next visit is ended/.test(cannot('Correct the note to say next visit in 3 months') ?? ''), false, 'that is the note of today'); eq(ofNote('What is planned for her next visit?')?.kind === 'next', false, 'nor is that what was kept');
   eq([/next visit is ended/.test(cannot('Delete the note for the next visit') ?? ''), /return visit was not/.test(cannot('Cancel the follow-up visit') ?? '')], [true, true], 'and the right ones');
   // "Take it out" answers the question about that same order, and no other
   const q = (words, field = 'orders[oct]') => ({ item_id: words, field, message: `Oct: an order was dictated (${words}) but is not in the draft`, code: 'not_in_draft', blocking: true, kind: 'uncertain', actions: ['confirm', 'correct'] }), fix = { was: 'OCT of the macula, right eye', settles: ['orders[oct]~oct macula~visual field'] };
@@ -726,6 +727,8 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   eq(answered(fix, q('"Order OCT macula right eye."', 'orders[mri]'), []), false, 'another field'); eq(answered({ was: 'Refer to retina', settles: ['orders[referral]~retina~'] }, q('"Refer to cornea."', 'orders[referral]'), []), false, 'another referral');
   // "Said today, not in the note" only when no entry holds it
   const today = (n, transcript) => ({ note: n, transcript, open: [], headline: '', ready: true }), said = (word, text, n = base) => todayHolds([word], today(n, text)).filter((x) => /not in the note/.test(x)).length;
+  { const n = { ...base, findings: { ...base.findings, cornea_od: 'clear', cornea_os: 'scar', plan_text: 'Do not start timolol left eye twice daily' } };
+    eq([said('timolol', 'Start timolol left eye twice daily.', n), said('cornea', 'Cornea clear.', n), said('cornea', 'Cornea clear right eye.', n)], [1, 1, 0], 'a denied one, and one eye of two, do not hold it'); }
   for (const [word, text, want] of [['nerve', 'Optic nerve right eye 0.7.', 0], ['nerve', 'Optic nerve right eye 0.7, left eye 0.6.', 0], ['cornea', 'Cornea clear both eyes.', 0], ['nerve', 'Optic nerve left eye 0.7.', 1], ['nerve', 'Optic nerve right eye 0.7 with notch.', 1], ['cornea', 'Cornea not clear both eyes.', 1], ['field', 'Order visual field both eyes.', 0], ['field', 'Order visual field right eye and MRI.', 1], ['cornea', 'Cornea scar right eye. Cornea scar right eye.', 1]]) eq(said(word, text), want, 'said today: ' + text);
   eq(said('cornea', 'Cornea clear both eyes.', note({ findings: { cornea_os: null } })), 1, 'one eye is empty: still said');
   // what cannot be done says what can

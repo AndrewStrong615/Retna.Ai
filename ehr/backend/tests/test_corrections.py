@@ -311,7 +311,7 @@ def test_instead_of_nothing_is_the_plain_return_visit():
     assert not rows("Return in 6 months, not 4.", n)      # there is no "4"
     n.findings.plan_text = "Return in 4 months."
     assert not rows("Return in 6 months instead.", n)      # the plan names one: which of the two counts is no plain question
-    for plan in ("Discharged to optometrist.", "Return as needed.", "No further visits."):
+    for plan in ("Discharged to optometrist.", "Return as needed.", "No further visits.", "Come back tomorrow."):
         n.findings.plan_text = plan
         assert not rows("Return in 6 months instead.", n)
 

@@ -46,7 +46,7 @@ const CANCELS = /^\W*(?:(?:no|sorry|actually|wait|oh|oops)\b[ ,.]*)*(?:never ?mi
 export const takenBack = (s: string) => CANCELS.test(flat(s));
 
 /** "Change the note for the next visit to check the pressure": about a note that is there already, no new one. doing.ts says what can be done. */
-export const OF_A_NOTE = /^\W*(?:please )?(?:change|edit|correct|update|delete|remove|cancel|erase|take back) (?:(?:the|my|his|her|their|this|that|our) )?(?:notes?|reminders?)\b[^.,;]*\bnext (?:visit|time)\b/i;
+export const OF_A_NOTE = /^\W*(?:please )?(?:change|edit|correct|update|delete|remove|cancel|erase|take back) (?:(?:the|my|his|her|their|this|that|our) )?(?:notes?|reminders?) (?:for|about|on) (?:(?:the|my|his|her|their) )?next (?:visit|time)\b/i;
 /** The words to keep, null when this is none of the known openings. */
 export function nextTime(sentence: string): string | null {
   const t = flat(sentence); if (OF_A_NOTE.test(t)) return null;
