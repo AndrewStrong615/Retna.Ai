@@ -117,7 +117,7 @@ export const gap = (i: number) => String.fromCharCode(0xe000 + i);
 const GAP = /[\ue000-\uf8ff]/, GAPS = /[\ue000-\uf8ff]/g;
 const SHORT = /(?:^|[\s(])(?:dr|mr|mrs|ms|st|vs|approx|[a-z](?:\.[a-z])+)$/i;
 /** Sentences. "Dr. Kim", "b.i.d. stopped" and "30.5" do not end one, a gap at the edge of one stands by itself. */
-function sentences(text: string): { s: string; raw: string }[] {
+export function sentences(text: string): { s: string; raw: string }[] {
   const out: string[] = []; let from = 0;
   for (const m of text.matchAll(/[.?!]+(?=[\s\ue000-\uf8ff]|$)/g)) { const next = text.slice(m.index + m[0].length).replace(GAPS, "").trimStart()[0] ?? ""; if (m[0] === "." && SHORT.test(text.slice(from, m.index)) && (/[a-z]/.test(next) || !/\.[a-z]$/i.test(text.slice(0, m.index))) && next) continue; out.push(text.slice(from, m.index + m[0].length)); from = m.index + m[0].length; }
   out.push(text.slice(from));
