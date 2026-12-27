@@ -4,6 +4,7 @@
 import { api, claim } from "@/lib/api";
 import { cannotBe, type Hours } from "@/lib/hours";
 import { contentOf, diffContent, type Content, type DraftBody } from "./drafts";
+import type { Then } from "./examBeside";
 import type { Note, Write } from "./model";
 import type { Over } from "./overTime";
 import { givenToday } from "./treatments";
@@ -79,7 +80,7 @@ export type Since = { title: string; notes: string[]; eyes: { eye: "OD" | "OS"; 
 export type Kind = { key: string; title: string; rows: { on: string | null; title: string; text: string }[]; more: number; none: string | null; notes: string[] };
 /** The answer in a line or a few (backend/app/short_answer.py). say: the same for the voice, "d:2026-11-07" = a date. today: this visit's own numbers belong beside it, `first`: before it. over: one box of the exam over the visits. open: what was found stays unfolded below. */
 export type Short = { lines: string[]; say: string[] | null; today: "iop" | "va" | "both" | null; eye: "OD" | "OS" | null; first: boolean; over: { title: string; rows: { on: string; eye: "OD" | "OS"; text: string; corrected: string }[] } | null; open: boolean };
-export type Look = { short?: Short | null; kind?: Kind | null; at_hand?: { problems: string[]; medicines: string[]; allergies: string[] } | null; since?: Since | null; last?: { asked: number; of: number } | null; worked?: Worked | null; may?: May | null; story?: Story | null; who?: Who | null; read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; partly: number; dropped: string[]; count: string | null; chart: Entry[];
+export type Look = { beside?: Then | null; short?: Short | null; kind?: Kind | null; at_hand?: { problems: string[]; medicines: string[]; allergies: string[] } | null; since?: Since | null; last?: { asked: number; of: number } | null; worked?: Worked | null; may?: May | null; story?: Story | null; who?: Who | null; read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; partly: number; dropped: string[]; count: string | null; chart: Entry[];
   visits: { on: string; encounter_id: string; lines: Entry[]; corrections: { on: string; text: string; marks: [number, number][] }[] }[]; more: { chart: number; visits: number }; searched: { visits: number; since: string | null; unsigned: string[] } };
 /** Where a question is asked: in an open visit, or (no encounter_id) on the patient's chart, beside a call, on a signed visit (backend/app/ask_chart.py). */
 export type Where = { encounter_id: string | null; patient_id: string };

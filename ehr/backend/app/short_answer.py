@@ -903,8 +903,8 @@ def _about(text: str, lines: list[str]) -> bool:
 
 def answer(question: str, chart: dict, today: dt.date, out: dict) -> dict | None:
     """{"lines": the answer, "say": clips or None, "today": which of today's own numbers the page adds (iop | va | both), of which "eye", "first": they come first, "over": {"title", "rows"}: one box over the visits, "open": what was found stays open below it}, or None: only what was found."""
-    if out.get("dropped") or out.get("who"):
-        return None                          # a limit nobody applied; and the card of the patient begins with a line of its own
+    if out.get("dropped") or out.get("who") or out.get("beside") and not out.get("since"):
+        return None                          # a limit nobody applied; the card of the patient begins with a line of its own, and so does the exam beside today's
     if re.search(r"^(?:is there |are there |do we have )?(?:any|how much|how many)\b.*\bleft\W*$|^(?:is|are|was|were) (?:the |her |his |my |that |this )?\w+(?: \w+)? right\W*$|(?:, | (?:that|this|it|all|is|am i|i'm) )right\W*$", question, I):
         return None                          # "she is on Eliquis, right?" is no eye
     q, c = _Q(question, out, today), _Chart(chart, today)

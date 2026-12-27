@@ -2,6 +2,8 @@
 // It shows what is written and concludes nothing. A box of a note is shown whole, and a corrected note with its corrections.
 import type { Entry, Kind, Look, May, Short, Since as Changed, Story as Told, StoryPart } from "@/lib/encounter/adapter";
 import { EyeTag } from "@/components/Imaging";
+import type { Then } from "@/lib/encounter/examBeside";
+import type { ReactNode } from "react";
 import { findNames } from "@/lib/speech/names";
 import { dateWords } from "@/lib/time";
 
@@ -84,10 +86,10 @@ type Now = (eye: "OD" | "OS", of: "iop" | "va" | "pupils" | "back") => string | 
 const list = (xs: string[]) => xs.map((x) => `“${x}”`).join(", ");
 
 /** `now` = this visit's numbers of an eye: in no signed note yet, so they are named and not counted. `above` = the question stands right above already. `outside` = asked on the chart or beside a call: there is no visit whose boxes could be empty. */
-export function Found({ asked, look: l, now, ask, chart, above, outside }: { asked: string; above?: boolean; outside?: boolean; look?: Look; chart: string[]; ask: (q: string) => void; now: Now }) {
+export function Found({ asked, look: l, now, ask, chart, above, outside, beside }: { asked: string; beside?: (then: Then, more: boolean) => ReactNode; above?: boolean; outside?: boolean; look?: Look; chart: string[]; ask: (q: string) => void; now: Now }) {
   if (!l) return <p className="muted">Looking for: {asked}</p>;
   const short = l.short, nothing = !l.chart.length && !l.visits.length, s = l.searched, [from, to] = l.period ?? [null, null];
-  const own = !!(l.story || l.who || l.since || l.last || l.kind), meant = own ? [] : findNames(asked, chart).filter((p) => !/^(?:summary|carriers?|compliance|compliant)$/i.test(p.heard) && !l.read_as.some((r) => p.heard.includes(r.said)));      // a drug the engine misheard: its name is offered, and only a press asks with it
+  const own = !!(l.beside || l.story || l.who || l.since || l.last || l.kind), meant = own ? [] : findNames(asked, chart).filter((p) => !/^(?:summary|carriers?|compliance|compliant)$/i.test(p.heard) && !l.read_as.some((r) => p.heard.includes(r.said)));      // a drug the engine misheard: its name is offered, and only a press asks with it
   /** The entries themselves: below the short answer they wait for a press. */
   const more = () => <>
       {l.story && <Story s={l.story} ask={ask} />}
@@ -118,6 +120,7 @@ export function Found({ asked, look: l, now, ask, chart, above, outside }: { ask
       {meant.map((p) => <p key={p.start} className="warn" data-testid="meant">“{p.heard}” may be a misheard drug. Ask with {p.options.map((o) => <button key={o} type="button" className="mini" onClick={() => ask(asked.slice(0, p.start) + o + asked.slice(p.end))}>{o}</button>)}</p>)}
       {l.read_as.map((r) => <p key={r.said} className="warn" data-testid="read-as">Read “{r.said}” as “{r.as}”.</p>)}
       {l.may && <MayHave m={l.may} ask={ask} />}
+      {l.beside && beside?.(l.beside, !!l.since)}
       {short?.over && <Boxes o={short.over} />}
       {short && !short.open && !outside && s.unsigned.length > 0 && <p className="small">Not counted: the unsigned visit{s.unsigned.length === 1 ? "" : "s"} of {s.unsigned.map(dateWords).join(", ")}.</p>}
       {short && !short.open ? <details key={asked} className="stands" data-testid="found-more"><summary>Show where this stands</summary>{more()}</details> : more()}

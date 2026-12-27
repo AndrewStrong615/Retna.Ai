@@ -469,3 +469,15 @@ def test_the_38_patients_of_the_clinic_day_come_back_unchanged():
         assert old.keys() == got.keys() | why, (v["name"], old.keys() - got.keys() - why)
         held, offers, beside = held + len(old), offers + len(got), beside + bool(all_["rest"])
     assert held > 200 and offers >= 185 and beside <= 7, (held, offers, beside)
+
+
+def test_the_closed_line_and_the_question_name_the_same_corrections(env, h):  # noqa: F811
+    """The last exam of the visit page and app/exam_beside.py: an answer to the biller is no correction of the exam, a newer visit without an exam may hold one."""
+    pid, first = last_time(env, h)
+    later = last_time(env, h, {}, pid=pid, day="2026-12-01")[1]
+    with psycopg.connect(env["owner"], autocommit=True) as conn:
+        for n, (e, c) in enumerate(((first, {"text": "Yes, that is right.", "billing_codes": ["92014"]}), (first, {"text": "Lens was 1+."}), (later, {"text": "The macula was dry."}))):
+            conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content) SELECT clinic_id, encounter_id, %s, 'amendment', '', %s FROM encounters WHERE encounter_id = %s", (91 + n, json.dumps(c), e))
+    eid = comes_back(env, h, pid)[0]
+    exam = env["client"].get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["last_exam"]
+    assert exam["encounter_id"] == str(first) and exam["amended"] == ["Lens was 1+.", "Visit of 2026-12-01: The macula was dry."]
