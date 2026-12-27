@@ -3,7 +3,7 @@
 // It reads what the page has already, writes nothing and signs nothing. The dictation hands every finished passage to `take` before it is written down.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceTime, KINDS, when } from "@/components/Imaging";
-import { claim, DEMO, errText } from "@/lib/api";
+import { api, claim, DEMO, errText, leaveTo } from "@/lib/api";
 import { askBeforeLeaving, dialogOpen } from "@/lib/keys";
 import { getImaging, lookUp, overTime, type Look } from "@/lib/encounter/adapter";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
@@ -18,6 +18,7 @@ import { findingIn, heard, joined, otherEye } from "./press";
 import { scansFor, type Scan } from "./records";
 import { reminder } from "./remind";
 import { isInjection, type Given } from "../encounter/treatments";
+import { askClinic, clinicAsk, type Clinic, type ClinicAsk } from "./clinic";
 import { useKept } from "./useKept";
 import { useListening } from "./useListening";
 import { known, Voice, type Playing } from "./voice";
@@ -30,7 +31,7 @@ export const modeOf = (): Mode => { try { const m = localStorage.getItem(key());
 export type Asked = { id: number; words: string; what: Ask["what"]; lines: string[]; back?: boolean; pressed?: boolean; voice?: boolean };
 /** What stays in the text, and why the page speaks of it. q: it can still be answered, and then comes out of the text. */
 export type Left = { words: string; why: "unknown" | "went on" | "part" | "value" | "answered" | "eye" | "hand"; q?: Found; also?: string[] } | null;
-export type Sheet = { show: NonNullable<Answer["show"]> | "found"; eye: "OD" | "OS" | null; scans?: Scan[]; err?: string; asked?: string; look?: Look; over?: Over } | null;
+export type Sheet = { show: NonNullable<Answer["show"]> | "found" | "clinic"; eye: "OD" | "OS" | null; clinic?: Clinic; n?: number; scans?: Scan[]; err?: string; asked?: string; look?: Look; over?: Over } | null;
 /** What can be turned to the patient: their own numbers and pictures. Notes, lists and answers are the doctor's. */
 export function notFaced(s: Sheet, enc: any): string | null {
   if (!enc?.encounter_id) return "The page for the patient opens in their visit.";      // on the chart or beside a phone call nobody sits there
@@ -47,6 +48,14 @@ export type Assist = { on: () => boolean; take: (text: string, waits: boolean, f
 /** What "and the left eye?" may mean, and how that is written when the question becomes a label ("20 today." came behind it). */
 const SIDED: Partial<Record<Ask["what"], string>> = { pressure: "last pressure", highest: "highest pressure", target: "target pressure", vision: "last vision", injection: "last injection", before: "injection check", thickness: "corneal thickness", pressures: "pressure history", visions: "vision history", oct: "last OCT", photo: "last photo", field: "last visual field" };
 const ELSEWHERE = "That belongs to an open visit. Nothing was written or ordered here.";
+/** A question about the doctor's own day (clinic.ts), typed where no visit is open. Null: about this patient, answered as ever. */
+export function forClinic(words: string): ClinicAsk | null {
+  const t = bare(words); if (instructions(t).does.length || cannot(t)) return null;
+  const { asks, rest } = heard(words.trim(), false); return !rest.trim() && asks.length < 2 && (!asks.length || (asks[0].what === "free" && !asks[0].ask)) ? clinicAsk(t) : null;
+}
+export const lookAtClinic = (ask: ClinicAsk, here: string | null, page = false) => askClinic(ask, (path) => api(path), { me: claim("sub") ?? "", here, page, demo: DEMO });
+/** Typed, "next patient" and "open the schedule" are done at once, by the page's own way of leaving. Said or pressed, they wait for a press: a misheard word must not leave a patient. */
+export const goesBy = (ask: ClinicAsk, c: Clinic) => ((ask.go || ask.kind === "page") && c.by && c.go) || null;
 const LOOKING = "Looking for it…", HERE: Ask["what"][] = ["remind", "today", "missing"];      // HERE: about the visit on the screen, so not asked on the chart (AskChart.tsx)
 const EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes", NA: "eye not recorded" };
 /** What the look-up found, in one line. "Nothing" is said of the words, never of the patient. */
@@ -120,7 +129,16 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
       return [`Reminder: “${keep.text}”.${keep.timed ? " It does not ring at a time or come back on another day: for that, please put it into the plan." : ""} It stands below the dictation and in the signing window until you press Done, also after you have left this visit, for a day at most. It is not part of the note.`];
     }
     if (q.what === "free") {      // any other question: the entries of this record that hold its words
-      const mine = seq.current, asked = bare(q.words);
+      const mine = seq.current, asked = bare(q.words), clinic = q.ask || ownOnly.current ? null : clinicAsk(asked);
+      if (clinic) {      // about the doctor's day, not about this patient: from the clinic's lists. Only the count is said here, the names stand behind a press (Clinic.tsx)
+        if (!w.enc.encounter_id) { drop(); setSheet(null); return ["That is a question about the clinic. Please ask it by itself."]; }
+        const byHand = typing.current; setSheet({ show: "clinic", eye: null, asked, n: id });
+        lookAtClinic(clinic, w.enc.encounter_id).then((c) => {
+          if (seq.current !== mine) return; setSheet({ show: "clinic", eye: null, asked, n: id, clinic: c }); change(id, [c.line]); speak([c.kind === "none" ? "look" : "on_screen"], fresh);
+          const to = byHand && goesBy(clinic, c); if (to) leaveTo(to);
+        }).catch((x) => { if (seq.current === mine) { setSheet({ show: "clinic", eye: null, asked, n: id, err: errText(x) }); change(id, ["Could not be looked up."]); speak(["look"], fresh); } });
+        return [LOOKING];
+      }
       setSheet({ show: "found", eye: null, asked }); if (/\b(?:remind me|reminder)\b/i.test(q.words)) setNote((n) => [n, "This was looked up, nothing was kept. For a reminder say “Remind me to ...”."].filter(Boolean).join(" "));
       lookUp(w.enc, q.ask ?? asked).then((look) => {
         if (seq.current !== mine) return;
@@ -224,7 +242,9 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     drop(); setSheet(null); setAsked((a) => [...a, { id: ++ids.current, words: t, what: "free", lines: [!now.current.w.enc?.encounter_id && no.includes("ready to add") ? ELSEWHERE : no], pressed: true }]); return true;
   };
   /** Typed into the box: a wording that is known is answered at once, everything else is looked up. The doctor sits at the screen, so nothing is said aloud. */
-  const type = (words: string) => {
+  const typing = useRef(false), ownOnly = useRef(false);      // while a typed question is answered; "Search this patient's record instead"
+  const type = (words: string, own = false) => { typing.current = true; ownOnly.current = own; try { typed(words); } finally { typing.current = ownOnly.current = false; } };
+  const typed = (words: string) => {
     const t = words.trim(); if (!t || !now.current.can) return;
     setLeft((l) => (l?.why === "hand" ? l : null)); if (!muted.current) setNote("");      // what was said about the question before does not belong under this one; its words are in the text
     const { does, rest } = instructions(bare(t));
