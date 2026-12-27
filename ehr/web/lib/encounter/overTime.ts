@@ -37,6 +37,7 @@ export function lately(over: Over, eyes: ("OD" | "OS")[], of: Measure, most = 4)
 }
 /** Today's own numbers in one line; no signed note holds them yet. */
 export function todaysLine(enc: any, noted: Record<string, unknown> | null, of: "iop" | "va" | "both", eye: "OD" | "OS" | null = null): string {
+  if (!enc.encounter_id) return "";      // asked on the chart or beside a call: there is no visit of today on the screen (AskChart.tsx names the unsigned ones)
   const eyes = (eye ? [eye] : (["OD", "OS"] as const)).map((e) => { const v = todays(enc.findings, noted, e, String(enc.date_of_service).slice(0, 10), enc.encounter_id);
     const tech = (k: Kind) => (v?.intake?.[k] ? ` (technician: ${v.intake[k]})` : "");
     const said = v ? [of !== "iop" && v.va_cc && `vision ${v.va_cc}${tech("va_cc")}`, of !== "iop" && v.va_sc && `vision without correction ${v.va_sc}${tech("va_sc")}`, of !== "va" && v.iop && `${of === "both" ? "pressure " : ""}${v.iop}${tech("iop")}`].filter(Boolean) : [];

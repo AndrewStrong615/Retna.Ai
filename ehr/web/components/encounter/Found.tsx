@@ -119,7 +119,7 @@ export function Found({ asked, look: l, now, ask, chart, above, outside }: { ask
       {l.read_as.map((r) => <p key={r.said} className="warn" data-testid="read-as">Read “{r.said}” as “{r.as}”.</p>)}
       {l.may && <MayHave m={l.may} ask={ask} />}
       {short?.over && <Boxes o={short.over} />}
-      {short && !short.open && s.unsigned.length > 0 && <p className="small">Not counted: the unsigned visit{s.unsigned.length === 1 ? "" : "s"} of {s.unsigned.map(dateWords).join(", ")}.</p>}
+      {short && !short.open && !outside && s.unsigned.length > 0 && <p className="small">Not counted: the unsigned visit{s.unsigned.length === 1 ? "" : "s"} of {s.unsigned.map(dateWords).join(", ")}.</p>}
       {short && !short.open ? <details key={asked} className="stands" data-testid="found-more"><summary>Show where this stands</summary>{more()}</details> : more()}
     </div>);
 }

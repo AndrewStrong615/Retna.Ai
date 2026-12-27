@@ -150,7 +150,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
         if (seq.current !== mine) return;
         const n = Math.max(...(eye ? [eye] : (["OD", "OS"] as const)).map((e) => over[e].visits.filter((v) => (show === "pressures" ? v.iop : v.va_cc || v.va_sc)).length));
         setSheet({ show, eye, over }); const no = q.patient && (n ? face({ show, eye, over }) : null); const { w } = now.current, of: Measure = show === "pressures" ? "iop" : "va", last = doubt || unsure(w.enc) ? null : lately(over, eye ? [eye] : ["OD", "OS"], of), say = !q.patient && last?.say && shortClips(last.say, w.enc.date_of_service);
-        change(id, [...a.lines, ...(last ? [last.line, todaysLine(w.enc, w.note?.findings ?? null, of, eye)] : [n ? `On the screen: measured at ${n} signed visit${n === 1 ? "" : "s"}.` : "Nothing was measured at a signed visit."]), ...(no ? [no] : [])]); speak(doubt || !n ? ["look"] : say && known(say) ? say : ["on_screen"], fresh);
+        change(id, [...a.lines, ...(last ? [last.line, todaysLine(w.enc, w.note?.findings ?? null, of, eye)].filter(Boolean) : [n ? `On the screen: measured at ${n} signed visit${n === 1 ? "" : "s"}.` : "Nothing was measured at a signed visit."]), ...(no ? [no] : [])]); speak(doubt || !n ? ["look"] : say && known(say) ? say : ["on_screen"], fresh);
       }).catch((x) => { if (seq.current === mine) { setSheet({ show, eye, err: errText(x) }); change(id, ["Could not be loaded."]); speak(["look"], fresh); } });
       return [...a.lines, LOOKING];
     }
