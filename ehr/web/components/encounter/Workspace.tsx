@@ -135,7 +135,7 @@ function Inner({ id }: { id: string }) {
   const fixes = w.open && w.note && !ambientOn && <Corrections w={w} off={dict.pending ? live ? "You are dictating. Stop, then press." : "Your last words are still being written down." : phase === "processing" || w.sign.status === "submitting" || unclear} />;
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
-      <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onAdd={addWords} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} panel={joined} />{!joined && fixes}</>;
+      <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} panel={joined} />{!joined && fixes}</>;
   const side = w.open && (joined ? draft || amb.phase !== "off" : w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const review = <NoteReview w={w} writing={writing} setWriting={setWriting} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;

@@ -5,7 +5,7 @@
 //  2. typed and asked by a press at the assistant: the same row; "Leave the note as it is"; "undo that"; what is no whole known correction is what it was before;
 //  3. two that fit are two rows; a row nobody pressed holds nothing back;
 //  4. the five questions of the audit are answered from today's note first, and "no entry holds" never stands above words of today.
-//  5. a new note made after corrections (backend/app/kept.py) holds them: nothing old comes back without a question, up to the signed record;
+//  5. a new note made after corrections (backend/app/additions.py, keep) holds them: nothing old comes back without a question, up to the signed record;
 //  6. words added later that name the old value ask with both values, the press decides, and "Take it out" answers the question about the order it takes out.
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=correct_note_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
@@ -109,25 +109,23 @@ const WORDS = 'Cornea clear both eyes. Optic nerve right eye 0.7. Optic nerve le
     a = await today('What is left before I can sign?'); const open = await items(); check((!open.length && /Nothing known|diagnosis/i.test(a)) || /to resolve before signing/.test(a), 'the same list as the bar: ' + a); await shot('today-open');
     a = await today('Any drusen?'); check(await t('answer-today').count() === 0 || /^In today’s note, macula, left eye: drusen/.test(a), 'words no signed entry holds: today first: ' + a);
 
-    // ---- 5. the note is made again after corrections (backend/app/kept.py): sessions f2 and i of the audit
+    // ---- 5. the note is made again after corrections (backend/app/additions.py, keep): sessions f2 and i of the audit
     const begin = async (words) => { E = await visit(); await page.goto(`${WEB}/visit?id=${E}`); await t('dictation').waitFor(); await box.fill(words); await t('structure').click(); await t('note').waitFor(); await page.waitForTimeout(1200); };
     const press = async (words, done) => { await tell(words); await row.first().waitFor(); await row.first().getByTestId('fix-press').click(); await until(async () => copy() && done(copy()), words); await saved(); };
-    const remake = async () => { const n = notes(); await inMenuOrBar(); await t('confirm-restructure').waitFor(); const said = await t('your-changes').innerText(); await shot('again-asks'); await t('confirm-restructure').click(); await until(() => notes() === n + 1, 'a new note'); await page.waitForTimeout(1200); return said.replace(/\s+/g, ' '); };
+    const remake = async () => { const n = notes(); await inMenuOrBar(); await until(() => notes() === n + 1, 'a new note'); await page.waitForTimeout(1200); check(await page.locator('[role=alertdialog]').count() === 0, 'no warning: nothing is replaced'); };
     const inMenuOrBar = async () => { if (await t('more-again').count()) await t('more-again').click(); else { await box.click(); await t('structure').click(); } };
     const drops = () => (copy().medications ?? []).map((m) => `${m.name} ${m.eye}`).join('; ');
     const VISIT = 'Cornea clear both eyes. Macula flat both eyes. Assessment: primary open angle glaucoma both eyes, mild, stable. Plan: observe. Start timolol 0.5% twice daily both eyes. Order OCT optic nerve both eyes. Order visual field both eyes. Return in 4 months.';
     await begin(VISIT);
     await press('Timolol left eye only', (c) => c.medications[0]?.eye === 'OS'); await press('Take out the visual field', (c) => c.orders.length === 1); await press('Return in 6 months instead', (c) => /6 months/.test(c.follow_up));
-    await lost('Pupils round and reactive both eyes.'); let said = await remake();
-    check(/timolol/.test(said) && /left eye/.test(said) && /visual field/i.test(said) && /6 months/.test(said) && /keeps these/.test(said), 'the warning names every change and says that they stay: ' + said);
+    await lost('Pupils round and reactive both eyes.'); await remake();
     check(/timolol[^;]* OS$/.test(drops()) && !/visual field/i.test(JSON.stringify(copy().orders)) && copy().orders.length === 1 && /6 months/.test(copy().follow_up) && /round/.test(JSON.stringify(copy().findings)), 'made again: left eye, no visual field, 6 months, and the new finding: ' + drops() + ' | ' + copy().follow_up);
     check(!/4 months|visual field/i.test(copy().findings.plan_text ?? ''), 'and no old value in the plan: ' + copy().findings.plan_text); await shot('again-kept');
     // words that name the old eye again: one question, and it holds the signature
     await lost('Timolol both eyes twice daily.'); await remake();
-    const q = page.locator('[data-testid=review-item][data-open=true]', { hasText: 'You had ' }); await q.first().waitFor(); check(await q.count() === 1 && /timolol[^"]*left eye/.test(await q.innerText()) && /Put it back/.test(await q.innerText()), 'the drug said again with the other eye: one question, about the drug alone: ' + (await q.innerText()).replace(/\s+/g, ' ')); await shot('again-question');
+    const q = page.locator('[data-testid=review-item][data-open=true]', { hasText: /timolol/i }); await q.first().waitFor(); check(/timolol[^;]* OS$/.test(drops()), 'the drug said again with the other eye: mine stands, and it is asked about: ' + (await q.allInnerTexts()).join(' || ').replace(/\s+/g, ' ').slice(0, 500)); await shot('again-question');
     check(!await t('review-sign').isVisible().catch(() => false) || await t('review-sign').isDisabled(), 'and nothing is signed over it');
-    await q.locator('button:has-text("Put it back")').click(); await until(() => /timolol[^;]* OS$/.test(drops()), 'my change stands again: ' + drops()); await saved();
-    for (let i = 0; i < 20 && (await items()).length; i++) { const it = page.locator('[data-testid=review-item][data-open=true]').first(); console.log('    still asked: ' + (await it.innerText()).replace(/\s+/g, ' ').slice(0, 200)); check(!/visual field|4 months/i.test(await it.innerText()), 'not about what was corrected'); await it.locator('button:has-text("Confirm"), button:has-text("Keep"), button:has-text("Leave it out")').first().click(); await page.waitForTimeout(700); }
+    for (let i = 0; i < 20 && (await items()).length; i++) { const it = page.locator('[data-testid=review-item][data-open=true]').first(); console.log('    still asked: ' + (await it.innerText()).replace(/\s+/g, ' ').slice(0, 200)); check(!/visual field|4 months/i.test(await it.innerText()), 'not about what was corrected'); await it.locator('button:has-text("Confirm"), button:has-text("Keep"), button:has-text("Leave it out"), button:has-text("The note is right")').first().click(); await page.waitForTimeout(700); }
     await t('dx-offer').first().click(); await page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-sign]'); return b && !b.disabled; }); await t('review-sign').click(); await pressSign(page); await t('signed-note').waitFor();
     check(psql(`SELECT string_agg(name || ' ' || eye, '; ') FROM medications WHERE encounter_id = '${E}'`).match(/timolol/gi).length === 1 && / OS$/.test(psql(`SELECT string_agg(name || ' ' || eye, '; ') FROM medications WHERE encounter_id = '${E}'`)), 'signed: timolol, left eye');
     check(psql(`SELECT count(*) FROM tasks WHERE encounter_id = '${E}' AND title ILIKE '%visual field%'`) === '0', 'no visual field is ordered');

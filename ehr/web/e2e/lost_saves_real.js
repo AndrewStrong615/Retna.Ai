@@ -258,8 +258,8 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
       const copy = () => psql(`SELECT content->'findings'->>'cornea_od' FROM physician_drafts WHERE encounter_id = '${E}' ORDER BY revision DESC LIMIT 1`);
       for (let i = 0; i < 60 && copy() !== mine; i++) await sleep(250);
       const h = await req.allHeaders(), r = await fetch(req.url(), { method: 'POST', headers: { 'content-type': 'application/json', authorization: h.authorization, 'x-aetheris-save': h['x-aetheris-save'] }, body: req.postData() });
-      if (!r.ok) throw new Error('the slow request: ' + r.status); page.found(); await t('conflict').waitFor({ timeout: 40000 });
-      check(await cornea.inputValue() === mine && copy() === mine, 'words written after a lost note are not replaced when that note arrives after all: the page asks', `on file: ${copy()}\n${await page.says()}`);
+      const made = psql(`SELECT count(*) FROM notes WHERE encounter_id = '${E}' AND kind = 'ai_draft'`); page.found(); await sleep(16000);      // the look for other windows has run once more
+      check(r.status === 409 && made === '1' && await cornea.inputValue() === mine && copy() === mine, 'words written after a lost note are not replaced when that note arrives after all: the server makes none from the older note', `on file: ${copy()}\n${await page.says()}`);
       await page.context().close();
     },
   });

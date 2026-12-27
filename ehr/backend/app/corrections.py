@@ -429,11 +429,14 @@ def _swap_eye(p: str, eye: str) -> str | None:
 
 
 # ---------- the forms ----------
+_NO_VISIT = re.compile(r"\b(?:discharg\w*|released?|as needed|prn|no (?:further|more|routine|need)|only if|elsewhere|transfer\w*)\b", re.I)      # a plan that wants no visit here: which of the two counts is no plain question
+
+
 def _follow_up(s: str, note, plan: _Plan) -> list[dict]:
     m = next((m for rx in _FOLLOW if (m := rx.fullmatch(s))), None)
     had = (note.follow_up or "").strip()
     found = list(_IV.finditer(had))
-    if m and not had and not m["old"] and not any(scribe.FOLLOW.search(x[3]) or _IV.search(x[3]) for x in plan.sentences):      # nothing to replace: it is the plain return visit
+    if m and not had and not m["old"] and not any(scribe.FOLLOW.search(x[3]) or _IV.search(x[3]) or _NO_VISIT.search(x[3]) for x in plan.sentences):      # nothing to replace: it is the plain return visit
         said = f"Return in {m['new']}"
         return [_row("Follow-up", "", said, {"follow_up": said}, settles=["follow_up"])] if len(returns.return_days(said, None)) == 1 else []
     if not m or len(found) != 1:

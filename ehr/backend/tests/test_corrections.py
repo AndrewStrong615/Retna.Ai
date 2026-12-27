@@ -287,7 +287,7 @@ def test_advice_is_no_cancelled_test(words, out):
     assert bool(sr.TAKES_OUT.fullmatch(words)) is out
 
 
-@pytest.mark.parametrize("first", ["additions", "physician_drafts", "corrections", "kept", "main"])
+@pytest.mark.parametrize("first", ["additions", "physician_drafts", "corrections", "main"])
 def test_whichever_module_is_loaded_first(first):
     """The public demo loads additions.py first; an import circle here took the whole demo down."""
     import subprocess
@@ -311,6 +311,9 @@ def test_instead_of_nothing_is_the_plain_return_visit():
     assert not rows("Return in 6 months, not 4.", n)      # there is no "4"
     n.findings.plan_text = "Return in 4 months."
     assert not rows("Return in 6 months instead.", n)      # the plan names one: which of the two counts is no plain question
+    for plan in ("Discharged to optometrist.", "Return as needed.", "No further visits."):
+        n.findings.plan_text = plan
+        assert not rows("Return in 6 months instead.", n)
 
 
 @pytest.mark.parametrize("title, eye, stays, settles", [("OCT of the macula", "OD", ["Visual field"], ["orders[oct]~oct macula~visual field"]), ("Refer to retina", "NA", ["Refer to cornea"], ["orders[referral]~retina~cornea"]), ("Order visual field both eyes", "OU", [], ["orders[visual field]~visual field~"])])

@@ -1121,7 +1121,7 @@ def urgent_noted(encounter_id: UUID, body: UrgentNoted, user=Depends(auth.curren
 class Dictation(BaseModel):
     transcript: str = Field(min_length=1, max_length=20000)
     told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)     # sentences in it that were pressed at the visit assistant: their rows are filed as they were shown
-    working_revision: int | None = Field(None, ge=1)     # the saved note this one replaces, as the page shows it: its corrections are kept (kept.py). None = there is none
+    working_revision: int | None = Field(None, ge=1)     # the saved note this one replaces, as the page shows it: its corrections are kept (additions.keep). None = there is none
 
 
 def _own_open_encounter(conn, encounter_id, user, lock=True, or_gone=False):
@@ -1190,7 +1190,6 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     provisional=true (while the physician is still talking): the draft is returned for display only, marked
     provisional, and nothing is stored, so it can never be signed. Otherwise it is stored as a note version with the
     original dictation; no clinical field changes until /sign."""
-    from . import kept      # it needs additions.py, which needs this module
     all_written(body.transcript)
     e = _own_open_encounter(conn, encounter_id, user, lock=False)   # no lock across the (slow) AI call: see below
     baseline = scribe_input(conn, e)
@@ -1198,7 +1197,9 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     if old := physician_drafts._latest_ai(conn, encounter_id):
         wd = physician_drafts._latest_rev(conn, encounter_id)
         if body.working_revision and not provisional:
-            kept.replaces(old, wd, body.working_revision)
+            from . import additions      # it needs this module
+            if kept := additions.keep(conn, e, user, body.transcript, body.working_revision, baseline):
+                return {"baseline": baseline, "provisional": False, **kept.pop("draft"), "kept": kept}
         said, told = told_mod.again(said, told, old["transcript"], old["content"], wd["content"] if wd and wd["source_draft_version"] == old["version"] else None)
     t0 = time.perf_counter()
     while True:      # a pressed sentence whose row does not go with the rest of the note is read like any other sentence after all
@@ -1219,15 +1220,12 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     # again: the visit may have been signed while the model was working; the version is numbered under the lock.
     now = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone()
     _not_closed(now)
-    again = kept.Again(conn, e, body, masked_words=lambda t: deid.mask(t, e["first_name"], e["last_name"], e["dob"]), result=result, out=out) if old and body.working_revision else None
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s",
                            (encounter_id,)).fetchone()["v"]
     row = conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
                        "VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s) RETURNING version, transcript, content, created_at",
                        (encounter_id, version, text, Jsonb(out), scribe.label(), user["sub"])).fetchone()
     spoken_words.in_a_note(conn, encounter_id, body.transcript)
-    if again:
-        now_reads.update(again.save(row, user))
     return {"sent_to_llm": masked, "baseline": baseline, "provisional": False, "draft_version": version, **out, **now_reads}
 
 

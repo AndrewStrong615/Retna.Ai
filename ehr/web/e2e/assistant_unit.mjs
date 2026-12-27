@@ -6,7 +6,7 @@ import { allPassed, asksIn, bare, endsAsking, eyeAlone, freely, hangs, other, pa
 import { asDictated, cannot, doing, instructions, noted, onlyEye, spokenTo, stillAsks, withEye } from '../lib/assistant/doing.ts';
 import { judge, norm, own } from '../lib/assistant/own.ts';
 import { flat as planKey, ownIn, ownPlan } from '../lib/assistant/ownPlans.ts';
-import { notPutBack, toldSays, useNew, yourChanges } from '../lib/encounter/model.ts';
+import { notPutBack, toldSays, useNew } from '../lib/encounter/model.ts';
 import { ended, gap, heard, joined, otherEye } from '../lib/assistant/press.ts';
 import { mixed, nextTime, plain } from '../lib/assistant/next.ts';
 import { scansFor } from '../lib/assistant/records.ts';
@@ -715,14 +715,10 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
 // ---- a correction must not be lost, and nothing untrue is said beside it (cycle 23)
 { const code = { code: '92014', description: 'visit', modifiers: [] }, note = (x = {}) => ({ findings: { assessment_text: 'POAG both eyes.', plan_text: 'Start timolol twice a day both eyes.', optic_nerve_od: '0.7', optic_nerve_os: '0.6', cornea_od: 'clear', cornea_os: 'clear', ...x.findings }, medications: x.medications ?? [{ name: 'timolol', eye: 'OU', sig: 'twice a day' }],
     orders: x.orders ?? [{ kind: 'imaging', title: 'Visual field', eye: 'OU' }], follow_up: x.follow_up === undefined ? 'Return in 4 months' : x.follow_up, billing: { visit_code: code, icd10_codes: [], procedures: [], diagnostics: [] }, evidence: [] }), base = note();
-  eq(yourChanges(base, base), [], 'nothing was changed');
-  eq(yourChanges(note({ ...base, orders: base.orders.map((o) => Object.fromEntries(Object.entries(o).reverse())), medications: base.medications.map((o) => Object.fromEntries(Object.entries(o).reverse())) }), base), [], 'nor when the database gives the fields in another order');
-  eq(yourChanges(note({ medications: [{ name: 'timolol', eye: 'OS', sig: 'twice a day' }], orders: [], follow_up: 'Return in 6 months' }), base), ['timolol, left eye', 'no Visual field, both eyes', 'Return in 6 months'], 'the warning names each change');
-  eq(yourChanges(note({ medications: [{ name: 'timolol', eye: 'OU', sig: 'once a day' }], follow_up: null, findings: { cornea_od: 'scar', plan_text: 'x' } }), base), ['timolol, both eyes: once a day', 'no return visit', 'the plan', 'cornea right eye'], 'and the others');
-  // the answers to "You had changed this" (kept.py): the physician's value, or the line out again
-  const left = { ...base.medications[0], eye: 'OS' }; eq(useNew(base, { item: ['', ''], list: 'medications', old: base.medications[0], new: left, kept: true, message: '', was: '', say: '' }).medications, [left], 'use my change');
-  eq(useNew(base, { item: ['', ''], list: 'orders', old: base.orders[0], new: null, kept: true, message: '', was: '', say: '' }).orders, [], 'taken out again'); eq(useNew(base, { item: ['', ''], field: 'follow_up', old: 'x', new: null, kept: true, message: '', was: '', say: '' }).follow_up, null, 'the return visit too');
-  const gone = { item: ['', ''], field: 'plan_text', old: null, new: null, gone: 'Start timolol.', kept: true, message: '', was: '', say: 'Start timolol left eye.' }, one = useNew(base, gone); eq(one.findings.plan_text, 'Start timolol twice a day both eyes. Start timolol left eye.', 'a changed sentence of the plan stands behind it'); eq(useNew(one, gone), null, 'once');
+  // "Use" finds the old line in whatever order the database gives its fields back
+  const swapped = Object.fromEntries(Object.entries(base.medications[0]).reverse()), left = { ...base.medications[0], eye: 'OS' }; eq(useNew(base, { item: ['', ''], list: 'medications', old: swapped, new: left, message: '', was: '', say: '' }).medications, [left], 'the line is found in any order of its fields');
+  for (const t of ['Remove the sutures and note the pressure next visit', 'Remove the follow up suture']) eq(/next visit is ended|return visit was not/.test(cannot(t) ?? ''), false, 'no line about something else: ' + t);
+  eq([/next visit is ended/.test(cannot('Delete the note for the next visit') ?? ''), /return visit was not/.test(cannot('Cancel the follow-up visit') ?? '')], [true, true], 'and the right ones');
   // "Take it out" answers the question about that same order, and no other
   const q = (words, field = 'orders[oct]') => ({ item_id: words, field, message: `Oct: an order was dictated (${words}) but is not in the draft`, code: 'not_in_draft', blocking: true, kind: 'uncertain', actions: ['confirm', 'correct'] }), fix = { was: 'OCT of the macula, right eye', settles: ['orders[oct]~oct macula~visual field'] };
   for (const [words, want, why] of [['"Plan: order OCT of the macula right eye."', true, 'its own words'], ['"Order OCT macula and visual field right eye."', true, 'with an order that stays'], ['"Order OCT macula right eye and OCT nerve right eye."', false, 'another test in the same words'], ['"Order OCT macula left eye."', false, 'the other eye'],

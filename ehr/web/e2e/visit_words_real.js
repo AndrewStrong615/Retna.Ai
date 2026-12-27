@@ -127,15 +127,13 @@ async function apiLogin(seeded) {
     await page.waitForFunction(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
     await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await page.waitForTimeout(500);
     let v = drafts();
-    check(await again() === 1 && drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'opened again, "make the note again" asks before it replaces the correction');
-    if (isNew) {      // the new screen says what was changed, and a new note keeps it; the old one still replaces it, after its warning
-      check(/You changed: the assessment\. A new note keeps this/.test(await page.getByTestId('your-changes').innerText()), 'it names what was changed and says that it stays');
-      await page.click('button:has-text("Keep this note")'); check(await page.getByTestId('confirm-restructure').count() === 0 && drafts() === v, '"Keep this note": nothing happens');
-      check(await again() === 1, 'asked again'); await page.getByTestId('confirm-restructure').click();
+    if (isNew) {      // the new screen keeps the correction, so there is nothing to ask; the old one still replaces it, after its warning
+      check(await again() === 0, 'opened again, "make the note again" needs no warning'); await page.locator('text=your note stays as it is').waitFor();
+      check(drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'nothing new was said: the corrected note stays as it is');
+      await box.fill('Vitreous clear OU. ' + await box.inputValue()); await make.click();
       for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
-      await signable(); check(drafts() === v + 1 && await assessment.inputValue() === 'cataract OU, my own words', 'made again: the correction stands in the new note');
-      await page.waitForTimeout(400); v = drafts();
-    }
+      await signable(); check(drafts() === v + 1 && await assessment.inputValue() === 'cataract OU, my own words' && /clear/.test(psql(`SELECT content->'findings'->>'vitreous_od' FROM physician_drafts WHERE encounter_id = '${E}' ORDER BY revision DESC LIMIT 1`)), 'made again: the correction and the new finding stand in it'); check(await page.locator('text=your note stays as it is').count() === 0, 'and the line about nothing new is gone');
+    } else check(await again() === 1 && drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'opened again, "make the note again" asks before it replaces the correction');
     await assessment.fill(before); saved(before);
     v = drafts(); check(await again() === 0, 'nothing corrected: it does not ask');
     for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);

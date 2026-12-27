@@ -1,242 +1,162 @@
-"""The note is made again (app/kept.py): what the physician had corrected comes back by itself, or it is one blocking question. Never the old value in silence.
-First the comparison alone, then POST /encounters/{id}/process on a real PostgreSQL. Synthetic patients only."""
+"""The note is made again (additions.keep): what the physician corrected stays as it stands, and only words that are new or were changed are read. An old value never comes back in silence.
+First the comparison alone, with drafts that say old things in other words, then POST /encounters/{id}/process on a real PostgreSQL. Synthetic patients only."""
 import os
 import random
+from uuid import uuid4
 
 import pytest
 
 from app import additions as A
-from app import kept, scribe
 from app import physician_drafts as pd
-from app import told as T
+from app import scribe
 from tests.test_integrity import h, new_visit, owner_rows, sign  # noqa: F401
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
-from tests.test_physician_drafts import content, save, url
+from tests.test_physician_drafts import HEDGED, content, save, url
 
 BASE = ("Cornea OU clear. Lens OS 2+ NS. Macula OD drusen. Start timolol OU twice daily. Assessment: cataract OS. "
         "Plan: observe. Order OCT macula OU. Return in 4 months.")
 MORE = "Vitreous clear both eyes."
+LISTS = {"medications": lambda c: c["medications"], "orders": lambda c: c["orders"], "icd10_codes": lambda c: c["billing"]["icd10_codes"], "procedures": lambda c: c["billing"]["procedures"]}
 
 
-def draft(text, told=()):
-    ai = scribe.structure(text, {})
-    ai.review = scribe.review(ai, text, {})
-    return T.file(ai, list(told))
+# ---------- which words are read ----------
+
+@pytest.mark.parametrize("now, want", [
+    (BASE, ("", [])),
+    (BASE.replace(". ", ".\n"), ("", [])),                                                          # other line breaks
+    (f"{BASE}\n{MORE}", (MORE, [])),
+    (f"{BASE} Cornea OU clear.", ("Cornea OU clear.", [])),                                          # said twice is said again
+    (BASE.replace("clear.", "clear"), ("Cornea OU clear Lens OS 2+ NS.", ["Cornea OU clear.", "Lens OS 2+ NS."])),
+    (BASE.replace("OU twice", "OS twice"), ("Start timolol OS twice daily.", ["Start timolol OU twice daily."])),
+    (BASE.replace(" Macula OD drusen.", ""), ("", ["Macula OD drusen."])),
+    (f"{MORE} {BASE}", (MORE, [])),
+])
+def test_only_new_and_changed_sentences_are_read(now, want):
+    assert A.changed_words(now, BASE) == want
 
 
-def again(edit, more=MORE, base=BASE, told=(), whole=None, choices=()):
-    """(the new note, what was put back, the questions)"""
-    was = draft(base)
-    mine = pd.DraftContent(**{k: v for k, v in T.file(was, list(told)).model_dump().items() if k in pd.DraftContent.model_fields}, told=list(told))
-    edit(mine)
-    whole = whole or f"{base}\n{more}"
-    now, seen = draft(whole, told), mine.model_dump()
-    r = kept.merge(was, mine, now, fresh=kept.fresh_words(whole, base), told=told, open_choices=choices)
-    assert mine.model_dump() == seen and now.model_dump() == draft(whole, told).model_dump()      # the notes given in are not changed under the caller
-    return r
+# ---------- a model says the old dictation once more, in other words ----------
+
+def bill(**k):
+    return scribe.structure("", {}).billing.model_copy(update=k)
 
 
-def left(n):
-    n.medications = [m.model_copy(update={"eye": "OS"}) for m in n.medications]
+REPEATS = {
+    "the drop under its brand name": {"medications": [scribe.MedDraft(name="Timoptic", eye="OU", sig="BID")]},
+    "the drop, one line per eye": {"medications": [scribe.MedDraft(name="timolol 0.5%", eye=e, sig="1 drop twice daily") for e in ("OD", "OS")]},
+    "the scan": {"orders": [scribe.Order(title="Macular OCT", kind="imaging", eye="OU")]},
+    "another code": {"billing": bill(icd10_codes=[scribe.Diagnosis(code="H26.9", description="Unspecified cataract", eye="OS")])},
+    "the visit": {"follow_up": "RTC 4 mo"},
+    "the assessment": {"findings": scribe.Exam(assessment_text="Senile cataract left eye.")},
+    "the plan": {"findings": scribe.Exam(plan_text="Begin Timoptic OU BID.")},
+    "the finding": {"findings": scribe.Exam(macula_od="a few drusen")},
+}
 
 
-def no_oct(n):
-    n.orders = []
-
-
-def six_weeks(n):
-    n.follow_up = "Return in 6 weeks"
-    n.findings.plan_text = n.findings.plan_text.replace("4 months", "6 weeks")
-
-
-def scar(n):
-    n.findings.cornea_od = "clear, small scar"
-
-
-def no_drusen(n):
-    n.findings.macula_od = None
-
-
-def worded(n):
-    n.findings.assessment_text = "Visually significant cataract OS"
-
-
-def drops(n):
-    n.medications.append(scribe.MedDraft(name="prednisolone acetate", eye="OD", sig="four times a day"))
-
-
-def coded(n):
-    n.billing.icd10_codes.append(scribe.Diagnosis(code="H04.123", description="Dry eye syndrome of bilateral lacrimal glands", eye="OU"))
-
-
-HOLDS = {left: lambda n: [m.eye for m in n.medications] == ["OS"], no_oct: lambda n: not n.orders, six_weeks: lambda n: "6 weeks" in n.follow_up and "4 months" not in n.findings.plan_text,
-         scar: lambda n: n.findings.cornea_od == "clear, small scar" and n.findings.cornea_os == "clear", no_drusen: lambda n: not n.findings.macula_od,
-         worded: lambda n: n.findings.assessment_text == "Visually significant cataract OS", drops: lambda n: len(n.medications) == 2 and n.medications[1].name.startswith("pred"),
-         coded: lambda n: "H04.123" in [d.code for d in n.billing.icd10_codes]}
-ASKS = {left: "timolol", no_oct: "OCT", six_weeks: "6 weeks", scar: "scar", no_drusen: "macula", worded: "significant", drops: "prednisolone", coded: "H04.123"}
-
-
-@pytest.mark.parametrize("edit", HOLDS, ids=lambda f: f.__name__)
-@pytest.mark.parametrize("more", [MORE, "Also trace cell right eye.", "Continue latanoprost both eyes at bedtime.", "Iris OU normal. Pupils round and reactive."])
-def test_a_correction_comes_back_by_itself_when_the_new_words_are_about_something_else(edit, more):
-    n, put, asked = again(edit, more)
-    assert HOLDS[edit](n) and put and not asked, (n, put, asked)
-
-
-@pytest.mark.parametrize("edit, more", [(left, "Timolol both eyes twice daily."), (left, "Sorry, right eye."), (left, "Timolol right eye twice daily."), (left, "Both eyes."), (left, "Stop the drops."),
-                                        (no_oct, "OCT macula both eyes please."), (no_oct, "Get the scan today."), (six_weeks, "Return in 3 months."), (six_weeks, "Actually make it 4 months."),
-                                        (scar, "Cornea edema right eye."), (scar, "Sorry, wrong eye."), (no_drusen, "Macula right eye soft drusen."), (worded, "Sorry, wrong eye."),
-                                        (drops, "No steroid drops for her."), (drops, "Prednisolone acetate left eye four times a day."), (coded, "Sorry, wrong eye.")])
-def test_what_was_said_since_and_may_mean_it_is_asked_with_both_values(edit, more):
-    n, _, asked = again(edit, more)
-    assert any(ASKS[edit] in p["message"] for p in asked) or HOLDS[edit](n) and more.startswith("Cornea"), (n, asked)
-    for p in asked:
-        assert p["kept"] and p["message"].startswith("You had ") and p["say"] in p["message"]
-
-
-def test_nothing_corrected_changes_nothing():
-    n, put, asked = again(lambda n: None)
-    assert (put, asked) == ([], []) and n.model_dump() == draft(f"{BASE}\n{MORE}").model_dump()
-
-
-def test_a_pressed_row_that_was_corrected_is_not_put_back_as_it_was_pressed():
-    """Session f2 of the audit of 2026-12-27: timolol pressed for both eyes, corrected to the left one; the note was made again and signed with both."""
-    base, told = "Cornea OU clear. Assessment: glaucoma OU. Plan: observe.", ("Start timolol twice daily in both eyes.", "Return in 4 months.")
-    assert all(T.rows(s) for s in told)
-
-    def edit(n):
-        left(n)
-        n.follow_up = "Return in 6 weeks"
-    n, put, asked = again(edit, base=base, told=told)
-    assert [(m.name, m.eye) for m in n.medications] == [("timolol", "OS")] and n.follow_up == "Return in 6 weeks" and not asked, (n, asked)
-
-
-def test_a_line_whose_dictated_words_are_gone_is_asked_about():
-    n, _, asked = again(left, whole=BASE.replace("Start timolol OU twice daily. ", ""))
-    assert not n.medications and [p["old"] for p in asked] == [None] and "not in the new note" in asked[0]["message"]
-
-
-def test_a_question_nobody_answered_is_asked_again_by_the_next_note():
-    n, _, asked = again(left, "Timolol both eyes twice daily.")
-    q = asked[0]
-    more = scribe.structure(BASE + "\nTimolol both eyes twice daily.\n" + MORE, {})
-    mine = pd.DraftContent(**{k: v for k, v in n.model_dump().items() if k in pd.DraftContent.model_fields})
-    n2, _, asked2 = kept.merge(n, mine, more, fresh=MORE, open_choices=[q])
-    assert [(p["new"], p["old"]) for p in asked2] == [(q["new"], q["old"])]
-
-
-# ---------- random orders of dictating, correcting, making it again and answering, against a second account of what the physician decided ----------
-FRESH = [MORE, "Trace cell right eye.", "Continue latanoprost both eyes at bedtime.", "Iris OU normal.", "Timolol both eyes twice daily.", "Timolol right eye.", "Sorry, right eye.", "Both eyes.", "OCT macula both eyes.", "Order visual field OU.",
-         "Return in 3 months.", "Return in 4 months.", "Cornea edema right eye.", "Macula OD drusen.", "Actually make it 4 months.", "Start prednisolone acetate OD four times a day.", "Assessment: dry eye OU.", "Start timolol OU twice daily.",
-         "Order OCT macula OU.", "Dry eye syndrome both eyes.", "No drops for her.", "Pressure is fine.", "See him back as planned."]
-
-
-def holds(n, k, want):
-    if k == "timolol":
-        return [m.eye for m in n.medications if m.name == "timolol"] == ([want] if want else [])
-    if k == "oct":
-        return bool([o for o in n.orders if "OCT" in o.title]) == want
-    if k == "back":
-        return (n.follow_up or None) == want
-    return (getattr(n.findings, k) or None) == want
-
-
-def about(p, k):
-    """Is this question about that thing?"""
-    if k in ("timolol", "oct"):
-        return p.get("list") == {"timolol": "medications", "oct": "orders"}[k] and {"timolol": "timolol", "oct": "OCT"}[k] in p["message"]
-    return p.get("field") == {"back": "follow_up"}.get(k, k)
-
-
-@pytest.mark.parametrize("seed", range(int(os.environ.get("SEED", 0)), int(os.environ.get("SEED", 0)) + int(os.environ.get("KEPT_N", 60))))
-def test_no_order_of_steps_brings_an_old_value_back_without_a_question(seed):
-    r = random.Random(seed)
-    words, told = BASE, []
-    ai, choices, decided, log = draft(words), [], {}, []
+@pytest.mark.parametrize("what", REPEATS)
+def test_what_was_taken_out_does_not_come_back_in_other_words(what):
+    ai = scribe.structure(BASE, {})
+    ai.review = scribe.review(ai, BASE, {})
     mine = pd.DraftContent(**{k: v for k, v in ai.model_dump().items() if k in pd.DraftContent.model_fields})
-    for _ in range(r.randint(2, 6)):
-        # corrections of the copy
-        for _ in range(r.randint(0, 3)):
-            k = r.choice(["timolol", "oct", "back", "cornea_od", "macula_od"])
-            if k == "timolol":
-                want = r.choice(["OS", "OD", None])
-                mine.medications = [m for m in mine.medications if m.name != "timolol"] + ([scribe.MedDraft(name="timolol", eye=want, sig="twice daily")] if want else [])
-            elif k == "oct":
-                want = r.random() < .3
-                mine.orders = [o for o in mine.orders if "OCT" not in o.title] + ([scribe.Order(kind="imaging", title="OCT macula", eye="OU")] if want else [])
-            elif k == "back":
-                want = r.choice(["Return in 6 weeks", "Return in 1 year", None])
-                mine.follow_up = want
-            else:
-                want = r.choice(["scar", None])
-                setattr(mine.findings, k, want)
-            decided[k] = want
-            choices = [p for p in choices if not about(p, k)]      # decided by hand, the question is over
-            log.append((k, want))
-        fresh = " ".join(r.sample(FRESH, r.randint(0, 2)))
-        log.append(fresh)
-        now = draft(words := f"{words}\n{fresh}", told)
-        note, put, asked = kept.merge(ai, mine, now, fresh=fresh, told=told, open_choices=choices)
-        assert note.findings.iris_od == now.findings.iris_od and note.findings.assessment_text == now.findings.assessment_text      # what is new stands in the note
-        assert ["field" in o.title for o in note.orders].count(True) == ["field" in o.title for o in now.orders].count(True)
-        for k, want in list(decided.items()):
-            if holds(note, k, want):
-                continue
-            assert any(about(p, k) for p in asked), (seed, k, want, log, note.medications, note.orders, note.follow_up, [p["message"] for p in asked])
-            if r.random() < .5:                                                                # "Keep" the new note's value
-                asked = [p for p in asked if not about(p, k)]
-                del decided[k]
-        ai, choices = now, asked
-        mine = pd.DraftContent(**{k: v for k, v in note.model_dump().items() if k in pd.DraftContent.model_fields})
-
-
-@pytest.mark.parametrize("more", ["Timolol both eyes twice daily.", "Latanoprost at bedtime left eye.", "Lens 2+ NS right eye.", "Pressure 18 right, 17 left."])
-def test_another_eye_or_drug_said_since_asks_nothing_about_the_rest(more):
-    """An eye named later leaves "Order visual field both eyes" without its eye in the new draft, and "twice daily" is no return visit: neither makes a question."""
-    base = "Cornea clear both eyes. Assessment: glaucoma both eyes, mild. Plan: observe. Order OCT optic nerve both eyes. Order visual field both eyes. Return in 4 months."
-    ai = draft(base)
-    mine = pd.DraftContent(**{k: v for k, v in ai.model_copy(deep=True).model_dump().items() if k in pd.DraftContent.model_fields})
-    mine.orders, mine.follow_up = [o for o in mine.orders if "field" not in o.title], "Return in 6 months"
-    mine.findings.plan_text = "observe. Order OCT optic nerve both eyes. Return in 6 months."
-    note, _, asked = kept.merge(ai, mine, draft(f"{base} {more}"), fresh=more)
-    assert (["field" in o.title for o in note.orders], note.follow_up, asked) == ([False], "Return in 6 months", [])
+    mine.medications, mine.orders, mine.follow_up, mine.billing.icd10_codes = [], [], None, []
+    mine.findings.macula_od = mine.findings.plan_text = None
+    mine.findings.assessment_text = "Cataract, right eye"
+    more = scribe.ScribeResult(**{"findings": scribe.Exam(), "billing": bill(), **REPEATS[what]})
+    _, new, came = A.merge(ai, mine, more, earlier=BASE, added=MORE, whole=f"{BASE}\n{MORE}", baseline={}, before={})
+    assert new.model_dump() == mine.model_dump()
+    assert not came["fields"] and not came["lines"]
 
 
 # ---------- the route ----------
 
-def make(c, h, eid, words, revision=None, who="provider"):
-    return c.post(f"/encounters/{eid}/process", headers=h[who], json={"transcript": words, **({"working_revision": revision} if revision else {})})
+def make(c, h, eid, words, revision=None):
+    return c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": words, **({"working_revision": revision} if revision else {})})
 
 
-def test_the_new_note_is_stored_with_the_corrections_as_its_first_copy(env, h):
+def put(c, h, eid, version, revision, x, decisions=()):
+    r = c.put(url(eid), headers=h["provider"], json={"source_draft_version": version, "expected_revision": revision, "request_id": str(uuid4()), "content": x, "review_decisions": list(decisions)})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_the_new_note_holds_the_corrections(env, h):
     c = env["client"]
     eid, _, _, body = new_visit(c, h, text=BASE)
-    r = save(c, h, eid, body, edit={"cornea_od": "clear, small scar"})
-    assert r.status_code == 200, r.text
+    x = content(body)
+    x["findings"]["cornea_od"] = "clear, small scar"
+    x["medications"][0]["eye"] = "OS"
+    x["orders"], x["follow_up"] = [], "Return in 6 weeks"
+    put(c, h, eid, body["draft_version"], 0, x)
     r = make(c, h, eid, f"{BASE}\n{MORE}", 1)
     assert r.status_code == 200, r.text
     d, k = r.json(), r.json()["kept"]
-    assert d["findings"]["cornea_od"] == "clear" and k["put"] == ["cornea right eye: clear, small scar"]      # the draft as it was made, and beside it the physician's copy
     w = k["working"]
-    assert (w["revision"], w["source_draft_version"]) == (2, d["draft_version"]) and w["content"]["findings"]["cornea_od"] == "clear, small scar"
-    assert {**w["content"]["findings"], "cornea_od": "clear"} == {**w["content"]["findings"], **d["findings"]}, (w, d)
+    assert (w["revision"], w["source_draft_version"], d["draft_version"]) == (2, 2, 2) and d["transcript"] == f"{BASE}\n{MORE}"
+    assert w["content"]["findings"] == {**x["findings"], "vitreous_od": "clear", "vitreous_os": "clear"}
+    assert [w["content"][f] for f in ("medications", "orders", "follow_up")] == [x["medications"], [], "Return in 6 weeks"]
     assert c.get(url(eid), headers=h["provider"]).json()["working"] == w
-    assert "kept" not in owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s ORDER BY version DESC LIMIT 1", eid)[0]["content"]
+    stored = owner_rows(env, "SELECT content, transcript FROM notes WHERE encounter_id = %s ORDER BY version DESC LIMIT 1", eid)[0]
+    assert "kept" not in stored["content"] and stored["transcript"] == f"{BASE}\n{MORE}"
 
 
-def test_a_question_about_a_correction_holds_the_signature(env, h):
+def test_nothing_new_said_changes_nothing(env, h):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=BASE)
+    save(c, h, eid, body, edit={"cornea_od": "clear, small scar"})
+    r = make(c, h, eid, BASE, 1).json()
+    assert r["draft_version"] == 1 and r["kept"]["working"]["revision"] == 1
+    assert len(owner_rows(env, "SELECT 1 AS x FROM notes WHERE encounter_id = %s", eid)) == 1
+
+
+def test_a_note_nobody_touched_is_made_anew(env, h):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=BASE)
+    put(c, h, eid, body["draft_version"], 0, content(body))
+    r = make(c, h, eid, BASE.replace("drusen", "flat"), 1)
+    assert r.status_code == 200 and "kept" not in r.json() and r.json()["findings"]["macula_od"] == "flat"
+
+
+def test_an_answer_alone_is_kept_too(env, h):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=HEDGED)
+    w = put(c, h, eid, body["draft_version"], 0, content(body))
+    i = next(i for i in w["review"]["open_items"] if i["kind"] == "uncertain")
+    put(c, h, eid, body["draft_version"], 1, content(body), [{"item_id": i["item_id"], "decision": "confirm", "fingerprint": i["fingerprint"]}])
+    k = make(c, h, eid, f"{HEDGED}\n{MORE}", 2).json()["kept"]
+    assert i["item_id"] not in [x["item_id"] for x in k["review"]["open_items"]]
+
+
+def test_the_old_eye_said_again_is_a_question_and_holds_the_signature(env, h):
     c = env["client"]
     eid, _, _, body = new_visit(c, h, text=BASE)
     x = content(body)
     x["medications"][0]["eye"] = "OS"
-    assert c.put(url(eid), headers=h["provider"], json={"source_draft_version": body["draft_version"], "expected_revision": 0, "request_id": "7b1c4a52-0f0e-4a56-9a9b-0d1f4f0f0001", "content": x, "review_decisions": []}).status_code == 200
+    put(c, h, eid, body["draft_version"], 0, x)
     r = make(c, h, eid, f"{BASE}\nTimolol both eyes twice daily.", 1).json()
     w = r["kept"]["working"]
-    q = [i for i in r["kept"]["review"]["open_items"] if i["message"].startswith("You had changed this")]
-    assert len(q) == 1 and w["content"]["medications"][0]["eye"] == "OU"
-    acks = [{"item_id": i["item_id"], "fingerprint": i["fingerprint"]} for i in r["kept"]["review"]["open_items"] if i is not q[0]]
+    q = [i for i in r["kept"]["review"]["open_items"] if "imolol" in i["message"]]
+    assert any("(OD/OS), filed as OS" in i["message"] for i in q) and [m["eye"] for m in w["content"]["medications"]] == ["OS"], r["kept"]["review"]["open_items"]
+    acks = [{"item_id": i["item_id"], "fingerprint": i["fingerprint"]} for i in r["kept"]["review"]["open_items"] if i not in q]
     s = sign(c, h, eid, {"draft_version": r["draft_version"], "working_revision": w["revision"], "acknowledgements": acks, **{k: w["content"][k] for k in ("findings", "billing", "orders", "medications", "follow_up")}})
-    assert s.status_code == 422 and "You had changed this" in s.text, s.text
+    assert s.status_code == 422 and "filed as OS" in s.text, s.text
+
+
+@pytest.mark.parametrize("change, gone", [((" Macula OD drusen.", ""), ["Macula OD drusen."]), (("Start timolol OU twice daily.", "Start latanoprost OU at bedtime."), ["Start timolol OU twice daily."])])
+def test_words_taken_out_of_the_dictated_text_are_asked_about(env, h, change, gone):
+    """What they had put into the note stays: nobody can tell whether the physician wanted it gone."""
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=BASE)
+    x = content(body)
+    x["findings"]["cornea_od"] = "clear, small scar"
+    put(c, h, eid, body["draft_version"], 0, x)
+    now = BASE.replace(*change)
+    r = make(c, h, eid, now, 1).json()
+    w, open_ = r["kept"]["working"]["content"], [i["message"] for i in r["kept"]["review"]["open_items"]]
+    assert w["findings"]["macula_od"] == "drusen" and w["findings"]["cornea_od"] == "clear, small scar" and w["medications"][0]["name"] == "timolol"
+    assert all(sum(f"“{g}” was changed or taken out" in m for m in open_) == 1 for g in gone), open_
+    assert r["transcript"] == now
+    then = make(c, h, eid, f"{now}\n{MORE}", 2).json()["kept"]["review"]["open_items"]                 # nobody answered: it stays open
+    assert all(sum(f"“{g}” was changed or taken out" in i["message"] for i in then) == 1 for g in gone)
 
 
 def test_only_the_note_on_the_screen_is_replaced(env, h):
@@ -249,20 +169,68 @@ def test_only_the_note_on_the_screen_is_replaced(env, h):
     assert len(owner_rows(env, "SELECT 1 AS x FROM notes WHERE encounter_id = %s", eid)) == 1
 
 
-def test_adding_words_does_not_end_the_question(env, h):
-    """It ends when it is answered or when the note holds the physician's value, never because something else was added."""
-    c = env["client"]
+# ---------- any order of steps ----------
+
+SAY = ["Vitreous clear both eyes.", "Timolol both eyes twice daily.", "Timolol right eye twice daily.", "Order OCT macula both eyes.", "Return in 4 months.", "Trace cell right eye.", "Lens 2+ NS left eye.", "Sorry, right eye.",
+       "Start latanoprost both eyes at bedtime.", "No other complaints.", "Macula drusen right eye.", "Order visual field both eyes.", "Stop timolol.", "She should call if there is pain.", "Cornea clear both eyes."]
+
+
+def change(rnd, x):
+    """What a physician may do to the note by hand or by a press."""
+    k = rnd.randrange(8)
+    if k == 0 and x["medications"]:
+        rnd.choice(x["medications"])["eye"] = rnd.choice(["OD", "OS", "OU"])
+    elif k == 1 and x["medications"]:
+        x["medications"].pop(rnd.randrange(len(x["medications"])))
+    elif k == 2 and x["orders"]:
+        x["orders"].pop(rnd.randrange(len(x["orders"])))
+    elif k == 3:
+        x["follow_up"] = rnd.choice(["Return in 6 weeks", "Return in 6 months", None])
+    elif k == 4:
+        x["findings"][rnd.choice(["macula_od", "cornea_os", "lens_os", "cornea_od"])] = rnd.choice(["scar", "3+ NS", None])
+    elif k == 5:
+        x["findings"][rnd.choice(["assessment_text", "plan_text"])] = rnd.choice(["Written by hand", None])
+    elif k == 6 and x["billing"]["icd10_codes"]:
+        x["billing"]["icd10_codes"].pop()
+    elif k == 7:
+        x["medications"].append({**scribe.MedDraft(name="prednisolone acetate", eye="OD", sig="four times a day").model_dump()})
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("SEED", 0)), int(os.environ.get("SEED", 0)) + int(os.environ.get("KEPT_N", 25))))
+def test_no_order_of_steps_changes_what_the_physician_wrote(env, h, seed):
+    """Correct, dictate, change the dictated text, make the note again, in any order. After every new note: each value of the note before stands there still, and what is new in it was said
+    since. A drop or test that was taken out is back only if its name was said since."""
+    rnd, c = random.Random(seed), env["client"]
     eid, _, _, body = new_visit(c, h, text=BASE)
-    x = content(body)
-    x["medications"][0]["eye"] = "OS"
-    assert c.put(url(eid), headers=h["provider"], json={"source_draft_version": body["draft_version"], "expected_revision": 0, "request_id": "7b1c4a52-0f0e-4a56-9a9b-0d1f4f0f0002", "content": x, "review_decisions": []}).status_code == 200
-    said = f"{BASE}\nTimolol both eyes twice daily."
-    first = make(c, h, eid, said, 1).json()
-    mine = lambda b: [i for i in b["review"]["open_items"] if i["message"].startswith("You had changed this")]      # noqa: E731
-    was = mine(first["kept"])
-    for k, more in enumerate(("Lids normal both eyes.", "Pupils round and reactive both eyes.")):
-        said += "\n" + more
-        now = c.get(url(eid), headers=h["provider"]).json()["working"]
-        r = c.post(f"/encounters/{eid}/add-words", headers=h["provider"], json={"transcript": said, "draft_version": now["source_draft_version"], "working_revision": now["revision"]})
+    text, version, revision, x = BASE, body["draft_version"], 0, content(body)
+    touched = False
+    for _ in range(rnd.randrange(3, 7)):
+        for _ in range(rnd.randrange(0 if touched else 1, 3)):
+            change(rnd, x)
+        touched = True
+        saved = put(c, h, eid, version, revision, x)
+        x, revision = saved["working"]["content"], saved["working"]["revision"]
+        since = []
+        if rnd.random() < .8:
+            since = rnd.sample(SAY, rnd.randrange(1, 3))
+            text += "\n" + "\n".join(since)
+        if rnd.random() < .25:
+            text = text.replace(rnd.choice(["Macula OD drusen. ", "OU twice", "Order OCT macula OU. "]), "")
+        r = make(c, h, eid, text, revision)
         assert r.status_code == 200, r.text
-        assert [(i["item_id"], i["message"]) for i in mine(r.json())] == [(i["item_id"], i["message"]) for i in was], k
+        if "kept" not in r.json():                                   # the steps undid each other: nobody's words stand there
+            ai = owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s ORDER BY version DESC LIMIT 1 OFFSET 1", eid)[0]["content"]
+            assert all(ai["findings"][k] == x["findings"][k] for k in x["findings"]) and ai["medications"] == x["medications"] and ai["orders"] == x["orders"]
+            text, version, x, touched = r.json().get("transcript", text), r.json()["draft_version"], content(r.json()), False
+            continue
+        w = r.json()["kept"]["working"]
+        now, said = w["content"], A.changed_words(text, owner_rows(env, "SELECT transcript FROM notes WHERE encounter_id = %s AND version = %s", eid, version)[0]["transcript"])[0].lower()
+        for k, v in x["findings"].items():
+            assert now["findings"][k] == v or not v and said or k in A.TEXTS and v and now["findings"][k].startswith(v.rstrip(".;")), (k, v, now["findings"][k], said)
+        for n, of in LISTS.items():
+            assert [y for y in of(x) if y not in of(now)] == [], (n, of(x), of(now))
+            for y in of(now):
+                if y not in of(x):
+                    assert said and (n not in ("medications", "orders") or set((y.get("name") or y["title"]).lower().split()) & set(said.replace(".", "").split())), (n, y, said)
+        assert now["follow_up"] == x["follow_up"] or not x["follow_up"] and "return" in said, (x["follow_up"], now["follow_up"], said)
+        version, revision, x = w["source_draft_version"], w["revision"], now

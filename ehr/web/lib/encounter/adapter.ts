@@ -11,9 +11,9 @@ import { nextUrgent, waitsFirst } from "@/lib/urgent";
 
 export const getEncounter = (id: string, background = false, once = false) => api(`/encounters/${id}`, { background, once });
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
-/** keep: the saved note on the screen, which this one replaces: its corrections stay (backend/app/kept.py), and the answer's `kept` is the new saved note with them.
+/** keep: the saved note on the screen: what the physician changed in it stays (backend/app/additions.py, keep), and the answer's `kept` is the note with the new words in it.
  *  told: the sentences in it that were pressed at the visit assistant (backend/app/told.py). The answer's `transcript`, if any, is what counts as dictated from now on. */
-export const structure = (id: string, transcript: string, told: string[] = [], keep?: number) => api<Note & { transcript?: string; kept?: DraftBody & { put: string[] } }>(`/encounters/${id}/process`, { body: { transcript, ...(told.length && { told }), ...(keep && { working_revision: keep }) } });
+export const structure = (id: string, transcript: string, told: string[] = [], keep?: number) => api<Note & { transcript?: string; kept?: DraftBody }>(`/encounters/${id}/process`, { body: { transcript, ...(told.length && { told }), ...(keep && { working_revision: keep }) } });
 /** What a press on an instruction files, worked out by the server from its words. No rows = it is read like dictated words. Stores nothing. */
 export type FiledRow = { list: "orders"; kind: string; title: string; eye: string } | { list: "medications"; name: string; eye: string; sig: string } | { list: "follow_up" | "plan"; text: string };
 export type ToldRow = { label: string; there: boolean } & FiledRow;
