@@ -41,14 +41,15 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const scan = async (id, encounter_id, seed) => { const s = await api(`/patients/${id}/imaging`, { token: token.technician, body: { kind: 'oct_macula', eye: 'OD', encounter_id, study_at: new Date().toISOString() } });
     await api(`/imaging/${s.study_id}/instances?eye=OD`, { token: token.technician, raw: picture(seed) }); return s.study_id; };
   const signed = await visit(anna); await scan(anna, signed, 41);
-  const n = await api(`/encounters/${signed}/process`, { token: token.provider, body: { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: letter to primary care. Return 4 weeks.' } });
+  const n = await api(`/encounters/${signed}/process`, { token: token.provider, body: { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: letter to primary care, work note for two days. Return 4 weeks.' } });
   await api(`/encounters/${signed}/sign`, { token: token.provider, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
   const open = await visit(anna), study = await scan(anna, open, 55);
   await api(`/encounters/${open}/findings`, { method: 'PUT', token: token.technician, body: { iop_od: 15, iop_os: 16 } });
   const doctor = psql(`SELECT user_id FROM users WHERE email = ${lit(mails.provider)}`);
   await api('/appointments', { token: token.frontdesk, body: { patient_id: bert, provider_id: doctor, starts_at: `${new Date().toISOString().slice(0, 10)}T23:30:00Z`, reason: 'pressure check' } });
   const letter = psql(`SELECT letter_id FROM letters WHERE patient_id = '${anna}' LIMIT 1`);
-  if (!letter) throw new Error('no letter was written: the test data are not what this script expects');
+  const paper = psql(`SELECT paper_id FROM papers WHERE patient_id = '${anna}' LIMIT 1`);
+  if (!letter || !paper) throw new Error('no letter was written: the test data are not what this script expects');
 
   const browser = await chromium.launch();
   let line = Promise.resolve();      // one after the other: a code works once, and each sign-in of one person waits for the next
@@ -69,7 +70,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const plan = {
     provider: ['/worklist', '/tasks', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, '/sessions'],
     technician: ['/worklist', `/intake?id=${open}`, '/tasks', `/patient?id=${anna}`],
-    frontdesk: ['/schedule', '/tasks', '/patients', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/letter?id=${letter}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
+    frontdesk: ['/schedule', '/tasks', '/patients', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
     biller: ['/claims', '/claims/prices', '/tasks'],
     admin: ['/balances', '/claims', '/staff', '/bring', '/reports', `/patient?id=${anna}`],
   };

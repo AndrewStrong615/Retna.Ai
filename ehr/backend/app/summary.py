@@ -556,6 +556,8 @@ def look(clinic, user, patient_id, encounters=(), corrected=False, signed=None, 
         with db.scoped(clinic, user) as conn:
             if conn.execute("SELECT 1 FROM visit_summaries WHERE patient_id = %s LIMIT 1", (patient_id,)).fetchone():
                 _desk(conn, patient_id, signed or next(iter(encounters), None), "The chart was changed after a page had been printed, and the page could not be checked. Open it, compare it with the paper the patient has, and tell them what is different.")
+    from . import papers      # late: main reads this module first
+    papers.look(clinic, user, patient_id)      # and is what an insurer was given still true?
 
 
 def _look(conn, patient_id, encounters, corrected, signed, glasses_of=frozenset()) -> None:

@@ -725,6 +725,8 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
     except Exception as exc:
         audit.failed(user, request, exc, None)
         raise
+    from . import papers      # late: main reads this module first
+    papers.look(user["clinic"], user["sub"], pid)      # the words read from this image may stand on a sheet that an insurer has
     if signed:
         return {"instance_id": instance_id, "status": "withdrawn", "file_deletion": None,
                 "message": "Withdrawn: nobody can open this image any more. The file and your reason are kept with the signed visit. "

@@ -8,7 +8,7 @@ import unicodedata
 from typing import Literal
 from uuid import UUID
 
-from fastapi import Depends, HTTPException
+from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, db
@@ -399,9 +399,10 @@ class Correction(Identity):
 
 
 @app.post("/patients/{patient_id}/correct", dependencies=[Depends(auth.require_role(*FRONT))])
-def correct(patient_id: UUID, body: Correction, conn=conn_for):
+def correct(patient_id: UUID, body: Correction, background: BackgroundTasks, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """The old values stay on file (patient_corrections). Signed notes, letters that have gone and claims that were sent are not touched; what is written or sent
     from now on carries the new ones. 409 with `different_person` (next to nothing is left of who this chart was) and / or `possible_duplicates` unless confirmed."""
+    from . import papers                     # papers.py is read after this module
     one_at_a_time(conn)
     p = conn.execute("SELECT * FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,)).fetchone()
     if not p:
@@ -423,6 +424,7 @@ def correct(patient_id: UUID, body: Correction, conn=conn_for):
     conn.execute("SELECT set_config('app.correction_reason', %s, true)", (body.reason,))
     p = conn.execute("UPDATE patients SET first_name = %(first_name)s, last_name = %(last_name)s, dob = %(dob)s, sex = %(sex)s WHERE patient_id = %(id)s RETURNING *",
                      {**new, "id": patient_id}).fetchone()
+    background.add_task(papers.look, user["clinic"], user["sub"], patient_id)      # an insurer's sheet or a note for work that has gone may carry the old name or birthday
     # today's insurance check asked the payer about the old name and birthday: ask again, so nobody has to think of it
     insurance = None
     if p["insurance_payer_id"] and conn.execute("SELECT 1 FROM eligibility_checks WHERE patient_id = %s AND checked_at::date = current_date LIMIT 1", (patient_id,)).fetchone():

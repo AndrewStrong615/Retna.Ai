@@ -22,7 +22,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from . import coverage as cov, drug_labels, order_details, returns, same_again, scribe_review as sr
+from . import coverage as cov, drug_labels, order_details, paper_words, returns, same_again, scribe_review as sr
 from .ambient import lexicon as L
 
 I = re.I
@@ -316,9 +316,24 @@ def _work(bare: str):
 CORRECTED = re.compile(r"\b(?:i mean|no,? wait|wait|sorry|scratch that|correction|make that|strike that)\b", I)
 
 
+# a note for work or school, or a prior authorization, in words that paper_words.py does not understand: "Work letter stating she cannot drive", "Prior auth for injections"
+PAPER = re.compile(r"\b(?:(?:work|school|gym|camp|employer|job|sports?|football|soccer|basketball|baseball|swim(?:ming)?|day ?care|college|university|practice|team|return[ -]to[ -](?:work|school|gym)|off[ -]work|out[ -]of[ -]work|sick|doctor'?s?|restrictions?|status) (?:\w+ )?(?:note|letter|excuse|slip)|(?:note|letter|excuse|slip) (?:for|to|from) (?:the |her |his |their )?"
+                   r"(?:work|school|gym|camp|employer|job|boss|teacher|class|professor|principal|college|university|coach|team|practice)|excuse (?:her|him|them|the patient|pt)\b|(?:write|give|make) (?:her|him|them) (?:a|an) (?:note|excuse|slip)|"
+                   r"(?:write|give|make|do|needs?|requires?|wants?|requests?) (?:(?:her|him|them|up) )?(?:a|an|the) (?:short |quick )?(?:note|letter|excuse|slip) (?:that|saying|stating|so)|(?:note|letter|slip) (?:saying|stating)|(?:prior|pre)[ -]?auth\w*)\b", I)
+PAPER_OVER = re.compile(r"\b(?:no|not|never|already|last|previous|declin\w*|refus\w*|cancel\w*|skip|show me|pending|approved|granted|denied)\b(?=.*\b(?:note|letter|excuse|slip|\w*auth\w*)\b)|"
+                        r"\b(?:note|letter|excuse|slip|\w*auth\w*)\b(?:(?!\b(?:stating|saying|that)\b).)*\b(?:not (?:needed|required|necessary)|unnecessary|declin\w*|refus\w*|pending|approved|granted|denied|in place|on file|given|provided|printed|done|completed?|reviewed|received|handed|sent|faxed|"
+                        r"mailed|signed|written|says|said|states|expired?s?|valid|active)\b|\?\s*$", I)
+
+
+def _paper(p: str, s: str) -> bool:
+    if re.match(r"\W*(?:please )?(?:can|could|would) you\b", s, I):      # "Can you do a letter for work?" asks for it
+        p, s = p.rstrip(" ?"), s.rstrip(" ?")
+    return bool(PAPER.search(p)) and bool(PAPER.search(rest := paper_words.left(p.strip(" .,;"), s))) and not PAPER_OVER.search(rest)
+
+
 def _is_work(p: str, s: str) -> bool:
     """Is this part of the sentence something somebody has to do? When unsure: yes. What makes it a "no" are whole known ways to say it."""
-    if NAMED.match(p) or CANCEL.match(p):
+    if NAMED.match(p) or CANCEL.match(p) or _paper(p, s):
         return True
     bare = PLAIN_NOT.sub(" ", IF_POSSIBLE.sub(" ", re.sub(r"\bon[- ]call\b", " ", p, flags=I)))
     if m := WHETHER.search(bare):                                   # "Ask her cardiologist if Eliquis can be held"
@@ -363,7 +378,7 @@ def _is_work(p: str, s: str) -> bool:
         return bool(re.search(r"\bfor possible\b", bare, I) and work and CARE.search(bare[:m.start()] or bare))
     if cov.RETURN.search(bare) and not (work and (work.re is CONTACT or work.re is TEST and _BLOOD.search(bare) or work.re is TEST and re.search(rf"{_BODY.pattern}|\b(?:fa|icg|\w*angiogra\\w+)\\b", bare, I) or work.re is DESK and _OFFICE.search(bare))) and not (work and work.re is CARE and not staff and re.search(r"today|tomorrow|this|with", bare, I)):
         return False
-    if returns.named_visits(bare) or returns.next_day_return(bare, cov.dt.date(2000, 1, 1)) and not re.search(r"\bcurve\b", bare, I) or _letter(p, s):
+    if returns.named_visits(bare) or returns.next_day_return(bare, cov.dt.date(2000, 1, 1)) and not re.search(r"\bcurve\b", bare, I) or _letter(p, s) or paper_words.covers(p, s):
         return False
     if work and work.re is CARE and _drug(bare) and re.search(r"\bfrom (?:her|his)\b", bare, I):      # "Aspirin 81 mg from her cardiologist"
         return False
@@ -405,14 +420,14 @@ def _wanted(s: str) -> tuple[tuple[int, int], ...]:
         p, last = s[a:b], k == len(parts) - 1
         if not last and (m := re.match(r"\W*(?:but |and |or )?(?:only )?(?:if|unless|in case|assuming|provided|should)\b", s[parts[k + 1][0]:], I)) and k + 1 == len(parts) - 1:
             x, y, _ = parts[k + 1]                                  # "Trabeculectomy left eye, if the drops fail"
-            if STAFF_IF.search(s[x:y]) and _is_work(p, s):
+            if _paper(p, s) or STAFF_IF.search(s[x:y]) and _is_work(p, s):
                 out.append((a, y))
             elif IF_POSSIBLE.search(s[x:y]) or AT_ONCE.search(p):
                 out += [(a, b)] if _is_work(p, s) else []
             k += 2
             continue
         if re.match(r"\W*(?:if|unless|in case|in the event|assuming|provided|should (?:she|he|they|it|the|there|any))\b", p, I) and not last:
-            whole = STAFF_IF.search(p) and any(_work(s[x:y]) for x, y, _ in parts[k + 1:])      # "If imaging cannot be done today, send her to the ER"
+            whole = STAFF_IF.search(p) and any(_work(s[x:y]) for x, y, _ in parts[k + 1:]) or any(_paper(s[x:y], s) for x, y, _ in parts[k + 1:])      # "If imaging cannot be done today, send her to the ER"
             j = k + 1
             while j + 1 < len(parts) and parts[j + 1][2] not in (",", ";", "") and not re.match(r"\W*(?:meanwhile|in the meantime|for now|today)\b", s[parts[j + 1][0]:], I):                  # "..., switch to tobramycin and call her"
                 j += 1

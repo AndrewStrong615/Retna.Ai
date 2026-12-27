@@ -129,7 +129,7 @@ def test_a_condition_is_only_an_offer(text):
 
 
 @pytest.mark.parametrize("text, key", [("Patient to see PCP, will send letter.", "letter"), ("Letters to both of her doctors.", "letter"), ("Letter stating no diabetic retinopathy to PCP", "letter"), ("Letter to Dr. [PATIENT].", "letter"),
-                                       ("Letter to the school.", "other letter"), ("Letter for the DMV.", "other letter"), ("Letter of medical necessity to insurance.", "other letter")])
+                                       ("Letter for the DMV.", "other letter"), ("Letter for jury duty.", "other letter"), ("Letter of medical necessity to insurance.", "other letter")])
 def test_a_letter_nobody_understood_is_still_a_line(text, key):
     assert [(a["key"], a["off"]) for a in letters.asked(text)] == [(key, True)]
 

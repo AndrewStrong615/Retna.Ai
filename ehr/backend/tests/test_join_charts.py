@@ -110,7 +110,7 @@ def full(env, h):
     a = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": pid, "starts_at": "2030-01-05T15:00:00Z", "reason": "recheck",
                                                               "provider_id": str(owner_rows(env, "SELECT user_id FROM users WHERE email = 'provider@demo.example'")[0]["user_id"])})
     assert a.status_code == 201, a.text
-    eid, _, note, body = new_visit(c, h, INJECTION, pid=pid)
+    eid, _, note, body = new_visit(c, h, f"{INJECTION} Work note for two days.", pid=pid)
     assert c.post(f"/encounters/{eid}/next-time", headers=h["provider"], json={"next_id": str(uuid.uuid4()), "words": "check the angle"}).status_code == 200
     s = study(c, h, pid, encounter_id=eid)
     assert up(c, h, s["study_id"], PNG, "image/png", eye="OD").status_code in (200, 201)
@@ -122,6 +122,9 @@ def full(env, h):
     sign(c, h, eid, {**body, "working_revision": 1})
     [mail] = of(c, h, eid)
     assert send(c, h, mail["letter_id"], letter(c, h, mail["letter_id"])["content"]["version"]).status_code in (200, 201)
+    [paper] = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["papers"]
+    sheet = c.get(f"/papers/{paper['paper_id']}", headers=h["frontdesk"]).json()["content"]
+    assert c.post(f"/papers/{paper['paper_id']}/given", headers=h["frontdesk"], json={"how": "given to the patient", "version": sheet["version"]}).status_code == 200
     page = c.get(f"/encounters/{eid}/summary", headers=h["frontdesk"]).json()
     assert c.post(f"/encounters/{eid}/summary/printed", headers=h["frontdesk"], json={"version": page["content"]["version"]}).status_code == 201
     copy = c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"})
