@@ -37,6 +37,7 @@ CLIPS = {
     "OD": "Right eye.", "OS": "Left eye.",
     "today": "today.", "on": "on", "minus": "minus", "plus": "plus", "cc": "with correction", "sc": "without correction",
     "pressure": "Pressure.", "vision": "Vision.", "target": "Target.", "highest": "Highest.", "last_injection": "Last injection.",
+    "injection": "injection.", "injections": "injections.", "laser": "Laser.", "last_visits": "At the last visits.",
     "weeks_ago": "weeks ago.", "days_ago": "days ago.", "day_ago": "day ago.",
     "look": "Please look at the screen.", "on_screen": "It is on the screen.", "none": "Nothing on file.",
     "not_heard": "Not heard yet.", "assessment": "Assessment.", "plan": "Plan.", "return": "Return visit.",

@@ -157,7 +157,7 @@ def _values(visits: list[dict], m: str) -> list[dict]:
 
 
 def _days(on: list) -> str:
-    return ", ".join(map(_on, on[:3])) + (f" and {len(on) - 3} more days" if len(on) > 3 else "")
+    return ", ".join(map(_on, on[:3])) + (f" and {len(on) - 3} more day{'s' if len(on) > 4 else ''}" if len(on) > 3 else "")
 
 
 def _peak(rows: list[dict], m: str, best: str) -> list[dict]:

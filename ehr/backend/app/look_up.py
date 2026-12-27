@@ -9,6 +9,7 @@ everything signed or listed on this chart, together with what else they are call
 """
 import datetime as dt
 import difflib
+import logging
 import re
 from dataclasses import dataclass, field
 from itertools import permutations
@@ -17,11 +18,12 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, db, diagnoses, letters, own_words, redness, test_results
+from . import audit, auth, cds, db, diagnoses, letters, logsafe, own_words, redness, test_results
 from . import main
 from .look_up_names import SAME, THEMSELVES
 from .main import _own_open_encounter, app, conn_for
 
+log = logging.getLogger(__name__)
 I = re.I
 EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 KINDS = {"fundus_photo": "Fundus photo", "oct_macula": "OCT of the macula", "oct_nerve": "OCT of the optic nerve", "visual_field": "Visual field test", "outside_report": "Outside report"}
@@ -518,7 +520,20 @@ def _out(q: Question, e: Entry) -> dict:
 
 
 def search(question: str, chart: dict, today: dt.date) -> dict:
-    """`chart`: the rows of main._chart, already read. Pure. `worked`: what could be worked out of this patient's measurements (worked_out.py), above the entries."""
+    """`chart`: the rows of main._chart, already read. Pure. `short`: the answer itself in one line or a few, when the rows surely hold it (short_answer.py)."""
+    from . import short_answer
+    question = short_answer.meant(question)
+    out = _found(question, chart, today)
+    try:
+        short = short_answer.answer(question, chart, today, out)
+    except Exception as exc:                 # a fault in the line on top must never cost the entries
+        log.error("short answer: %s", logsafe.error(exc))
+        short = None
+    return out | {"short": short}
+
+
+def _found(question: str, chart: dict, today: dt.date) -> dict:
+    """`worked`: what could be worked out of this patient's measurements (worked_out.py), above the entries."""
     out = _entries(question, chart, today)
     from . import kinds, may_have, since, story, who, worked_out          # they read over_time, and that one reads this module
     alone = {"looked_for": [], "dropped": [], "missing": [], "period": None, "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
