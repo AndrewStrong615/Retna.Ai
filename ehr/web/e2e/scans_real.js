@@ -209,6 +209,8 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await save(page).click(); await card(page, zL).getByText('says something else about this scan now').waitFor();
   check(!reads([zL])[zL] && await box(page, zL).inputValue() === '', 'made again in another window: refused, nothing recorded, and the old words are gone');
   await box(page, zL).fill('typed');
+  await again('OCT macula left eye dry. Assessment: wet AMD OS.');      // that note is another window's: it is looked at first, never replaced unseen
+  await page.getByTestId('load-theirs').click(); await page.getByTestId('conflict').waitFor({ state: 'detached' });
   await again('OCT macula left eye dry. Assessment: wet AMD OS.');
   await card(page, zL).locator('button.offer', { hasText: 'dry' }).waitFor();
   check(await box(page, zL).inputValue() === 'typed', 'typed words stay, and what was dictated is offered beside them');

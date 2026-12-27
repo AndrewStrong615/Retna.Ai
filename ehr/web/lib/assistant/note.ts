@@ -85,7 +85,8 @@ const stands = (own: ReturnType<typeof boxes>, s: string) => holds(own, s, sides
 export function todayHolds(words: string[], t: Pick<Today, "note" | "transcript">): string[] {
   const res = words.filter((w) => /[a-z]{2}/i.test(w)).flatMap(alike); if (!res.length) return [];
   const own = t.note ? boxes(t.note) : [], hit = own.filter((b) => res.some((r) => r.test(b.text) || r.test(b.name))), joined = own.flatMap((b) => sentences(b.text)).map(asSaid);
-  const said = sentences(t.transcript).filter((s) => res.some((r) => r.test(s)) && !joined.includes(asSaid(s)) && !stands(own, s));
+  const each = own.flatMap((b) => (/^(?:Assessment|Plan|Tests)$/.test(b.name) ? sentences(b.text).map((text) => ({ name: b.name, text })) : [b]));      // "latanoprost at bedtime right eye. Timolol left eye." does not hold "timolol right eye"
+  const said = sentences(t.transcript).filter((s) => res.some((r) => r.test(s)) && !joined.includes(asSaid(s)) && !stands(each, s));
   return [...hit.map((b) => `In today’s note, ${b.name[0].toLowerCase()}${b.name.slice(1)}: ${b.text}`), ...said.map((s) => `${t.note ? "Said today, not in the note" : "Said today"}: “${s}”`)].filter((x, i, all) => all.indexOf(x) === i);
 }
 

@@ -13,7 +13,7 @@ Before, one forgotten sentence meant making the whole note again, which threw aw
 
 "Make the note again" (/process) goes the same way once the physician has changed or confirmed anything in the note (`keep`). A second reading of old words never says
 them quite as the first did ("Timoptic" for timolol, one line per eye), and every rule that tried to find the correction again in the new draft let an old eye back in.
-So nothing old is read twice: only sentences that are plainly new are filed; one that was reworded, moved or taken out is one question, and the note stays as it is."""
+So nothing old is read twice: only what was said after the end of the old dictation is filed; every change inside it is one question, and the note stays as it is."""
 import difflib
 import re
 import time
@@ -26,7 +26,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, plan_lines, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, test_results, told as told_mod, treatments, unchanged
 from .ambient import lexicon as L
-from .said_findings import HEAD
 from .main import _not_closed, _own_open_encounter, all_written, app, conn_for, draft_out, run_scribe, scribe_input
 
 CODE = "added_words"
@@ -108,38 +107,42 @@ def new_words(now: str, was: str) -> str | None:
     return None
 
 
-_LEAD = re.compile(r"\W*((?:assessment|impression|diagnos[ei]s|plan|exam(?:ination)?|slit lamp(?: exam)?|dilated exam|fundus(?: exam)?|a/p)\s*:)\s*", I)
+_LEAD = re.compile(r"((?:assessment|impression|diagnos[ei]s|plan|exam(?:ination)?|slit lamp(?: exam)?|dilated exam|fundus(?: exam)?|a/p)\s*:)\s*", I)
 _NO_LINK = {"right", "left", "both", "eye", "eyes", "od", "os", "ou", "the", "a", "an", "and", "in", "of", "on", "for", "with", "to", "is", "at", "patient"}
 
 
-def _pieces(text: str) -> list[tuple[str, str]]:
-    """(how it is compared, as written) of each sentence, a heading apart from what stands behind it. Only case, spaces and the full stop do not count: "2.00" is not "-2.00"."""
-    out = []
+def _pieces(text: str) -> list[tuple[str, str, int]]:
+    """(how it is compared, as written, where its sentence begins) of each sentence, a heading apart from what stands behind it. Only case, spaces and the full stop do not count:
+    "2.00" is not "-2.00", and "? POAG" is not "POAG"."""
+    out, sign, at = [], "", 0
     for a, b in sr.sentences(text or ""):
-        t = _flat(text[a:b]); m = _LEAD.match(t)
-        out += [x for x in ((m[1], t[m.end():]) if m else (t,)) if re.search(r"\w", x)]
-    return [(re.sub(r"[\s.;,]+$", "", x).lower(), x) for x in out]
+        t = _flat(text[a:b]); m = _LEAD.match(t); a = at if sign else a
+        for x in (m[1], t[m.end():]) if m else (t,):
+            x = _flat(f"{sign} {x}"); k = re.sub(r"[\s.;,]+$", "", x).lower()
+            if sign := x if k and not re.search(r"\w", k) else "":      # "? POAG": the sign belongs to what stands behind it
+                at = a
+                continue
+            out += [(k, x, a)] if k else []
+    return out + ([(sign, sign, at)] if sign else [])
 
 
 def changed_words(now: str, was: str) -> tuple[str, list[tuple[str, str]]]:
-    """The dictation as it stands now beside the one the note was made from: (the sentences that are plainly new, [(what stood there, what stands there now)]). A sentence that was
-    reworded, moved or taken out is never read again: read beside the note it brought the old eye back, or both. Neither is one that may belong to such a place, or to a "Left eye."."""
-    if (more := new_words(now, was)) is not None or _flat(now) == _flat(was):
-        return more or "", []
+    """The dictation as it stands now beside the one the note was made from: (what was said after its end, [(what stood there, what stands there now)]). Only the end is new. Whatever
+    was changed, moved, taken out or put in above it is never read again: read beside the note it brought the old eye back, or both, or missed the sentence behind it that took it back.
+    Nor is the end, when it may belong to such a place, says once more what stands above, or goes on with the last sentence."""
     one, two = _pieces(was), _pieces(now)
-    ops = [x for x in difflib.SequenceMatcher(None, [k for k, _ in one], [k for k, _ in two], autojunk=False).get_opcodes() if x[0] != "equal"]
-    link = lambda ps: {w for k, _ in ps for w in re.findall(r"\w+", k) if w not in _NO_LINK}      # noqa: E731
-    lost = link([p for _, i, j, _, _ in ops for p in one[i:j]])
-    by_eye = any((m := HEAD.match(t)) and (m["colon"] or m.end() == len(t)) for _, t in two)
-    new, changed = [], []
-    for _, i, j, k, n in ops:
-        own, free = two[k:n], []
-        while len(own) > j - i and not link(own[-1:]) & lost and (free or own[-1][0][-1] != ":") and (n == len(two) or not by_eye):
-            free.insert(0, own.pop()[1])
-        new += free
-        if i < j or own:
-            changed.append((" ".join(t for _, t in one[i:j]), " ".join(t for _, t in own)))
-    return " ".join(new), changed
+    ops = [x for x in difflib.SequenceMatcher(None, [k for k, *_ in one], [k for k, *_ in two], autojunk=False).get_opcodes() if x[0] != "equal"]
+    words = lambda ps: {w for k, *_ in ps for w in re.findall(r"\w+", k) if w not in _NO_LINK}      # noqa: E731
+    say = lambda ps: " ".join(t for _, t, _ in ps)      # noqa: E731
+    new, changed, gone = "", [], set()
+    for op, i, j, k, n in ops:
+        if op == "insert" and i == len(one):
+            if not words(two[k:n]) & gone and not any(x[0] in {y[0] for y in one} and words([x]) and x[0][-1] != ":" for x in two[k:n]):
+                new = now[two[k][2]:].strip()
+                continue
+        changed.append((say(one[i:j]), say(two[k:n])))
+        gone |= words(one[i:j]) - words(two[k:n])
+    return new, changed
 
 
 def _meet(a: str, b: str) -> bool:
@@ -695,6 +698,8 @@ def keep(conn, e, user, transcript: str, working_revision: int, baseline: dict) 
             raise pd._err(409, "revision_conflict", "the note changed since you opened it: no new one was made", current_revision=row["revision"] if row else 0, working=pd._public(row) if row else None)
         return ai_row, row
     ai_row, row = latest()
+    if ai_row["content"].get("redacted"):      # made from a recording that was taken back: its words may still stand in the physician's copy, and must not come into a new note
+        return None
     of = lambda c: pd.DraftContent(**{k: c.get(k) for k in ("findings", "billing", "orders", "medications", "follow_up")}).model_dump()      # noqa: E731
     if not (of(ai_row["content"]) != of(row["content"]) or row["content"].get("treatments") or set(row["content"].get("told") or ()) - set(ai_row["content"].get("told") or ()) or row["review_decisions"]):
         return None

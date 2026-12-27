@@ -25,19 +25,26 @@ LISTS = {"medications": lambda c: c["medications"], "orders": lambda c: c["order
     (BASE, ("", [])),
     (BASE.replace(". ", ".\n"), ("", [])),                                                          # other line breaks
     (f"{BASE}\n{MORE}", (MORE, [])),
-    (f"{BASE} Cornea OU clear.", ("Cornea OU clear.", [])),                                          # said twice is said again
+    (f"{BASE}\nOrder visual field OU\nLens OD clear", ("Order visual field OU\nLens OD clear", [])),    # lines without full stops stay lines
+    (f"{BASE} Cornea OU clear.", ("", [("", "Cornea OU clear.")])),                                  # said twice: it may have been corrected since
+    (f"{BASE} {BASE}", ("", [("", BASE)])),
+    (BASE[:-1] + " unless worse.", ("", [("Return in 4 months.", "Return in 4 months unless worse.")])),        # the last sentence goes on
     (BASE.replace("clear.", "clear"), ("", [("Cornea OU clear. Lens OS 2+ NS.", "Cornea OU clear Lens OS 2+ NS.")])),
     (BASE.replace("OU twice", "OS twice"), ("", [("Start timolol OU twice daily.", "Start timolol OS twice daily.")])),
     (BASE.replace("Order OCT", "Order an OCT"), ("", [("Order OCT macula OU.", "Order an OCT macula OU.")])),
     (BASE.replace(" Macula OD drusen.", ""), ("", [("Macula OD drusen.", "")])),
     (BASE.replace("cataract OS", "glaucoma OS"), ("", [("cataract OS.", "glaucoma OS.")])),                       # nothing in common, and still the same place
-    (BASE.replace("4 months.", "5 months. Pupils round OU."), ("Pupils round OU.", [("Return in 4 months.", "Return in 5 months.")])),
-    (BASE.replace("Plan: observe.", "Plan: Take vitamins. observe."), ("Take vitamins.", [])),
+    (BASE.replace("4 months.", "5 months. Pupils round OU."), ("", [("Return in 4 months.", "Return in 5 months. Pupils round OU.")])),        # where the one ends nobody can tell
+    (BASE.replace("Start timolol OU twice daily.", "Drops needed. Begin Timoptic OU at bedtime."), ("", [("Start timolol OU twice daily.", "Drops needed. Begin Timoptic OU at bedtime.")])),
+    (BASE.replace("cataract OS.", "cataract vs. glaucoma OS."), ("", [("cataract OS.", "cataract vs. glaucoma OS.")])),
+    (BASE.replace("Plan: observe.", "Plan: Take vitamins. observe."), ("", [("", "Take vitamins.")])),
+    (BASE.replace("cataract", "? cataract"), ("", [("cataract OS.", "? cataract OS.")])), ("? " + BASE, ("", [("Cornea OU clear.", "? Cornea OU clear.")])),
+    (BASE.replace("OU twice", "OS twice") + f" {MORE} Start latanoprost OD at bedtime.", (f"{MORE} Start latanoprost OD at bedtime.", [("Start timolol OU twice daily.", "Start timolol OS twice daily.")])),
     (BASE.replace(" Macula OD drusen.", "") + " Macula OD drusen.", ("", [("Macula OD drusen.", ""), ("", "Macula OD drusen.")])),       # moved
-    (BASE.replace("OU clear.", "OU clear, tears.") + " Start timolol OU twice daily.", ("Start timolol OU twice daily.", [("Cornea OU clear.", "Cornea OU clear, tears.")])),      # said again
-    (f"{MORE} {BASE}", (MORE, [])),
+    (BASE.replace("OU clear.", "OU clear, tears.") + " Start timolol OU twice daily.", ("", [("Cornea OU clear.", "Cornea OU clear, tears."), ("", "Start timolol OU twice daily.")])),      # said again
+    (f"{MORE} {BASE}", ("", [("", MORE)])),
 ])
-def test_only_plainly_new_sentences_are_read(now, want):
+def test_only_what_was_said_after_the_end_is_read(now, want):
     assert A.changed_words(now, BASE) == want
 
 
@@ -52,6 +59,28 @@ EYES = "Right eye. Macula drusen. Cornea clear. Left eye. Macula flat. Cornea sc
 def test_what_stands_under_an_eye_is_never_read_alone(now):
     added, changed = A.changed_words(now, EYES)
     assert not added and changed
+
+
+def test_no_edit_of_an_old_sentence_is_ever_read():
+    """Any edit of any dictation: what is read stands word for word behind all of the old text, and everything that differs stands in one of the two answers."""
+    rnd, parts = random.Random(5), [*(x + "." for x in BASE.rstrip(".").split(". ")), MORE, "Right eye.", "Left eye:", "Lens clear b.i.d. vs. scar", "? POAG", "-2.00 OD.", "Refer to Dr. Kim."]
+    for _ in range(4000):
+        was = [rnd.choice(parts) for _ in range(rnd.randrange(1, 9))]
+        now, tail = list(was), [rnd.choice(parts) for _ in range(rnd.randrange(0, 3))]
+        for _ in range(rnd.randrange(0, 4)):
+            k, i = rnd.randrange(5), rnd.randrange(len(now) + 1)
+            if k == 0: now.insert(i, rnd.choice(parts))                                      # noqa: E701
+            elif now and i < len(now):
+                now[i:i + 1] = [[], [now[i].replace(" ", ". ", 1)], ["Drops. " + now[i]], [now[i].replace("O", "0")]][k - 1]
+        join = rnd.choice([" ", "\n"])
+        a, b = join.join(was), join.join(now + tail)
+        new, changed = A.changed_words(b, a)
+        assert b.endswith(new) and (not new or not {k for k, *_ in A._pieces(new) if k[-1] != ":" and set(k.split()) - A._NO_LINK} & {k for k, *_ in A._pieces(a)}), (a, b, new)
+        got = " ".join([new, *(y for _, y in changed)]).lower()
+        old = " ".join(A._flat(a).lower().split())
+        for k, *_ in A._pieces(b):
+            assert k in old or k in " ".join(got.split()), (a, b, k)
+        assert (not new and not changed) == ([k for k, *_ in A._pieces(a)] == [k for k, *_ in A._pieces(b)]), (a, b)
 
 
 def test_a_sign_counts():
@@ -183,6 +212,21 @@ def test_a_change_inside_the_dictated_text_is_one_question_and_changes_nothing(e
     assert sum(said in m for m in open_) == 1 and sum("the dictated text was changed, the note was not" in m for m in open_) == 1, open_
     r = make(c, h, eid, f"{now}\n{MORE}", 2).json()["kept"]                                             # nobody answered: it stays open, and what is new is filed
     assert sum(said in i["message"] for i in r["review"]["open_items"]) == 1 and r["working"]["content"]["findings"]["vitreous_od"] == "clear"
+
+
+@pytest.mark.parametrize("now", [
+    BASE.replace("Start timolol OU twice daily.", "Drops needed. Begin Timoptic OU at bedtime."), BASE.replace("cataract OS.", "cataract vs. macular hole OS."),
+    BASE.replace("Lens OS", "Injected Eylea OD today. Lens OS"), f"{BASE} Macula OD drusen.", f"{BASE} {BASE}", BASE.replace("Lens OS", "Vitreous hemorrhage, left eye. I mixed up the eyes. Lens OS")])
+def test_what_is_not_said_at_the_end_is_asked_in_full(env, h, now):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=BASE)
+    x = content(body)
+    x["findings"]["macula_od"], x["medications"][0]["eye"] = None, "OS"
+    x = put(c, h, eid, body["draft_version"], 0, x)["working"]["content"]
+    r = make(c, h, eid, now, 1).json()["kept"]
+    assert r["working"]["content"] == x and sum("the dictated text was changed, the note was not" in i["message"] for i in r["review"]["open_items"]) == 1
+    [(_, put_in)] = A.changed_words(now, BASE)[1]
+    assert any(put_in in i["message"] for i in r["review"]["open_items"]), r["review"]["open_items"]
 
 
 def test_only_the_note_on_the_screen_is_replaced(env, h):

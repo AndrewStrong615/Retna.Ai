@@ -193,9 +193,9 @@ async function apiLogin(seeded) {
     if (isNew) {
       leave = true; await fresh(); await page.route('**/process', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"synthetic failure"}' }));
       await make.click(); await page.getByTestId('gen-failed').waitFor(); await page.unroute('**/process'); await assessment.fill('typed after the failure');
-      await page.getByTestId('gen-failed').locator('button').click(); await page.locator('[role=alertdialog]').waitFor();
-      check(await assessment.inputValue() === 'typed after the failure', '"Try again" after a failed draft asks before it replaces what was typed since');
-      await page.click('button:has-text("Keep my draft")'); await assessment.fill(before); await box.fill(await box.inputValue() + ' Uses a cane.'); await more.waitFor();
+      await page.getByTestId('gen-failed').locator('button').click(); await page.getByTestId('gen-failed').waitFor({ state: 'detached' }); await signable();
+      check(await assessment.inputValue() === 'typed after the failure', '"Try again" after a failed draft keeps what was typed since');
+      await assessment.fill(before); await box.fill(await box.inputValue() + ' Uses a cane.'); await more.waitFor();
       leave = false; asked.length = 0; await inMenu(page, 'visit-menu', 'save-exit'); await page.waitForTimeout(1500);
       check(asked.join() === 'confirm' && page.url().includes(E), '"Save & exit" with words that no note holds asks, on an iPad too');
       await out.click();
