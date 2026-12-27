@@ -22,6 +22,7 @@ import { NotOffered, withDays } from "./Unchanged";
 import { sameDrops } from "@/lib/encounter/unchanged";
 import { AddService, DxPick, useBillingCodes, VisitCode } from "./Codes";
 import { Menu, MenuItem } from "./Menu";
+import { ExamDiffers } from "./ExamBeside";
 import { EyeB } from "./Header";
 import "./signing.css";
 
@@ -64,7 +65,8 @@ const brief = (v: unknown, or: string) => typeof v === "string" && v.length <= 2
 /** Asks the exam to show all its fields. */
 const OPEN_EXAM = "aetheris-open-exam";
 
-export function NoteColumn({ w }: { w: E }) {
+/** beside: the assistant is on, so one closed line says when today's exam reads differently from the last one. */
+export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
   const { note, baseline, setField, upd, editable } = w;
   const [all, setAll] = useState(false);
   useEffect(() => { const f = () => setAll(true); addEventListener(OPEN_EXAM, f); return () => removeEventListener(OPEN_EXAM, f); }, []);      // "Write it yourself" on a question about the exam
@@ -123,6 +125,7 @@ export function NoteColumn({ w }: { w: E }) {
           <Line id="f-eom" value={note.findings.eom ?? ""} placeholder="not examined" disabled={!editable} className={edited("eom") ? "edited" : ""} onText={(v) => setField("eom", v)} onBlur={w.flush} title={srcText("eom")} /></div>}
         {(all || note.findings[TESTS]) && <div className="fu"><label htmlFor={"f-" + TESTS} className="flabel">Tests</label>
           <Line id={"f-" + TESTS} value={note.findings[TESTS] ?? ""} placeholder="no test results" disabled={!editable} className={edited(TESTS) ? "edited" : ""} onText={(v) => setField(TESTS, v)} onBlur={w.flush} title={edited(TESTS) ? srcText(TESTS) : "As dictated"} />{came(TESTS) && <New />}</div>}
+        {beside && w.enc && <ExamDiffers enc={w.enc} note={note.findings} review={w.review} />}
       </section>
 
       <section className="sec" aria-labelledby="ap-h">

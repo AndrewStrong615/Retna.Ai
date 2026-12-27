@@ -162,7 +162,7 @@ function Inner({ id }: { id: string }) {
       {phase === "processing" && !w.note && <p className="making" role="status" data-testid="making">Making the note from your dictation…</p>}
       {!w.open && (enc.status === "cancelled" ? <CancelledView enc={enc} /> : <><AskChart patient={enc.patient_id} name={enc.first_name} /><SignedView w={w} /></>)}
       {!draft && enc.status !== "cancelled" && w.open && before}
-      {w.open && <NoteColumn w={w} />}
+      {w.open && <NoteColumn w={w} beside={helper.can && helper.mode !== "off"} />}
       {/* always the same place in the tree, so making the note or signing it never loads the scans again */}
       <EncounterImaging key="scans" patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} open={w.open} transcript={conv.current?.text === w.transcript ? null : w.transcript} wait={scanWait} again={`${w.enc.notes?.length}|${amb.openHolds.length}|${amb.phase === "discarded"}`} />
       {(draft ? !mid : !w.open) && before}

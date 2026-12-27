@@ -537,12 +537,16 @@ def search(question: str, chart: dict, today: dt.date) -> dict:
 def _found(question: str, chart: dict, today: dt.date) -> dict:
     """`worked`: what could be worked out of this patient's measurements (worked_out.py), above the entries."""
     out = _entries(question, chart, today)
-    from . import kinds, may_have, since, story, who, worked_out          # they read over_time, and that one reads this module
+    from . import exam_beside, kinds, may_have, since, story, who, worked_out          # they read over_time, and that one reads this module
     alone = {"looked_for": [], "dropped": [], "missing": [], "period": None, "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
     if one := {k: x for k, f in (("story", story), ("who", who)) if (x := f.answer(question, chart, today))}:      # a question of its own: no entry is looked for
         return out | alone | one | {"read_as": []}
     if n := _last_visits(question):
         return out | alone | {"read_as": []} | _newest(n, chart)
+    if beside := exam_beside.answer(question, chart):      # what was described last, for the page to lay beside today's note
+        return out | alone | {"read_as": [], "beside": beside}
+    if exam_beside.whole_visit(question):
+        question = exam_beside.SINCE
     if listed := kinds.answer(question, chart, today):      # every row of that kind; below it what the notes say in these words
         return out | {"kind": listed}
     text = question
@@ -553,7 +557,8 @@ def _found(question: str, chart: dict, today: dt.date) -> dict:
     named = {k for k, rx in _EYE if rx.search(whole)}
     if one := since.answer(whole, text, q.since, q.until, named, chart, today):
         period = one.pop("period")
-        return out | (alone | {"period": period} if one["last"] or not period else {}) | {"since": one}      # below a stretch of time: the notes of its visits, in their own words
+        asked = {"beside": exam_beside.then(chart, None, set() if "OU" in named else named)} if since.understand(whole) == ("last", None) else {}
+        return out | (alone | {"period": period} if one["last"] or not period else {}) | {"since": one} | asked      # below a stretch of time: the notes of its visits, in their own words
     if q.since is None and q.until is None and (may := may_have.answer(text, chart, today)):      # "could she have Eylea in 2019?" is another question
         # below it every entry that names the drug or its kind; several rows have a button each
         group = may.pop("group")
