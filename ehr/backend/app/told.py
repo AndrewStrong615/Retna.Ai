@@ -54,10 +54,10 @@ _ONE_TEST = (r"(?:(?:[\w-]+ )?octs?(?: (?:of (?:the )?)?(?:macula|optic nerves?|
              r"(?:fundus |disc |color |optic nerve |external )?photos?|autofluorescence|faf|b[ -]?scans?|topography|pachymetry|gonioscopy|biometry|(?:fluorescein |icg )?angiograms?|specular microscopy)")
 _EYED = re.compile(r"\b(?:octs?|octa|(?:visual )?fields?|hvfs?|photos?|photographs?|autofluorescence|faf|b[ -]?scans?|a[ -]?scans?|ultrasounds?|ubm|topograph(?:y|ies)|tomography|pentacam|pachymetr(?:y|ies)|gonioscopy|biometr(?:y|ies)|iol ?master|"
                    r"specular microscopy|endothelial cell count|icg|angiogra(?:m|phy)s?|erg|schirmer(?:'s)?|surger(?:y|ies)|operation|phaco|lasers?|slt|yag|lpi|prp|iridotomy|capsulotomy|trabeculoplasty|trabeculectomy|vitrectomy|blepharoplasty|(?:ptosis|ectropion|entropion|lid|detachment) repair|"
-                   r"injections?|cataract extraction)\b", I)
+                   r"injections?|(?:cataract|lens) extraction)\b", I)
 _ELSEWHERE = re.compile(r"\b(?:ct|mr|cerebral|coronary|cardiac|carotid|temporal artery|neck|thyroid|renal|abdominal|chest)\W+(?:\w+ )?(?:angiogra\w+|ultrasounds?|scans?|photos?)|\b(?:angiogra\w+|ultrasounds?|scans?) of (?:the |her |his )?(?:head|neck|brain|carotid\w*|temporal arter\w+|chest|abdomen|thyroid|kidneys?)\b", I)
 _IMAGING = re.compile(r"\boct|photo|\bfield|\bhvf|topograph|angiogra|scan\b|autofluor|\bfaf\b", I)
-_CARED = re.compile(r"\b(?:surger(?:y|ies)|operation|phaco|lasers?|slt|yag|lpi|prp|iridotomy|capsulotomy|trabeculoplasty|trabeculectomy|vitrectomy|blepharoplasty|(?:ptosis|ectropion|entropion|lid|detachment) repair|injections?|cataract extraction)\b", I)
+_CARED = re.compile(r"\b(?:surger(?:y|ies)|operation|phaco|lasers?|slt|yag|lpi|prp|iridotomy|capsulotomy|trabeculoplasty|trabeculectomy|vitrectomy|blepharoplasty|(?:ptosis|ectropion|entropion|lid|detachment) repair|injections?|(?:cataract|lens) extraction)\b", I)
 
 # anything that makes it more or less than a plain instruction. Words for the staff are passed on as they were said, so there only a correction counts.
 _FIX = re.compile(r"\b(?:sorry|actually|correction|scratch|never ?mind|cancel|i mean|i meant|wait|no,|make that|oops|rather)\b|\?", I)
@@ -126,6 +126,9 @@ def _title(t: str) -> str:
     return t[:1].upper() + t[1:]
 
 
+_SOME_DRUG = re.compile(r"\b(?:(?<!dilating )drops?|steroids?|antibiotics?|ointments?|gels?|pills?|tablets?|dos(?:e|es|age)|double|halve|anesthetic|numbing)\b", I)      # a drug without its name
+
+
 def _order(kind: str, title: str, eye: str) -> dict:
     o = scribe.Order(kind=kind, title=_title(title), eye=eye)
     return {"list": "orders", **o.model_dump()}
@@ -140,9 +143,9 @@ def _one(p: str) -> list[dict] | None:
     """The rows of one part of the sentence."""
     if m := _STAFF.fullmatch(p):
         tech = _IS_TECH.fullmatch(m["a"] or m["b"] or m["c"])
-        eyes = sr.sides(p)
+        eyes = sr.sides(re.sub(r"\b(?:right|left|both) (?:ears?|arms?|hands?|legs?|knees?|hips?|sides?)\b", " ", p, flags=I))
         # a drug needs the drug check, a visit is booked from the note, and a second instruction is not the staff's: none of these may hide in a message
-        if _runs_on(m["what"]) or own_words.drugs_said(p) or own_words._drugs(p) or returns.return_days(m["what"], None) or any(_OPENING.match(m["what"][x.end():]) for x in re.finditer(r"[,;.]\s*(?:and |then )*|\s(?:and|then) ", m["what"])):
+        if _runs_on(m["what"]) or own_words.drugs_said(p) or own_words._drugs(p) or _SOME_DRUG.search(p) or len(eyes) == 2 and re.search(r"\bnot\b", p, I) or returns.return_days(m["what"], None) or any(_OPENING.match(m["what"][x.end():]) for x in re.finditer(r"[,;.]\s*(?:and |then )*|\s(?:and|then) ", m["what"])):
             return None
         return [_order("test" if tech else "referral", p, "OU" if len(eyes) == 2 else next(iter(eyes), "NA"))]
     if _DOUBT.search(p):
@@ -178,6 +181,8 @@ def _one(p: str) -> list[dict] | None:
     what, again = m["what"], "Repeat " if m["verb"].lower() == "repeat" else ""
     lead = re.match(r"(?:(?:repeat|baseline|urgent|stat|dilated|formal|full|routine|new) )*", what, I)
     if not (thing := _THING.match(what, lead.end())) or not _fine(what[:lead.end()] + _THING.sub(" ", what[lead.end():])):
+        return None
+    if re.search(rf"[,;] *(?:and )?(?:an? |the )?(?:mri|mra|mrv|cta?|x-?ray|ultrasound|{_ONE_TEST})\b", what[thing.end():], I) and re.search(r"\b(?:for|to|rule)\b", what, I):      # a second scan behind the reason for the first
         return None
     first = thing[0]
     needs = bool(_EYED.search(_ELSEWHERE.sub(" ", what)))
@@ -220,7 +225,7 @@ def _drug(what: str) -> list[dict] | None:
     said, sig = (re.findall(r"q\d+h|[a-z]+|\d[\d./%]*", t.lower()) for t in (_EYE.sub(" ", what), m.sig))
     left = [w for w in said if w not in sig and w not in m.name.lower() and w not in _DROPPED]
     # "twice a day the day of surgery", "four times a day both lids", "then recheck": directions that lost a word, or hold one that is none
-    if left or not sig or any(w not in _SIG and not re.match(r"\d|q\d+h$", w) for w in sig) or re.search(r"\bthe\b(?! (?:morning|evening|clock)\b)", m.sig, I):
+    if left or not sig or re.match(r"\d*\.\d", m.sig) or any(w not in _SIG and not re.match(r"\d|q\d+h$", w) for w in sig) or re.search(r"\bthe\b(?! (?:morning|evening|clock)\b)", m.sig, I):
         return None
     return [{"list": "medications", **m.model_dump()}]
 
@@ -343,7 +348,7 @@ def _harmless(sentence: str, found: list[dict]) -> bool:
 
 _SYMPTOM = (r"pain(?:ful|less)?|itch\w*|burning|gritt\w*|redness|tearing|discharge|floaters?|flash(?:es)?|curtain|blurr\w*|distort\w*|glare|halos|double vision|light sensitiv\w*|headaches?|vision|trauma|diabet\w*|glaucoma|"
             r"degeneration|hypertension|allergic|complaints?|symptoms?|bump|swelling|swollen")
-_OPENS = re.compile(rf"^\W*(?:okay,? |so,? )*(?:(?:she|he|(?:the |this )?patient)(?: is|'s)? )?(?:here (?:today )?(?:for|because|with)|(?:annual|yearly|routine|comprehensive|diabetic|complete)\b.*\bexam|complains of|presents with|new patient|referred by|woke up|"
+_OPENS = re.compile(rf"^\W*(?:okay,? |so,? )*(?:(?:she|he|(?:the |this )?patient)(?: is|'s)? )?(?:an? )?(?:here (?:today )?(?:for|because|with)|(?:annual|yearly|routine|comprehensive|diabetic|complete)\b.*\bexam|complains of|presents with|new patient|referred by|woke up|"
                     rf"{_N}[ -]years?[ -]old|type [12] diabetes)\b|\b(?:follow(?:ing)?[ -]?up (?:for|of|visit)|post[ -]?op(?:erative)? (?:day|week|month)|follow[ -]?up(?:\W*$|,)|{_N} (?:days?|weeks?|months?|years?) (?:after|status post|ago|out|on|since))\b|"
                     r"^\W*(?:assessment|impression|diagnos[ie]s|plan|exam(?:ination)?|slit lamp(?: exam)?|dilated exam|fundus(?: exam)?)\s*:\s*\w|"
                     rf"\b(?:{_SYMPTOM})\b", I)
@@ -352,10 +357,14 @@ _CLINICAL = re.compile(r"\b(?:lids?|lash(?:es)?|conjunctiva\w*|sclera\w*|cornea\
                        r"breaks?|holes?|detachment|traction|staining|infiltrate|hypopyon|precipitates|synechiae|pigment|microaneurysms|exudates|neovascular\w*|membrane|iol|pressures?|iop|acuity|motility|extraocular|risks|warnings|precautions|"
                        r"a1c|blood (?:sugar|pressure)|sugars?|asthma|medications?|drops?|injections?|surgery|laser|amsler|compresses|scrubs|vitamins|tears|glasses|lesion|chalazion|stye|allerg(?:y|ies)|performed|injected|implant|retinopathy|return(?:s| in| for| as| tomorrow)|warm|breakup|schirmer|oct|octs|fields?|photos|biometry)\b", I)
 _TAKEN_BACK = re.compile(r"\b(?:instead|declin\w*|refus\w*|skip\w*|hold (?:off|that|it|on)|let'?s (?:hold|not|wait)|cancel\w*|forget|undo|second thoughts?|not (?:needed|necessary|today|yet|now)|(?:the )?other (?:eye|one|side)|wrong|change (?:that|it|my)|"
-                         r"delete|erase|remove that|strike|leave (?:that|it) out|don'?t (?:do|order|start|send|give|book|schedule|call)|do not (?:do|order|start|send|give|book|schedule|call)|postpone\w*|defer\w*|on hold|both of (?:them|those|these)|all of (?:that|those|this)|orders?|ordered|wanted|wants?(?! to proceed)|assistant|disregard|ignore|mistake|make it|(?:do|does|did)(?:n'?t| not) (?:want|need|have to)|no need|treat|(?:eye|one|side|left|right|him|her|it|that|field|oct) too|too\W*$|as well|(?<!about the )same|ditto|likewise|scanned|imaged|already|(?:was|is|been|got) done|done (?:last|before|elsewhere|at))\b", I)
-_KIND_WORDS = {"imaging": r"scans?|tests?|testing|imaging|pictures?|photos?", "test": r"scans?|tests?|testing|labs?|blood ?work|dilat\w*", "procedure": r"surger\w*|lasers?|inject\w*|operat\w*|procedures?|treat\w*|observ\w*|biometry|pre-?op",
-               "referral": r"referrals?|refer(?:red)?|specialists?|dr|doctors?|appointments?|calls?(?! right away| if| us| for)|phone|daughter|son|wife|husband|family", "medications": r"drops?|medic\w+|meds?|ointments?|gels?|prescri\w+|tablets?|pills?|antibiotics?|steroids?|treat\w*|observ\w*|bottles?|gtts?",
-               "follow_up": r"returns?|rtc|(?:come|bring|back) .*|see (?:him|her|them)|next visit|follow[ -]?up(?! for| of| visit)|recheck|(?:in|for) (?:\w+ ){1,3}(?:days?|weeks?|months?|years?)|tomorrow|next (?:week|month|year)|monday|tuesday|wednesday|thursday|friday", "plan": r"letters?|writ(?:e|ten)|pcp|primary (?:care|doctor)|send|sent|dr|doctors?"}
+                         r"delete|erase|remove that|strike|leave (?:that|it) out|don'?t (?:do|order|start|send|give|book|schedule|call)|do not (?:do|order|start|send|give|book|schedule|call)|postpone\w*|defer\w*|on hold|both of (?:them|those|these)|all of (?:that|those|this)|orders?|ordered|wanted|wants?(?! to proceed)|assistant|disregard|ignore|mistake|make it|(?:do|does|did)(?:n'?t| not) (?:want|need|have to)|no need|treat|(?:eye|one|side|left|right|him|her|it|that|field|oct) too|too\W*$|as well|(?<!about the )same|ditto|likewise|bad idea|better (?:option|choice|idea|served|off)|too (?:shallow|dense|cloudy|hazy|risky|frail|sick|young|old|early|soon|late|far|long)|too (?:high|low|much) to|leave (?:her|him) (?:on|off|alone)|nothing (?:until|for now)|so (?:today|tomorrow|tonight|both|one|two|three|four|five|six|eight)|"
+                         r"what (?:i|we) (?:really )?(?:need|want)|makes? (?:it impossible|more sense)|without it|need it|impossible|tonight|let me get|scanned|imaged|already|(?:was|is|been|got) done|done (?:last|before|elsewhere|at))\b", I)
+_OPERATIONS = "SLT YAG LPI PRP cataract surgery injection"
+_SOON = re.compile(r"\bbe seen\b|\b(?:to see|go|goes|get (?:her|him|them) in|needs? (?:it|to))\b.*\b(?:today|tonight|tomorrow|this week)\b|\b(?:asap|urgent\w*|emergen\w+|right away)\b", I)
+_WARNED = re.compile(r"\b(?:call|if|warnings?|precautions?|go to the (?:er|emergency))\b", I)      # "Call right away with new floaters.": advice to the patient
+_KIND_WORDS = {"imaging": r"scans?|tests?|testing|imaging|pictures?|photos?", "test": r"scans?|tests?|testing|labs?|blood ?work|dilat\w*", "procedure": r"surger\w*|lasers?|inject\w*|operat\w*|procedures?|treat\w*|observ\w*|biometry|pre-?op|glasses",
+               "referral": r"referrals?|refer(?:red)?|specialists?|dr|doctors?|appointments?|calls?(?! right away| if| us| for)|phone|daughter|son|wife|husband|family", "medications": r"drops?|medic\w+|meds?|ointments?|gels?|prescri\w+|tablets?|pills?|antibiotics?|steroids?|prostaglandins?|beta[ -]?blockers?|treat\w*|observ\w*|bottles?|gtts?",
+               "follow_up": r"returns?|rtc|daily|weekly|every day|prn|as needed|hours|(?:that|the same) visit|(?:pressure )?checks?|get (?:him|her|them) in|discharged?|(?:come|bring|back) .*|see (?:him|her|them)|next visit|follow[ -]?up(?! for| of| visit)|recheck|(?:in|for) (?:\w+ ){1,3}(?:days?|weeks?|months?|years?)|tomorrow|next (?:week|month|year)|monday|tuesday|wednesday|thursday|friday", "family": r"calls?(?! right away| if| us)|phone|tell|daughter|son|wife|husband|family|privacy|front desk|technician", "plan": r"letters?|writ(?:e|ten)|pcp|primary (?:care|doctor)|send|sent|dr|doctors?"}
 
 
 _TELLS = re.compile(r"\b(?:was|were|is|are|does|did|will|gone|went|please|everything|every (?:time|one)|enough|fine|good|better|stable|clinic|doctor|specialist|service|follows|out of|ruled|checked|can|own|one|ones|we|i|you|for (?:her|him))\b", I)      # "Burning was terrible.", "Glaucoma please.": a remark, no complaint
@@ -364,10 +373,20 @@ _COMPLAINS = re.compile(r"^\W*(?:((?:she|he|(?:the |this )?patient)) (?:has|is h
                         r"flash(?:es)?|curtain|blurr\w*|distort\w*|glare|halos|double vision|light sensitiv\w*|headaches?|diabet\w*|glaucoma|macular|hypertension|keratoconus|occlusion|complaints?|symptoms?|bump|swelling|metal)\b)", I)
 
 
+_INJECTED = re.compile(r"\b(eylea|avastin|lucentis|vabysmo|beovu|syfovre|izervay|ozurdex|iluvien|triesence|aflibercept|bevacizumab|ranibizumab|faricimab)\b", I)
+
+
 def _clash(sentence: str, found: list[dict]) -> bool:
-    """Another service named by itself behind a referral ("Cornea too.", "Glaucoma."), narrow angles behind "dilate him"."""
+    """Another service named by itself behind a referral ("Cornea too.", "Glaucoma."), narrow angles beside "dilate him", metal beside an MRI, a lens implant in the eye whose cataract
+    is to be taken out, the disease "on the right" beside a left eye."""
+    sides = sr.sides(sentence)
+    if re.search(r"\b(?:is|are) (?:on|in) (?:the|her|his) (?:right|left)\b", sentence, I) and any(x.get("eye") in ("OD", "OS") and sides and x["eye"] not in sides for x in found):
+        return True
     return any(x["list"] == "orders" and (x["kind"] == "referral" and re.fullmatch(rf"\W*(?:and |to |or |also )*{_SERVICE.pattern}(?: too| also| please| instead)?\W*", sentence, I)
-                                          or _DROPS_IN.search(x["title"]) and re.search(r"\bangles?\b(?!.*\bopen\b)|angle.closure", sentence, I)) for x in found)
+                                          or _DROPS_IN.search(x["title"]) and re.search(r"(?<!open )(?<!open-)\bangles?\b(?!.*\bopen\b)|angle.closure|\bshallow\b", sentence, I)
+                                          or re.search(r"\bmr[iav]\b", x["title"], I) and re.search(r"\bmetal\w*|pacemaker|defibrillator|cochlear|shrapnel|claustro\w+", sentence, I)
+                                          or re.search(r"\bcataract|\bphaco", x["title"], I) and re.search(r"pseudophak\w*|\bpc ?iol|\baphak\w*", sentence, I) and (not sides or x["eye"] in sides)
+                                          or (mine := _INJECTED.findall(x["title"])) and any(d.lower() not in {m.lower() for m in mine} for d in _INJECTED.findall(sentence))) for x in found)
 
 
 def _topic(sentence: str, found: list[dict]) -> bool:
@@ -383,19 +402,24 @@ def _subject(sentence: str, found: list[dict]) -> bool:
     return bool(_OPENS.search(sentence) or _CLINICAL.search(sentence)) or any(c[1].search(sentence) for c in CONCEPTS) or not any(x["list"] == "medications" for x in found) and bool(own_words.drugs_said(sentence))
 
 
-def _speaks(sentence: str, found: list[dict]) -> bool:
-    """Does this sentence speak of a pressed thing, by its name or its kind, or does it take something back?"""
+def _speaks(sentence: str, found: list[dict], before: bool = False) -> bool:
+    """Does this sentence speak of a pressed thing, by its name or its kind, or does it take something back? Said `before` it, bare directions are another drug's, and an operation that
+    is named is that one."""
     t = " ".join(sentence.split())
-    if _FIX.search(t) or _TAKEN_BACK.search(t):
+    if _FIX.search(t) or _TAKEN_BACK.search(t) or _SOON.search(t) and not _WARNED.search(t):
         return True
     said = set(sr.content(t))
     named = [t[a:b] for a, b, *_ in own_words.drugs_said(t)]
+    other = _things(t) & _things(_OPERATIONS)
     for x in found:
-        if re.search(rf"\b(?:{_KIND_WORDS[x['kind'] if x['list'] == 'orders' else x['list']]})\b", t, I) and not (x["list"] == "medications" and named and not any(_related(n, x["name"]) for n in named)):
+        kind = "family" if x["list"] == "orders" and plan_lines.errand(x["title"]) else x["kind"] if x["list"] == "orders" else x["list"]
+        if before and kind == "procedure" and other and not other & _things(x["title"]):
+            continue
+        if re.search(rf"\b(?:{_KIND_WORDS[kind]})\b", t, I) and not (x["list"] == "medications" and named and not any(_related(n, x["name"]) for n in named)):
             return True
         if x["list"] == "orders" and (_things(x["title"]) - {"macula", "optic nerve"}) & (_things(t) | said):
             return True
-        if x["list"] == "medications" and (any(_related(n, x["name"]) for n in named) or not named and re.search(r"%|\b(?:mg|daily|bid|tid|qid|qhs|hourly|bedtime|times? a day|once|twice|(?:every|each) (?:day|hour|night|morning)|for (?:\w+ ){1,3}(?:days?|weeks?|months?))\b", t, I)):
+        if x["list"] == "medications" and (any(_related(n, x["name"]) for n in named) or not named and not before and re.search(r"%|\b(?:mg|daily|bid|tid|qid|qhs|hourly|bedtime|times? a day|once|twice|(?:every|each) (?:day|hour|night|morning)|for (?:\w+ ){1,3}(?:days?|weeks?|months?))\b", t, I)):
             return True
     return False
 
@@ -487,19 +511,23 @@ def _stands(text: str, sentence: str) -> int:
     return at
 
 
-_REQUEST = re.compile(r"\b(?:start|begin|prescribe|add|give|put|try|use|stop|discontinue|hold|increase|decrease|reduce|change|switch|taper|cut|replace|schedule|book|plan(?:ned|ning)?(?!\s*:)|proceed|set up|recommend|do|perform|surgery for)\b", I)
+_PLAN = re.compile(r"^\W*(?:(?:treatment )?plan|recommendations?|p)\s*:|^\W*(?:please )?(?:continue|start|begin|prescribe|add|schedule|book|order|refer|stop|hold|switch|change|taper|increase|decrease|return)\b", I)
+_OVER = re.compile(r"\b(?:s/p|status post|post[ -]?op\w*|(?:after|since|following|history of|had|prior|previous) .*|\w+ (?:days?|weeks?|months?|years?) (?:ago|after))\b", I)
 
 
 def said_before(found: list[dict], text: str | None) -> bool:
-    """Was another wish about the same drug, operation or laser dictated as well ("Plan: start timolol twice a day left eye.", then "right eye" is pressed; "stop timolol")? The review holds
-    a drug or an operation for filed once it stands in the note for either eye, so the pressed one would answer for the other. Read together they are asked about."""
+    """Was another wish about the same thing dictated as well ("Plan: timolol twice a day left eye.", then "right eye" is pressed; "stop timolol"; "Plan: cataract surgery right eye.")?
+    The review holds a thing for filed once it stands in the note for either eye, so the pressed one would answer for the other. Read together they are asked about. No list of verbs
+    says what a wish is, so the same drug, operation or laser counts wherever it is named (an operation that is over does not), everything else from the plan on."""
+    plan = False
     for a, b in sr.sentences(text or ""):
         s = text[a:b]
-        if not _REQUEST.search(s):
-            continue
+        plan = plan or bool(_PLAN.search(s))
+        if _clash(s, found) or plan and re.search(r"\bextend\b|\bno (?:neuro)?(?:imaging|surgery|laser|referral|drops)\b", s, I) or plan and _speaks(s, found, before=True) and not _harmless(s, found):
+            return True
         named = [s[i:j] for i, j, *_ in own_words.drugs_said(s)]
         for x in found:
-            if x["list"] == "medications" and any(_related(n, x["name"]) for n in named) or x["list"] == "orders" and x["kind"] == "procedure" and _CARED.search(s) and (_things(x["title"]) & _things(s) or not _things(s) & _things("SLT YAG LPI PRP cataract surgery injection")):
+            if x["list"] == "medications" and any(_related(n, x["name"]) for n in named) or x["list"] == "orders" and x["kind"] == "procedure" and (plan or not _OVER.search(s)) and _CARED.search(s) and (_things(x["title"]) & _things(s) or not _things(s) & _things(_OPERATIONS)):
                 return True
     return False
 

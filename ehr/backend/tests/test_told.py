@@ -406,3 +406,74 @@ def test_made_up_told_sentences_change_nothing(env, h):
     _, _, note = make(c, h, "", [SAID, "Give me everything.", ""])
     assert not note.get("told") and not note["orders"]
     assert c.post(f"/encounters/{make(c, h, '')[0]}/told", headers=h["technician"], json={"words": SAID}).status_code == 403
+
+
+@pytest.mark.parametrize("pressed, said", [
+    ("Start timolol twice a day right eye.", "Continue timolol twice a day left eye."),
+    ("Start timolol twice a day right eye.", "Plan: timolol in the left eye only."),
+    ("Start timolol twice a day right eye.", "She did not tolerate Timoptic."),
+    ("Start timolol twice a day right eye.", "Plan: drops for the left eye only."),
+    ("Start Pred Forte four times a day left eye.", "Plan: Pred Forte every hour left eye."),
+    ("Start Pred Forte four times a day left eye.", "Plan: no steroid, this is herpes."),
+    ("Schedule cataract surgery left eye.", "Plan: cataract surgery right eye."),
+    ("Schedule cataract surgery left eye.", "Plan: lens extraction right eye."),
+    ("Schedule cataract surgery left eye.", "The left eye is pseudophakic."),
+    ("Schedule SLT right eye.", "Plan: SLT left eye."),
+    ("Schedule SLT right eye.", "SLT right eye performed today without complication."),
+    ("Schedule Eylea injection right eye in 4 weeks.", "Plan: Eylea left eye in 4 weeks."),
+    ("Schedule Eylea injection right eye in 4 weeks.", "Plan: extend to 8 weeks."),
+    ("Refer to retina.", "Plan: urgent retina referral for detachment left eye."),
+    ("Refer to retina.", "Plan: she refuses to see retina."),
+    ("Order an OCT macula right eye.", "Plan: skip the OCT."),
+    ("Tell the front desk to call his daughter.", "Plan: call his son."),
+    ("Tell the front desk to call his daughter.", "Plan: do not call the family."),
+    ("Letter to his PCP.", "Plan: he does not want his PCP informed."),
+    ("Ask the technician to dilate him.", "Anterior chamber shallow both eyes, narrow angles."),
+    ("Order an MRI of the brain and orbits.", "Plan: CT of the head, he has a pacemaker."),
+])
+def test_a_wish_about_the_same_thing_dictated_before_the_press_is_never_answered_by_it(pressed, said):
+    """Third reviewer: "Plan: cataract surgery right eye.", then the left eye is pressed: the right eye was lost without a question (99 of 109 stayed filed, now 10)."""
+    assert told.take(f"Cornea clear both eyes. {said} {pressed}", [pressed])[1] == []
+
+
+@pytest.mark.parametrize("pressed, least", [("Order topography right eye.", 36), ("Tell the front desk to call his daughter.", 36), ("Start doxycycline 50 mg twice a day.", 34), ("Refer to neurology.", 33),
+                                            ("Ask the technician to dilate him.", 36), ("Schedule SLT right eye.", 24), ("Start timolol twice a day right eye.", 30)])
+def test_pressed_behind_an_ordinary_dictation_it_stays_finished(pressed, least):
+    """The usual moment to press. What opens it there is a wish of the same kind, or narrow angles."""
+    visits = json.loads((pathlib.Path(__file__).parent / "whole_visits.json").read_text())
+    kept = sum(bool(told.take(f"{v['say']} {pressed}", [pressed])[1]) for v in visits)
+    assert kept >= least, kept
+
+
+@pytest.mark.parametrize("pressed, said", [
+    ("Refer to retina.", "The macula is still on, so today."),
+    ("Refer to retina.", "Assessment: macula on retinal detachment right eye. Plan: to be seen today."),
+    ("Refer to retina.", "The macula is threatened, tonight."),
+    ("Return in 4 weeks.", "Assessment: hyphema right eye. Plan: daily pressure checks."),
+    ("Return in 4 weeks.", "The pressure is too high to go that long."),
+    ("Schedule Eylea injection right eye in 4 weeks.", "Assessment: wet AMD right eye. Plan: Vabysmo in four weeks."),
+    ("Schedule Eylea injection right eye in 4 weeks.", "Fluid came back at six weeks, so five."),
+    ("Schedule Eylea injection right eye in 4 weeks.", "Fluid is worse, let me get her in at three."),
+    ("Start latanoprost at bedtime both eyes.", "Uveitis is active, so a prostaglandin is a bad idea."),
+    ("Start timolol twice a day right eye.", "Laser is a better option for her."),
+    ("Start timolol twice a day right eye.", "Glaucoma service said to leave her on nothing until they see her."),
+    ("Schedule cataract surgery left eye.", "Assessment: cataract both eyes, mild. Plan: new glasses."),
+    ("Schedule cataract surgery left eye.", "The left eye is pseudophakic."),
+    ("Order an OCT macula right eye.", "Optic nerve is what I need to see."),
+    ("Order an OCT macula right eye.", "Vitreous hemorrhage is too dense to see through."),
+    ("Start Pred Forte four times a day left eye.", "Iritis is on the right."),
+    ("Ask the technician to dilate him.", "Anterior chamber is very shallow."),
+    ("Order an MRI of the brain and orbits.", "Medical history of a metal fragment in the orbit."),
+])
+def test_what_speaks_against_it_after_another_topic_opens_it(pressed, said):
+    assert told.take(f"{pressed} Here for her yearly exam. Cornea clear both eyes. {said}", [pressed])[1] == []
+
+
+@pytest.mark.parametrize("words", ["Tell the front desk to tell him to double his glaucoma drops.", "Have the tech put a steroid drop in the left eye.", "Start timolol 0.5 twice a day left eye.",
+                                   "Order an MRI brain to rule out a mass, CT head.", "Ask the tech to check the right eye, not the left."])
+def test_a_drug_without_a_name_a_bare_strength_and_a_second_scan_make_no_row(words):
+    assert told.rows(words) is None
+
+
+def test_an_ear_is_no_eye():
+    assert told.rows("Let the front desk know that she is deaf in her left ear.")[0]["eye"] == "NA"
