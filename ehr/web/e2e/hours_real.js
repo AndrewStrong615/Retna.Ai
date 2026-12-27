@@ -38,6 +38,8 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
   const holidays = (await api('/clinic/hours', { token: desk })).holidays.map((x) => x.day);      // nothing is filled in on a US holiday: two weeks without one
   while (holidays.some((x) => x >= mon && x <= plus(mon, 14))) mon = plus(mon, 7);
   const person = async (first) => api('/patients?confirm_new=true', { token: desk, body: { first_name: first, last_name: `Zeit${tag}${first.toLowerCase()}`, dob: '1950-01-02', phone: '214-555-0199' } });
+  // What the scripts before this one booked for today stands on the same list when today is a Saturday or Sunday, and the list shows five rows at first
+  psql("UPDATE appointments SET status = 'cancelled' WHERE status = 'scheduled' AND starts_at >= now()");
   const anna = await person('Anna'), berta = await person('Berta'), carl = await person('Carl');
   const put = (p, provider_id, day, t) => api('/appointments', { token: desk, body: { patient_id: p.patient_id, provider_id, starts_at: `${day}T${t}:00Z`, reason: 'pressure check' } });
   await put(anna, A, mon, '10:00'); await put(berta, A, mon, '11:00');
