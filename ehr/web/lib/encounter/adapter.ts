@@ -3,7 +3,7 @@
 // (apart from the access token the api client already keeps), no logging of clinical content.
 import { api, claim } from "@/lib/api";
 import { cannotBe, type Hours } from "@/lib/hours";
-import { diffContent, type Content } from "./drafts";
+import { contentOf, diffContent, type Content } from "./drafts";
 import type { Note, Write } from "./model";
 import type { Over } from "./overTime";
 import { givenToday } from "./treatments";
@@ -16,6 +16,12 @@ export const structure = (id: string, transcript: string, told: string[] = []) =
 /** What a press on an instruction files, worked out by the server from its words. No rows = it is read like dictated words. Stores nothing. */
 export type ToldRow = { label: string; there: boolean } & ({ list: "orders"; kind: string; title: string; eye: string } | { list: "medications"; name: string; eye: string; sig: string } | { list: "follow_up" | "plan"; text: string });
 export const told = (id: string, words: string, note: Note | null, said_after = "") => api<{ rows: ToldRow[] }>(`/encounters/${id}/told`, { body: { words, said_after, ...(note && { medications: note.medications, orders: note.orders, follow_up: note.follow_up, plan_text: note.findings.plan_text ?? null }) } });
+// A correction of the finished note, worked out from its words (backend/app/corrections.py): what one press would change in the note on the screen. Nothing found = no known correction. Stores nothing.
+/** set: the parts of the note as they stand after the press. settles: the questions which the change itself raises, "field" or "field[|words the question holds". */
+export type Fix = { what: string; was: string; now: string | null; plan: { was: string; now: string | null } | null; notes: string[]; settles: string[];
+  set: { findings?: Note["findings"]; orders?: Note["orders"]; medications?: Note["medications"]; follow_up?: string | null; icd10_codes?: Note["billing"]["icd10_codes"] } };
+export type Correction = { say: string; rows: Fix[] };
+export const correct = (id: string, words: string, note: Note) => api<{ found: Correction[] }>(`/encounters/${id}/correct`, { body: { words, note: contentOf(note, []) } });
 // ICD-10 codes by words, or the best matches for the assessment (backend/app/diagnosis_search.py). Offers only: nothing is stored.
 // problems = the patient's problem list: today's assessment names no stage, the list does, then that code stands first (on_list = the codes that came from there).
 type Dx = Note["billing"]["icd10_codes"][number];

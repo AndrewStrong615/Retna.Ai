@@ -577,6 +577,17 @@ def test_instructions_pressed_at_the_assistant(both):
     same(both, "told the assistant", story)
 
 
+def test_corrections_of_the_finished_note(both):
+    """backend/app/corrections.py: a row for the note, and none for an instruction about a drug on the list."""
+    def story(a):
+        pid, eid = new_visit(a, {"medications": [("timolol 0.5%", "OU", "BID")]})
+        note = ok(a("provider", "POST", f"/encounters/{eid}/process", {"transcript": "Macula flat both eyes. Assessment: glaucoma both eyes, mild. Plan: Order OCT optic nerve both eyes. Return in 4 months."}))
+        out = [a("provider", "POST", f"/encounters/{eid}/correct", {"words": w, "note": {k: note[k] for k in NOTE[1:]}}) for w in ("Cancel the OCT.", "Return in 3 months instead.", "Stop timolol.")]
+        assert [len(ok(x)["found"]) for x in out] == [1, 1, 0]
+        return out
+    same(both, "corrections", story)
+
+
 def test_a_note_for_the_next_visit(both):
     """Said at one visit, shown at the next until Done; the allergy in one counts in the drug check and is not forgotten with Done (app/next_time.py)."""
     def story(a):

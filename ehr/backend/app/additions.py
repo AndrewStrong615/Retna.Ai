@@ -209,7 +209,7 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
                                      "was": "; ".join(say(x) for x in old) or ("nothing (you took it out)" if again else "nothing"), "say": say(new)})
             else:
                 st.lines.setdefault(name, []).append(new)
-    if new := more.follow_up:
+    if new := (more.follow_up and AS_A_CHANGE.sub("Return in ", more.follow_up, count=1)):
         days = lambda t: returns.named_visits(t, field=True)      # noqa: E731
         had, of_old = (mine.follow_up or "").strip(), _same(ai.follow_up, new) or _equal(days(ai.follow_up), days(new))
         if not _heavy(new) & _heavy(added) and not {round(x) for x in days(new)} & {round(x) for x in days(added)} or _same(had, new) or _holds(had, new) or _equal(days(had), days(new)):
@@ -371,6 +371,8 @@ def ask(items: list[scribe.ReviewItem], kind: str, fld: str, message: str) -> No
     items[at] = items[at].model_copy(update={"message": " | ".join(parts), "code": ",".join(dict.fromkeys(codes))})
 
 
+# "Change the follow-up to 3 months": what the box holds afterwards is "Return in 3 months"
+AS_A_CHANGE = re.compile(r"^\W*(?:(?:actually|please|sorry|and|let's)\W+)*(?:change|make|move|set|switch)\s+(?:the |her |his |their )?(?:follow[- ]?up|return|next)(?: visit| appointment)?\s+(?:to |at |in )?(?:in )?(?=(?:about )?(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|twelve|a )\s?)", re.I)
 VERB = re.compile(r"^\W*(?:(?:plan|please|we will|i will|will|to)\W+)*(?:(?:start|begin|continue|use|order|obtain|get|refer(?:\s+to)?|schedule|repeat|return|follow[- ]up|recheck)\b\W*(?:in\s+)?)?", I)
 
 
