@@ -13,7 +13,7 @@ from .unchanged import FIELDS, SHOWN
 I = re.I      # noqa: E741
 _THE = r"(?:(?:the|her|his|their|this|today'?s) )*"
 _TOPICS = [(re.compile(p, I), parts) for p, parts in (
-    (r"today'?s(?: one)?|(?:(?:whole|full|entire|complete) )?(?:eye )?(?:exam(?:ination)?s?|(?:exam )?findings)|", None),
+    (r"(?:(?:whole|full|entire|complete) )?(?:eye )?(?:exam(?:ination)?s?|(?:exam )?findings)|", None),
     (r"(?:upper |lower )?(?:eye)?lids?", ("lids",)), (r"conj|conjunctivas?|conjunctivae", ("conjunctiva",)), (r"corneas?|corneae", ("cornea",)), (r"(?:anterior )?chambers?|a\.?c\.?", ("anterior_chamber",)), (r"iris(?:es)?|irides", ("iris",)),
     (r"lens(?:es)?|cataracts?|(?:lens )?implants?|iols?", ("lens",)), (r"vitreous", ("vitreous",)), (r"maculas?|maculae|foveas?", ("macula",)),
     (r"(?:optic )?(?:nerves?|dis[ck]s?)(?: heads?)?|(?:optic )?cups?|cupping|cup(?:[- ]to[- ]|[- /]+)dis[ck](?: ratios?)?|c ?/ ?d(?: ratios?)?", ("optic_nerve",)),
@@ -71,6 +71,8 @@ def _read(question: str) -> tuple[tuple[str, ...] | None, set[str], bool] | None
         text = " ".join(text.split()).replace(" ,", ",").strip(" ,")
         for m in filter(None, (rx.fullmatch(text) for rx in _FORMS)):
             said = re.sub(rf"^{_THE}(?=.)", "", re.sub("^my ", "", m["t"].strip(), flags=I), flags=I)
+            if re.fullmatch(r"today'?s(?: one)?", said, I):      # "is today's right eye worse?", "is today's worse?": of what, nobody said
+                return None, eyes, True
             for topic, parts in _TOPICS:
                 if topic.fullmatch(said):    # "did the cup change?" names no visit and may mean all the years: short_answer.py shows that
                     return (parts, eyes, itself) if parts is None or _A_VISIT.search(text) else None
@@ -99,7 +101,7 @@ def mine(question: str) -> bool:
 def then(chart: dict, parts: tuple[str, ...] | None = None, eyes: set[str] = frozenset(), of_me: bool = False) -> dict:
     """What was described. The whole exam: the newest signed visit with an exam. Structures: for each box the newest signed visit that described it, with its day.
     {"parts", "eyes", "on": day of the last signed exam, "fields": {box: {"text", "on", "since"}}, "amended": [{"on", "text"}]} and, only where it is so: "mine": only visits of whoever asks,
-    "bare": the day of a newer visit without an exam."""
+    "theirs": the day of a colleague's newer visit that describes something, "bare": a newer visit without an exam, {"on", "some": pupils, movements or fields are there}."""
     signed = sorted((v for v in chart["encounters"] if v["status"] in ("signed", "billed")), key=lambda v: (str(v["date_of_service"]), str(v.get("signed_at") or "")), reverse=True)
     notes: dict = {}
     for n in sorted(chart["notes"], key=lambda n: n["version"]):
@@ -112,20 +114,23 @@ def then(chart: dict, parts: tuple[str, ...] | None = None, eyes: set[str] = fro
     last = next((p for p in pages if any(k in p[1] for k in FIELDS)), None)
     whole = last or next((p for p in pages if p[1]), None)            # pupils or movements alone are on file
     want = [k for k in SHOWN if (parts is None or re.sub(r"_o[ds]$", "", k) in parts) and (not eyes or not re.search(r"_o[ds]$", k) or k[-2:].upper() in eyes)]
-    fields, used = {}, set()
+    fields, used, oldest = {}, set(), 0
     for k in want:
         if not (page := next((p for p in (pages if parts else [whole] if whole else []) if k in p[1]), None)):
             continue
         v, found, since = page
         fields[k] = {"text": found[k], "on": str(v["date_of_service"]), "since": since.get(k)}
         used.add(v["encounter_id"])
+        oldest = max(oldest, every.index(page))
         used |= {x["encounter_id"] for x, _, _ in every if str(x["date_of_service"]) == since.get(k)}      # the words come from there, so a correction of that visit counts as well
     # a later correction may be about just this part ("the nerve was 0.8, left out by mistake"): those of every visit since the oldest words shown
-    oldest = min((f["on"] for f in fields.values()), default="")
-    amended = [{"on": str(v["date_of_service"]), "text": " ".join(str(n["content"]["text"]).split())} for v, _, _ in every if v["encounter_id"] in used or str(v["date_of_service"]) > oldest
+    amended = [{"on": str(v["date_of_service"]), "text": " ".join(str(n["content"]["text"]).split())} for i, (v, _, _) in enumerate(every) if v["encounter_id"] in used or i < oldest or not fields
                for n in notes.get(v["encounter_id"], []) if n["kind"] == "amendment" and n["content"].get("text") and not {"glasses", "billing_codes"} & n["content"].keys()]
+    day = lambda p: str(p[0]["date_of_service"])      # noqa: E731
+    theirs = next((day(p) for p in every if of_me and p not in pages and any(k in p[1] for k in want) and (not pages or day(p) > day(pages[0]))), None)
     return {"parts": list(parts) if parts else None, "eyes": sorted(eyes) if len(eyes) == 1 else [], "on": str(last[0]["date_of_service"]) if last else None, "fields": fields, "amended": amended,
-            **({"mine": True} if of_me else {}), **({"bare": str(pages[0][0]["date_of_service"])} if parts is None and whole and pages[0] is not whole else {})}
+            **({"mine": True} if of_me else {}), **({"theirs": theirs} if theirs else {}),
+            **({"bare": {"on": day(pages[0]), "some": bool(pages[0][1])}} if parts is None and whole and day(pages[0]) > day(whole) else {})}
 
 
 def answer(question: str, chart: dict) -> dict | None:

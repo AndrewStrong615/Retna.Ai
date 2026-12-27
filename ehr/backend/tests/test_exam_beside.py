@@ -77,7 +77,7 @@ def test_my_last_exam_is_not_a_colleagues():
         v["provider_id"] = who
     for q in W["mine"]:
         x = beside(q, c)
-        assert x["fields"]["lens_od"]["text"] == "mine" and x["mine"] and x["on"] == "2026-03-10" and [a["on"] for a in x["amended"]] == ["2026-11-08"], q
+        assert x["fields"]["lens_od"]["text"] == "mine" and x["mine"] and x["theirs"] == "2026-11-08" and x["on"] == "2026-03-10" and [a["on"] for a in x["amended"]] == ["2026-11-08"], q
         assert beside(q, c | {"me": "z"})["fields"] == {}
     assert beside("compare the exam with last time", c)["fields"]["lens_od"]["text"] == "theirs"
     assert look_up.search("compare today to when I last saw her", c, TODAY)["beside"]["fields"]["lens_od"]["text"] == "mine"
@@ -92,8 +92,15 @@ def test_a_correction_of_a_visit_that_left_the_part_out_stands_there_too():
 def test_a_newer_visit_without_an_exam_is_named():
     c = chart(note(V2, {"macula_od": "flat"}), note(V3, {"pupils_od": "PERRL"}))
     x = beside("compare the exam with last time", c)
-    assert x["bare"] == "2026-11-08" and list(x["fields"]) == ["macula_od"] and "bare" not in beside("compare the macula with last time", c)
+    assert x["bare"] == {"on": "2026-11-08", "some": True} and list(x["fields"]) == ["macula_od"] and "bare" not in beside("compare the macula with last time", c)
     assert list(beside("compare the exam with last time", chart(note(V3, {"pupils_od": "PERRL"})))["fields"]) == ["pupils_od"]
+    assert beside("compare the exam with last time", chart(note(V2, {"macula_od": "flat"})))["bare"] == {"on": "2026-11-08", "some": False}
+
+
+def test_a_second_visit_of_that_day_without_an_exam_still_brings_its_correction():
+    c = {**chart(note(V1, {"lens_od": "clear"}), note(V2, {}), note(V2, {"text": "Lens was 1+."}, "amendment", 2)), "encounters": [visit(V2, LAST, at="2026-11-08T20"), visit(V1, LAST, at="2026-11-08T09")]}
+    x = beside("compare the exam with last time", c)
+    assert x["amended"] == [{"on": "2026-11-08", "text": "Lens was 1+."}] and "bare" not in x
 
 
 def test_a_part_the_last_exam_left_out_comes_from_the_visit_that_described_it_with_its_day():

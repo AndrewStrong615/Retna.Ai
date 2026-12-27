@@ -5,8 +5,8 @@ import { EXAM, GLASSES } from "./model.ts";
 
 /** `since` = the day these words were really written, when that visit took them over ("exam unchanged"). */
 export type Was = { text: string; on: string; since?: string | null };
-/** mine: only visits of whoever asks. bare: the day of a newer visit without an exam. on: the last signed visit with an exam. parts null = the whole exam, else only these structures, and then each box may come from an earlier visit of its own. */
-export type Then = { on: string | null; parts: string[] | null; eyes: string[]; fields: Record<string, Was>; amended: { on: string; text: string }[]; mine?: boolean; bare?: string };
+/** mine: only visits of whoever asks. theirs: the day of a colleague's newer one. bare: a newer visit without an exam (some = pupils, movements or fields alone). on: the last signed visit with an exam. parts null = the whole exam, else only these structures, and then each box may come from an earlier visit of its own. */
+export type Then = { on: string | null; parts: string[] | null; eyes: string[]; fields: Record<string, Was>; amended: { on: string; text: string }[]; mine?: boolean; theirs?: string; bare?: { on: string; some: boolean } };
 type LastExam = { on: string; findings: Record<string, string>; since: Record<string, string>; amended: string[] };
 type Words = Record<string, unknown> | null | undefined;
 /** tech: the technician's words of today, when the note has other ones. alone: only the technician wrote it. since: today's words were taken over from that day. */

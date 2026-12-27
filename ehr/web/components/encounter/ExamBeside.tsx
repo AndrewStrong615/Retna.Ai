@@ -31,7 +31,8 @@ export function ExamBeside({ then, enc, note, review, more }: { more?: boolean; 
   return <section className="worked" data-testid="exam-beside"><h3>{why ? `The exam as it was described ${on ? `on ${dateWords(on)}` : "before"}` : `Today beside ${on ? dateWords(on) : "the last time each part was described"}`}</h3>
     {why && <p className="warn" data-testid="beside-why">{why}</p>}
     {Object.keys(then.fields).length === 0 && <p data-testid="beside-none">{nothing(then, dateWords).replace(/^./, (c) => c.toUpperCase())}</p>}
-    {then.bare && <p data-testid="beside-bare">The visit of {dateWords(then.bare)} has no exam.</p>}
+    {then.bare && <p data-testid="beside-bare">The visit of {dateWords(then.bare.on)} {then.bare.some ? "describes only pupils, movements or fields. They are not shown here." : "has no exam."}</p>}
+    {then.mine && <p className="warn" data-testid="beside-mine">Only your own visits are read here.{then.theirs && ` A colleague’s visit of ${dateWords(then.theirs)} describes the exam as well.`}</p>}
     {then.parts && then.on && Object.values(then.fields).some((f) => f.on < then.on!) && <p data-testid="beside-older">The last signed exam, {dateWords(then.on)}, does not describe all of it, so there are older words below, with their day.</p>}
     <Corrected then={then} />
     {why ? <Rows id="beside-before" title="Described" rows={b.before} on={on} /> : <Compared then={then} b={b} on={on} />}
