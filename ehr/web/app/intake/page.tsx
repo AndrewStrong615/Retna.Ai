@@ -10,6 +10,7 @@ import { ChartLists } from "@/components/ChartLists";
 import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
+import { NextTime } from "@/components/encounter/NextTime";
 import { measured, say, whenFree } from "@/lib/urgent";
 import { Told } from "@/components/UrgentLine";
 import { TryAgain } from "@/components/TryAgain";
@@ -185,6 +186,9 @@ export default function Intake() {
       <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={counted.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / counted.length}%` }} /></div>
       {enc.status === "cancelled" && <CancelledView enc={enc} />}
       <Msg m={msg} />
+      {/* "dilate him", "pressure before drops": the doctor's words from last time are often the technician's work */}
+      {(enc.context.next_time ?? []).length > 0 && <div className="ws askchart" style={{ marginBottom: 14 }}><NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={false} off={locked} reload={load}
+        change={(rows) => { setEnc((old: any) => old && { ...old, context: { ...old.context, next_time: rows } }); void load(); }} /></div>}
       {orders.length > 0 && (
         <div className="callout" style={{ marginBottom: 14 }}><b>Orders still open from earlier visits. Check them while the patient is here.</b>
           {orders.map((t: any) => <div key={t.task_id}>{t.title} {EYE(t.eye)} <span className="src">ordered {day(t.created_at)}{t.due_on ? ` · look again ${t.due_on}` : ""}{t.detail ? ` · ${t.detail}` : ""}</span></div>)}

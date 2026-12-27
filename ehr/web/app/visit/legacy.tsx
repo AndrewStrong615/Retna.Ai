@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
 import { useSpokenWords } from "@/lib/encounter/useSpokenWords";
 import { Reminders } from "@/components/encounter/Assistant";
+import { NextTime } from "@/components/encounter/NextTime";
 import "@/components/encounter/encounter.css";
 import { WordsKept } from "@/components/encounter/WordsKept";
 import { afterLostAnswer, checkMeds, LOST, lostAnswer, nextReady, signedText } from "@/lib/encounter/adapter";
@@ -528,6 +529,8 @@ export default function Visit() {
       </div>
       <Msg m={msg} />
       {kept.reminders.length > 0 && <div className="ws askchart" data-testid="kept-reminders"><Reminders a={{ ...kept, reminded: kept.done }} /></div>}
+      {(ctx.next_time ?? []).length > 0 && <div className="ws askchart"><NextTime rows={ctx.next_time} visit={id} today={enc.date_of_service} provider={me === "provider"} off={!open} reload={refreshChart}
+        change={(rows) => { chartSeq.current++; setEnc((old: any) => old && { ...old, context: { ...old.context, next_time: rows } }); void refreshChart(); }} /></div>}
       {conflict && (
         <div className="alert warn" role="alert" data-testid="classic-conflict">
           <b>{conflict.kind === "source" ? "A newer AI draft exists for this visit." : conflict.kind === "older" ? "A saved draft exists for an older AI version of this visit." : "A newer saved version of this visit exists."}</b> Nothing was signed and nothing of yours was overwritten.

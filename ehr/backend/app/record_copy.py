@@ -143,6 +143,8 @@ def gather(conn, pid, since: dt.date | None) -> dict:
             "results": [t for t in audit.read(conn, "tasks", conn.execute("SELECT task_id, title, eye, status, resolution, done_at FROM tasks WHERE patient_id = %s AND status <> 'open' AND resolution IS NOT NULL AND NOT starts_with(resolution, 'out of date: ') AND (kind IN ('order', 'referral') OR kind = 'clinical' AND role = 'provider' "
                                                                           "AND title ~ '^(Read the (result|report)|No report|Not done|Still waiting):') ORDER BY done_at DESC", (pid,)).fetchall(), "task_id") if new(of_day(t["done_at"]))],
             "booked": audit.read(conn, "appointments", conn.execute("SELECT a.appointment_id, a.starts_at, u.full_name AS doctor FROM appointments a JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status = 'scheduled' AND a.starts_at >= now() ORDER BY a.starts_at", (pid,)).fetchall(), "appointment_id"),
+            # said at a visit that is not signed yet: not in it, like all of that visit
+            "next_time": [n for n in chart["next_time"]() if n["visit_status"] not in ("queued", "in-progress") and any(map(new, (n["said_on"], of_day(n["written_at"]), *([n["ended_on"]] if n["ended_on"] else ()))))],
             "recalls": audit.read(conn, "recalls", conn.execute("SELECT recall_id, due_on, reason FROM recalls WHERE patient_id = %s AND status IN ('due', 'scheduled') ORDER BY due_on", (pid,)).fetchall(), "recall_id"),
             **_money(conn, pid, since_then, new)}
 
@@ -412,6 +414,7 @@ def write(d: dict, paper: bool, keep):
         _section("Letters to other doctors", "".join(f"<article><h3>{e(day(of_day(x['sent_at'])))}: to {e(x['to_name'])}, {e(x['how'])}{e(', about the visit on ' + day(dt.date.fromisoformat(x['content']['visit'])) if x['content'].get('visit') else '')}{', corrected' if x['corrects'] else ''}</h3>"
                                                      + "".join(f"<h4>{e(s['title'])}</h4>" + "".join(f"<p class='words'>{e(t)}</p>" for t in s["lines"]) for s in x["content"].get("sections") or []) + "</article>" for x in d["letters"])),
         _section("Phone calls and what was said at a booking", "".join(f"<article><h3>{e(day(of_day(x['taken_at'])))}</h3><p class='words'>{e(x['said'])}</p>" + _lines(_answer(a, {str(o["med_id"]) for o in x["ordered"]}) for a in x["answers"] if a["answer"] != "again") + "</article>" for x in d["calls"])),
+        _section("Notes of the doctor for the next visit", _table(("Said on", "By", "Note", "Dealt with on"), [(day(n["said_on"]), n["by"], n["words"], day(n["ended_on"]) if n["ended_on"] else "") for n in d["next_time"]]) if d["next_time"] else ""),
         _section("Coming up", _lines([f"Booked: {day(of_day(x['starts_at']))}, {x['starts_at']:%I:%M %p}, {x['doctor']}" for x in d["booked"]] + [f"To come back around {day(x['due_on'])}: {x['reason']}" for x in d["recalls"]]) if d["booked"] or d["recalls"] else ""),
         _section("Bills and payments",
                  _table(("Visit", "Codes", "Charge", "Paid by insurance", "Your part", "Where it stands"), [(day(b["date_of_service"]), ", ".join("-".join((x["code"], *(x.get("modifiers") or []))) for x in b["cpt_codes"]), money(b["total_charges"]),

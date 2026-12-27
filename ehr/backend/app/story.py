@@ -198,6 +198,7 @@ def _still_open(chart: dict, today: dt.date, days: dict) -> list[str]:
             scans.append((on, f"{SCANS.get(s['kind'], s['kind'].replace('_', ' '))}{_eye(s)} {said}: {state}"))
     out += [text for _d, text in sorted(scans)]
     out += open_tasks(chart, today, CARE)
+    out += [f"Note for the next visit, said on {_on(n['said_on'])}: {n['words']}" for n in chart.get("next_time") or [] if not n["ended_on"]]
     out += [f"Return visit, not booked: {_due(r['due_on'], today)}{': ' + r['reason'] if r['reason'] else ''}" for r in sorted(chart["recalls"], key=lambda r: (r["due_on"], r["reason"] or "")) if r["status"] == "due"]
     booked = sorted((a for a in chart["appointments"] if a["status"] == "scheduled"), key=lambda a: (str(a["starts_at"]), a["reason"] or ""))
     return out + [f"{'Booked' if (on := _day(a['starts_at'])) >= today else 'Was booked, and what became of it is not written down'}: {_on(on)}{': ' + a['reason'] if a['reason'] else ''}" for a in booked]

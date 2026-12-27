@@ -519,7 +519,31 @@ def names_of(text: str, problem_id: str) -> list[str]:
 
 
 def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
-    """(allergies, problems) said today and not covered by the chart, shaped like its records for cds.alerts."""
+    """(allergies, problems) said today, or in a note for the next visit that is still open (next_time.py), and not covered by the chart, shaped like its records for cds.alerts.
+    Each note is read by itself, so that it can neither soften nor take back what was dictated, nor the other way round."""
+    new, found = _not_on_chart(lists, text)
+    for words in lists.get("next_time") or ():
+        more, ill = _not_on_chart(lists, words)
+        for x in more + ill:
+            x["in_note"] = True
+        for a in more:
+            same = next((x for x in new if x["allergy_id"] == a["allergy_id"]), None)
+            if same is None:
+                new.append(a)
+            elif same.get("kin") and not a.get("kin"):         # "his wife is allergic to sulfa" today says nothing about his own
+                new[new.index(same)] = a
+        for p in ill:
+            same = next((x for x in found if x["problem_id"] == p["problem_id"]), None)
+            if same is None:
+                found.append(p)
+            elif p["why"] and not same["why"]:                 # the surer of the two counts
+                found[found.index(same)] = p
+            elif bool(p["why"]) == bool(same["why"]) and p["eye"] != same["eye"]:
+                same["eye"] = None
+    return new, found
+
+
+def _not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
     new = [{"allergy_id": "said" + a["substance"].replace(" ", ""), "reaction": None, "severity": None, "said": a["quote"], "substance": a["substance"], "kin": a.get("kin")}
            for a in allergies(text) if not _covered(a["substance"], lists["allergies"], a["quote"])]
     found, kin = [], {}

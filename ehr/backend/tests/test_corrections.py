@@ -294,3 +294,9 @@ def test_whichever_module_is_loaded_first(first):
     import sys
     done = subprocess.run([sys.executable, "-c", f"import app.{first}, app.main as m; assert any(getattr(r, 'path', '').endswith('/correct') and 'encounters' in r.path for r in m.app.routes)"], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-600:]
+
+
+@pytest.mark.parametrize("words", ["Remind me next visit to cancel the OCT.", "Next visit, take out the timolol.", "Next time change the follow-up to 3 months.", "Remind me next visit. Cancel the OCT.", "Cancel the OCT at the next visit.", "Return in 3 months instead next time."])
+def test_words_for_the_next_visit_change_nothing_today(words):
+    """app/next_time.py keeps these on the patient; today's note stays as it is."""
+    assert co.look(co.Look(words=words, note=note()))["found"] == []
