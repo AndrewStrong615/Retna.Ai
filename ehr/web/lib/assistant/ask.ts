@@ -43,7 +43,7 @@ const HERS = "(?: (?:on|about|of|for) (?:her|him|them|this patient|the patient))
 const STORY = new RegExp(`^(?:please )?(?:(?:can|could) you )?(?:(?:catch me up|bring me up to (?:speed|date)|fill me in|refresh my memory|(?:give|show) me (?:an? |the )?(?:quick |short |brief )?(?:summary|overview|run ?down|recap))${HERS}|summari[sz]e (?:her|him|this patient|the patient|(?:her|his|their|this|the) chart))(?: please)?$`);
 const STANDS = new RegExp(`^(?:please )?(?:(?:what is|what s|is anything|is there anything|is something) (?:still )?${OPEN}${HERS}|(?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for (?:anything|something)|what (?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for)(?: please)?$`);
 // "Chart, what changed since the last visit?" (backend/app/since.py), "Chart, summarize the last three visits.": whole forms only, too
-const CHANGED = /^(?:please )?(?:(?:what|what s|what has|what is) (?:changed|new|different|happened)|(?:has anything|is anything) (?:changed|new|different|happened)) since (?:(?:the|her|his|their) )?last (?:visit|exam|appointment|time)$/, NEWEST = /^(?:please )?(?:summari[sz]e|go over|show me|show) (?:(?:the|her|his|their) )?last (two|three|four|five) visits(?: please)?$/;
+const CHANGED = /^(?:please )?(?:(?:what|what s|what has|what is) (?:changed|new|different|happened)|(?:has anything|is anything) (?:changed|new|different|happened)) since (?:(?:the|her|his|their) )?last (?:visit|exam|appointment|time)$/, BESIDE = /^(?:please )?compare (?:(?:the|today s|this|her|his|their) )?(?:eye )?exam (?:to|with) (?:(?:the|her|his|their) )?last (?:visit|exam|time)$/, NEWEST = /^(?:please )?(?:summari[sz]e|go over|show me|show) (?:(?:the|her|his|their) )?last (two|three|four|five) visits(?: please)?$/;
 // "Chart, show the patient the last OCT, right eye." "Show her pressure" is a question of the doctor's own: beside "her" it takes a second "the" / "her"
 const SHOW = "^(?:please )?(?:let s |(?:can|could|would) you (?:please )?)?show ", FACING = new RegExp(`${SHOW}(?:(?:(?:the|this) )?patient(?: (?:the|her|his|their))?|(?:her|him|them) (?:the|her|his|their)) (?!s )(.+)$`), TURNED = new RegExp(`${SHOW}(.+) to (?:(?:the|this) patient|her|him|them)$`), FACES: Partial<Record<What, What>> = { pressure: "pressures", pressures: "pressures", vision: "visions", visions: "visions", oct: "oct", photo: "photo", field: "field" };
 /** The words behind "chart" as a question, or null: one word that is not in the wordings, or two eyes, and it is none. */
@@ -59,6 +59,7 @@ export function read(words: string): Ask | null {
   if (STORY.test(t.trim())) return { what: "free", eye: null, ask: "catch me up" };
   if (STANDS.test(t.trim())) return { what: "free", eye: null, ask: "what is still open" };
   if (CHANGED.test(t.trim())) return { what: "free", eye: null, ask: "what changed since the last visit" };
+  if (BESIDE.test(t.trim())) return { what: "free", eye: null, ask: "compare the exam with last time" };
   const newest = NEWEST.exec(t.trim()); if (newest) return { what: "free", eye: null, ask: `summarize the last ${newest[1]} visits` };
   t = t.trim().replace(/\b((?:pressures?|iops?|i o p|visions?|v ?a|acuity)(?: today)?) (right|left)$/, "$1 $2 eye");      // only there can it be nothing but an eye
   for (const [what, form] of FORMS) if (form.test(t)) return { what, eye };      // before an eye is looked for: "what is left"
@@ -75,7 +76,7 @@ const START = new RegExp(`(^|[.?!\\n]\\s*)(${WAKE})\\b|([,;]\\s*)(${HEY}chart)\\
 const ASKS = /\b(?:last|latest|previous|what|whats|when|show|open|pull|tell|highest|target|any|repeat|close)\b/i, PAPERS = /\b(?:review\w*|records?|notes?|request\w*|obtain\w*|copy|copies|per|from|images?|labs?|see|with|compared)\b[^.?!]*$/i;
 const SHOWN = /\b(?:show|whats?|what is|how|open|pull|bring|display|plot|graph|draw|tell|give|see|can|could)\b/i;
 // "charge" is how the engine writes "chart", and it is billing ("Charge OCT both eyes."): it takes words that ask, and for what can be billed the ones that cannot be an order
-const charged = (what: What, words: string) => what === "free" ? STORY.test(flat(words)) || CHANGED.test(flat(words)) : ASKS.test(words) && (!["oct", "photo", "field", "exam", "before", "injection", "treatments", "thickness", "visit"].includes(what) || /\b(?:when|what|show|open|pull|tell)\b/i.test(words));
+const charged = (what: What, words: string) => what === "free" ? STORY.test(flat(words)) || CHANGED.test(flat(words)) || BESIDE.test(flat(words)) : ASKS.test(words) && (!["oct", "photo", "field", "exam", "before", "injection", "treatments", "thickness", "visit"].includes(what) || /\b(?:when|what|show|open|pull|tell)\b/i.test(words));
 /** Everything in a passage that reads as a question, in order. `end` is behind its full stop or question mark. */
 function readable(text: string): Found[] {
   const out: Found[] = [];
@@ -173,7 +174,7 @@ const meant = (t: string) => { const [p, more] = findNames(t); return p && !more
 export function plainly(text: string): Found | null {
   const m = /(?:^|[.?!\n\]]\s*)([^.?!\n\]]{8,160}[?.!])\s*$/.exec(titles(text)); if (!m) return null;
   const start = m.index + m[0].indexOf(m[1]), end = start + m[1].length, words = text.slice(start, end), orders = TO_US.test(words), t = words.replace(new RegExp(`^${OPENS}(?:(?:can|could|would|will) you (?:please )?)?`, "i"), ""), filed = /\bon file\b/i.test(t);
-  const all = read(t); if (all?.ask && all.ask !== "what is still open" && !/^what/.test(all.ask)) return { ...all, start, end, words: words.trim() };      // "Catch me up.", "Summarize the last three visits.": nobody says that to a patient
+  const all = read(t); if (all?.ask && all.ask !== "what is still open" && !/^(?:what|compare)/.test(all.ask)) return { ...all, start, end, words: words.trim() };      // "Catch me up.", "Summarize the last three visits.": nobody says that to a patient
   if (new RegExp(`^${WAKE}\\b`, "i").test(words) || (!orders && (!TURNS.test(words) || !RECORD.test(words) || (!words.endsWith("?") && !INVERTED.test(words))))) return null;
   const parts = t.toLowerCase().replace(/\bdr_ [a-z'-]+/g, " ").replace(/[’']s\b/g, "").replace(/\b(?:above|over|below|under) \d{1,2}\b/g, "above").split(/[^a-z0-9'-]+/).filter(Boolean);
   const strange = parts.filter((w) => !known(w)); if (strange.length === 1 && strange[0] === meant(t)) parts[parts.indexOf(strange[0])] = "timolol";

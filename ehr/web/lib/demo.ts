@@ -659,7 +659,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         amendments: amendedBy(db, x.encounter_id).map((n) => ({ text: n.content.text, at: n.created_at })) })) as Row[];
     const previous = earlier.slice(0, 3), trend = earlier.slice(0, 8).map((x) => ({ ...x, amended: x.amendments.length > 0 }));
     const exam = earlier.slice(0, 8).find((x) => LAST.some((k) => x[k])), held = exam ? Object.fromEntries([...LAST, "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"].filter((k) => exam[k]).map((k) => [k, exam[k]])) : {};
-    const last_exam = exam ? { encounter_id: exam.encounter_id, on: exam.date_of_service, provider: exam.provider, findings: held, since: signedNote(db, exam.encounter_id)?.unchanged ?? {}, amended: amendedBy(db, exam.encounter_id).filter((n) => !n.content.glasses).map((n) => n.content.text) } : null;
+    const since: Record<string, string> = (exam && signedNote(db, exam.encounter_id)?.unchanged) || {}, told = (x: Row): string[] => amendedBy(db, x.encounter_id).filter((n) => !n.content.glasses && !n.content.billing_codes).map((n) => n.content.text);
+    const last_exam = exam ? { encounter_id: exam.encounter_id, on: exam.date_of_service, provider: exam.provider, findings: held, since, amended: [...told(exam), ...earlier.filter((x, n) => x !== exam && (n < earlier.indexOf(exam) || Object.values(since).includes(x.date_of_service))).flatMap((x) => told(x).map((t) => `Visit of ${x.date_of_service}: ${t}`))] } : null;
     const glasses = earlier.find((x) => x.refraction_od || x.refraction_os);
     const el = [...db.eligibility].reverse().find((x) => x.patient_id === pid) ?? null;
     // The chart's own warnings, by the server's code. While that is still loading the page opens without them, says so, and reads the chart again when they are there.
