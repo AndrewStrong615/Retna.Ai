@@ -336,6 +336,12 @@ def purge_spoken_words(url=None) -> int:
         return conn.execute("SELECT spoken_words_purge() AS n").fetchone()["n"]
 
 
+def purge_assistant_kept(url=None) -> int:
+    """Erase the visit assistant's reminders and "seen" lines older than a day (definer function, worker role only; migration 058)."""
+    with db.connect(url or _db()) as conn, conn.transaction():
+        return conn.execute("SELECT assistant_kept_purge() AS n").fetchone()["n"]
+
+
 def purge_saves(url=None) -> int:
     """Erase the repeated answers of saves older than 10 minutes (definer function, worker role only; migration 055)."""
     with db.connect(url or _db()) as conn, conn.transaction():
@@ -364,6 +370,10 @@ def run():
                 print("spoken words purge: erased", purge_spoken_words(), "dictations that got into no note within a day")
             except Exception as exc:
                 print("spoken words purge failed, will retry:", type(exc).__name__)
+            try:
+                print("assistant purge: erased", purge_assistant_kept(), "reminders and seen lines older than a day")
+            except Exception as exc:
+                print("assistant purge failed, will retry:", type(exc).__name__)
         if time.time() - saves_at > SAVES_SECONDS:
             saves_at = time.time()
             try:

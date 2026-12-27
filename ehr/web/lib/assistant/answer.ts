@@ -110,7 +110,7 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
         const key = `iop_${e.toLowerCase()}`, all = [{ v: enc.findings?.[key], when: "today" }, { v: heard.noted?.[key], when: "in today's note" }, ...(ctx.trend ?? []).map((x: any) => ({ v: x[key], when: `on ${dates(x.date_of_service)}${x.amended ? " (that note was corrected later)" : ""}` }))].filter((x) => !blank(x.v) && Number.isFinite(Number(x.v)));
         const top = all.sort((a, b) => Number(b.v) - Number(a.v))[0]; lines.push(`${NAME[e]}: ${top ? `${top.v} ${top.when}` : "nothing on file"}`);
       }
-      return { say: ["look"], lines: [...lines, `Of the last ${MANY} signed visits and today.`], show: null };
+      return { say: ["look"], lines: [...lines, `Of the last ${MANY} signed visits${enc.encounter_id === null ? "" : " and today"}.`], show: null };
     }
     // newer signed words about a target may change it: they stand under the eye cards, and the number alone would hide them
     const words: any[] = p.words ?? [];
@@ -138,7 +138,7 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
       const t = of(e)[0], same = t ? of(e).filter((x) => day(x.done_on) === day(t.done_on)) : [], drug = t && DRUGS.find(([re]) => re.test((t.drug ?? "").trim()))?.[1];
       const other = odd.filter((x) => (x.eye === e || x.eye === "NA") && (!t || day(x.done_on) >= day(t.done_on)));
       if (t) { say.push(e, ...(drug && same.length === 1 && !nobody && !other.length && sayable(t.done_on) ? [drug, ...dateClips(t.done_on, visit), ...agoClips(daysBetween(day(t.done_on), visit))] : ["look"]));
-        lines.push(...same.map((x) => `${NAME[e]}: ${x.drug ?? "drug not recorded"}, ${dates(x.done_on)} (${span(daysBetween(day(x.done_on), visit))} before this visit)`)); }
+        lines.push(...same.map((x) => `${NAME[e]}: ${x.drug ?? "drug not recorded"}, ${dates(x.done_on)} (${span(daysBetween(day(x.done_on), visit))} ${enc.encounter_id === null ? "ago" : "before this visit"})`)); }
       else { say.push(e, nobody || other.length ? "look" : "none"); lines.push(`${NAME[e]}: no injection on file`); }
       for (const x of other.slice(0, 3)) lines.push(`Also on file: ${x.name}${x.drug ? ` (${x.drug})` : ""}, ${dates(x.done_on)}`);
     }
@@ -148,7 +148,7 @@ export function answer(ask: Ask, enc: Visit, heard: Said, dates: (d: string) => 
   if (ask.what === "allergies") return { say: ["look"], lines: allergyLines(ctx, heard, dates), show: null };
   if (ask.what === "visit" || ask.what === "exam") {
     const last = ask.what === "visit" ? ctx.previous?.[0]?.date_of_service : ctx.last_exam?.on;
-    return last ? { say: ["on_screen"], lines: [`${ask.what === "visit" ? "Last visit" : "Last exam"}: ${dates(last)}`], show } : { say: ["none"], lines: [ask.what === "exam" && ctx.previous?.length ? "No exam in the earlier visits here." : "No signed visit before this one."], show: null };
+    return last ? { say: ["on_screen"], lines: [`${ask.what === "visit" ? "Last visit" : "Last exam"}: ${dates(last)}`], show } : { say: ["none"], lines: [ask.what === "exam" && ctx.previous?.length ? "No exam in the earlier visits here." : enc.encounter_id === null ? "No signed visit here yet." : "No signed visit before this one."], show: null };
   }
   if (ask.what === "medicines") return { say: ["on_screen"], lines: ["Medication list"], show };
   if (ask.what === "treatments") return byEye(ctx.treatments, enc).length ? { say: ["on_screen"], lines: ["Treatments"], show } : { say: ["none"], lines: ["No treatment on file."], show: null };

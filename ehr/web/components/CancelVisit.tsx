@@ -4,8 +4,7 @@
 import { useState } from "react";
 import { api, errText, go } from "@/lib/api";
 import { Modal } from "@/components/encounter/Modal";
-import { leaveAnyway } from "@/lib/keys";
-import { unsaved as unsavedReads } from "@/components/ScanReads";
+import { leaveAnyway, wouldLose } from "@/lib/keys";
 
 const REASONS = ["Opened by mistake", "Wrong patient", "Duplicate visit", "Patient was not seen"];
 export const CLOSED = ["signed", "billed", "cancelled"];
@@ -23,7 +22,7 @@ export function CancelVisit({ id, unsaved, busy, shown, onClose }: { id: string;
   const form = (
     <section className={onClose ? undefined : "card"} aria-label="Cancel this visit" data-testid="cancel-visit">
       <h2>Cancel this visit</h2>
-      <p className="muted">It leaves every list and cannot be reopened, signed or billed. Whatever was entered stays on record, marked cancelled; images stay with the patient. If it came from a booking, the front desk gets the booking back.</p>
+      <p className="muted">It leaves every list and cannot be reopened, signed or billed. Whatever was entered stays on record, marked cancelled; images stay with the patient; reminders end. If it came from a booking, the front desk gets the booking back.</p>
       <div className="row" role="group" aria-label="Reason">
         {REASONS.map((r) => <button key={r} aria-pressed={!other && reason === r} className={!other && reason === r ? "primary" : ""} disabled={sending} onClick={() => { setOther(false); setReason(r); }}>{r}</button>)}
         <button aria-pressed={other} className={other ? "primary" : ""} disabled={sending} onClick={() => { setOther(true); setReason(""); }}>Other</button>
@@ -31,7 +30,7 @@ export function CancelVisit({ id, unsaved, busy, shown, onClose }: { id: string;
       {other && <input style={{ width: "100%", marginTop: 8 }} autoFocus maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is it cancelled?" aria-label="Reason for cancelling" />}
       {has.length > 0 && <p className="warn" role="alert" data-testid="cancel-has"><b>This visit already has {has.join(", ")}.</b> If the patient was seen, finish and sign it instead.</p>}
       {!other && reason === "Wrong patient" && <p className="warn"><b>Check this patient&apos;s chart too.</b> Allergies, medications, problems and images added today belong to the patient, not the visit, so they are not undone.</p>}
-      {(unsaved || unsavedReads()) && <p className="warn">What is on this screen and not saved will be lost.</p>}
+      {(unsaved || wouldLose()) && <p className="warn">What is on this screen and not saved will be lost.</p>}
       {err && <p className="bad" role="alert">{err}</p>}
       <div className="row" style={{ marginTop: 10 }}>
         <button className="primary" onClick={cancel} disabled={busy || sending || reason.trim().length < 3} data-testid="cancel-confirm">{sending ? "Cancelling…" : has.length ? "Cancel it anyway" : "Cancel visit"}</button>

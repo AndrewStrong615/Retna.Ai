@@ -117,7 +117,10 @@ def build(chart: dict, today: dt.date) -> dict:
 @app.get("/encounters/{encounter_id}/over-time")
 def over_time(encounter_id: UUID, user=Depends(auth.require_role("provider")), conn=conn_for):
     """Reads only, when a person asks for it."""
-    e = _own_open_encounter(conn, encounter_id, user, lock=False)
-    sections = main._chart(conn, e["patient_id"])
-    targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (e["patient_id"],)).fetchall(), "target_id")
+    return of_patient(conn, _own_open_encounter(conn, encounter_id, user, lock=False)["patient_id"])
+
+
+def of_patient(conn, pid) -> dict:
+    sections = main._chart(conn, pid)
+    targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (pid,)).fetchall(), "target_id")
     return build({**{k: sections[k]() for k in ("encounters", "notes", "medications", "treatments")}, "targets": targets}, db.today(conn))

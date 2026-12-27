@@ -20,12 +20,16 @@ import { ageOf, clock, minsSince, span } from "@/lib/time";
 import { nextUrgent, say, waitsFirst, whenFree } from "@/lib/urgent";
 import { Reason } from "@/components/UrgentLine";
 import { TryAgain } from "@/components/TryAgain";
+import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 
 const done = (e: any) => e.status === "signed" || e.status === "billed";
 const stage = (e: any) => done(e) ? e.status : e.left_unseen ? "left unseen" : e.intake_done_at ? "ready for doctor" : "waiting for intake";
 // one status vocabulary everywhere (same words and dots as the sidebar): ready / in intake / signed
 const DOT: Record<string, string> = { "ready for doctor": "ready", "waiting for intake": "intake", signed: "done", billed: "done", "left unseen": "done" };
 const LONG_WAIT = 30;   // minutes: from here a wait is shown in amber
+
+/** "Remind me ..." of the doctor whose list this is, kept with the visit until "Done": a patient whose drops are working is not forgotten. */
+const Told = ({ e }: { e: any }) => (ASSISTANT_ENABLED && e.reminders > 0 ? <span className="told" data-testid="wl-reminders"> · {e.reminders === 1 ? "1 reminder" : `${e.reminders} reminders`}</span> : null);
 
 export default function Worklist() {
   const [rows, setRows] = useState<any[] | null>(null);
@@ -125,7 +129,7 @@ export default function Worklist() {
             <button key={e.encounter_id} className="li" onClick={() => open(e)} data-testid="unsigned-row">
               <span className="tm" title="Visit date">{new Date(String(e.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" })}</span>
               <span className="who"><b>{e.last_name}, {e.first_name}</b>{ageOf(e.dob) != null && <span className="m"> {ageOf(e.dob)}</span>}</span>
-              <span className="why m"><LanguageChip p={e} /> {e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}<Why e={e} /><Reason e={e} none="no reason given" /></span>
+              <span className="why m"><LanguageChip p={e} /> {e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}<Why e={e} /><Reason e={e} none="no reason given" /><Told e={e} /></span>
               <span className="st"><span className="pill info">{e.note_started ? "note not signed" : e.left_unseen ? "left before being seen" : "no note yet"}</span></span>
               <span className="go" aria-hidden="true">›</span>
             </button>))}
@@ -161,7 +165,7 @@ export default function Worklist() {
                 <button className={"li" + (e === next ? " sel" : "") + (done(e) ? " dim" : "")} onClick={() => open(e)} data-testid="wl-row">
                   <span className="tm" title="Checked in">{clock(e.created_at)}</span>
                   <span className="who"><b>{e.last_name}, {e.first_name}</b>{a != null && <span className="m"> {a}</span>}</span>
-                  <span className="why m"><LanguageChip p={e} /> <Why e={e} other={!tech && top(e) && uid && e.provider_id !== uid ? e.provider : null} /><Reason e={e} none="no reason given" /></span>
+                  <span className="why m"><LanguageChip p={e} /> <Why e={e} other={!tech && top(e) && uid && e.provider_id !== uid ? e.provider : null} /><Reason e={e} none="no reason given" /><Told e={e} /></span>
                   <span className="st">
                     <span className={"pill " + (st === "ready for doctor" ? "ok" : st === "waiting for intake" ? "info" : "")}>{st}</span>
                     <span className={"w" + (w != null && w >= LONG_WAIT ? " long" : "")}>
@@ -224,7 +228,7 @@ function NextCard({ e, tech, refresh, onOpen }: { e: any; tech: boolean; refresh
         <small>{urgent && <span className="urgt">Urgent</span>}{tech ? `${urgent ? " · " : ""}Next for intake` : !urgent && "Next"}{w != null && <> · <span className={w >= LONG_WAIT ? "long" : ""}>{e.intake_done_at && !tech ? "ready" : "arrived"} {span(w)} ago</span></>}{!tech && !e.intake_done_at && " · still with the technician"}</small>
         <h2><button className="nc-name" onClick={onOpen}>{e.last_name}, {e.first_name}</button>{a != null && <span className="m">{a} y</span>}</h2>
         {urgent && <p className="nc-urg" data-testid="nc-urgent">{say(e.urgent)}</p>}
-        <p className="nc-why"><LanguageChip p={e} /> <Reason e={e} none="No reason given" />{prev && <span className="m"> · last visit {new Date(String(prev.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}{prev.assessment_text ? `: ${prev.assessment_text}` : ""}</span>}</p>
+        <p className="nc-why"><LanguageChip p={e} /> <Reason e={e} none="No reason given" /><Told e={e} />{prev && <span className="m"> · last visit {new Date(String(prev.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}{prev.assessment_text ? `: ${prev.assessment_text}` : ""}</span>}</p>
         {!tech && <div className="nc-facts" aria-live="polite" data-encounter={d ? id : undefined}>
           {!d ? (failed ? <span className="fact miss" data-testid="nc-error">Could not load intake details. <button className="link" onClick={fetchNow}>Retry</button></span>
             : <span className="m">Loading intake…</span>) : <>

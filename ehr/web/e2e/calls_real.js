@@ -616,6 +616,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await shot(D, '15_booking_reason_asked');
   await later.click(); await D.locator('.msg', { hasText: 'Booked Hale' }).waitFor();
   check(!await who13(), 'P13 "Can wait" books and calls nobody');
+  const ofSol = async () => (await api(`/appointments?day=${ago(0)}`, { token: T.desk })).filter((a) => a.patient_id === sol).map((a) => a.appointment_id), calm = await ofSol();      // told apart by id: in the last minutes of a day both bookings stand at 23:59
   await openForm(sol, 'Hale' + tag);
   await why.fill('half of it is gone');
   await odd.click();
@@ -657,11 +658,11 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await D.locator('.msg', { hasText: 'The doctors see it now' }).waitFor();
   check((await api('/calls', { token: T.doc })).some((c) => c.patient_id === cal && c.said === 'half of it is gone now'), 'P13 worse news typed into the form of a call stands on the doctors\' list');
   // she is here: a visit, no longer a call; the patient who phoned stands above everybody with a booking today
-  const nell = await patient('Nell', 'Nash'), seen13 = await who13();
+  const nell = await patient('Nell', 'Nash');
   await call(nell, 'eye pain');
   let l13 = (await api('/calls', { token: T.doc })).map((c) => c.patient_id);
   check(l13.indexOf(nell) < l13.indexOf(sol), 'P13 who is on the phone stands above who is booked for today');
-  await api(`/appointments/${(await api(`/appointments?day=${ago(0)}`, { token: T.desk })).find((a) => a.patient_id === sol && a.starts_at === seen13.starts_at).appointment_id}/check-in`, { token: T.desk, body: {} });
+  await api(`/appointments/${(await ofSol()).find((a) => !calm.includes(a))}/check-in`, { token: T.desk, body: {} });
   await P.goto(`${WEB}/tasks`); await card('Nash').waitFor();
   check(await card('Hale').count() === 0, 'P13 checked in: off the list of calls');
   await shot(P, '16_doctor_list');

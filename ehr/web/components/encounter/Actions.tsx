@@ -20,7 +20,7 @@ import { dateWords, dueWords } from "@/lib/time";
 import "./signing.css";
 import { medList, type Fact, type MedList } from "@/lib/encounter/adapter";
 import { FactLine, LEAVING, REMINDERS } from "./Assistant";
-import type { Reminder } from "@/lib/assistant/useAssistant";
+import type { Reminder } from "@/lib/assistant/useKept";
 import { GlassesQuestion, REFRACTION, RefractionCode } from "./Glasses";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
@@ -97,20 +97,20 @@ export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrit
   const [drugAsks, setDrugAsks] = useState<number[]>([]), [answered, setAnswered] = useState(false), [words, setWords] = useState(false);
   // Follow-ups that are due and that this visit does not complete yet, as they were when the dialog opened: one press says that today was it.
   const [due, setDue] = useState<Due[]>([]);
-  const [differs, setDiffers] = useState<Fact[]>([]);      // from the assistant, about the note as it is now: they come with the list, and nothing moves afterwards
+  const [differs, setDiffers] = useState<Fact[]>([]), [told, setTold] = useState<Reminder[]>([]), asked = useRef(reminders); asked.current = reminders;      // from the assistant, about the note as it is now: they come with the list, and nothing moves afterwards
   const unread = useUnread(w.enc?.encounter_id);     // also redraws while reads are being saved
   // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
   const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false), [lettersOn, setLettersOn] = useState<string[]>([]), [glassesOn, setGlassesOn] = useState<boolean | null>(null);
   useEffect(() => {
-    setMl(null); setMlErr(false); setAns({}); setSettled(false); setGlassesOn(null); setDiffers([]);
+    setMl(null); setMlErr(false); setAns({}); setSettled(false); setGlassesOn(null); setDiffers([]); setTold([]);
     if (!dlg || !w.note || !w.enc) return;
     let on = true;
     // Signing waits for the list, not for a server that does not answer. A list that comes later is not shown any more: nothing may move under a finger.
-    const slow = setTimeout(() => { if (on) { on = false; setMlErr(true); } }, 5000);
+    const slow = setTimeout(() => { if (on) { on = false; setTold(asked.current); setMlErr(true); } }, 5000);
     // The scans come at the same moment: a window opened right after the note was made said "Nothing was said about this scan", because the words were still on their way.
     // Asked when the list is here, not at opening: opening reads the chart again, which can fetch the words anew.
     const id = w.enc.encounter_id, until = performance.now() + 4000, list = medList(id, w.note, w.enc.provider_id), off = facts(1500, list);
-    const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now()))]).then(([d]) => { clearTimeout(slow); if (on) { setDiffers(d); then(); } });
+    const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now()))]).then(([d]) => { clearTimeout(slow); if (on) { setDiffers(d); setTold(asked.current); then(); } });
     list.then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -124,7 +124,7 @@ export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrit
   // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length + (ml.not_prescribed?.length ?? 0)) && !ml.glasses && !ml.cannotBe?.length && !differs.some((f) => f.kind !== "leaving") && !ml.letters?.some((l) => l.off || l.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, is seen first
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !told.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length + (ml.not_prescribed?.length ?? 0)) && !ml.glasses && !ml.cannotBe?.length && !differs.some((f) => f.kind !== "leaving") && !ml.letters?.some((l) => l.off || l.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, is seen first
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
@@ -234,7 +234,7 @@ export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrit
           </section>}
           {(ml || mlErr) && <ScanHint encounterId={w.enc.encounter_id} onGo={() => setDlg(false)} />}
           <dl className="signsum">
-            {reminders.length > 0 && <><dt>{REMINDERS}</dt><dd data-testid="sum-reminders">{reminders.map((r) => <div key={r.id}><b>{r.text}</b></div>)}</dd></>}
+            {told.length > 0 && <><dt>{REMINDERS}</dt><dd data-testid="sum-reminders">{told.map((r) => <div key={r.item}><b>{r.text}</b></div>)}</dd></>}
             {([["Differs from the chart", "sum-facts", differs.filter((f) => f.kind !== "leaving")], [LEAVING, "sum-leaving", differs.filter((f) => f.kind === "leaving")]] as const).map(([title, id, all]) => all.length > 0 && <Fragment key={id}><dt>{title}</dt><dd data-testid={id}>{all.map((f) => <div key={f.id}><FactLine f={f} /></div>)}</dd></Fragment>)}
             <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
             {rows.length > (asks ? drugs.length : 0) && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !(asks && drugs.includes(i)) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}

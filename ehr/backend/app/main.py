@@ -900,18 +900,22 @@ PATIENT_LEFT = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SE
         "AND NOT EXISTS (SELECT 1 FROM imaging_studies s WHERE s.encounter_id = e.encounter_id) "
         "AND NOT EXISTS (SELECT 1 FROM prescriptions r WHERE r.encounter_id = e.encounter_id) "
         "AND NOT EXISTS (SELECT 1 FROM ambient_sessions m WHERE m.encounter_id = e.encounter_id) "
-        "AND NOT EXISTS (SELECT 1 FROM spoken_words w WHERE w.encounter_id = e.encounter_id AND w.words IS NOT NULL)) ")   # dictated already: the physician still needs it
+        "AND NOT EXISTS (SELECT 1 FROM spoken_words w WHERE w.encounter_id = e.encounter_id AND w.words IS NOT NULL) "   # dictated already: the physician still needs it
+        "AND NOT EXISTS (SELECT 1 FROM assistant_kept k WHERE k.encounter_id = e.encounter_id AND k.words IS NOT NULL AND k.saved_at > clock_timestamp() - interval '24 hours')) ")   # they asked to be reminded of something
+
+# %s = the reader: what the doctor asked the assistant to remind them of, on their own visits
+REMINDERS = "(SELECT count(*) FROM assistant_kept k WHERE k.encounter_id = e.encounter_id AND e.provider_id = %s AND k.words IS NOT NULL AND k.saved_at > clock_timestamp() - interval '24 hours')::int AS reminders"
 
 
 @app.get("/encounters", dependencies=[Depends(auth.require_role(*CLINICAL))])
-def list_encounters(day: dt.date | None = None, conn=conn_for):
+def list_encounters(day: dt.date | None = None, user=Depends(auth.current_user), conn=conn_for):
     """Worklist: one day's encounters (default today) with patient names. Cancelled ones, and empty ones of
-    patients who left unseen, are in the chart only."""
-    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS provider, {LEFT_UNSEEN} AS left_unseen FROM encounters e "
+    patients who left unseen, are in the chart only. `reminders`: how many the reader's own visits still hold (assistant_kept.py); of others' visits always 0."""
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS provider, {LEFT_UNSEEN} AS left_unseen, {REMINDERS} FROM encounters e "
                         "JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                         "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' "
                         f"AND NOT {PATIENT_LEFT} ORDER BY e.created_at",
-                        (day,)).fetchall()
+                        (user["sub"], day)).fetchall()
     rows = urgent.mark(conn, rows)
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
@@ -927,11 +931,11 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
     (account closed, or another role now) are shown to every physician, with that name (`physician_gone`)."""
     rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, {LEFT_UNSEEN} AS left_unseen, "
                         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started, "
-                        f"CASE WHEN {GONE} THEN u.full_name END AS physician_gone "
+                        f"CASE WHEN {GONE} THEN u.full_name END AS physician_gone, {REMINDERS} "
                         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                         f"WHERE (e.provider_id = %s OR {GONE}) AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
                         f"AND NOT {PATIENT_LEFT}"
-                        "ORDER BY e.date_of_service, e.created_at", (user["sub"],)).fetchall()
+                        "ORDER BY e.date_of_service, e.created_at", (user["sub"], user["sub"])).fetchall()
     rows = urgent.mark(conn, rows)
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
@@ -1668,6 +1672,8 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
         "  AND state = 'stopped')", {"e": encounter_id}).fetchall()]
     if spoken_words.stored(conn, encounter_id)["words"]:
         has.append("dictated words")
+    if kept := len(assistant_kept.reminders(conn, encounter_id)):
+        has.append("a reminder" if kept == 1 else f"{kept} reminders")
     if set(has) - set(body.seen):
         raise HTTPException(409, {"code": "has_content", "has": has, "message": f"This visit already has {', '.join(has)}."})
     conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (e["patient_id"],))      # a doctor may be answering this patient's call at this moment
@@ -2604,9 +2610,11 @@ from . import bring_over  # noqa: E402,F401   # Patients of an old system, out o
 from . import statements  # noqa: E402,F401   # Bills and receipts on paper (migration 057): /statements, /patients/{id}/statement, /payments/{id}/receipt
 from . import record_copy  # noqa: E402,F401   # A copy of the record for the patient (migration 054): /patients/{id}/record-copies
 from . import spoken_words  # noqa: E402   # Dictated words that are in no note yet (migration 050): GET/PUT .../spoken-words
+from . import assistant_kept  # noqa: E402   # The visit assistant: reminders and lines that were seen (migration 058): GET/PUT .../assistant-kept
 from . import listen  # noqa: E402,F401   # The visit assistant: what was said against this patient's chart: POST .../listen
 from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant: a question in the doctor's own words, answered with this patient's own entries: POST .../look-up
 from . import over_time  # noqa: E402,F401   # The visit assistant: one eye over the years, with its drops and treatments: GET .../over-time
+from . import ask_chart  # noqa: E402,F401   # The visit assistant where no visit is open: GET /patients/{id}/ask, POST .../look-up, GET .../over-time
 from . import recap  # noqa: E402,F401   # The visit assistant: what is different since the last visit: GET .../recap
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes

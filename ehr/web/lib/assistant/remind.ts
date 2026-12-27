@@ -1,6 +1,6 @@
 // "Remind me to check the angle again": a thought in the middle of the exam, kept until the patient leaves.
-// It is the doctor's own words, word for word: not interpreted, not part of the note, stored nowhere. It stands below the dictation and in the signing window
-// while this visit is open on this page. Nothing here can ring at an hour or on another day, so the answer always says so instead of guessing whether that was meant:
+// It is the doctor's own words, word for word: not interpreted, not part of the note. It stands below the dictation and in the signing window, also after the
+// doctor has left the visit and come back (useKept.ts), until "Done", the signature or the next day. Nothing here can ring at an hour or on another day, so the answer always says so instead of guessing whether that was meant:
 // a first version refused "another day" by its words, and a reviewer got it wrong both ways ("call her on Monday" was kept, "tell her to start the drops tomorrow" refused).
 
 const MIND = "(?:remind me|do(?:n't| not) (?:let me )?forget|i need (?:a )?reminder|(?:set|make|add|create|put)(?: me)? (?:a |another )?reminder|reminder(?= to\\b|:))";

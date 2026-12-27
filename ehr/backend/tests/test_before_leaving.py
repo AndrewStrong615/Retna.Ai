@@ -166,8 +166,14 @@ def test_a_scan_carries_the_day_it_was_taken(env, h):
 
 
 def test_many_unread_scans_are_counted():
-    rows = [{"study_id": i, "title": None, "description": None, "kind": "oct_macula", "eye": "OD", "on": T, "outdated": False} for i in range(5)]
-    assert len({x["id"] for x in b.unread(rows)}) == 3 and b.unread(rows)[2]["id"] == b.unread(rows[1:])[2]["id"]      # "Seen" puts away one, and the rest does not come back with another number
+    rows = [{"study_id": i, "title": None, "description": None, "kind": "oct_macula", "eye": "OD", "on": T, "outdated": False, "image_revision": 1} for i in range(5)]
+    ids = [x["id"] for x in b.unread(rows)]
+    assert len(set(ids)) == 3 and [x["id"] for x in b.unread([dict(r) for r in rows])] == ids                  # "Seen" puts away one, and it stays away while nothing changes
+    assert b.unread([{**rows[0], "image_revision": 2}, *rows[1:]])[0]["id"] != ids[0] and b.unread([{**rows[0], "outdated": True}, *rows[1:]])[0]["id"] != ids[0]      # one more picture in it, and a read that is out of date now, are news
+    more = set(b.unread(rows)[2]["parts"])
+    assert len(more) == 3 and not more & set(ids)
+    assert set(b.unread(rows[1:])[2]["parts"]) < more                                                         # "3 more" was seen, one was read since: no news
+    assert not set(b.unread(rows + [{**rows[0], "study_id": 9}])[2]["parts"]) <= more and not set(b.unread([*rows[:4], {**rows[4], "image_revision": 2}])[2]["parts"]) <= more      # another one is
     got = [(x["about"], x["file"]) for x in b.unread(rows)]
     assert got == [("OCT macula, right eye", "not read by a doctor yet")] * 2 + [("Also not read", "3 more of this patient, or changed since")]
     assert len(b.unread(rows[:2])) == 2

@@ -21,12 +21,16 @@ export type Kept = { words: string; draft_version: number; revision: number; sav
 const soon = () => AbortSignal.timeout(10_000);   // a save that never answers is a failed one: the screen says so and tries again
 export const keptWords = (id: string, background = false) => api<Kept>(`/encounters/${id}/spoken-words`, { background, signal: soon() });
 export const keepWords = (id: string, body: { words: string; draft_version: number; expected_revision: number }, background = false) => api<{ revision: number; saved_at: string | null }>(`/encounters/${id}/spoken-words`, { method: "PUT", body, background, own: 10_000 });
+// What the visit assistant keeps for an open visit (backend/app/assistant_kept.py; lib/assistant/useKept.ts is the only caller)
+export type Thing = { kind: "reminder"; item: string; text: string; done?: false } | { kind: "reminder"; item: string; done: true } | { kind: "seen"; item: string };
+export const keptThings = (id: string) => api<{ reminders: { item: string; text: string }[]; seen: string[] }>(`/encounters/${id}/assistant-kept`, { background: true, once: true, signal: soon() });
+export const keepThing = (id: string, body: Thing) => api<{ kept: boolean }>(`/encounters/${id}/assistant-kept`, { method: "PUT", body, own: 8000 });
 type Service = { code: string; description: string };
 export type BillingCodes = { visit: Service[]; procedures: Service[]; tests: Service[] };
 export const billingCodes = () => api<BillingCodes>("/billing-codes");
 // What was said against the chart, while dictating (backend/app/listen.py; lib/assistant/useListening.ts is the only caller). about: the eye and the thing; said: today's words, "" for a drug.
 // kind "leaving": nothing that differs, but still open while the patient is here (backend/app/before_leaving.py)
-export type Fact = { id: string; about: string; said: string; file: string; on: string | null; kind?: "leaving" };
+export type Fact = { id: string; about: string; said: string; file: string; on: string | null; kind?: "leaving"; /** one line about several things: "Seen" is kept for each of them */ parts?: string[] };
 // A question in the doctor's own words, answered with the entries of this patient's own record (backend/app/look_up.py). marks: where the words of the question stand in the text.
 export type Entry = { on: string | null; title: string; text: string; marks: [number, number][]; other: boolean };
 /** Worked out of this patient's own measurements (backend/app/worked_out.py): numbers with their days, above the entries. star: one stands in a note that was corrected later. */
@@ -47,9 +51,13 @@ export type Kind = { key: string; title: string; rows: { on: string | null; titl
 export type Short = { lines: string[]; say: string[] | null; today: "iop" | "va" | "both" | null; eye: "OD" | "OS" | null; first: boolean; over: { title: string; rows: { on: string; eye: "OD" | "OS"; text: string; corrected: string }[] } | null; open: boolean };
 export type Look = { short?: Short | null; kind?: Kind | null; at_hand?: { problems: string[]; medicines: string[]; allergies: string[] } | null; since?: Since | null; last?: { asked: number; of: number } | null; worked?: Worked | null; may?: May | null; story?: Story | null; who?: Who | null; read_as: { said: string; as: string }[]; looked_for: string[]; period: [string | null, string | null] | null; missing: string[]; apart?: boolean; partly: number; dropped: string[]; count: string | null; chart: Entry[];
   visits: { on: string; encounter_id: string; lines: Entry[]; corrections: { on: string; text: string; marks: [number, number][] }[] }[]; more: { chart: number; visits: number }; searched: { visits: number; since: string | null; unsigned: string[] } };
-export const lookUp = (id: string, question: string) => api<Look>(`/encounters/${id}/look-up`, { body: { question } });
+/** Where a question is asked: in an open visit, or (no encounter_id) on the patient's chart, beside a call, on a signed visit (backend/app/ask_chart.py). */
+export type Where = { encounter_id: string | null; patient_id: string };
+const at = (w: Where) => (w.encounter_id ? `/encounters/${w.encounter_id}` : `/patients/${w.patient_id}`);
+export const askChart = (patientId: string) => api<any>(`/patients/${patientId}/ask`);
+export const lookUp = (w: Where, question: string) => api<Look>(`${at(w)}/look-up`, { body: { question } });
 // One eye over the years (backend/app/over_time.py; lib/encounter/overTime.ts arranges it)
-export const overTime = (id: string) => api<Over>(`/encounters/${id}/over-time`);
+export const overTime = (w: Where) => api<Over>(`${at(w)}/over-time`);
 export const listen = (id: string, body: string) => api<{ facts: Fact[] }>(`/encounters/${id}/listen`, { body: JSON.parse(body), background: true, once: true });
 // What is different since the last visit, before the doctor walks in (backend/app/recap.py; components/encounter/Recap.tsx). quote: what was said in a call.
 export type RecapLine = { kind: "pressure" | "call" | "missed" | "added" | "watch"; eye: "OD" | "OS" | null; text: string; quote: string | null };

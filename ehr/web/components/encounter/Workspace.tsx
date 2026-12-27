@@ -12,6 +12,7 @@ import { Header } from "./Header";
 import { Context } from "./Context";
 import { NoteColumn, NoteReview } from "./Note";
 import { useAssistant } from "@/lib/assistant/useAssistant";
+import { AskChart } from "./AskChart";
 import { Assistant, Reminders } from "./Assistant";
 import { Ready } from "./Ready";
 import { ForPatient } from "./ForPatient";
@@ -145,14 +146,14 @@ function Inner({ id }: { id: string }) {
       {w.staleSource && w.open && <div className="banner2 warn" role="status" data-testid="stale-source"><span><b>An earlier saved draft exists for an older AI version.</b> It was not applied to this newer draft. {w.staleSource.mine.length ? "It differed in: " + w.staleSource.mine.map((d) => `${d.field.replace(/_/g, " ")} (“${d.mine || "empty"}”)`).join("; ") + "." : ""}</span></div>}
       {w.sign.status === "signed" && <div className="banner2 ok" role="status" data-testid="signed-banner"><span><b>Signed.</b> {w.sign.claim} Your active time on this visit: {Math.floor(w.secs / 60)}:{String(w.secs % 60).padStart(2, "0")}.</span>
         {w.next && <button className="primary" onClick={() => leaveTo("/visit?id=" + w.next.encounter_id)}>Open next: {w.next.last_name}</button>}</div>}
-      {(!w.open || ambientOn) && <Reminders a={helper} />}
+      {!joined && <Reminders a={helper} />}
       {w.sign.status === "rejected" && !w.note && <div className="banner2 bad" role="alert" data-testid="sign-rejected"><span><b>The server did not sign this note.</b><ul style={{ margin: "4px 0 0" }}>{w.sign.problems?.map((p) => <li key={p}>{p}</li>)}</ul></span></div>}
       {w.sign.status === "stale" && <div className="banner2 warn" role="alert" data-testid="sign-stale"><span><b>This draft is no longer the latest.</b> {w.sign.message} Your corrections are not merged: loading the latest draft lists them so you can re-enter them.</span><button className="primary" onClick={w.reloadLatest} data-testid="load-latest">Load latest draft</button></div>}
       {w.sign.status === "failed" && <div className="banner2 bad" role="alert" data-testid="sign-failed"><span>{w.sign.code !== "open" && <b>Not signed.</b>} {w.sign.message}</span></div>}
       {w.sign.status === "unknown" && <div className="banner2 bad" role="alert" data-testid="sign-unknown"><span><b>Signed or not? The answer was lost.</b> {w.sign.message}</span></div>}
       {w.rescued.length > 0 && <div className="banner2 warn" role="status" data-testid="rescued"><span><b>Your earlier entries were not applied to the newer draft.</b> Re-enter them if still right: {w.rescued.map((r) => `${r.field.replace(/_/g, " ")}: “${r.value ?? "(removed)"}”`).join("; ")}.</span><button onClick={() => w.setRescued([])}>Dismiss</button></div>}
       {phase === "processing" && !w.note && <p className="making" role="status" data-testid="making">Making the note from your dictation…</p>}
-      {!w.open && (enc.status === "cancelled" ? <CancelledView enc={enc} /> : <SignedView w={w} />)}
+      {!w.open && (enc.status === "cancelled" ? <CancelledView enc={enc} /> : <><AskChart patient={enc.patient_id} name={enc.first_name} /><SignedView w={w} /></>)}
       {!draft && enc.status !== "cancelled" && w.open && before}
       {w.open && <NoteColumn w={w} />}
       {/* always the same place in the tree, so making the note or signing it never loads the scans again */}

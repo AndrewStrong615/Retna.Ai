@@ -99,6 +99,11 @@ POLICY = {
     ("PUT", "/encounters/{encounter_id}/physician-draft"): {"provider"},
     ("GET", "/encounters/{encounter_id}/spoken-words"): {"provider"},   # tested in test_spoken_words
     ("PUT", "/encounters/{encounter_id}/spoken-words"): {"provider"},
+    ("GET", "/encounters/{encounter_id}/assistant-kept"): {"provider"},   # these five: tested in test_assistant_kept
+    ("PUT", "/encounters/{encounter_id}/assistant-kept"): {"provider"},
+    ("GET", "/patients/{patient_id}/ask"): {"provider"},
+    ("POST", "/patients/{patient_id}/look-up"): {"provider"},
+    ("GET", "/patients/{patient_id}/over-time"): {"provider"},
     ("POST", "/encounters/{encounter_id}/sign"): {"provider"},
     ("POST", "/encounters/{encounter_id}/cancel"): {"provider"},   # tested in test_cancelled_visits
     ("POST", "/encounters/{encounter_id}/amend"): {"provider"},
@@ -334,6 +339,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
         ("POST", "/encounters/{encounter_id}/add-words"): {"transcript": "Lens OS clear.", "draft_version": 1, "working_revision": 1},
         ("PUT", "/encounters/{encounter_id}/spoken-words"): {"words": "x"},
+        ("PUT", "/encounters/{encounter_id}/assistant-kept"): {"kind": "seen", "item": "0123456789abcdef"},
+        ("POST", "/patients/{patient_id}/look-up"): {"question": "timolol?"},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/medication-list"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/look-up"): {"question": "timolol?"},

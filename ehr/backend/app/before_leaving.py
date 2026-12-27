@@ -83,19 +83,26 @@ def comes_back(codes: list[str], problems: list[str], done: list[str], plan: str
 KINDS = {"oct_macula": "OCT macula", "oct_nerve": "OCT optic nerve", "fundus_photo": "Fundus photos", "visual_field": "Visual field", "outside_report": "Outside report"}
 
 
+def _scan(r: dict) -> str:
+    """Put away with "Seen", a line stays away while it is this scan with these pictures: one more picture is news."""
+    return f"{r['study_id']} {r['outdated']} {r.get('image_revision')}"
+
+
 def unread(rows: list[dict]) -> list[dict]:
     """rows: newest first. Each is a line of its own (its id is in the key), also when three scans of one kind and day look the same."""
     out = [_line((f"Report: {r['title']}" if r["title"] else r["description"] or KINDS.get(r["kind"], "Scan")) + ("" if r["title"] else _AND_EYE.get(r["eye"], "")), "changed since a doctor read it" if r["outdated"] else "not read by a doctor yet", r["on"],
-                 f"{r['study_id']} {r['outdated']}") for r in rows[:UNREAD]]
+                 _scan(r)) for r in rows[:UNREAD]]
     if len(rows) > UNREAD:
         out.append(_line("Also not read", f"{len(rows) - UNREAD} more of this patient, or changed since", None, "more"))
+        # "Seen" is kept for each of them: a line about fewer of the same ones is no news, a new one among them is
+        out[-1]["parts"] = [_line("Also not read", "", None, _scan(r))["id"] for r in rows[UNREAD:]]
     return out
 
 
 def _unread(conn, pid) -> list[dict]:
     """The rule of GET /imaging/unread, for this patient; those of an open visit stand on that visit, and one without any picture left is nothing to read."""
     rows = conn.execute(
-        "SELECT s.study_id, s.kind, s.eye, s.description, coalesce(s.study_at::date, s.study_local::date, v.date_of_service, s.created_at::date) AS on, t.title, s.read_outdated_at IS NOT NULL AS outdated FROM imaging_studies s LEFT JOIN encounters v ON v.encounter_id = s.encounter_id "
+        "SELECT s.study_id, s.kind, s.eye, s.description, coalesce(s.study_at::date, s.study_local::date, v.date_of_service, s.created_at::date) AS on, t.title, s.read_outdated_at IS NOT NULL AS outdated, s.image_revision FROM imaging_studies s LEFT JOIN encounters v ON v.encounter_id = s.encounter_id "
         "LEFT JOIN tasks t ON t.report_study_id = s.study_id WHERE s.patient_id = %s AND (s.encounter_id IS NULL OR v.status IN ('signed', 'billed')) AND (s.read_outdated_at IS NOT NULL OR s.read_revision IS NULL) "
         "AND EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'stored') ORDER BY s.created_at DESC", (pid,)).fetchall()
     return audit.read(conn, "imaging_studies", rows, "study_id")

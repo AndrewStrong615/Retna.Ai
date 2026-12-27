@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
 import { useSpokenWords } from "@/lib/encounter/useSpokenWords";
+import { Reminders } from "@/components/encounter/Assistant";
+import "@/components/encounter/encounter.css";
 import { WordsKept } from "@/components/encounter/WordsKept";
 import { afterLostAnswer, checkMeds, LOST, lostAnswer, nextReady, signedText } from "@/lib/encounter/adapter";
 import * as dr from "@/lib/encounter/drafts";
@@ -28,7 +30,8 @@ import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { CancelledView, CancelVisit, CLOSED } from "@/components/CancelVisit";
 import * as keys from "@/lib/keys";
-import { WORKSPACE_ENABLED } from "@/lib/encounter/flag";
+import { ASSISTANT_ENABLED, WORKSPACE_ENABLED } from "@/lib/encounter/flag";
+import { useKept } from "@/lib/assistant/useKept";
 
 const EXAM: [string, string, string][] = [
   ["refraction", "Glasses", "Refraction"],
@@ -237,6 +240,8 @@ export default function Visit() {
   useEffect(() => { idRef.current = id; }, [id]);
   const open = enc && ["queued", "in-progress"].includes(enc.status);
   openNow.current = !!open && !busy;
+  // no assistant here, but what the doctor asked it to remember in the new screen is not forgotten, and signing ends it here too
+  const kept = useKept(id, ASSISTANT_ENABLED && !!open && me === "provider" && enc.provider_id === claim("sub"));
   const words = useSpokenWords({ id, on: shown && !!open && me === "provider" && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(note), notes: enc?.notes, setText: setTranscript });
 
   const onCommit = useCallback((t: string) => {
@@ -324,6 +329,8 @@ export default function Visit() {
   async function sign() {
     if (!note) return;
     setBusy("Signing...");
+    const told = new Set(kept.reminders.map((r) => r.item)); await kept.fresh(3000);      // one more, made in another window: it would end unseen
+    if (kept.now().reminders.some((r) => !told.has(r.item))) { setMsg({ text: "Not signed yet: there is a reminder from another window, below. Press Review & Sign once more when you have seen it.", cls: "warn" }); setBusy(""); return; }
     if (unsure.current) { const s = await afterLostAnswer(id, 1); if (s !== "open") { settle(s); setBusy(""); return; } }
     // Exactly what the physician was looking at when pressing the button. The page is locked while signing; this is the second guard: if the content is
     // not exactly this when the request is about to go, nothing is sent (see below).
@@ -517,6 +524,7 @@ export default function Visit() {
         </div>
       </div>
       <Msg m={msg} />
+      {kept.reminders.length > 0 && <div className="ws askchart" data-testid="kept-reminders"><Reminders a={{ ...kept, reminded: kept.done }} /></div>}
       {conflict && (
         <div className="alert warn" role="alert" data-testid="classic-conflict">
           <b>{conflict.kind === "source" ? "A newer AI draft exists for this visit." : conflict.kind === "older" ? "A saved draft exists for an older AI version of this visit." : "A newer saved version of this visit exists."}</b> Nothing was signed and nothing of yours was overwritten.
@@ -723,7 +731,7 @@ export default function Visit() {
 
       {note && open && (
         <div className="signbar">
-          <span className={openItems.length ? "warn" : "ok"}>{more ? "You dictated more after this note was made: decide above" : openItems.length ? `${openItems.length} item${openItems.length > 1 ? "s" : ""} to resolve (tick each one you have checked)` : note.problems.length ? note.problems[0] : "Ready to sign"}</span>
+          <span className={openItems.length ? "warn" : "ok"}>{more ? "You dictated more after this note was made: decide above" : openItems.length ? `${openItems.length} item${openItems.length > 1 ? "s" : ""} to resolve (tick each one you have checked)` : note.problems.length ? note.problems[0] : "Ready to sign"}{kept.reminders.length > 0 && <b className="warn" data-testid="sign-reminders"> · {kept.reminders.length === 1 ? "1 reminder above, it ends" : `${kept.reminders.length} reminders above, they end`} when you sign</b>}</span>
           <button className="primary big" onClick={sign} disabled={!!busy || openItems.length > 0 || !!conflict}>Review &amp; Sign</button>
         </div>
       )}

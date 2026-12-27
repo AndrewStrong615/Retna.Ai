@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, scribe, treatments
+from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, said_risks, scribe, treatments
 from . import scribe_review as sr
 from .treatments import DRUGS, Detail
 from .main import _latest_draft, _own_open_encounter, _plan_words, app, chart_lists, conn_for, scribe_input
@@ -48,7 +48,7 @@ def _q(words) -> str:
 
 def _fact(about: str, said: str, file: str, on=None, key: str | None = None) -> dict:
     """about: the eye and the thing; said: today's words; file: what the chart says; on: its day. The id leaves today's words out (key: what stays the same while a drug's name grows):
-    a line that was put away stays away while the sentence goes on."""
+    a line that was put away stays away while the sentence goes on. A number said today is in it: "Seen" is kept for the visit (assistant_kept.py), and another number is news."""
     return {"id": hashlib.sha256("\x1f".join((about, key or file, str(on))).encode()).hexdigest()[:16], "about": about, "said": said, "file": file, "on": str(on) if on else None}
 
 
@@ -225,12 +225,12 @@ def last_pressure(text: str, chart: Chart, unfinished: bool = False) -> list[dic
         out = []
         for e in EYES:
             if len(got[e]) == 1 and e in chart.pressures and abs(got[e][0] - chart.pressures[e][0]) >= 3:
-                out.append(_fact(f"{EYES[e]}, last pressure", _q(s), f"{chart.pressures[e][0]:g}", chart.pressures[e][1]))
+                out.append(_fact(f"{EYES[e]}, last pressure", _q(s), f"{chart.pressures[e][0]:g}", chart.pressures[e][1], key=f"{chart.pressures[e][0]:g} not {got[e][0]:g}"))
         if free and not any(got.values()) and len(chart.pressures) == 2 and len(side) != 1:
             file = [v for v, _ in chart.pressures.values()]
             off = all(abs(free[0] - v) >= 3 for v in file) if len(free) == 1 else all(any(abs(a - b) >= 3 for a, b in zip(free, order)) for order in (file, file[::-1]))      # two numbers and no eye: neither way round
             if off:
-                out.append(_fact("Last pressure", _q(s), ", ".join(f"{EYES[e].lower()} {v:g}" for e, (v, _) in sorted(chart.pressures.items())), next(iter(chart.pressures.values()))[1]))
+                out.append(_fact("Last pressure", _q(s), ", ".join(f"{EYES[e].lower()} {v:g}" for e, (v, _) in sorted(chart.pressures.items())), next(iter(chart.pressures.values()))[1], key=f"{sorted(file)} not {free}"))
     return out
 
 
@@ -257,7 +257,7 @@ def last_injection(text: str, chart: Chart, unfinished: bool = False) -> list[di
         out = []                                               # of several such sentences the last one counts
         if differs:
             file = dict.fromkeys(f"{EYES[g['eye']].lower() if g['eye'] in EYES else 'both eyes'} {g['on']:%b %-d, %Y}{' ' + g['drug'] if g['drug'] else ''}" for g in sorted(mine, key=lambda g: (g["on"], g["eye"] or ""), reverse=True))
-            out = [_fact("Last injection", _q(p), ", ".join(file))]
+            out = [_fact("Last injection", _q(p), ", ".join(file), key=f"{', '.join(file)} not {drug} {long and m['n']} {long and m['unit']}".lower())]
     return out
 
 
@@ -402,8 +402,19 @@ def _good_eye(assessment: str | None) -> bool:
     return False
 
 
+# What the comparison rests on: "cup 0.4" was seen, 0.2 is another warning; "0.4, notch at 7 o'clock" is not.
+_VALUE = {"cup": each_eye.cup, "cataract": each_eye.grade, "vision": lambda w: re.findall(r"\d+", w)}
+
+
 def _of_an_eye(facts: list[dict]) -> list[dict]:
-    return [_fact(f"{x['eye']}, {x['what']}", x["now"], x["then"], x["on"]) for x in facts]
+    return [_fact(f"{x['eye']}, {x['what']}", x["now"], x["then"], x["on"], key=f"{x['then']} not {_VALUE[x['what']](x['now']) if x['what'] in _VALUE else ''}") for x in facts]
+
+
+def _why(alert: dict) -> list[str]:
+    """What a warning about a drug rests on: "asthma" put away says nothing about the heart block that is named a minute later."""
+    b = alert.get("bound") or {}
+    r = b.get("record") or {}
+    return [str(x).lower() for x in (r.get("description") or r.get("code") or r.get("substance"), b.get("why")) if x]
 
 
 @app.post("/encounters/{encounter_id}/listen")
@@ -449,7 +460,7 @@ def _facts(e, body: Heard, text: str, lists: dict, tech: dict, chart: Chart, pas
         # what is billed or done nobody has checked yet: "never had injections" would be an injection
         billing = heard.billing.model_copy(update={"icd10_codes": named(note.assessment_text, text), "procedures": []})
         # the note does not exist yet, so nobody has looked at its drugs; afterwards the review says it
-        drugs = [_fact("Drug check", "", a["message"], key="|".join([a["id"].split(":")[1], a["id"].rsplit(":", 1)[-1], *sorted(cds.read(((a.get("bound") or {}).get("med") or {}).get("name") or a["message"]).ingredients)]))
+        drugs = [_fact("Drug check", "", a["message"], key="|".join([a["id"].split(":")[1], a["id"].rsplit(":", 1)[-1], *sorted(cds.read(((a.get("bound") or {}).get("med") or {}).get("name") or a["message"]).ingredients), *_why(a), *said_risks.names_of(text, a["id"].rsplit(":", 1)[-1])]))
                  for a in drug_check.visit(lists, text, meds, [], None, billing.icd10_codes, _plan_words(note), e["dob"], e["date_of_service"]) if a["severity"] == "stop"]
     of_eyes = billing if body.findings or not _good_eye(note.assessment_text) else billing.model_copy(update={"icd10_codes": []})
     eyes = each_eye.today({**tech, **note.model_dump()}, of_eyes, orders, past) if billing and len(text) < LONG else []

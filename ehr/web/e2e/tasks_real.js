@@ -143,9 +143,20 @@ async function login(email) {   // secret read from the test database: another s
     await tech.fill('input[autocomplete=one-time-code]', await freshCode(techSecret));
     await tech.click('button:has-text("Sign in")');
     await tech.waitForFunction(() => location.pathname !== '/');
+    // The page and the sidebar both ask for the tasks. When the two answers come in the same moment, the list has not changed: a press right after it is no press on a moved list
+    await tech.addInitScript(() => {
+      const real = window.fetch, held = [];
+      window.fetch = async (url, init) => {
+        const res = await real(url, init);
+        if (!String(url).endsWith('/api/tasks') || held.done) return res;
+        const body = await res.text(), side = !!new Headers(init?.headers).get('X-Aetheris-Background');
+        return new Promise((go) => { held.push({ side, go: () => go({ ok: true, status: 200, headers: res.headers, body: { getReader: () => { let n = 0; return { read: async () => (n++ ? { done: true } : { done: false, value: new TextEncoder().encode(body) }) }; } } }) }); if (held.length === 2) { held.done = true; window.bothCame = true; const [own, bar] = held.sort((x, y) => x.side - y.side); own.go(); void (async () => { for (let k = 0; k < 40; k++) await null; bar.go(); })(); } });
+      };
+    });
     await tech.goto(WEB + '/tasks');
     const lab = tech.locator('.li', { hasText: last }).filter({ hasText: 'ESR' });
     await lab.getByRole('button', { name: /^Done…/ }).click();
+    check(await tech.evaluate(() => window.bothCame) && await lab.getByLabel('What was done, and what is the result?').isVisible(), 'the first press on a list that has just come opens the form ' + (await tech.locator('main').innerText()).slice(0, 160).replace(/\n/g, ' | '));
     await lab.getByLabel('What was done, and what is the result?').fill('ESR 80, CRP 40');
     check(await lab.getByRole('checkbox').isChecked(), 'a physician reads the result unless somebody says there is none');
     await tech.screenshot({ path: `${SHOTS}/tasks_6_order.png` });

@@ -1,6 +1,6 @@
 // The assistant beside the doctor, step 2: what was said, against this patient's chart, while the patient is still in the chair.
 // A moment after the text or the note has changed the server compares it (backend/app/listen.py; it reads only, without any paid AI) and answers with facts,
-// mostly none: what was said, what is on file, its day. They stand as quiet lines, hold nothing up, and go when the words are corrected or with "Seen".
+// mostly none: what was said, what is on file, its day. They stand as quiet lines, hold nothing up, and go when the words are corrected or with "Seen" (kept for the visit, useKept.ts).
 // A line must be true of what stands there now: when the comparison fails, the lines of older words go, and it is tried again.
 // With a note there may be lines of another kind ("leaving"): what is still open while the patient is here. Those are never spoken about.
 // Nobody hears what they say: the patient is in the room. Aloud there is only "please look at the screen", once, in a pause.
@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen, type Fact } from "@/lib/encounter/adapter";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { whenFree } from "@/lib/urgent";
+import type { useKept } from "./useKept";
 
 const SETTLE_MS = 1200;       // a sentence is not compared while its next words arrive
 const PAUSE_MS = 2500;        // nobody has said anything for so long: then the voice may
@@ -16,10 +17,12 @@ const AGAIN_MS = [3000, 6000, 12000, 30000];     // after no answer; then the ne
 const KNOWN_MS = 250;         // so much longer than for its other lists the signing window waits when what differs is known already
 const GIVE_UP_MS = 30000;     // no such pause: the line on the screen has to do
 
-/** `on`: chosen by this person. `quiet`: the microphone is on and nobody speaks. `look`: says "please look at the screen", where that is wanted. */
-export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, quiet: () => boolean, look: () => void) {
-  const [all, setAll] = useState<Fact[]>([]), [seen, setSeen] = useState<Set<string>>(new Set());
-  const said = useRef(new Set<string>()), busy = useRef(false), failed = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined), done = useRef(""), stands = useRef<Fact[]>([]), away = useRef(seen), known = useRef<Fact[]>([]), anew = useRef(false), alive = useRef(true);
+const put = (f: Fact, seen: Set<string>) => (f.parts ?? [f.id]).every((x) => seen.has(x));
+/** `on`: chosen by this person. `quiet`: the microphone is on and nobody speaks. `look`: says "please look at the screen", where that is wanted.
+ *  `kept`: the lines put away with "Seen", also at an earlier look at this visit: none is shown or spoken of before that is known. */
+export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, kept: ReturnType<typeof useKept>, quiet: () => boolean, look: () => void) {
+  const [all, setAll] = useState<Fact[]>([]), { seen, ready } = kept;
+  const said = useRef(new Set<string>()), busy = useRef(false), failed = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined), done = useRef(""), stands = useRef<Fact[]>([]), away = useRef(kept), known = useRef<Fact[]>([]), anew = useRef(false), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const { findings, billing, orders, medications, follow_up, treatments } = w.note ?? {}, id = w.enc?.encounter_id;
   const body = on && id && (w.note || w.transcript.trim()) ? JSON.stringify({ transcript: w.transcript, ...(w.note && { findings, billing, orders, medications, follow_up, treatments: treatments?.map(({ code, eye, drug }) => ({ code, eye, drug })) }) }) : "";
@@ -47,8 +50,8 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, qu
     anew.current = true; failed.current = 0; clearTimeout(timer.current); timer.current = setTimeout(compare, now.current === done.current ? 100 : SETTLE_MS);      // never half a word
     return () => clearTimeout(timer.current);
   }, [chart, compare]);
-  const facts = all.filter((f) => !seen.has(f.id));
-  stands.current = facts; away.current = seen;
+  const facts = ready ? all.filter((f) => !put(f, seen)) : [];
+  stands.current = facts; away.current = kept;
   const fresh = facts.filter((f) => f.kind !== "leaving" && !said.current.has(f.id)).map((f) => f.id).join(" ");
   useEffect(() => {
     if (!fresh) return;
@@ -64,13 +67,13 @@ export function useListening(w: ReturnType<typeof useEncounter>, on: boolean, qu
     }, 100);
     return () => clearInterval(t);
   }, [fresh]);   // eslint-disable-line react-hooks/exhaustive-deps
-  // For the signing window: the lines of the words that stand there at this moment, or none when they are not known in time.
+  // For the signing window: the lines of the words that stand there at this moment, or none when they are not known in time. The reminders are up to date then, too.
   const current = useCallback(async (ms: number, others: Promise<unknown>): Promise<Fact[]> => {
-    const mine = now.current;
-    if (!mine || !id) return [];
+    const mine = now.current, again = Promise.race([away.current.fresh(ms), others.catch(() => {}).then(() => new Promise((ok) => { setTimeout(ok, KNOWN_MS); }))]);      // reminders, and what was put away in another window
+    if (!mine || !id) { await again; return []; }
     const same = mine === done.current, old = same ? known.current.filter((f) => f.kind !== "leaving") : [];      // these follow from the words alone; what is still open may be done by now
     const got = await Promise.race([listen(id, mine).then((x) => x.facts, () => old), new Promise<Fact[]>((ok) => { setTimeout(ok, ms, old); if (same) others.catch(() => {}).then(() => setTimeout(ok, KNOWN_MS, old)); })]);
-    return got.filter((f) => !away.current.has(f.id));
+    await again; return got.filter((f) => !put(f, away.current.now().seen));
   }, [id]);
-  return { facts, current, dismiss: (f: Fact) => setSeen((s) => new Set(s).add(f.id)) };
+  return { facts, current, dismiss: (f: Fact) => (f.parts ?? [f.id]).forEach(kept.see) };
 }
