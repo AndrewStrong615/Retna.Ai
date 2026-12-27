@@ -221,3 +221,67 @@ def test_take_out_in_the_plan_asks_about_the_list():
     row = {"med_id": "1", "medication_id": "1", "name": "dorzolamide 2%", "eye": "OU", "sig": "BID", "status": "active"}
     assert med_list.questions([row], [], "Take out the dorzolamide.", []) and med_list.questions([row], [], "Skip the dorzolamide.", [])
     assert not med_list.questions([row], [], "She may skip a dose of dorzolamide.", [])
+
+
+# ---------- the second review (2026-12-27): unusual wordings ----------
+POAG = {"OU": ("H40.1131", "Primary open-angle glaucoma, bilateral, mild stage", "OU"), "OD": ("H40.1111", "Primary open-angle glaucoma, right eye, mild stage", "OD"), "OS": ("H40.1121", "Primary open-angle glaucoma, left eye, mild stage", "OS")}
+
+
+def test_a_stage_said_of_one_eye_leaves_the_code_of_the_other():
+    two = {"assessment_text": "POAG right eye mild, left eye mild"}
+    right, left = rows("Make it moderate, not mild.", note(two, codes=[POAG["OD"], POAG["OS"]]))
+    assert [d["code"] for d in right["set"]["icd10_codes"]] == ["H40.1112", "H40.1121"] and [d["code"] for d in left["set"]["icd10_codes"]] == ["H40.1111", "H40.1122"]
+    for r in rows("Make it moderate, not mild.", note(two, codes=[POAG["OU"]])):      # one code for both eyes: it is not changed, and the row says so
+        assert "icd10_codes" not in r["set"] and any("H40.1131" in x and "still says mild" in x for x in r["notes"])
+    both = only("Make it moderate, not mild.", note({"assessment_text": "POAG both eyes, mild"}, codes=[POAG["OU"]]))
+    assert [d["code"] for d in both["set"]["icd10_codes"]] == ["H40.1132"]
+
+
+@pytest.mark.parametrize("text", ["Primary open angle glaucoma both eyes, stable, mild discomfort with drops", "Mild vitreomacular traction right eye, glaucoma both eyes", "Mild macular pucker right eye, glaucoma both eyes",
+                                  "Glaucoma both eyes with mild cup asymmetry", "Mild macular edema right eye, NPDR both eyes"])
+def test_a_stage_word_of_something_else_is_not_the_stage(text):
+    n = note({"assessment_text": text}, codes=[POAG["OU"]])
+    assert not rows("Make it moderate, not mild.", n) and not rows("Make the glaucoma severe.", n)
+
+
+@pytest.mark.parametrize("had", ["Return in 1.5 months", "Return in 3 1/2 months"])
+def test_a_broken_number_is_not_half_replaced(had):
+    assert not rows("Return in 3 months instead.", note({"plan_text": had}, follow_up=had))
+
+
+@pytest.mark.parametrize("title, part, whole", [("Labs ESR CRP", "Cancel the CRP.", "Cancel the ESR CRP labs."), ("OCT macula RNFL", "Cancel the OCT macula.", "Cancel the OCT."), ("MRI brain orbits", "Cancel the MRI brain.", "Cancel the MRI brain orbits."),
+                                                ("Anterior segment photos", "Cancel the fundus photos.", "Cancel the photos.")])
+def test_a_part_of_an_order_is_not_the_order(title, part, whole):
+    n = note({"plan_text": title}, orders=[{"kind": "test", "title": title, "eye": "NA"}])
+    assert not rows(part, n) and only(whole, n)["was"].startswith(title)
+
+
+def test_what_the_other_boxes_still_say_is_told():
+    n = note({"assessment_text": "glaucoma both eyes, will start timolol both eyes. Cup 0.7 right eye"}, follow_up="Return in 4 months for visual field")
+    assert any("assessment still says" in x and "timolol" in x for x in only("Take out the timolol.", n)["notes"])
+    assert any("follow-up still says" in x for x in only("Cancel the visual field.", n)["notes"])
+    assert any("assessment still says" in x and "0.7" in x for x in only("The right optic nerve is 0.6, not 0.7.", n)["notes"])
+    assert not only("Cancel the visual field.", note())["notes"]
+
+
+@pytest.mark.parametrize("words", ["Remove the other code.", "Remove the other diagnosis.", "Remove the risk code.", "Remove the open diagnosis.", "Remove the right eye code."])
+def test_ordinary_words_name_no_diagnosis(words):
+    n = note(codes=[("H26.491", "Other secondary cataract, right eye", "OD"), ("H40.011", "Open angle with borderline findings, low risk, right eye", "OD")])
+    assert not rows(words, n) and only("Remove the cataract diagnosis.", n)
+
+
+def test_directions_that_no_longer_fit_give_no_row():
+    n = note(medications=[{"name": "moxifloxacin", "eye": "OD", "sig": "every two hours while awake"}])
+    assert not rows("Change moxifloxacin to at bedtime.", n) and not rows("Moxifloxacin nightly instead.", n)
+
+
+def test_taking_out_with_the_drug_in_the_middle_asks_about_the_list():
+    from app import med_list
+    row = {"med_id": "1", "medication_id": "1", "name": "dorzolamide 2%", "eye": "OU", "sig": "BID", "status": "active"}
+    assert med_list.questions([row], [], "Take dorzolamide out.", []) and med_list.questions([row], [], "Leave the dorzolamide out.", [])
+    assert not med_list.questions([row], [], "Take dorzolamide twice a day.", [])
+
+
+@pytest.mark.parametrize("words, out", [("Do not get the eye wet.", False), ("Do not get makeup in the eye.", False), ("Do not get contact lenses.", False), ("Do not get the OCT.", True), ("We don't need the visual field.", True), ("Do not start timolol.", True)])
+def test_advice_is_no_cancelled_test(words, out):
+    assert bool(sr.TAKES_OUT.fullmatch(words)) is out

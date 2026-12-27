@@ -16,7 +16,7 @@ type Hands = {
   /** makes the change if the note is still `seen`, and answers the questions that the change itself raises. False: the note is another one by now. */
   apply: (f: Fix, seen: string) => Promise<false | Undo>; revert: (u: Undo) => boolean;
 };
-export type Undo = { before: Note; after: string; decisions: Decision[] };
+export type Undo = { before: Note; after: string; mine: Decision[]; gone: Decision[] };      // the answers the press gave, and those they replaced
 export const contentKey = (n: Note) => JSON.stringify(dr.contentOf(n, []));
 /** `say` as it stands in the text (line breaks and double spaces as they are), behind `from`. */
 const where = (text: string, say: string, from: number) => {
@@ -42,7 +42,7 @@ export function useCorrections(h: Hands) {
     return () => { live = false; clearTimeout(t); };
   }, [want]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Undo stands until the next change of the note, whoever makes it
-  useEffect(() => { if (done && key && key !== done.after) setDone(null); }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (done && key && key !== done.after) setDone(null); }, [key, done]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const clear = (f: Fix) => f.what !== "Follow-up" || !now.current.visits;
   /** A typed sentence. True: it is a correction of this note, and its row stands on the page. */

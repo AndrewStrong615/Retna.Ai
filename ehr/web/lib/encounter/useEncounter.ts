@@ -534,24 +534,26 @@ export function useEncounter(id: string) {
   const applyFix = async (f: srv.Fix, seen: string): Promise<false | Undo> => {
     if (modeRef.current !== "on" || !canEdit.current || signing.current || making.current) throw new Error("The note cannot be changed right now. Press again in a moment.");
     if (seqRef.current !== savedSeqRef.current && !await saveNow()) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again.");
-    const before = noteRef.current, was = reviewRef.current?.items ?? [], held = decRef.current;
+    const before = noteRef.current, was = reviewRef.current?.items ?? []; let mine: Decision[] = [], gone: Decision[] = [];
     if (!before || contentKey(before) !== seen) return false;
     const { icd10_codes, findings, ...more } = f.set;
     mutate((n) => ({ ...n, ...more, findings: { ...n.findings, ...findings }, ...(icd10_codes && { billing: { ...n.billing, icd10_codes } }) }));
     const after = noteRef.current && contentKey(noteRef.current);
     if (!after || after === seen) throw new Error("The note cannot be changed right now. Press again in a moment.");
     if (await saveNow() && alive.current && noteRef.current && contentKey(noteRef.current) === after) {
-      const mine = (reviewRef.current?.items ?? []).filter((i) => answered(f, i, was));
-      if (mine.length) {
-        const ds = [...decRef.current.filter((d) => !mine.some((i) => i.item_id === d.item_id)), ...mine.map((i) => ({ item_id: i.item_id, decision: "correct" as const, fingerprint: i.fingerprint, scope: scopeOf(noteRef.current, i.item_id) }))];
-        decRef.current = ds; setDecisions(ds); touch(); void saveNow();
+      const own = (reviewRef.current?.items ?? []).filter((i) => answered(f, i, was));
+      if (own.length) {
+        gone = decRef.current.filter((d) => own.some((i) => i.item_id === d.item_id));
+        mine = own.map((i) => ({ item_id: i.item_id, decision: "correct" as const, fingerprint: i.fingerprint, scope: scopeOf(noteRef.current, i.item_id) }));
+        const ds = [...decRef.current.filter((d) => !gone.includes(d)), ...mine]; decRef.current = ds; setDecisions(ds); touch(); void saveNow();
       }
     }
-    return { before, after, decisions: held };
+    return { before, after, mine, gone };
   };
   const revertFix = (u: Undo): boolean => {
     if (!canEdit.current || signing.current || !noteRef.current || contentKey(noteRef.current) !== u.after || noteRef.current.draft_version !== u.before.draft_version) return false;
-    mutate((n) => ({ ...n, ...dr.noteOnly(u.before) })); decRef.current = u.decisions; setDecisions(u.decisions); void saveNow(); return true;
+    mutate((n) => ({ ...n, ...dr.noteOnly(u.before) })); const ds = [...decRef.current.filter((d) => !u.mine.some((x) => x.item_id === d.item_id && x.fingerprint === d.fingerprint)), ...u.gone];      // the answers given since the press stay
+    decRef.current = ds; setDecisions(ds); void saveNow(); return true;
   };
   const fixes = useCorrections({ id, note, since: canAdd ? since : "", transcript, made, setText: (t) => setText(t, false), can: editable && mode === "on" && !conflict, visits: (review?.items ?? []).some((i) => i.field === "follow_up" && i.code === "not_in_draft"), apply: applyFix, revert: revertFix });
   const restore = (field: string) => { if (field in baseline) setField(field, String(baseline[field] ?? "")); };

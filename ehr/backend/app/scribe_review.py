@@ -678,8 +678,11 @@ _ITS_EYE = r"(?: (?:in |of |for )?(?:the )?(?:right eye|left eye|both eyes|od|os
 # A second instruction in the sentence, or a time or a condition: then it asks for something after all ("We don't need to see him back for one year.", "Do not order the OCT until next month.")
 _ONE_THING = r"(?!(?:start|begin|order|get|use|add|continue|switch|prescribe|give|change|do|did|done|and|then|but|instead|put|keep|repeat|schedule|refer|return|see|recheck|back|visits?|appointments?|until|till|before|after|" \
              r"unless|except|if|when|with|without|only|just|next|this|tonight|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|days?|weeks?|months?|years?|wks?|mos?|soon|yet|follow[ -]?ups?)\b)"
+# "Do not get the eye wet.", "Do not get makeup in the eye.": advice, unless a test or a referral is named right behind it
+_A_TEST = r"(?:(?:the|an?|any|her|his|their|another|repeat|more|new|dilated|fundus|disc|external|humphrey|goldmann|optic|nerve|macul\w*|blood|corneal|anterior|segment|brain|retina\w*|glaucoma|cataract|\d\d-\d) )*" \
+          r"(?:octa?s?|octs|(?:visual )?fields?|hvfs?|photo\w*|pictures?|topography|pachymetry|gonioscopy|mr[iav]|cta?|imaging|scans?|b-?scans?|ultrasounds?|angiogra\w+|icg|autofluorescence|faf|biometry|erg|labs?|(?:blood)?work|esr|crp|cbc|a1c|tests?|testing|refraction|referrals?|consults?|orders?|surgery|laser|injections?|biops\w+|cultures?)\b"
 TAKES_OUT = re.compile(r"\W*(?:(?:please|actually|sorry|oh|wait|okay|ok|and|then|also|no(?=,)|i mean|let'?s|we (?:can|will))\b[\s,]*)*(?:"
-                       rf"(?:take out|leave out|remove|delete|cancel|scratch|strike|never ?mind|forget|skip|no need for|(?:we )?(?:don'?t|do not) (?:need|order|get|do|start|prescribe)) (?!that\b|it\b|this\b)(?:{_ONE_THING}[\w./%-]+ ?){{1,7}}"
+                       rf"(?:take out|leave out|remove|delete|cancel|scratch|strike|never ?mind|forget|skip|no need for|(?:we )?(?:don'?t|do not) (?:start|prescribe|need|order|(?:get|do)(?= {_A_TEST}))) (?!that\b|it\b|this\b)(?:{_ONE_THING}[\w./%-]+ ?){{1,7}}"
                        rf"|take (?:{_ONE_THING}[\w./%-]+ ){{1,6}}out"
                        rf"|no (?:more |new )?{_TEST_NAMED}{_ITS_EYE}(?: (?:today|now|needed|necessary|please))?)(?:,? (?:please|thanks|thank you|instead))?\W*", re.I)
 # "No visual field, just the OCT.": one test is taken out, the other one is wanted. Neither was done, so no code comes from it; the wanted one is asked about if the note lacks it (coverage.py).

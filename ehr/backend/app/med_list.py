@@ -163,7 +163,7 @@ def continued(active: list[dict], meds: list) -> dict[int, list[dict]]:
 
 
 _FIRM = r"(?:stop(?:s|ped|ping)?|discontinu\w*|d/?c(?:'?d)?|hold(?:ing)?(?: off(?: on)?)?|held|quit|cease\w*|cancel\w*|terminat\w*|paus\w+|suspend\w*|with(?:hold|held|draw|drawn)\w*)"
-_STOP = rf"(?:{_FIRM}|remov\w+|(?:tak(?:e|ing)|leav(?:e|ing)) out|skip(?= (?:the|her|his)\b)|get rid of|dropping|not needed|avoid|taper\w* off|wean\w* off|off|no longer|no more|finish(?:ed)?|instead of|in place of|in lieu of|rather than|" \
+_STOP = rf"(?:{_FIRM}|remov\w+|(?:tak(?:e|ing)|leav(?:e|ing)) out|(?:take|leave)(?= (?:(?!out\b)[\w%/-]+(?:\.\d+%?)? ){{1,5}}out\b)|skip(?= (?:the|her|his)\b)|get rid of|dropping|not needed|avoid|taper\w* off|wean\w* off|off|no longer|no more|finish(?:ed)?|instead of|in place of|in lieu of|rather than|" \
         r"drop(?= (?:the|her|his)\b)|(?:(?<=^)|(?<=[,;.] )|(?<=and )|(?<=then ))drop(?= [a-z]{4}))"
 _KEEP = r"(?:continu\w*|keep\w*|start\w*|begin\w*|add(?:ed|ing)?|resum\w*|restart\w*|maintain\w*|refill\w*|renew\w*|stay\w*|remain\w*|increas\w*|decreas\w*|reduc\w*)"
 _SWAP = r"(?:switch\w*|chang\w*|replac\w*|swap\w*|substitut\w*|transition\w*|convert\w*|exchang\w*|trad(?:e|ed|ing)|mov(?:e|ed|ing)|cut)"

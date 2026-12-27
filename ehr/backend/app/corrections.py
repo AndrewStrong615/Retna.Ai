@@ -42,7 +42,8 @@ _CUTS_DRUG = [*_CUTS, *(re.compile(x, I) for x in (r"(?:do not|don'?t) (?:start|
 _FROM = re.compile(r" from (?:the |my |today'?s )?(?:note|plan|orders?|prescriptions?|assessment)$", I)
 _SMALL = frozenset("the a an her his their order orders for of to and test tests scan imaging request referral refer consult prescription rx drop drops eyedrops eye eyes new".split())
 
-_IV = re.compile(rf"\b(?:about )?{told._N}(?: ?(?:to|or|-) ?{told._N})?[ -](?:days?|weeks?|months?|years?|wks?|mos?)\b", I)
+# not from the middle of a number: "1.5 months", "3 1/2 months" are no "5 months"
+_IV = re.compile(rf"(?<![\d.,/-])(?<!\d )\b(?:about )?{told._N}(?: ?(?:to|or|-) ?{told._N})?[ -](?:days?|weeks?|months?|years?|wks?|mos?)\b", I)
 _WHEN = rf"(?:in |to )?(?P<new>{_IV.pattern})"
 _NOT_WHEN = rf"(?: (?:not|instead of|rather than) (?:in )?(?P<old>{_IV.pattern}|\d+|{told._N}))"
 _VISIT = r"(?:the |her |his |their )?(?:follow[ -]?up(?: visit| appointment)?|return(?: visit)?|next visit|recheck)"
@@ -166,6 +167,13 @@ def _still(sentences: list[str], where: str = "plan") -> list[str]:
     return [f"The {where} still says: “{s}”" for s in sentences]
 
 
+def _told_elsewhere(note, speaks, plan: bool = False) -> list[str]:
+    """Sentences outside the plan (a press never changes them) that speak of the thing as well; with plan=True the plan's too."""
+    twice = " ".join((note.follow_up or "").split()).rstrip(" .;") in " ".join((note.findings.plan_text or "").split())      # the plan holds it word for word: told once
+    boxes = [("assessment", note.findings.assessment_text), *([] if twice else [("follow-up", note.follow_up)]), *([("plan", note.findings.plan_text)] if plan else [])]
+    return [x for where, text in boxes for x in _still([" ".join(text[a:z].split()).rstrip(" .;") for a, z in sr.sentences(text or "") if speaks(text[a:z])], where)]
+
+
 # ---------- orders ----------
 def _kinds(text: str) -> set:
     """What an order is about: named tests and services, else its own words."""
@@ -189,10 +197,31 @@ def _names_order(what: str, title: str) -> bool:
     # "ESR, CRP and CBC", "MRI brain and orbits with contrast": more than one thing in one line, so every word of it must be named
     if _JOINED.search(title.strip(" ,;")) and not set(sr.words(title)) - _SMALL - _JOINERS <= set(sr.words(what)):
         return False
-    if re.search(r"\bexternal\b", title, I) and re.search(r"\bfundus\b", what, I):
+    # the same without a comma: "Labs ESR CRP", "OCT macula RNFL", "MRI brain orbits". Whoever names one part of it may want to keep the rest
+    has, named = _parts_of(title), _parts_of(what)
+    if named and len(has) > 1 and has != named:
+        return False
+    # "the fundus photos" are not the photos of another place
+    if re.search(r"\bfundus\b", what, I) and not re.search(r"\bfundus\b", title, I) and not set(sr.words(title)) <= _SMALL | _PHOTO:
         return False
     known = _SMALL | set(sr.words(title)) | {w for x in k for w in _WORDS_OF.get(x, x).lower().split()}
     return all(w in known or w.rstrip("s") in known for w in sr.words(what))
+
+
+_PHOTO = frozenset("photo photos photograph photographs photography picture pictures color colour retina retinal disc discs macula macular please get obtain repeat take right left both od os ou".split())
+_PART = {"macula": r"macula\w*", "nerve": r"(?:optic )?(?:nerves?|discs?|disks?)|rnfl|onh", "cells": r"gcc|ganglion", "retina": r"retina\w*", "brain": r"brain|head", "orbits": r"orbit\w*", "neck": r"neck|carotids?", "chest": r"chest",
+         "spine": r"spine", "front": r"anterior segment|angles?", "cornea": r"cornea\w*", "24-2": r"24-2", "10-2": r"10-2", "30-2": r"30-2", "esr": r"esr|sed(?:imentation)? rate", "crp": r"crp|c-reactive protein", "cbc": r"cbc|blood count",
+         "a1c": r"(?:h(?:b|gb|emoglobin ))?a1c", "ace": r"ace", "lysozyme": r"lysozyme", "syphilis": r"rpr|fta\w*|vdrl|syphilis|treponem\w*", "tb": r"quantiferon|ppd|tb", "ana": r"ana", "rf": r"rf|rheumatoid factor", "hla": r"hla\S*", "lyme": r"lyme",
+         "tsh": r"tsh|thyroid\w*", "lipids": r"lipids?|lipid panel", "bmp": r"[bc]mp", "glucose": r"glucose", "anca": r"anca", "platelets": r"platelets?", "ct": r"cta?", "mri": r"mr[iav]", "oct": r"octa?", "field": r"fields?|hvfs?", "photos": r"photo\w*|pictures?"}
+_PART_RX = {k: re.compile(rf"(?<![\w-])(?:{v})(?![\w-])", I) for k, v in _PART.items()}
+_WHOLE_TEST = {"ct", "mri", "oct", "field", "photos"}
+
+
+def _parts_of(text: str) -> set[str]:
+    """What exactly is looked at: the places and the single blood tests a line names. Two kinds of test in one line count as well; the only one does not."""
+    got = {k for k, rx in _PART_RX.items() if rx.search(text)}
+    tests = got & _WHOLE_TEST
+    return got if len(tests) > 1 else got - tests
 
 
 _JOINERS = frozenset("and with plus then or".split())
@@ -222,6 +251,12 @@ def _speaks_of(title: str):
     return lambda s: bool(want & _kinds(s)) or sr.words(title) == sr.words(s)
 
 
+def _asks_for(title: str):
+    """Does this sentence speak of the test or treatment itself, and not only of the disease or the place it is for?"""
+    speaks = _speaks_of(title)
+    return lambda s: bool(_ASKS_FOR.search(s) or any(not all(_diseases(w) for w in m[0].split()) for m in told._THING.finditer(s))) and speaks(s)      # "cataract" alone is the disease
+
+
 def _orders(what: str, note) -> list:
     if not (split := _bare(what)):
         return []
@@ -238,6 +273,7 @@ def _cut_order(what: str, note, plan: _Plan) -> list[dict]:
             still = [s for s in still if not any(sr.words(s) == sr.words(x.title) or _kinds(s) == _kinds(x.title) != _kinds(o.title) for x in rest)]
         eye = "" if told._EYE.search(o.title) else _of_eye(o.eye)
         still = _still(still) + [f"Still on the claim as done today: {c.code} {c.description}" for c in [*note.billing.diagnostics, *note.billing.procedures] if _kinds(c.description) & _kinds(o.title)]
+        still += _told_elsewhere(note, _asks_for(o.title))
         out.append(_row("Take out the order", f"{o.title}{eye}", None, {**_content(note, orders=rest), **_plan_set(text, sentence)}, plan=sentence, notes=still))
     if out:
         return out
@@ -316,7 +352,7 @@ def _cut_drug(what: str, note, plan: _Plan, active) -> list[dict]:
     for m in (x for x in _lines(bare, note.medications) if eye in ("NA", x.eye)):
         text, sentence, still = plan.change(_names_drug(m.name), _is_drug(m))
         out.append(_row("Take out the prescription", _of_med(m), None, {**_content(note, medications=[x for x in note.medications if x is not m]), **_plan_set(text, sentence)},
-                        plan=sentence, notes=[*_still(still), *_kept(m.name, active)], settles=_drug_fields(m.name, [x for x in note.medications if x is not m])))
+                        plan=sentence, notes=[*_still(still), *_told_elsewhere(note, _names_drug(m.name)), *_kept(m.name, active)], settles=_drug_fields(m.name, [x for x in note.medications if x is not m])))
     if out:
         return out
     for m in _planned(bare, note, plan):
@@ -324,7 +360,7 @@ def _cut_drug(what: str, note, plan: _Plan, active) -> list[dict]:
             continue
         text, sentence, still = plan.change(_names_drug(m.name), _is_drug(m))
         if sentence:
-            out.append(_row("Take out of the plan", _of_med(m), None, _plan_set(text, sentence), plan=sentence, notes=[*_still(still), "Nothing is prescribed."], settles=_drug_fields(m.name)))
+            out.append(_row("Take out of the plan", _of_med(m), None, _plan_set(text, sentence), plan=sentence, notes=[*_still(still), *_told_elsewhere(note, _names_drug(m.name)), "Nothing is prescribed."], settles=_drug_fields(m.name)))
     return out
 
 
@@ -349,7 +385,7 @@ def _change_drug(what: str, note, plan: _Plan, change, words) -> list[dict]:
             continue
         meds = [new if x is m else x for x in note.medications] if filed else [*note.medications, new]
         out.append(_row("Change the prescription" if filed else "Prescribe", _of_med(m), _of_med(new), {**_content(note, medications=meds), **_plan_set(text, sentence)}, plan=sentence,
-                        notes=[*_still(still), *([] if filed else ["It was only in the plan. This also prescribes it."]), *_other_eye(new.eye, note)],
+                        notes=[*_still(still), *_told_elsewhere(note, _names_drug(m.name)), *([] if filed else ["It was only in the plan. This also prescribes it."]), *_other_eye(new.eye, note)],
                         settles=[*_drug_fields(m.name), *(["how often"] if new.sig != m.sig else [])] if sum(directions.same_drug(m.name, x.name) for x in meds) == 1 else []))
     return out
 
@@ -431,7 +467,8 @@ def _cup(s: str, note) -> list[dict]:
             continue
         new = m["new"] if m["new"].startswith("0") else "0" + m["new"]
         said = had[:found[0].start()] + new + had[found[0].end():]
-        out.append(_row(_label(f), had, said, {"findings": {f: said}}, settles=[f]))
+        rx = re.compile(rf"(?<![\d.])0?{re.escape(found[0][0].lstrip('0'))}(?!\d)")
+        out.append(_row(_label(f), had, said, {"findings": {f: said}}, notes=_told_elsewhere(note, rx.search, plan=True), settles=[f]))
     return out
 
 
@@ -465,7 +502,9 @@ def _exam(s: str, sorry: bool, note) -> list[dict]:
                 said = value
             else:
                 continue                                      # "ERM, drusen": nobody said which of it is wrong
-            out.append(_row(_label(f), had, said, {"findings": {f: said}}, settles=[f]))
+            was = " ".join(sr.words(m["old"] or had))      # the old words, beside this structure
+            told_too = lambda s, was=was: f" {was} " in f" {' '.join(sr.words(s))} " and (len(was.split()) > 1 or not agreement.is_normal(was, fam) or bool(_words_of(fam) & set(sr.words(s))))      # noqa: E731
+            out.append(_row(_label(f), had, said, {"findings": {f: said}}, notes=_told_elsewhere(note, told_too, plan=True), settles=[f]))
         return out
     return []
 
@@ -500,7 +539,9 @@ def _stage(s: str, note) -> list[dict]:
         about = _diseases(text[a:z])                          # one disease in this sentence, and the one that was named: else the stage may be another one's
         if len(about) != 1 or named and named != about:
             continue
-        moved = _staged(note.billing.icd10_codes, x[0].lower(), new, about)
+        if not _stage_of(text[a:z], x.start() - a):             # "mild discomfort with drops", "mild macular pucker": not the stage of the disease
+            continue
+        moved = _staged(note.billing.icd10_codes, x[0].lower(), new, about, _stage_eye(text[a:z], x.start() - a))
         if moved is None:
             return []
         codes, notes = moved
@@ -508,6 +549,54 @@ def _stage(s: str, note) -> list[dict]:
         out.append(_row("Assessment", was, said[a:z + len(new) - len(x[0])].strip(" ."), change, notes=[*notes, *_still([b for *_, b, _ in _Plan(note.findings.plan_text).sentences if re.search(rf"\b{x[0]}\b", b, I)])],
                         settles=["assessment_text"]))
     return out
+
+
+# Every word that may stand beside a stage. One unknown word: the stage may be that of something else, and there is no row. To understand more add words that describe one of _DISEASES.
+_STAGE_WORDS = frozenset("""primary open angle closure narrow secondary pigmentary normal low tension type diabetes mellitus 1 2 ii i with without no proliferative nonproliferative non background diabetic macular degeneration edema age related nonexudative exudative
+    neovascular dry wet atrophic nuclear sclerotic sclerosis cortical senile syndrome disease evaporative aqueous deficient chronic stable controlled uncontrolled stage stages severity grade the a an of in on is has and right left both od os ou eye eyes bilateral
+    more less now today assessment impression""".split()) | set(_STAGES)
+_CLAUSE = re.compile(r"[,;:()]|\b(?:and|but|while|with(?= (?:right|left|od|os)\b))\b", I)
+
+
+def _clauses(s: str, at: int) -> list[tuple[int, int]]:
+    """The parts of a sentence up to and with the one that holds the stage. "and" parts it only between two stages ("mild right eye and severe left eye", not "right and left eye")."""
+    cuts = [m for m in _CLAUSE.finditer(s) if not m[0][0].isalpha() or all(re.search(rf"\b{_ST}\b", x, I) for x in (s[:m.start()], s[m.end():]))]
+    parts = list(zip([0, *(m.end() for m in cuts)], [*(m.start() for m in cuts), len(s)]))
+    return [(a, z) for a, z in parts if a <= at]
+
+
+def _stage_of(s: str, at: int) -> bool:
+    """Is the stage word at this place surely the stage of the disease of this sentence?"""
+    if re.match(r"\w+ (?:(?:diabetic|cystoid|macular|corneal|optic|disc) )*(?:o?edema|c?sme|[cd]me)\b", s[at:], I):      # "mild macular edema": the edema's, not the retinopathy's
+        return False
+    parts = _clauses(s, at)
+
+    def known(a, z):
+        return all(w in _STAGE_WORDS or _diseases(w) for w in sr.words(s[a:z]))
+    if not known(*parts[-1]):
+        return False
+    for a, z in reversed(parts):                              # ", left eye mild": the disease was said before, and nothing unknown lies between
+        if not known(a, z):
+            return False
+        if _diseases(s[a:z]):
+            return True
+    return False
+
+
+def _stage_eye(s: str, at: int) -> set[str]:
+    """The eyes this stage is said of; empty: nobody says."""
+    parts = _clauses(s, at)
+    a, z = parts[-1]
+    if own := sr.sides(s[a:z]):
+        return set(own)
+    after = s[z:]                                             # "mild, right eye"
+    m = re.match(r"[\s,;:]*(?:in |of |the )*(?:(both eyes|ou|bilateral)|(right eye|od)|(left eye|os))\b", after, I)
+    if m:
+        return {"OD", "OS"} if m[1] else {"OD"} if m[2] else {"OS"}
+    for a, z in reversed(parts[:-1]):
+        if own := sr.sides(s[a:z]):
+            return set(own)
+    return set()
 
 
 # The diseases of an assessment, each by the ways it is said. A word of two groups cannot be: one disease has one name here.
@@ -522,7 +611,12 @@ def _diseases(text: str) -> set[str]:
     return {k for k, rx in _DISEASE_RX.items() if rx.search(text)}
 
 
-def _staged(codes, old: str, new: str, about: set[str]):
+def _code_eyes(name: str) -> set[str]:
+    """The eyes a code of the list is for."""
+    return {"OD"} if re.search(r"\bright eye\b", name, I) else {"OS"} if re.search(r"\bleft eye\b", name, I) else {"OD", "OS"}
+
+
+def _staged(codes, old: str, new: str, about: set[str], eyes: set[str]):
     """The diagnosis codes of this disease with the new stage: (codes or None, what to say). None: it is not sure which code is meant."""
     names = diagnosis_search._list()[0]
     has = [d for d in codes if re.search(rf"\b{old}\b", names.get(d.code, d.description), I) and _diseases(re.sub(r"\bwithout\b.*", "", names.get(d.code, d.description))) & about]
@@ -536,13 +630,21 @@ def _staged(codes, old: str, new: str, about: set[str]):
         if d not in has:
             out.append(d)
             continue
+        if eyes and not _code_eyes(names.get(d.code, d.description)) <= eyes:      # the words of one eye changed; this code is the other eye's, or speaks for both
+            out.append(d)
+            if _code_eyes(names.get(d.code, d.description)) & eyes:
+                notes.append(f"Diagnosis code {d.code} speaks for both eyes and still says {old}: {names.get(d.code, d.description)}")
+            continue
         name = re.sub(rf"\b{old}\b", new, names.get(d.code, ""), flags=re.I)
         code = by_name.get(name)
         if not code or code[:3] != d.code[:3]:
             return None
         out.append(scribe.Diagnosis(code=code, description=name, eye=d.eye))
         notes.append(f"Diagnosis code {d.code} becomes {code}: {name}")
-    return out, notes
+    return (out if out != list(codes) else []), notes
+
+
+_ILL = re.compile(r"\w{3,}(?:opia|itis|osis|oma|opathy|phakia|emia|trophy|ectasia|plegia|pares[ie]s)|nystagmus|traction|floaters?|rosacea|diabetes|hypertension|migraine|nevus|pucker|stroke", I)
 
 
 def _cut_code(what: str, note) -> list[dict]:
@@ -552,7 +654,8 @@ def _cut_code(what: str, note) -> list[dict]:
         hits = [d for d in note.billing.icd10_codes if d.code.replace(".", "").upper() == want]
     elif m := _DX.fullmatch(what):
         words = [w for w in sr.words(m["a"] or m["b"]) if w not in _SMALL]
-        hits = [d for d in note.billing.icd10_codes if words and all(w in sr.words(re.sub(r"\bwith(?:out| no)\b[^,;]*", " ", d.description, flags=I)) for w in words)]      # "... without macular edema" is no edema
+        named = any(_diseases(w) or _ILL.fullmatch(w) for w in words) or bool(_diseases(m["a"] or m["b"]))      # "the other code", "the risk diagnosis" name none
+        hits = [d for d in note.billing.icd10_codes if named and all(w in sr.words(re.sub(r"\bwith(?:out| no)\b[^,;]*", " ", d.description, flags=I)) for w in words)]      # "... without macular edema" is no edema
     out = []
     for d in hits:
         still = [note.findings.assessment_text] if note.findings.assessment_text else []
@@ -577,7 +680,7 @@ def _change_order_eye(what: str, eye: str, old: str | None, note, plan: _Plan) -
         text, sentence, still = plan.change(_speaks_of(o.title), _same_order(o), to)
         tail = lambda x: x.title + ("" if told._EYE.search(x.title) else _of_eye(x.eye))      # noqa: E731
         out.append(_row("Change the order", tail(o), tail(new), {**_content(note, orders=[new if x is o else x for x in note.orders]), **_plan_set(text, sentence)}, plan=sentence,
-                        notes=[*_still(still), *_other_eye(eye, note)], settles=[f"orders[|{new.title}"]))
+                        notes=[*_still(still), *_told_elsewhere(note, _asks_for(o.title)), *_other_eye(eye, note)], settles=[f"orders[|{new.title}"]))
     return out
 
 
@@ -611,6 +714,9 @@ def _sigs(s: str, note, plan: _Plan) -> list[dict]:
             """The one thing it says about how often, replaced; the rest ("for one week") stays as it is."""
             found = list(told._OFTEN.finditer(text))
             if len(found) != 1 or old and not found[0][0].lower().startswith(old.lower().split(" a ")[0].split(" times")[0]) or sr.words(found[0][0]) == sr.words(new):
+                return None
+            rest = text[:found[0].start()] + " " + text[found[0].end():]
+            if re.search(r"\b(?:awake|waking|daytime|mornings?|bedtime|nights?|evenings?|noon|meals?|hours?|hourly|days? on|as needed|prn)\b", rest, I):      # "while awake" does not go with "at bedtime"
                 return None
             return text[:found[0].start()] + new + text[found[0].end():]
 

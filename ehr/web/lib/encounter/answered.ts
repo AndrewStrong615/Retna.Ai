@@ -17,8 +17,9 @@ export function answered(f: Pick<Fix, "settles" | "was">, i: Item, was: Item[]):
   if (!about) return false;
   const lost = /does not say (.*?) as dictated/.exec(i.message)?.[1];
   if (lost && !f.settles.includes(lost)) return false;
+  // Dictated words the note lacks: only if they speak of this very line. Words about the other eye, or two sentences at once, stay the physician's, whether the question is new or not
+  const eyes = eyesOf(i.message), mine = (i.message.match(/"[^"]+"/g) ?? []).length < 2 && (!eyes || eyes === eyesOf(f.was));
+  if (i.code === "not_in_draft" && !mine) return false;
   if (!was.some((x) => x.item_id === i.item_id || x.message === i.message)) return true;
-  // It was there before the press: only if it speaks of this very line. One about the other eye, about two sentences, or about a return visit stays the physician's
-  const eyes = eyesOf(i.message);
-  return i.code === "not_in_draft" && i.field !== "follow_up" && (i.message.match(/"[^"]+"/g) ?? []).length < 2 && (!eyes || eyes === eyesOf(f.was));
+  return i.code === "not_in_draft" && i.field !== "follow_up";      // it was there before the press; one about a return visit stays as well
 }
