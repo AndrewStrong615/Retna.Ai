@@ -380,7 +380,7 @@ def _sign(conn, visit, body, user):
             problems.append({"code": d.code, "description": d.description, "eye": d.eye, "replaces": [p["problem_id"] for p in old], "ended_reason": f"signed as {d.code} on {dos}"})
             on_list = [p for p in on_list if p not in old] + [{**problems[-1], "status": "active", "problem_id": None}]
     changed = signing.list_diff([ai.visit_code, *ai.procedures, *ai.diagnostics], [b.visit_code, *b.procedures, *b.diagnostics], lambda c: c.code)
-    return {"fulfilled": x["fulfilled"], "acknowledged": list(x["rv"]["accepted"]), "overridden": [why for item, why in x["stop_acked"].items() if ":given:" not in item], "corrections": x["r"]["corrections"], "unchanged": x["rv"]["unchanged"],
+    return {"fulfilled": x["fulfilled"], "told": x["pressed"], "acknowledged": list(x["rv"]["accepted"]), "overridden": [why for item, why in x["stop_acked"].items() if ":given:" not in item], "corrections": x["r"]["corrections"], "unchanged": x["rv"]["unchanged"],
             "tasks": tasks, "problems": problems, "confirmed": confirmed, "met": _met(conn, {**x["lists"], "problems": on_list}),
             "unanswered": [{"label": label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]} for q in x["unanswered"]], "unclear": x["unclear"],
             "reminders": said_risks.reminders(*said_risks.not_on_chart({**x["lists"], "problems": on_list}, x["masked"])),
@@ -448,6 +448,7 @@ CALLS = {
     "sign": (main.SignIn, _sign),
     "alerts": (dict, _alerts),
     "listen": (listen.Heard, lambda conn, e, b, u: listen.listen(e, b, u, conn)),      # the visit assistant: today's words against the chart, and what is new since the last visit
+    "told": (main.told_mod.Told, lambda conn, e, b, u: main.told_the_assistant(e, b, u, conn)),      # what a press on an instruction files
     "recap": (dict, lambda conn, e, b, u: recap.recap(e, u, conn)),
     "look-up": (look_up.Ask, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"]}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
     "over-time": (dict, lambda conn, e, b, u: over_time.build(conn.v["chart"], db.today(conn))),

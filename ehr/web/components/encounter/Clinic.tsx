@@ -17,7 +17,7 @@ const FIRST = 12, GO: Record<string, string> = { "/schedule": "Open the schedule
 /** own: the same words, looked for in the record of the patient this stands beside. */
 export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: Clinic; err?: string; hide?: boolean; again: () => void; own?: { name: string; ask: () => void }; close: () => void }) {
   const [names, setNames] = useState(!hide), [all, setAll] = useState(false), list = useRef<HTMLUListElement>(null), named = !!c?.rows.some((r) => r.name), open = names || !named, title = c?.other ? "The clinic" : "The clinic, today";
-  const show = (f: () => void) => { f(); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); };      // the pressed button is gone
+  const show = (f: () => void) => { f(); requestAnimationFrame(() => { if (document.activeElement === document.body) list.current?.focus({ preventScroll: true }); }); };      // the pressed button is gone. Whoever is typing the next question already keeps the cursor
   return (
     <section className="asheet clinic" role="region" aria-label={title} onKeyDown={(e) => { if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault(); }} data-testid="clinic-sheet" data-kind={c?.kind}>
       <div className="head"><h2>{title} {c && <span className="muted small">as of {clock(new Date(c.at).toISOString())}</span>}</h2><Round d={CLOSE} name="Close" onClick={close} data-testid="clinic-close" /></div>

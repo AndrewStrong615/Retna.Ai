@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, claims, db, deid, insured, letters, med_list, problem_list, said_risks, same_again, scan_orders, second_claims, summary
+from . import auth, claims, db, deid, insured, letters, med_list, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -323,7 +323,7 @@ def _signed_again(conn, j: dict, user) -> list[str]:
             soon = order_due(o["title"], c["findings"].get("plan_text"), e["date_of_service"])
             _task(conn, pid, eid, kind, o["title"], o["eye"], "frontdesk" if kind == "referral" else "technician", due=soon, urgent=soon is not None)
             out.append(f"{kind.capitalize()} \u201c{o['title']}\u201d of the visit of {on}: open on {here} too.")
-        for title, words, ask in said_risks.reminders(*said_risks.not_on_chart(chart_lists(conn, pid, True), _latest_draft(conn, e)["transcript"])):
+        for title, words, ask in said_risks.reminders(*said_risks.not_on_chart(chart_lists(conn, pid, True), told_mod.said(_latest_draft(conn, e)["transcript"], c.get("told")))):
             if not conn.execute("SELECT 1 FROM tasks WHERE patient_id = %s AND title = %s AND (status = 'open' OR encounter_id = %s)", (pid, title, eid)).fetchone():
                 _task(conn, pid, eid, "clinical", title, None, "technician", detail=f"Said at the visit: \u201c{words}\u201d Ask the patient and {ask}; close with what was found.")
                 out.append(f"{title} (visit of {on}): a task for {here}.")

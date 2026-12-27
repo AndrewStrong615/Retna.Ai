@@ -558,6 +558,24 @@ def test_words_added_to_an_edited_note(both):
     same(both, "added words", story)
 
 
+def test_instructions_pressed_at_the_assistant(both):
+    """Before the note, after it, and when the note is made again (backend/app/told.py)."""
+    def story(a):
+        words = "Cornea clear both eyes. Assessment: glaucoma suspect OU. Plan: continue latanoprost. Order OCT macula, right eye. Return in 6 weeks."
+        pid, eid = new_visit(a, {"medications": [("latanoprost 0.005%", "OU", "qHS")]})
+        out = [a("provider", "POST", f"/encounters/{eid}/process", {"transcript": words, "told": ["Order OCT macula, right eye.", "Return in 6 weeks."]})]
+        note = ok(out[0])
+        assert note["told"] and note["orders"] and "Order OCT" not in note["transcript"]
+        out.append(a("provider", "POST", f"/encounters/{eid}/told", {"words": "Prescribe timolol 0.5% twice a day right eye.", **{k: note[k] for k in ("orders", "medications", "follow_up")}}))
+        row = ok(out[1])["rows"][0]
+        content = {**{k: note[k] for k in NOTE[1:]}, "medications": [*note["medications"], {k: row[k] for k in ("name", "eye", "sig")}], "told": [*note["told"], "Prescribe timolol 0.5% twice a day right eye."]}
+        out.append(a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, "source_draft_version": 1, "content": content, "review_decisions": [], "request_id": str(uuid.uuid4())}))
+        out.append(a("provider", "POST", f"/encounters/{eid}/process", {"transcript": note["transcript"] + " Macula flat both eyes."}))
+        assert len(ok(out[-1])["told"]) == 3
+        return out
+    same(both, "told the assistant", story)
+
+
 def test_two_tabs_never_hide_the_newest_edits_or_a_new_warning(both):
     """The demo keeps the last answer about a working copy: one that was on its way while something changed must not be kept as the newest."""
     demo = both[1]

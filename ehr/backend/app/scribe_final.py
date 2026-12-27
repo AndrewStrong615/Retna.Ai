@@ -26,7 +26,7 @@ import hashlib
 import json
 import re
 
-from . import diagnoses, directions, order_details, own_words
+from . import diagnoses, directions, order_details, own_words, told as told_mod
 from . import scribe_review as sr
 
 BLOCKING_KINDS = {"uncertain", "contradiction", "unsupported", "laterality"}
@@ -122,11 +122,18 @@ def _drafted_eye(bound: dict, drafted) -> bool:
     return any(drugs(m.name) & drugs(bound.get("drug") or "") and m.eye == bound["eye"] for m in drafted)
 
 
-def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str, on_file: dict | None = None, plan: str | None = None) -> list[dict]:
+def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str, on_file: dict | None = None, plan: str | None = None,
+                 told: list[str] | None = None, assessment: str | None = None) -> list[dict]:
     """What the physician's final medication, order, procedure and follow-up lists got wrong against the dictation.
     ai: the stored scribe.ScribeResult. medications/orders: lists of scribe.MedDraft/Order. billing: scribe.Billing.
+    told: sentences the physician pressed at the visit assistant: a line that is exactly such a row was seen and pressed, so nobody has to have dictated it (ai comes without them).
     Returns the items (see module doc), most urgent first. Pure and deterministic."""
     out: list[dict] = []
+    if pressed := told_mod.answered(told):
+        out += [_item(i, edited=True) for i in told_mod.other_eye(pressed, orders, medications, assessment)]
+        medications = [m for m in medications if not told_mod.is_told(pressed, "medications", m)]
+        orders = [o for o in orders if not told_mod.is_told(pressed, "orders", o)]
+        follow_up = None if told_mod.is_told(pressed, "follow_up", follow_up) else follow_up
     # medications
     medications = [m for m in medications if not m.refill]      # a refill repeats a line of the patient's list: it is compared with that list (main.sign), not with the dictation
     same = _unchanged_meds(medications, ai.medications)

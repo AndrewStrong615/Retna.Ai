@@ -11,7 +11,11 @@ import { nextUrgent, waitsFirst } from "@/lib/urgent";
 
 export const getEncounter = (id: string, background = false, once = false) => api(`/encounters/${id}`, { background, once });
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
-export const structure = (id: string, transcript: string) => api<Note>(`/encounters/${id}/process`, { body: { transcript } });
+/** told: the sentences in it that were pressed at the visit assistant (backend/app/told.py). The answer's `transcript`, if any, is what counts as dictated from now on. */
+export const structure = (id: string, transcript: string, told: string[] = []) => api<Note & { transcript?: string }>(`/encounters/${id}/process`, { body: { transcript, ...(told.length && { told }) } });
+/** What a press on an instruction files, worked out by the server from its words. No rows = it is read like dictated words. Stores nothing. */
+export type ToldRow = { label: string; there: boolean } & ({ list: "orders"; kind: string; title: string; eye: string } | { list: "medications"; name: string; eye: string; sig: string } | { list: "follow_up" | "plan"; text: string });
+export const told = (id: string, words: string, note: Note | null, said_after = "") => api<{ rows: ToldRow[] }>(`/encounters/${id}/told`, { body: { words, said_after, ...(note && { medications: note.medications, orders: note.orders, follow_up: note.follow_up, plan_text: note.findings.plan_text ?? null }) } });
 // ICD-10 codes by words, or the best matches for the assessment (backend/app/diagnosis_search.py). Offers only: nothing is stored.
 // problems = the patient's problem list: today's assessment names no stage, the list does, then that code stands first (on_list = the codes that came from there).
 type Dx = Note["billing"]["icd10_codes"][number];
@@ -62,7 +66,7 @@ export const listen = (id: string, body: string) => api<{ facts: Fact[] }>(`/enc
 // What is different since the last visit, before the doctor walks in (backend/app/recap.py; components/encounter/Recap.tsx). quote: what was said in a call.
 export type RecapLine = { kind: "pressure" | "call" | "missed" | "added" | "watch"; eye: "OD" | "OS" | null; text: string; quote: string | null };
 export const recap = (id: string) => api<{ since: string | null; lines: RecapLine[] }>(`/encounters/${id}/recap`, { background: true });
-export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounters/${id}/check-meds`, { body: { medications: n.medications, ...givenToday(n) } });
+export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounters/${id}/check-meds`, { body: { medications: n.medications, ...givenToday(n), ...(n.told?.length ? { told: n.told } : {}) } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
   same: string[]; refills?: string[] /* lines of the list ordered once more from the pharmacy */; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; glasses?: GlassesOffer | null;

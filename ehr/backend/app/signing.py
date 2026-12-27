@@ -14,7 +14,7 @@ Rules (each one is tested in tests/test_signing.py):
 - A final value that differs from a technician measurement is a contradiction to acknowledge.
 - An assessment is required, and glasses measurements must be possible ones; neither can be acknowledged away.
 """
-from . import agreement, coverage, exam_details, plan_lines, refraction, said_findings, scribe, scribe_final, scribe_review, test_results
+from . import agreement, coverage, exam_details, plan_lines, refraction, said_findings, scribe, scribe_final, scribe_review, test_results, told as told_mod
 
 TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os", *refraction.FIELDS.values()}   # Exam fields a tech can enter
 
@@ -90,14 +90,15 @@ def list_diff(ai: list, final: list, key) -> dict:
 
 
 def review_submission(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_file: dict, acknowledged: list[str], *,
-                      medications: list, orders: list, billing: scribe.Billing, follow_up: str | None, taken: dict | None = None) -> dict:
+                      medications: list, orders: list, billing: scribe.Billing, follow_up: str | None, taken: dict | None = None, told: list[str] | None = None) -> dict:
     """review_final() for the findings PLUS scribe_final.review_lists() for the final medication, order, procedure and
     follow-up lists, in one report. The report has review_final's keys unchanged, and:
       items      every item (findings: kind/field/message as before, plus id/blocking/category/edited)
       open_items open blocking items (dicts), open: their messages (still what the /sign error shows)
       stale      confirmations that name content no longer submitted
     Confirmations (`acknowledged`) are ids: legacy "kind:field" for findings, "kind:field#digest" for list items."""
-    rep = review_final(ai, final, masked, on_file, acknowledged, taken)
+    ai = told_mod.less(ai, told or [])      # what was pressed at the visit assistant is the physician's own: only what contradicts the note is asked about it
+    rep = review_final(ai, told_mod.without(final, told or []), masked, on_file, acknowledged, taken)
     # Something dictated that the draft had lost stops being open once the submitted note holds it (never by any other edit).
     still = {f for _, f, _ in coverage.unfiled(ai, masked, medications=medications, orders=orders, billing=billing,
                                                follow_up=follow_up, findings=final)} | {said_findings.FIELD}      # review_final has judged that one
@@ -127,7 +128,7 @@ def review_submission(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, 
         rep["acknowledged"] = {k: valid[k] for k in acknowledged if k in valid}
         rep["open"] = [m for k, m in valid.items() if k not in rep["acknowledged"]]
     lists = scribe_final.review_lists(ai, medications=medications, orders=orders, billing=billing, follow_up=follow_up,
-                                      transcript=masked, on_file=on_file, plan=final.plan_text or "")
+                                      transcript=masked, on_file=on_file, plan=final.plan_text or "", told=told, assessment=final.assessment_text)
     res = scribe_final.resolve(lists, acknowledged)
     findings = [{**i, "id": f"{i['kind']}:{i['field'] or '-'}", "blocking": i["kind"] in scribe.BLOCKING, "category": "finding",
                  "edited": False} for i in rep["items"]]

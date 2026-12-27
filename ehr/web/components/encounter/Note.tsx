@@ -188,7 +188,7 @@ export function NoteColumn({ w }: { w: E }) {
           <button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, orders: n.orders.filter((_, j) => j !== i) }))}>Remove</button></div>)}
         {note.medications.length > 0 && <p className="muted small">Prescriptions are compared with the allergies and diseases on the chart and those said today, from drug labels. Not compared: doses, and most pairs of drugs.</p>}
         {!note.medications.length && !note.orders.length && <p className="muted small">No orders or prescriptions drafted.</p>}
-        <details><summary className="muted small">What was sent for structuring (de-identified)</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.sent_to_llm}</pre></details>
+        <details><summary className="muted small">What was sent for structuring (de-identified)</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.sent_to_llm}</pre>{!!note.told?.length && <p className="small" data-testid="note-told">Told to the assistant and added with a press: {note.told.join(" ")}</p>}</details>
       </details>
     </div>
   );

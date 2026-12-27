@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import type { Findings, Item, Note } from "./model";
 import { details, doneToday, type Detail } from "./treatments";
 
-export type Content = { findings: Findings; billing: Note["billing"]; orders: Note["orders"]; medications: Note["medications"]; follow_up: string | null; fulfilled_recalls: string[]; treatments?: Detail[] | null };
+export type Content = { findings: Findings; billing: Note["billing"]; orders: Note["orders"]; medications: Note["medications"]; follow_up: string | null; fulfilled_recalls: string[]; treatments?: Detail[] | null; told?: string[] };
 export type DecisionKind = "confirm" | "correct" | "remove";
 export type SItem = Item & { item_id: string; fingerprint: string; blocking: boolean; actions: DecisionKind[]; category: string };
 export type SDecision = { item_id: string; decision: DecisionKind; fingerprint: string; status?: "resolved" | "reopened" };
@@ -57,7 +57,7 @@ export async function addWords(id: string, body: { transcript: string; draft_ver
 const sorted = (v: any): any => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 export const sameJson = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));      // the database returns keys in its own order
 // The part of a note a working draft keeps.
-export const contentOf = (n: Note, fulfilled: string[]): Content => ({ findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up, fulfilled_recalls: fulfilled, treatments: details(doneToday(n)) });
+export const contentOf = (n: Note, fulfilled: string[]): Content => ({ findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up, fulfilled_recalls: fulfilled, treatments: details(doneToday(n)), ...(n.told?.length && { told: n.told }) });
 /** The parts of a note contentOf reads, to put an earlier state back. */
 export const noteOnly = (n: Note) => ({ findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up, treatments: n.treatments });
 // Field-by-field difference between two contents, for showing a conflict without merging it.
