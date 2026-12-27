@@ -25,6 +25,24 @@ export function todays(findings: Record<string, unknown> | null | undefined, not
   for (const k of ["iop", "va_cc", "va_sc"] as const) { const mine = text(noted, k), first = text(findings, k); v[k] = mine ?? first; if (mine && first && mine !== first) v.intake = { ...v.intake, [k]: first }; }
   return v.iop || v.va_cc || v.va_sc ? v : null;
 }
+/** The last measured signed visits in one line, oldest first, as short_answer.py's `_numbers` says them; `say` = as clips. Null when one row of numbers would not be true: a corrected note, two visits on one day, vision with and without correction mixed. */
+export function lately(over: Over, eyes: ("OD" | "OS")[], of: Measure, most = 4): { line: string; say: string[] | null } | null {
+  const all = eyes.map((e) => over[e].visits.filter((v) => (of === "iop" ? v.iop : v.va_cc || v.va_sc)).slice(-most)), key: Kind = of === "iop" ? "iop" : all.flat().some((v) => v.va_cc) ? "va_cc" : "va_sc";
+  const days = [...new Set(all.flat().map((v) => v.on))].sort().slice(-most), at = (i: number, d: string) => all[i].find((v) => v.on === d)?.[key];
+  if (!days.length || all.flat().some((v) => v.corrected || !v[key]) || eyes.some((e) => new Set(over[e].visits.map((v) => v.on)).size < over[e].visits.length)) return null;
+  const date = (d: string) => new Date(`${d}T00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }), first = days[0], last = days.at(-1)!;
+  const span = days.length < 2 ? date(first) : `last ${days.length} measured visits (${first.slice(0, 4) === last.slice(0, 4) ? date(first).split(",")[0] : date(first)} to ${date(last)})`;
+  return { line: `${of === "iop" ? "Pressure" : `Vision ${key === "va_cc" ? "with" : "without"} correction`}, ${span}: ${eyes.map((e, i) => `${e === "OD" ? "right" : "left"} eye ${days.map((d) => at(i, d) ?? "not measured").join(", ")}`).join("; ")}.`,
+    say: of === "iop" && eyes.every((_, i) => days.every((d) => /^\d{1,2}$/.test(at(i, d) ?? ""))) ? ["pressure", "last_visits", ...eyes.flatMap((e, i) => [e, ...days.map((d) => `n${at(i, d)}`)])] : null };
+}
+/** Today's own numbers in one line; no signed note holds them yet. */
+export function todaysLine(enc: any, noted: Record<string, unknown> | null, of: "iop" | "va" | "both", eye: "OD" | "OS" | null = null): string {
+  const eyes = (eye ? [eye] : (["OD", "OS"] as const)).map((e) => { const v = todays(enc.findings, noted, e, String(enc.date_of_service).slice(0, 10), enc.encounter_id);
+    const tech = (k: Kind) => (v?.intake?.[k] ? ` (technician: ${v.intake[k]})` : "");
+    const said = v ? [of !== "iop" && v.va_cc && `vision ${v.va_cc}${tech("va_cc")}`, of !== "iop" && v.va_sc && `vision without correction ${v.va_sc}${tech("va_sc")}`, of !== "va" && v.iop && `${of === "both" ? "pressure " : ""}${v.iop}${tech("iop")}`].filter(Boolean) : [];
+    return said.length ? `${e === "OD" ? "right" : "left"} eye ${said.join(", ")}` : ""; }).filter(Boolean);
+  return eyes.length ? `Today, not signed yet: ${eyes.join("; ")}.` : `Today: no ${of === "iop" ? "pressure" : of === "va" ? "vision" : "vision or pressure"} written yet.`;
+}
 const all = (data: EyeData, now: Visit | null): Visit[] => (now ? [...data.visits.filter((v) => v.on <= now.on), now, ...data.visits.filter((v) => v.on > now.on)] : data.visits);
 /** With or without correction are never one line: the kind that was measured more often is drawn, the other one stands in the table. */
 export const kindOf = (visits: Visit[]): "va_cc" | "va_sc" => { const n = (k: "va_cc" | "va_sc") => visits.filter((v) => height(k, v[k]) !== null).length; return n("va_sc") > n("va_cc") ? "va_sc" : "va_cc"; };

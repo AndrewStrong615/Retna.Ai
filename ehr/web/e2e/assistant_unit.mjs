@@ -1,7 +1,7 @@
 // The assistant beside the doctor without a browser: what counts as a question, what is answered (and what is only shown), and how its own voice is told from
 // the doctor's. node --experimental-transform-types e2e/assistant_unit.mjs
 import { readFileSync, readdirSync } from 'node:fs';
-import { acuity, agoClips, answer, dateClips, heardSoFar } from '../lib/assistant/answer.ts';
+import { acuity, agoClips, answer, dateClips, heardSoFar, shortClips } from '../lib/assistant/answer.ts';
 import { allPassed, asksIn, bare, endsAsking, eyeAlone, freely, hangs, other, passed, plainly, plainPassed, questions, read, replied, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
 import { cannot, doing, instructions, onlyEye, spokenTo, stillAsks, withEye } from '../lib/assistant/doing.ts';
 import { judge, norm, own } from '../lib/assistant/own.ts';
@@ -505,6 +505,7 @@ eq([asksIn('Catch me up.')[0]?.ask, asksIn('What was her last pressure.')[0]?.wh
   for (const f of readdirSync(dir)) if (f.endsWith('.json') && !/look_up_names|_wordings|hours/.test(f)) walk(JSON.parse(readFileSync(new URL(f, dir))));
   const hit = new Set(); for (const s of strs) for (const t of [s, ...s.split(/(?<=[.?!])\s+/)]) { const r = plainly(t); if (r) hit.add(r.words); }
   eq([strs.length > 40000, [...hit].filter((x) => !/\?$/.test(x))], [true, []], 'no statement of a dictation is a question'); eq(hit.size <= 2, true, 'and hardly any question in them: ' + [...hit].join(' | ')); }
+eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'injection', ...dateClips('2026-11-07', '2026-12-26')], 'the short answer aloud: its day as clips'); eq(shortClips(['OD', 'laser', 'd:1987-11-07'], '2026-12-26'), null, 'a year the voice has no clip for: nothing of it is said');
 // ---- an instruction ("Order an OCT of the nerve, both eyes"): one plain sentence without "Chart"; nothing is done by it
 { const say = (t, s, eye) => { const d = doing(t); eq(d && [d.say, d.eye], s && [s, eye], t); };
   for (const [t, s, eye] of [
