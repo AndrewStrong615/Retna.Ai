@@ -22,7 +22,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from . import coverage as cov, drug_labels, order_details, returns, scribe_review as sr
+from . import coverage as cov, drug_labels, order_details, returns, same_again, scribe_review as sr
 from .ambient import lexicon as L
 
 I = re.I
@@ -505,7 +505,7 @@ def lines(text: str, draft_plan: str | None, plan: str | None, orders, billing, 
         for a, b in _wanted(s):
             p = s[a:b]
             # "Transfer to Johns Hopkins": a name taken for a drug never answers for somebody who has to be told
-            if _stands(p, entries, no_drug if _SENT_ON.match(p) else asked, resulted) or resulted and _SCRAPED.fullmatch(p) and _TAKEN.search(t := re.split(r"[,;]", s[a:])[0]) and not _NOT_TAKEN.search(t):
+            if _stands(p, entries, no_drug if _SENT_ON.match(p) else asked, resulted) or same_again.is_all(p) or resulted and _SCRAPED.fullmatch(p) and _TAKEN.search(t := re.split(r"[,;]", s[a:])[0]) and not _NOT_TAKEN.search(t):
                 before = None
             elif before and s[before[1]:a].strip(" ,&").lower() in ("", "and", "plus") and not re.match(rf"\W*{_VERB}\b", p, I) and b - before[0] <= 160 and _kind(p)[0] == _kind(out[-1])[0] != "referral" and not sr.sides(s[before[0]:before[1]]):
                 before = (before[0], b)                             # "ESR, CRP and platelets stat" is one line

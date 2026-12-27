@@ -128,6 +128,7 @@ def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str
     Returns the items (see module doc), most urgent first. Pure and deterministic."""
     out: list[dict] = []
     # medications
+    medications = [m for m in medications if not m.refill]      # a refill repeats a line of the patient's list: it is compared with that list (main.sign), not with the dictation
     same = _unchanged_meds(medications, ai.medications)
     named = own_words.eyes_of_the_visit(transcript)
     for i in _fields_unchanged(sr.medication_issues(medications, transcript), same, "medications"):

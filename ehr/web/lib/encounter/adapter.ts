@@ -65,7 +65,7 @@ export const recap = (id: string) => api<{ since: string | null; lines: RecapLin
 export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounters/${id}/check-meds`, { body: { medications: n.medications, ...givenToday(n) } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
-  same: string[]; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; glasses?: GlassesOffer | null;
+  same: string[]; refills?: string[] /* lines of the list ordered once more from the pharmacy */; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; glasses?: GlassesOffer | null;
   returns?: { due_on: string; late_after: string }[]; cannotBe?: string[];   // the return visits signing books; what is wrong with them while the patient is still here
   not_prescribed?: Write[] };   // drugs the plan tells the patient to use and nothing prescribes
 // The glasses numbers signing can make a prescription of (backend/app/glasses.py), and the eyes whose number only the technician has written. null: none for both eyes.

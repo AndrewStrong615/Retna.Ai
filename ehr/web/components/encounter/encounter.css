@@ -481,6 +481,9 @@
 .ws .xlines li { display: grid; grid-template-columns: minmax(92px, 34%) minmax(0, 1fr); gap: 1px 8px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.35; }
 .ws .xlines li:first-child { border-top: 0; } .ws .xlines .where { color: var(--ink2); } .ws .xlines .what { overflow-wrap: anywhere; font-weight: 550; }
 .ws .xlines .said { display: block; font-weight: 400; }
+.ws .xlines.ticks li { display: block; } .ws .xlines.ticks label { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 3px 0; cursor: pointer; font-size: 13px; color: var(--ink); }
+.ws .xlines.ticks input[type=checkbox] { width: 18px; min-width: 18px; height: 18px; min-height: 0; flex: none; margin: 0; }
+.ws .lastplan { margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--line); }
 .ws .which { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .ws .which .eyes { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 .ws .rv .acts.even button { white-space: normal; text-align: left; }

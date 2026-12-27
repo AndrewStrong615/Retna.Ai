@@ -22,7 +22,7 @@ lists come from signing.py, alerts from cds.alerts. This file only identifies, b
 import hashlib
 import json
 
-from . import coverage, own_words, plan_lines, refraction, said_findings, scribe, signing, test_results, unchanged
+from . import coverage, own_words, plan_lines, refraction, said_findings, same_again, scribe, signing, test_results, unchanged
 
 EXAM_FIELDS = set(scribe.Exam.model_fields)
 
@@ -33,9 +33,9 @@ def _h(*parts, n=16) -> str:
 
 def evaluate(*, encounter_id, source_version: int, working_revision: int | None, ai: scribe.ScribeResult, masked: str,
              on_file: dict, findings: scribe.Exam, billing: scribe.Billing, orders, medications, follow_up,
-             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=(), last: unchanged.Last | None = None) -> dict:
+             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=(), last: unchanged.Last | None = None, again: dict | None = None) -> dict:
     """Review the exact submitted note. acks: [(item_id, fingerprint)] confirmations to judge. legacy_ids: bare ids
-    from the old protocol (only passed when the caller allows them). stops: cds.alerts for the submitted medications (only severity "stop" blocks). on_list: the patient's active medication rows. last: the last signed exam, when "unchanged" was said (unchanged.on_file). Returns
+    from the old protocol (only passed when the caller allows them). stops: cds.alerts for the submitted medications (only severity "stop" blocks). on_list: the patient's active medication rows. again: the last signed visit and the refills on their way, when "refill all drops" or "same plan" was said (same_again.on_file). last: the last signed exam, when "unchanged" was said (unchanged.on_file). Returns
       items      every current item, structured (see `public`)
       open       the blocking items nothing valid confirms
       accepted   {item_id: how} confirmations that count
@@ -82,6 +82,20 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
             raw.append((f"{q[0][0]}:{q[0][1]}", q[0][0], q[0][1], q[0][2], None, "finding", None))
     if last and (odd := unchanged.doubtful(ai.findings, said, findings, last)):
         raw.append((f"uncertain:{unchanged.DOUBT}", "uncertain", unchanged.DOUBT, odd[0], odd[1], "finding", None))
+    # "refill all drops", "same plan as last time": the net asked without knowing the list or the last visit; here both are known
+    repeat, held = same_again.judge(said, findings, orders, medications, follow_up, on_list, again), []
+    for row in list(raw):
+        item_id, _, field, message, content, category, _ = row
+        if category == "ambient":
+            continue
+        if field == same_again.FIELD or codes.get(item_id) == coverage.CODE and (q := own_words.quoted(message)) and field.startswith("medications[") and all(same_again.replaced(x, said, findings, on_list, again) for x in q) \
+                or same_again.from_last(row[1], content, said, findings, again) or repeat and field == "follow_up" and message.endswith("no return interval in it"):
+            raw.remove(row)
+            held.append(item_id)
+    if repeat:
+        raw.append((f"uncertain:{same_again.FIELD}", "uncertain", same_again.FIELD, repeat["message"], None, "finding", None))
+        codes[f"uncertain:{same_again.FIELD}"] = same_again.CODE
+        held = [x for x in held if x != f"uncertain:{same_again.FIELD}"]
     # Fail safe, never collapse: two distinct blocking items must never share an id (a dict keyed by id would let one
     # confirmation resolve both). Ids are made unique deterministically by their order (~2, ~3 ...); the fingerprint
     # carries the new id, so a confirmation of one cannot be replayed on the other.
@@ -96,10 +110,10 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         if f and codes.get(i) == coverage.CODE:
             asked.setdefault(f, []).extend(own_words.quoted(message))
     filed = " ; ".join([findings.plan_text or "", follow_up or "", *(o.title for o in orders or []), *(f"{m.name} {m.sig}" for m in medications or [])])
-    items, held = [], []      # held: "continue latanoprost at bedtime both eyes", in the plan and on the patient's list exactly so: nothing to ask; "exam unchanged", and the note holds that exam
+    items = []      # held: "continue latanoprost at bedtime both eyes", in the plan and on the patient's list exactly so: nothing to ask; "exam unchanged", and the note holds that exam
     for item_id, kind, field, message, content, category, tech in raw:
         more = own_words.extras(field, message, said, asked, filed) if codes.get(item_id) == coverage.CODE and category != "ambient" else {}
-        if own_words.on_the_list(more, on_list, findings.plan_text) or field == unchanged.FIELD and category != "ambient" and not unchanged.questions(said, findings, last):
+        if own_words.on_the_list(more, on_list, findings.plan_text) and not same_again.refills(message) or field == unchanged.FIELD and category != "ambient" and not unchanged.questions(said, findings, last):
             held.append(item_id)
             continue
         blocking = kind in scribe.BLOCKING or kind == "alert" or category == "ambient"
@@ -121,6 +135,8 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
             items[-1]["lines"], items[-1]["rest"] = test_results.lines(said, findings)
         if codes.get(item_id) == test_results.OFFER and category != "ambient":
             items[-1]["test"] = test_results.offered(field, message)
+        if codes.get(item_id) == same_again.CODE:
+            items[-1]["again"] = {k: v for k, v in repeat.items() if k != "message"}
         if codes.get(item_id) == plan_lines.CODE and category != "ambient":
             items[-1]["tasks"] = plan_lines.tasks(message)
     for field, message in r0["required"].items():

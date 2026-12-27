@@ -235,7 +235,7 @@ def _visit(d, v) -> str:
             + part("Codes of this visit", [" ".join(x for x in ("-".join((p["code"], *(p.get("modifiers") or []))), p.get("description")) if x) for p in [*([billing["visit_code"]] if billing.get("visit_code") else []), *(billing.get("procedures") or []), *(billing.get("diagnostics") or [])]])
             + part("Treatments at this visit", [t["name"] + eye(t["eye"]) + (f": {_drug(t)}" if t["drug"] else "") for t in d["treatments"] if t["encounter_id"] == v["encounter_id"]]
                    + [f"{t['name']}{eye(t['eye'])}: taken off the chart on {day(of_day(t['removed_at']))}, although it is among the codes of this visit" for t in d["taken_off"] if t["encounter_id"] == v["encounter_id"]])
-            + part("Prescribed at this visit", [m["name"] + eye(m.get("eye")) + (f": {m['sig']}" if m.get("sig") else "") for m in c.get("medications") or []])
+            + part("Prescribed at this visit", [("Refill of " if m.get("refill") else "") + m["name"] + eye(m.get("eye")) + (f": {m['sig']}" if m.get("sig") else "") for m in c.get("medications") or []])
             + part("Medicines changed or stopped at this visit", [f"{x['from']} was changed to {x['to']}" for x in meds.get("changed") or []] + [f"Stopped: {x['was']}{eye(x.get('eye'))}" for x in meds.get("stopped") or []]
                    + [f"Not settled when the visit was signed, whether the plan stops it: {x}" for x in meds.get("unanswered") or []] + [f"Not settled when the visit was signed, which medicine is meant: {x}" for x in meds.get("unclear") or []])
             + part("Tests and referrals ordered", [o["title"] + eye(o.get("eye")) for o in c.get("orders") or []])

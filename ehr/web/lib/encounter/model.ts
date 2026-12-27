@@ -38,7 +38,7 @@ export function carry(transcript: string, made: string, now: string): string {
 }
 /** A line of the plan that nobody is told about (backend/app/plan_lines.py), and the order one press makes of it: the staff get it as a task at signing. */
 export type PlanTask = { words: string; kind: string; who: string; eye: string };
-export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: { code: string; description: string }; tasks?: PlanTask[] } & Unchanged;
+export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[]; own?: Own[]; rx?: Rx[]; write?: Write[]; test?: { code: string; description: string }; tasks?: PlanTask[]; again?: Again } & Unchanged;
 /** Per quoted sentence of a "not in the draft" item (backend/app/own_words.py): its own part of the sentence, the eye that stands in that part, and advice of the
  *  same sentence nobody else asks about ("warm compresses twice a day"), which goes into the plan with it. */
 export type Own = { words: string; eye: string; also?: string };
@@ -57,13 +57,30 @@ export const saidAll = (t: string): boolean => [...t.matchAll(/(?:^|[.;,:\n]|\be
 export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string; said?: string; instead?: string | null; since?: string };
 /** "Exam unchanged" was said: the exam the lines come from, and what of it is not offered, with the reason (backend/app/unchanged.py). A line with `since` is that exam's, described on that day. */
 export type Unchanged = { also?: string[]; last?: { on: string; provider: string } | null; out?: { structure: string; eye: "OD" | "OS" | "OU"; why: string; was: string | null }[] };
+/** "Refill all drops" or "same plan" was said (backend/app/same_again.py): the rows one press files, what is not offered, and the last plan in full. */
+export type AgainRow = { kind: "refill" | "test" | "return"; label: string; on: boolean; why: string | null; med?: Note["medications"][number]; order?: Note["orders"][number]; follow_up?: string };
+export type Again = { rows: AgainRow[]; out: { label: string; why: string }[]; also: string[]; doubt: boolean; none: string | null;
+  last: { on: string; provider: string; plan: string; follow_up: string; amended: string[] } | null };
+/** The note with these rows. A refill is a line of the medication list word for word: the staff call it in, and the list stays as it is. */
+export function fileAgain(n: Note, rows: AgainRow[]): Note {
+  const alike = (a: { name: string; eye: string; sig: string }, b: typeof a) => a.name === b.name && a.eye === b.eye && a.sig === b.sig;
+  return rows.reduce((x, r) => r.med ? { ...x, medications: [...x.medications.filter((m) => !alike(m, r.med!)), r.med] }
+    : r.order ? { ...x, orders: x.orders.some((o) => o.title === r.order!.title && o.eye === r.order!.eye) ? x.orders : [...x.orders, r.order] }
+    : { ...x, follow_up: r.follow_up ?? x.follow_up }, n);
+}
+/** "Put 2 refills, 1 test and the return visit in the note": exactly what the press files. */
+export function sayAgain(rows: AgainRow[]): string {
+  const n = (k: AgainRow["kind"]) => rows.filter((r) => r.kind === k).length, some = (k: number, one: string) => (k ? [`${k} ${one}${k > 1 ? "s" : ""}`] : []);
+  const all = [...some(n("refill"), "refill"), ...some(n("test"), "test"), ...(n("return") ? ["the return visit"] : [])];
+  return all.length ? `Put ${all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0]} in the note` : "Nothing is ticked";
+}
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;
 export type Note = {
   sent_to_llm: string; model: string; draft_version: number | null; simulated: boolean; provisional?: boolean;
   findings: Findings; problems: string[]; total_charges: number; review: Item[]; alerts: Alert[];
   evidence: { field: string; quote: string }[]; orders: { kind: string; title: string; eye: string }[];
-  medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
+  medications: { name: string; eye: string; sig: string; refill?: boolean }[]; follow_up: string | null;      // refill: a line of the list, once more from the pharmacy
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
   ambient?: { session_id: string };   // made from this recorded conversation
   added?: Added | null;               // what the words added last brought into the note (backend/app/additions.py)
@@ -106,7 +123,7 @@ export const stillAdded = (n: Note, base: Findings): { fields: string[]; lines: 
   lines: (n.added?.lines ?? []).filter((x) => linesOf(n, x.list).some((l) => sayLine(x.list, l) === x.say)).map((x) => x.say) });
 /** A line in the words of additions.LISTS (server): how an added line is found again. */
 export const sayLine = (l: ListName, x: any): string => { const eye = x.eye && x.eye !== "NA" ? ` (${x.eye})` : "";
-  return l === "medications" ? `${x.name} ${x.eye} ${x.sig}` : l === "orders" ? x.title + eye : l === "icd10_codes" ? `${x.code} ${x.description}${eye}` : `${x.description || x.code} ${[x.code, ...(l === "procedures" ? x.modifiers ?? [] : [])].join("-")}`; };
+  return l === "medications" ? `${x.refill ? "refill " : ""}${x.name} ${x.eye} ${x.sig}` : l === "orders" ? x.title + eye : l === "icd10_codes" ? `${x.code} ${x.description}${eye}` : `${x.description || x.code} ${[x.code, ...(l === "procedures" ? x.modifiers ?? [] : [])].join("-")}`; };
 /** The note with the new line beside the old one (lists only). */
 export const keepBoth = (n: Note, c: Choice): Note | null => (!c.list || linesOf(n, c.list).some((x) => same(x, c.new)) ? null : withLines(n, c.list, [...linesOf(n, c.list), c.new]));
 /** "Check the note: “…” has no place": those words at the end of the plan, as the physician said them. Words that may change something (stop the drops)

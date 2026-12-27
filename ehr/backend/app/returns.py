@@ -188,9 +188,14 @@ _PHONE = re.compile(r"(?:^|(?<=[.;,\n:]))\s*(?:(?:plan|we|i|i'll|we'll|will|plea
                     rf"(?:{_NEWS} {_IN}|{_IN} {_NEWS})(?=\s*(?:[.;,\n]|$|and\b|then\b))", re.IGNORECASE)
 
 
+# "Extend by two weeks": two weeks more than last time, no visit in two weeks. Which one it is then is asked (same_again.py)
+_LONGER = re.compile(r"\b(?:extend|lengthen|stretch|increase|widen|shorten|reduce|decrease|push)\b(?: (?:out|her|him|them|it|the|her|his|their|next|treatment|injection|visit|follow[- ]?up|interval|spacing|time))* by (?:an?(?:other)? |another |about )?" + _N_UNIT, re.IGNORECASE)
+
+
 def _booked(follow_up: str | None, plan: str | None) -> list[int]:
     day0 = dt.date(2000, 1, 1)
-    plan = _PHONE.sub(" ", plan or "")
+    follow_up, plan = (_LONGER.sub(" ", x or "") for x in (follow_up, plan))
+    plan = _PHONE.sub(" ", plan)
     said = f"{follow_up or ''}\n{plan or ''}"
     mine = recall_due(spoken_interval(follow_up), day0)
     if scribe_review.AS_NEEDED.fullmatch(follow_up or "") and not scribe_review.names_a_visit(plan or ""):      # "only if it comes back": the plan's "should clear in 2 weeks" is no visit; any other interval may be

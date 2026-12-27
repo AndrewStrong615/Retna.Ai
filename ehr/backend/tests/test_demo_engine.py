@@ -254,6 +254,49 @@ def test_what_the_pharmacy_must_hear_when_a_signed_medicine_is_stopped(both, nam
     same(both, name, story)
 
 
+@pytest.mark.parametrize("closed", [None, "done", "not-done"])
+def test_refills_ordered_at_a_visit(both, closed):
+    """"Refill all drops", "same plan": the rows, the tasks of signing, and what is heard when a refilled line is stopped later (backend/app/same_again.py)."""
+    def story(a):
+        pid, eid = new_visit(a, {"medications": [("latanoprost 0.005%", "OU", "at bedtime"), ("timolol 0.5%", "OD", "twice daily")]})
+        seen = []
+
+        def visit(say, pick, stop=()):
+            _, body = draft(a, eid, say, [MILD])
+            body["billing"]["icd10_codes"] = [MILD]
+            saved = ok(a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"source_draft_version": body["draft_version"], "expected_revision": 0, "request_id": str(uuid.uuid4()),
+                                                                                  "content": {**{k: body[k] for k in ("findings", "billing", "orders", "medications", "follow_up")}, "fulfilled_recalls": []}, "review_decisions": []}))
+            body["working_revision"] = saved["working"]["revision"]
+            again = next((i["again"] for i in saved["review"]["items"] if i.get("again")), None)
+            for r in pick and again["rows"]:
+                if r["on"]:
+                    if "med" in r:
+                        body["medications"].append(r["med"])
+                    if "order" in r:
+                        body["orders"].append(r["order"])
+                    body["follow_up"] = r.get("follow_up", body["follow_up"])
+            asked = ok(listed(a, eid, body))
+            meds = {m["med_id"]: m["name"] for m in ok(a("provider", "GET", f"/patients/{pid}"))["medications"]}
+            body["medication_list"] = {"shown": asked["shown"], "answers": [{"med_id": q["med_id"], "stop": True} for q in asked["questions"] if meds[q["med_id"]].split()[0] in stop]}
+            done = sign(a, eid, body)
+            assert done[-1][0] == 200, done
+            seen.append([again, {k: v for k, v in asked.items() if k != "shown"}, done, chart(a, pid)])
+        visit("Assessment: primary open angle glaucoma both eyes. Plan: Refill all drops. OCT optic nerve both eyes next visit. Return in 4 months.", True)
+        if closed:
+            for t in sorted((t for t in ok(a("technician", "GET", "/tasks")) if t["patient_id"] == pid and t["title"].startswith("Refill")), key=lambda t: t["title"]):
+                ok(a("technician", "POST", f"/tasks/{t['task_id']}/done", {"resolution": "called in", "outcome": closed}))
+            seen.append(chart(a, pid))
+        _, eid = new_visit(a, pid=pid)
+        visit("Assessment: primary open angle glaucoma both eyes. Plan: Same plan as last time.", True)
+        _, eid = new_visit(a, pid=pid)
+        visit("Assessment: primary open angle glaucoma both eyes. Plan: Stop timolol. Refill the rest. Return in 4 months.", True, ("timolol",))
+        line = next(m for m in ok(a("provider", "GET", f"/patients/{pid}"))["medications"] if m["status"] == "active")
+        ok(a("technician", "POST", f"/medications/{line['med_id']}/stop", {"reason": "patient quit"}))
+        # the demo's physician is a doctor by name, and it does not write down who closed a task
+        return json.loads(re.sub(r" \(closed by [^)]*\)", "", json.dumps([seen, chart(a, pid), next_visit(a, pid)]).replace("Dr. Demo Provider", "Demo Provider")))
+    same(both, f"refills {closed}", story)
+
+
 def test_an_allergy_recorded_after_the_visit_ends_its_reminder(both):
     def story(a):
         pid, eid = new_visit(a)

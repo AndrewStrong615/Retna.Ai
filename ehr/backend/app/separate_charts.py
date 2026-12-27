@@ -268,7 +268,16 @@ def _signed_again(conn, j: dict, user) -> list[str]:
                 out.append(f"Medicine {x['from']} was changed to {x['to']} at the visit of {on}: changed on {here} too.")
         stopped = [(m, x["eye"]) for x in said.get("stopped", []) for m in own if same(med_list.label(m), x["was"])]
         out += [f"Medicine {med_list.label(m)} was stopped at the visit of {on}: stopped on {here} too." for m, _ in stopped]
-        meds = [SimpleNamespace(**m) for m in c["medications"]]
+        meds = [SimpleNamespace(**m) for m in c["medications"] if not m.get("refill")]
+        # a refill is no prescription: it stands for a line of the list, which may have been the other person's
+        for t in conn.execute("SELECT t.* FROM tasks t WHERE t.encounter_id = %s AND t.kind = 'rx' AND t.call_id IS NULL AND starts_with(t.title, 'Refill') AND t.refill_off IS NULL AND t.status IN ('open', 'done') "
+                              "AND NOT EXISTS (SELECT 1 FROM medications m WHERE m.med_id = t.refill_of AND m.patient_id = t.patient_id) FOR UPDATE", (eid,)).fetchall():
+            line = med_list.refilled(t)
+            if mine_ := next((r for r in rows if r["status"] == "active" and same(med_list.label(r), line)), None):
+                conn.execute("UPDATE tasks SET refill_of = %s WHERE task_id = %s", (mine_["med_id"], t["task_id"]))
+                continue
+            med_list.refills_over(conn, user, [t], "two charts had been joined by mistake", "two charts had been joined by mistake")
+            out.append(f"Refill of {line}, ordered at the visit of {on}: that medicine is not on {here}, so the refill was taken back. Ask the physician.")
         there = lambda m: any(med_list.drugs(r["name"]) & med_list.drugs(m.name) and r["eye"] == m.eye and (r["encounter_id"] in later or r["encounter_id"] == eid and (r["sig"] or "") == (m.sig or "")) for r in rows)      # noqa: E731, B023
         off = {m["med_id"] for m, _ in stopped}
         plan = med_list.changes([m for m in conn.execute("SELECT * FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall() if m["med_id"] not in off], [m for m in meds if not there(m)])

@@ -48,7 +48,7 @@ type Alert = { id: string; severity: string; message: string; source: string };
 type Note = { ambient?: { session_id: string };
   sent_to_llm: string; model: string; draft_version: number | null; simulated: boolean; provisional?: boolean; findings: Record<string, string | null>; problems: string[]; total_charges: number;
   review: Item[]; alerts: Alert[]; evidence: { field: string; quote: string }[];
-  orders: { kind: string; title: string; eye: string }[]; medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
+  orders: { kind: string; title: string; eye: string }[]; medications: { name: string; eye: string; sig: string; refill?: boolean }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
   treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[];
 };
@@ -667,11 +667,11 @@ export default function Visit() {
               <h3 style={{ marginTop: 14 }}>Prepared from the plan (created when you sign)</h3>
               {note.medications.map((m, i) => (
                 <div key={"m" + i} className="row item">
-                  <span className="chip">Rx</span>
-                  <input style={{ flex: 2 }} value={m.name} aria-label="Medication" onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, name: e.target.value } : x) }))} />
-                  <select style={{ width: 90 }} value={m.eye} aria-label="Eye" onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, eye: e.target.value } : x) }))}>
+                  <span className="chip">{m.refill ? "Refill" : "Rx"}</span>
+                  <input style={{ flex: 2 }} value={m.name} aria-label="Medication" onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, name: e.target.value, refill: undefined } : x) }))} />
+                  <select style={{ width: 90 }} value={m.eye} aria-label="Eye" onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, eye: e.target.value, refill: undefined } : x) }))}>
                     {["OD", "OS", "OU", "NA"].map((x) => <option key={x}>{x}</option>)}</select>
-                  <input style={{ flex: 2 }} value={m.sig} aria-label="Directions" onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, sig: e.target.value } : x) }))} />
+                  <input style={{ flex: 2 }} value={m.sig} aria-label="Directions" onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, sig: e.target.value, refill: undefined } : x) }))} />
                   <button className="link" onClick={() => upd((n) => ({ ...n, medications: n.medications.filter((_, j) => j !== i) }))}>Remove</button>
                 </div>))}
               {note.orders.map((o, i) => (
@@ -716,7 +716,7 @@ export default function Visit() {
               {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}
               {f.plan_text && <p><b>Plan:</b> {f.plan_text}</p>}
               <SignedTreatments list={signedNote?.content?.treatments} rows={ctx.treatments} encounterId={id} />
-              {signedNote?.content?.medications?.map((m: any, i: number) => <div key={i} className="item">Rx: {m.name} {EYE(m.eye)} {m.sig}</div>)}
+              {signedNote?.content?.medications?.map((m: any, i: number) => <div key={i} className="item">{m.refill ? "Refill" : "Rx"}: {m.name} {EYE(m.eye)} {m.sig}</div>)}
               {signedNote?.content?.orders?.map((o: any, i: number) => <div key={i} className="item">Order: {o.title}</div>)}
               {(enc.notes ?? []).filter((n: any) => n.kind === "amendment").map((n: any) => (
                 <div key={n.note_id} className="alert warn"><b>Amendment v{n.version}</b> {new Date(n.created_at).toLocaleString()}: {n.content.text}</div>))}
