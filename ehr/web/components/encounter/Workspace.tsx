@@ -61,7 +61,7 @@ function Inner({ id }: { id: string }) {
   const w = useEncounter(id);
   const helper = useAssistant(w), dict = useDictation(w.onCommit, helper.can ? helper.assist : undefined);
   const [cancelling, setCancelling] = useState(false);
-  const [finishing, setFinishing] = useState<false | "make" | "add" | "auto">(false);   // what happens once the last words are written down
+  const [finishing, setFinishing] = useState<false | "make" | "add" | "auto" | "said">(false);   // what happens once the last words are written down
   // Ambient conversation capture (flag + server capability). Its blockers join the ONE readiness answer, listed first.
   const amb = useAmbient({ enabled: AMBIENT_ENABLED, encounterId: id, open: w.open, provider: w.provider, note: w.note, edits: w.corrections, finalizeBasis: w.finalizeBasis, structure: w.structure, reloadLatest: w.reloadLatest, loadDraft: () => w.load() });
   const blockKey = JSON.stringify(amb.blockers);
@@ -101,7 +101,7 @@ function Inner({ id }: { id: string }) {
   useEffect(() => {
     if (!finishing || dict.pending) return;
     setFinishing(false); if (finishing === "auto" && (w.note || w.transcript === begun.current.text || tm.current.manual !== begun.current.typed || document.activeElement?.id === "tx" || helper.prepared.length || !saidAll(w.transcript))) return;
-    if (dict.status !== "error" && !unclear) void (finishing === "add" ? w.addWords() : w.structure(undefined, undefined, finishing === "auto"));   // a question about the words themselves comes first
+    if ((dict.status !== "error" || finishing === "said") && !unclear) void (finishing === "add" || finishing === "said" ? w.addWords() : w.structure(undefined, undefined, finishing === "auto"));   // a question about the words themselves comes first. "said" = a ready line was pressed: nothing was being heard, so a microphone that failed before does not matter
   }, [finishing, dict.pending, dict.status, w.structure, w.addWords]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Unsaved work is never dropped silently: every way off the page asks first (lib/keys.ts), also while a signature is on its way.
@@ -167,7 +167,7 @@ function Inner({ id }: { id: string }) {
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
         {joined && <Assistant a={helper} enc={enc} live={live} off={phase === "processing" || w.sign.status === "submitting"} mic={dict} beside={mid && side} made={!!w.note} words={dictation} start={start}
-          ready={<Ready a={helper} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} add={() => { if (w.note && !dict.pending) setFinishing("add"); }} />} once={once}
+          ready={<Ready a={helper} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} add={() => { if (w.note && !dict.pending) setFinishing("said"); }} />} once={once}
           button={(first, plain) => <MicButton w={w} dict={dict} phase={phase} onStart={() => once() && start()} onStop={() => once() && stopped()} secs={recSecs} first={first} plain={plain} />} />}
         <div className={mid ? "paperlay" + (side ? "" : joined ? " open" : " closed") : "onecol"}>
           <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} menu={menu} />

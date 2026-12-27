@@ -91,6 +91,9 @@ async function apiLogin(seeded) {
     await line.getByTestId('ready-add').click(); for (let i = 0; i < 60 && notes() < 2; i++) await page.waitForTimeout(150); await page.waitForFunction(() => /low|retina/i.test(document.querySelector('[data-testid=added]')?.textContent ?? '')); await page.waitForTimeout(1000);
     check(copy().orders.length === 3 && copy().orders[2].title === 'Refer to retina', 'one press, and it is an order of the note');
     await tell('tell the front desk to call her daughter'); await line.getByTestId('ready-add').click(); const q = page.locator('[data-testid=review-item]', { hasText: 'call her daughter' }); await q.waitFor(); check(true, 'the front desk: the ordinary question of the plan makes it a task');
+    // a computer without a microphone: what is typed still needs one press
+    await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no microphone', 'NotFoundError'); }; }); await page.waitForTimeout(500); await t('dict-toggle').click(); await page.getByText(/^Dictation stopped/).waitFor();
+    { const n = notes(); await tell('refer to cornea'); await line.getByTestId('ready-add').click(); for (let i = 0; i < 60 && notes() === n; i++) await page.waitForTimeout(150); await page.waitForTimeout(1000); check(copy().orders.at(-1).title === 'Refer to cornea', 'one press also when the microphone failed'); }
     await shot('ready-desk'); check(!/chart/i.test(JSON.stringify(copy().orders) + copy().findings.plan_text), '"Chart" is nowhere in the note'); check(errs.length === 0, 'no page errors ' + errs.join(' | '));
     console.log('say it, and it is ready: all checks passed');
   } catch (e) { await page.screenshot({ path: '/tmp/doing-failed.png', fullPage: true }).catch(() => {}); console.error('lines:', await lines().catch(() => ''), '\ntext:', await text().catch(() => '')); throw e; } finally { await browser.close(); }
