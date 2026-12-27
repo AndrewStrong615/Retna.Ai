@@ -1,6 +1,7 @@
 """Refills, tests and the return visit that point at something written down elsewhere (app/same_again.py, audit C21.1): "Refill all drops", "same plan as last time".
 Before, these were signed with everything green and nobody was told. Two dangers, and most tests are about one of them: an order that still vanishes, and a row that nobody meant."""
 import datetime as dt
+import re
 import uuid
 
 import pytest
@@ -54,7 +55,7 @@ def last_with(plan, follow_up="", orders=()):
 @pytest.mark.parametrize("plan, rows", [
     ("Refill all drops.", [LAT, TIM]), ("Refill all of his drops for a year.", [LAT, TIM]), ("Refills on everything.", [LAT, TIM]), ("Renew her drops.", [LAT, TIM]), ("Send refills to CVS.", [LAT, TIM]),
     ("90 day supply of all meds.", [LAT, TIM]), ("Same drops, refill them.", [LAT, TIM]), ("Refill latanoprost.", [LAT]), ("Refill timolol and latanoprost.", [LAT, TIM]), ("Refill latanoprost, return in 6 months.", [LAT]),
-    ("Same plan as last time.", [OCT, VF, BACK]), ("Same plan.", [OCT, VF, BACK]), ("Same treatment as last visit.", [OCT, VF, BACK]), ("Continue current treatment.", [BACK]), ("Same interval.", [BACK]), ("Return as before.", [BACK]),
+    ("Same plan as last time.", [OCT, VF, BACK]), ("Same plan.", [OCT, VF, BACK]), ("Continue current treatment.", [BACK]), ("Same interval.", [BACK]), ("Return as before.", [BACK]),
     ("Repeat the same tests next visit.", [OCT, VF]), ("Same tests, same interval.", [OCT, VF, BACK]), ("Refill all drops, same tests, same interval.", [LAT, TIM, OCT, VF, BACK])])
 def test_the_rows(plan, rows):
     c = card(plan)
@@ -401,3 +402,83 @@ def test_a_refill_written_onto_the_other_persons_is_not_lost_when_the_charts_are
     for p in (a, b):
         assert len([t for t in tasks(env, p, "rx") if t["status"] == "open"]) == 1
     assert "for one year" in tasks(env, b, "rx")[0]["detail"] and str(tasks(env, b, "rx")[0]["encounter_id"]) == eid
+
+
+def test_new_directions_beside_a_refill_of_the_old_ones_are_asked_about():
+    """The row was unticked, "see what else was said", and ticked by hand: the pharmacy heard "twice daily" and nobody was told of "once daily"."""
+    for words, asks in (("Refill all drops. Timolol only once daily from now on.", True), ("Refill all drops. Timolol left eye only now.", True), ("Refill all drops. Timolol 0.25% from now on.", True), ("Refill all drops. Timolol twice a day.", False),
+                        ("Refill all drops. Return in 4 months.", False), ("Timolol once daily in the past. Refill timolol.", False)):
+        filed = [scribe.MedDraft(name="Timolol 0.5%", eye="OD", sig="1 drop twice a day", refill=True)]
+        rv = review(words, note={"medications": filed})[1]
+        assert any(i["item_id"].endswith("#refill") and i["blocking"] for i in rv["items"]) == asks, words
+
+
+@pytest.mark.parametrize("plan", ["Same treatment as last visit.", "Same regimen, refill for one year.", "Same medical therapy."])
+def test_the_same_treatment_is_not_the_same_tests(plan):
+    """The rows stand there, but nobody named a test or a return visit."""
+    c = card(plan)
+    assert c and not [r for r in c["rows"] if r["on"] and r["kind"] != "refill"]
+
+
+@pytest.mark.parametrize("plan, on", [
+    ("Refill all drops. Redness with timolol.", []), ("Refill all drops. Three a day.", []), ("Refill all drops. Use up the timolol.", []), ("Refill all drops. New regimen today.", []), ("On latanoprost alone. Refill drops.", []), ("Taking latanoprost. Refill drops.", [LAT]),
+    ("On latanoprost and timolol. Refill drops.", [LAT, TIM]), ("Same plan. Pressure check next week.", [OCT, VF]), ("Same tests. Visual field in one year.", []), ("Refill timolol. Every morning.", []), ("Refill timolol. Redness with it.", []), ("Refill latanoprost. Timolol too.", [LAT, TIM]),
+    ("Refill all drops. IOP 14 and 15. Tolerating her drops well.", [LAT, TIM]), ("Same plan and refills.", [LAT, TIM, OCT, VF, BACK])])
+def test_harmless_words_that_say_something_together(plan, on):
+    assert sorted(ticked(card(plan))) == sorted(on)
+
+
+def test_a_refill_beside_a_new_prescription_that_is_not_called_in_is_one_bottle(env, h):
+    pid = patient(env, h, ("Latanoprost 0.005%", "OU", "at bedtime"))
+    _, eid, body = visit(env, h, "Start dorzolamide 2% twice daily right eye. Return in 4 months.", pid)
+    body["medications"] = [{"name": "Dorzolamide 2%", "eye": "OD", "sig": "twice daily"}]
+    finish(env, h, eid, body)
+    _, eid, body = visit(env, h, "Refill all drops. Return in 4 months.", pid)
+    again = file(env, h, eid, body)
+    row = next(r for r in again["rows"] if "Dorzolamide" in r["label"])
+    assert not row["on"] and "already ordered" in row["why"]
+    body["medications"].append(row["med"])                   # the physician ticks it all the same
+    finish(env, h, eid, body)
+    said = {t["title"]: t["detail"] for t in tasks(env, pid, "rx") if t["title"].startswith("Refill")}
+    assert len(said) == 2 and all(("One bottle now, not two" in d) == ("Dorzolamide" in t) for t, d in said.items())
+
+
+def test_a_refill_on_hold_is_due_again_when_it_is_ordered_again(env, h):
+    pid = patient(env, h, ("Latanoprost 0.005%", "OU", "at bedtime"))
+    for again in (False, True):
+        _, eid, body = visit(env, h, "Refill all drops. Return in 4 months.", pid)
+        rows = file(env, h, eid, body)["rows"]
+        body["medications"] = [rows[0]["med"]]
+        finish(env, h, eid, body)
+        t = next(t for t in tasks(env, pid, "rx") if t["title"].startswith("Refill"))
+        if not again:
+            later = (dt.date.today() + dt.timedelta(days=10)).isoformat()
+            env["client"].post(f"/tasks/{t['task_id']}/done", json={"resolution": "pharmacy has none", "outcome": "waiting", "check_on": later}, headers=h["technician"]).raise_for_status()
+    assert str(t["due_on"]) < later and "pharmacy has none" in t["detail"]
+
+
+def test_a_line_typed_in_capitals_is_the_same_refill(env, h):
+    pid = patient(env, h, ("Latanoprost 0.005%", "OU", "at bedtime"))
+    _, eid, body = visit(env, h, "Refill all drops. Return in 4 months.", pid)
+    file(env, h, eid, body)
+    finish(env, h, eid, body)
+    med = env["client"].get(f"/patients/{pid}", headers=h["provider"]).json()["medications"][0]
+    from tests.test_record_copy import owner
+    owner(env, "UPDATE tasks SET refill_of = NULL WHERE refill_of = %s", med["med_id"])
+    owner(env, "UPDATE medications SET name = 'LATANOPROST 0.005%%' WHERE med_id = %s", med["med_id"])
+    _, eid, body = visit(env, h, "Refill all drops for a year. Return in 4 months.", pid)
+    body["medications"] = [file(env, h, eid, body)["rows"][0]["med"]]
+    finish(env, h, eid, body)
+    assert len([t for t in tasks(env, pid, "rx") if t["title"].startswith("Refill")]) == 1
+
+
+def test_a_refill_cancelled_later_does_not_read_as_given_in_the_copy_of_the_record(env, h):
+    pid = patient(env, h)
+    _, eid, body = visit(env, h, "Refill all drops. Return in 4 months.", pid)
+    file(env, h, eid, body)
+    finish(env, h, eid, body)
+    med = next(m for m in env["client"].get(f"/patients/{pid}", headers=h["provider"]).json()["medications"] if "Timolol" in m["name"])
+    env["client"].post(f"/medications/{med['med_id']}/stop", json={"reason": "slow pulse"}, headers=h["provider"]).raise_for_status()
+    page = env["client"].post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"}).text
+    lines = re.findall(r"[^<>]*this refill was cancelled later[^<>]*", page)
+    assert len(lines) == 1 and re.search(r"Timolol[^;]*this refill was cancelled later", lines[0]) and not re.search(r"Latanoprost[^;]*bedtime \(this refill", lines[0]), lines

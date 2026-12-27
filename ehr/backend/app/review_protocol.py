@@ -97,6 +97,8 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         raw.append((f"uncertain:{same_again.FIELD}", "uncertain", same_again.FIELD, repeat["message"], None, "finding", None))
         codes[f"uncertain:{same_again.FIELD}"] = same_again.CODE
         held = [x for x in held if x != f"uncertain:{same_again.FIELD}"]
+    for field, message in same_again.other_directions(said, findings, medications, on_list):
+        raw.append((f"contradiction:{field}#refill", "contradiction", field, message, [m.model_dump() for m in medications if m.refill], "finding", None))
     # Fail safe, never collapse: two distinct blocking items must never share an id (a dict keyed by id would let one
     # confirmation resolve both). Ids are made unique deterministically by their order (~2, ~3 ...); the fingerprint
     # carries the new id, so a confirmation of one cannot be replayed on the other.

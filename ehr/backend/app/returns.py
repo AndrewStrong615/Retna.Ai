@@ -189,7 +189,7 @@ _PHONE = re.compile(r"(?:^|(?<=[.;,\n:]))\s*(?:(?:plan|we|i|i'll|we'll|will|plea
 
 
 # "Extend by two weeks", "a month longer", "same interval plus two weeks": more or less than last time, no visit in two weeks. Which one it is then is asked (same_again.py)
-_MORE = r"(?:longer|more|further|sooner|earlier|shorter|less|later)"
+_MORE = r"(?:longer|more(?! or less)|further|sooner|earlier|shorter|less|later(?= than\b))"
 _RELATIVE = re.compile(r"\b(?:extend|lengthen|stretch|increase|widen|shorten|reduce|decrease|push|cut|tighten|space|add)\b(?: (?:out|her|him|them|it|the|his|their|next|return|treatment|injection|visits?|follow[- ]?up|interval|spacing|time|by|about|another|an additional|an extra))* "
                        + _N_UNIT + r"(?: (?:to|onto) (?:the |her |his )?(?:interval|follow[- ]?up|spacing))?|\b(?:interval|follow[- ]?up|same|usual|time)(?: \w+)? (?:plus|minus|and|or)? ?" + _N_UNIT + rf" {_MORE}\b|\b(?:interval|follow[- ]?up|same|usual) (?:plus|minus) " + _N_UNIT
                        + rf"|\b(?:go|out|see (?:her|him|them|you)|back|return|come back|plan|same|and|by|just|about)(?: (?:back|out|about))* " + _N_UNIT + rf" {_MORE}\b(?! (?:of|if|for|on|drops?))|\b(?:go|back|move) (?:up|out|down|back|off) by " + _N_UNIT + r"|\A\W*(?:about )?" + _N_UNIT + rf" {_MORE}\b(?: than (?:last time|before))?\W*\Z", re.IGNORECASE)
@@ -201,13 +201,36 @@ def _said_as_more(text: str) -> str:
     return _digits(re.sub(r"\b(?:an?|another) (?=(?:week|month|year)\b)", "1 ", text, flags=re.IGNORECASE))
 
 
+_THAN = re.compile(_N_UNIT + r" (?:longer|sooner|earlier|shorter|later) than (?:last|before|usual|the last|normal|planned)\b", re.IGNORECASE)
+_VERB = re.compile(r"(?:extend|lengthen|stretch|increase|widen|shorten|reduce|decrease|push|cut|tighten|space|add)\b", re.IGNORECASE)
+_AN_AMOUNT = re.compile(rf"\b(?:by|another|an additional|an extra)\b|{_MORE}\b|\b(?:to|onto) (?:the |her |his )?(?:interval|follow[- ]?up|spacing)\b", re.IGNORECASE)
+
+
+def _amounts(part: str):
+    """The places where a part of a sentence changes the interval of last time by an amount, in its own words (_said_as_more)."""
+    if _NO_INTERVAL.search(part):
+        return
+    for m in [*_RELATIVE.finditer(part), *_THAN.finditer(part)]:
+        if _VERB.match(m[0]) and not _AN_AMOUNT.search(m[0]):        # "Extend her 10 weeks", "push out 6 months", "add a 1 month follow-up" name the interval itself; "extend 2 weeks" does not
+            n = _UNIT.search(m[0])
+            if n and _days(n[0]) > (62 if "month" in n[0].lower() else 28) or re.match(r"add\b", m[0], re.IGNORECASE) and re.match(r"\s*(?:follow|f/?u|return|visit|recheck|appointment|check)", part[m.end():], re.IGNORECASE):
+                continue
+        yield m
+
+
 def relative(part: str) -> bool:
     """Does this part of a sentence change the interval of last time by an amount, instead of naming one?"""
-    return bool(_RELATIVE.search(_said_as_more(part))) and not _NO_INTERVAL.search(part)
+    return any(_amounts(_said_as_more(part)))
 
 
 def _without_relative(text: str | None) -> str:
-    return "".join(" " if relative(x) else x for x in re.split(r"([.;,\n]|\b(?:and|then)\b)", text or ""))
+    out = []
+    for x in re.split(r"([.;,\n]|\b(?:and|then)\b)", text or ""):
+        said = _said_as_more(x)
+        for m in sorted(_amounts(said), key=lambda m: -m.start()):       # "Extend by 2 weeks to 10 weeks": "Extend to 10 weeks"
+            said, x = f"{said[:m.start()]} {(v := _VERB.match(m[0])) and v[0] or ''} {said[m.end():]}", ""
+        out.append(x or said)
+    return "".join(out)
 
 
 def _booked(follow_up: str | None, plan: str | None) -> list[int]:

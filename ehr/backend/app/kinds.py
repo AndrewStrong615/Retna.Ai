@@ -235,7 +235,7 @@ def _refills(chart, today, entries, pages):
             r = _task(t, "Refill" if t["title"].startswith("Refill") else "For the pharmacy")
             blocks.append([{**r, "text": r["text"] + (f". Later: {t['refill_off']}" if t.get("refill_off") else "")}])      # its own words: one bottle may stand for one eye only
     blocks += [[_row(e.on, e.title, e.text)] for e in _of(entries, "Glasses prescription", "Contact lens prescription")]
-    blocks += _speaks(_REFILL, chart, today, entries, pages, ("Glasses", "Contact"), lambda e: e.title in ("Prescribed", "Refilled"), ("rx",))
+    blocks += _speaks(_REFILL, chart, today, entries, pages, ("Glasses", "Contact"), lambda e: e.title in ("Prescribed", "Refill ordered"), ("rx",))
     return "Refills and prescriptions, and every entry that speaks of one, newest first", _merged(blocks), "Nothing found: no refill and no prescription is written down in this record.", ["How many refills are left at the pharmacy, or how much is left in the bottle, is not in this record."]
 
 
@@ -254,7 +254,7 @@ def _planned(chart, today, entries, pages):
         return "The last plan, then what is on file since that day", [], "No signed visit here, so no plan.", []
     day = pages[0][0]["date_of_service"]
     seen = lambda x: look_up._day(x.get("created_at")) or day      # noqa: E731
-    plan = _blocks(pages[:1], lambda e: e.title in ("Plan", "Ordered", "Prescribed", "Refilled", "Next visit", "Correction"))
+    plan = _blocks(pages[:1], lambda e: e.title in ("Plan", "Ordered", "Prescribed", "Refill ordered", "Next visit", "Correction"))
     plan = [r for b in plan for r in b]
     since = [_task(t, _NAMED.get(t["kind"], "Task")) for t in chart["tasks"] if t["kind"] in (*_NAMED, "clinical", "follow-up", "call") and (seen(t) >= day or t["status"] == "open" or (look_up._day(t.get("done_at")) or dt.date.min) >= day)]      # an order that was still open is not made anew when it is ordered again
     for s in chart["imaging"]:      # a report about an earlier day may have come since

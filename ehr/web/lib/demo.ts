@@ -883,17 +883,18 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       .forEach((x) => Object.assign(x, { status: "done", done_at: now(), done_by: me.sub, resolution: `out of date: ${why}` }));
     if (how === "waiting") {
       if (body.check_on < ymd(new Date()) || body.check_on > ymd(addDays(180))) fail("check_on must be from today to 180 days ahead", 422);
+      if (t.kind === "call" && body.check_on > ymd(addDays(3))) fail("try again within 3 days", 422);
       if (t.urgent && body.check_on > ymd(addDays(7))) fail("this is urgent: look again within 7 days", 422);
       outdated("put on hold again");
       if (t.urgent && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind))   // the API also tells them after 90 days
         task(db, t.patient_id, t.encounter_id, "clinical", `Still waiting: ${t.title}`, t.eye, "provider", null, `${what} (put on hold until ${body.check_on})\nDecide whether the patient needs something else.`, true);
-      return done(Object.assign(t, { due_on: body.check_on, detail: [t.detail, `${ymd(new Date())}: ${what}`].filter(Boolean).join("\n") }));
+      return done(Object.assign(t, { due_on: body.check_on, detail: [t.detail, `${ymd(new Date())} ${USERS.find((u) => u.role === role)!.full_name}: ${what}`].filter(Boolean).join("\n") }));
     }
     outdated("the task was closed");
     Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what + (body?.result_to_read === false ? " (closed as: no result left to read)" : "") });
-    const title = t.kind === "referral" ? (how === "done" ? "Read the report" : "No report") : how === "not-done" && ["order", "rx", "clinical"].includes(t.kind) ? "Not done" : t.kind === "order" && body?.result_to_read !== false ? "Read the result" : null;
+    const title = t.kind === "referral" ? (how === "done" ? "Read the report" : "No report") : how === "not-done" && ["order", "rx", "clinical", "call"].includes(t.kind) ? "Not done" : t.kind === "order" && body?.result_to_read !== false ? "Read the result" : null;
     if (title && t.role !== "provider")
-      task(db, t.patient_id, t.encounter_id, "clinical", `${title}: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`, t.urgent);
+      task(db, t.patient_id, t.encounter_id, "clinical", `${title}: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.${t.news ? `\nThe patient does not know yet: ${t.detail.split("\nNumber:")[0]}` : ""}`, t.urgent);
     if (t.refill_of) { save(db); await ask("refill-closed", { task_id: t.task_id }, undefined, { tasks: tasksOf(db, t.patient_id), patient: pat(t.patient_id) }); }
     return done(t);
   }

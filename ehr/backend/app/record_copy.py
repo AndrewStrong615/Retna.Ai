@@ -125,7 +125,8 @@ def gather(conn, pid, since: dt.date | None) -> dict:
     shared = [(x["joined_at"], x["undone_at"]) for x in shared]
     slips = [m["med_id"] for m in meds if m["status"] != "active" and m["mistake"] and not any(a < m["stopped_at"] < b for a, b in shared)]      # never this patient's: whoever took it off pressed so
     taken_back = {x["call_id"] for x in conn.execute("SELECT call_id FROM tasks WHERE patient_id = %s AND kind = 'rx' AND call_id IS NOT NULL AND refill_off IS NOT NULL", (pid,)).fetchall()}      # nobody wrote down on which day: so it is said whatever the day is
-    return {"patient": p, "clinic": clinic, "today": db.today(conn), "since": since, "people": {u["user_id"]: u["full_name"] for u in staff}, "visits": visits, "notes": notes, "joins": join_charts_of(conn, pid),
+    ended = conn.execute("SELECT encounter_id, title, detail FROM tasks WHERE patient_id = %s AND kind = 'rx' AND refill_off IS NOT NULL AND starts_with(title, 'Refill')", (pid,)).fetchall()      # it never went out, or was cancelled
+    return {"patient": p, "clinic": clinic, "today": db.today(conn), "since": since, "refills_ended": ended, "people": {u["user_id"]: u["full_name"] for u in staff}, "visits": visits, "notes": notes, "joins": join_charts_of(conn, pid),
             "former": conn.execute("SELECT DISTINCT f.first_name, f.last_name, f.dob FROM former_identities f JOIN patients p USING (patient_id) WHERE patient_id = %s AND (f.first_name, f.last_name, f.dob) IS DISTINCT FROM (p.first_name, p.last_name, p.dob)", (pid,)).fetchall(),
             "allergies": chart["allergies"](), "asked": chart["asked"](), "said": _loose(conn, pid), "wrong": wrong,
             "medications": [m for m in meds if m["status"] == "active"],
@@ -235,7 +236,7 @@ def _visit(d, v) -> str:
             + part("Codes of this visit", [" ".join(x for x in ("-".join((p["code"], *(p.get("modifiers") or []))), p.get("description")) if x) for p in [*([billing["visit_code"]] if billing.get("visit_code") else []), *(billing.get("procedures") or []), *(billing.get("diagnostics") or [])]])
             + part("Treatments at this visit", [t["name"] + eye(t["eye"]) + (f": {_drug(t)}" if t["drug"] else "") for t in d["treatments"] if t["encounter_id"] == v["encounter_id"]]
                    + [f"{t['name']}{eye(t['eye'])}: taken off the chart on {day(of_day(t['removed_at']))}, although it is among the codes of this visit" for t in d["taken_off"] if t["encounter_id"] == v["encounter_id"]])
-            + part("Prescribed at this visit", [("Refill of " if m.get("refill") else "") + m["name"] + eye(m.get("eye")) + (f": {m['sig']}" if m.get("sig") else "") for m in c.get("medications") or []])
+            + part("Prescribed at this visit", [("Refill of " if m.get("refill") else "") + m["name"] + eye(m.get("eye")) + (f": {m['sig']}" if m.get("sig") else "") + (" (this refill was cancelled later)" if m.get("refill") and any(med_list.refilled(t) == med_list.label(m) and (t["encounter_id"] == v["encounter_id"] or f"at the visit of {v['date_of_service']:%b %-d}" in (t["detail"] or "")) for t in d["refills_ended"]) else "") for m in c.get("medications") or []])
             + part("Medicines changed or stopped at this visit", [f"{x['from']} was changed to {x['to']}" for x in meds.get("changed") or []] + [f"Stopped: {x['was']}{eye(x.get('eye'))}" for x in meds.get("stopped") or []]
                    + [f"Not settled when the visit was signed, whether the plan stops it: {x}" for x in meds.get("unanswered") or []] + [f"Not settled when the visit was signed, which medicine is meant: {x}" for x in meds.get("unclear") or []])
             + part("Tests and referrals ordered", [o["title"] + eye(o.get("eye")) for o in c.get("orders") or []])
