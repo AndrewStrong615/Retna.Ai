@@ -321,7 +321,7 @@ const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointm
 // ---- the endpoints ----
 const checking = new Set<string>(), failed = new Map<string, string>();
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
-  if (!/\/(process|listen|recap|look-up|over-time|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
+  if (!/\/(process|listen|told|recap|look-up|over-time|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
   let db = load();
   const url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
   const done = <T,>(x: T) => (save(db), x);
@@ -715,7 +715,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     return { patient_id, first_name, last_name, dob, encounter_id: null, date_of_service: today(), findings: null, context: contextOf(none, none),
       unsigned: [...new Set(db.encounters.filter((x) => x.patient_id === patient_id && ["queued", "in-progress"].includes(x.status)).map((x) => x.date_of_service as string))].sort() };
   }
-  if (p[2] === "listen" || p[2] === "recap" || p[2] === "look-up" || p[2] === "over-time") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
+  if (p[2] === "listen" || p[2] === "told" || p[2] === "recap" || p[2] === "look-up" || p[2] === "over-time") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
   if (p[2] === "assistant-kept") {      // reminders and lines that were seen (backend/app/assistant_kept.py)
     openEnc(p[1]);
     if (method === "GET") return { reminders: held(p[1], "reminder").map(({ item, text }) => ({ item, text })), seen: held(p[1], "seen").map((x) => x.item).sort() };
@@ -767,7 +767,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const version = Math.max(0, ...db.notes.filter((n) => n.encounter_id === p[1]).map((n) => n.version)) + 1;
     db.notes.push({ note_id: uid(), encounter_id: p[1], version, kind: "signed", transcript: draft?.transcript ?? null, created_at: now(),
       content: { findings: db.findings[p[1]], billing: body.billing, orders: body.orders ?? [], medications: body.medications ?? [], follow_up: body.follow_up,
-        treatments: given, recalls_fulfilled: fulfilled, acknowledged: x.acknowledged, corrections: x.corrections, unchanged: x.unchanged, draft_version: draft.version, draft_simulated: true, coding_version: x.coding_version } });
+        treatments: given, recalls_fulfilled: fulfilled, ...(x.told.length && { told: x.told }), acknowledged: x.acknowledged, corrections: x.corrections, unchanged: x.unchanged, draft_version: draft.version, draft_simulated: true, coding_version: x.coding_version } });
     for (const { replaces, ended_reason, ...d } of x.problems) {
       const problem_id = uid();
       db.problems.filter((y) => replaces.includes(y.problem_id)).forEach((y) => Object.assign(y, { status: "replaced", ended_at: now(), ended_by_name: "Dr. Demo Provider", ended_reason, replaced_by: problem_id }));

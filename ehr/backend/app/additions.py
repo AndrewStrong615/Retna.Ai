@@ -20,7 +20,7 @@ from fastapi import Depends
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, plan_lines, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, test_results, treatments, unchanged
+from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, plan_lines, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, test_results, told as told_mod, treatments, unchanged
 from .ambient import lexicon as L
 from .main import _not_closed, _own_open_encounter, all_written, app, conn_for, draft_out, run_scribe, scribe_input
 
@@ -475,18 +475,19 @@ def _answered(state: dict) -> set[str]:
     return {f"{i['kind']}:{i['field']}|{m}" for i in state["items"] if i["item_id"] in done for m in i["message"].split(" | ")} | {d["item_id"] for d in state["decisions"] if d["item_id"] not in there}
 
 
-def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: str, added: str, whole: str, baseline: dict, before: dict, on_file: dict | None = None, answered: set = frozenset()):
+def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: str, added: str, whole: str, baseline: dict, before: dict, on_file: dict | None = None, answered: set = frozenset(), before_told=()):
     """The two notes with the additions: (AI draft, physician's copy, what came in). Texts are de-identified. before: content["added"] of the old draft.
     answered: "kind:field|message" of the questions that have been answered, and the ids of answered ones about a line that is gone."""
     st = compare(mine, more, added, earlier, ai)
     new_ai, new_mine = apply(ai, st, more), apply(mine, st)
     # Items the provider reported itself are kept; what the checks computed is computed again, on the whole dictation. Questions of an earlier
     # addition come back last: scribe.review must not take them for its own.
-    old_checks = scribe.review(ai.model_copy(update={"review": []}), earlier, baseline)
+    pressed = told_mod.of(before_told, mine)
+    old_checks = scribe.review(told_mod.less(ai, pressed).model_copy(update={"review": []}), earlier, baseline)
     computed = {(i.kind, i.field, i.message) for i in old_checks}
     earlier_mine = [i for i in ai.review if CODE in (i.code or "").split(",")]
     new_ai.review = [i for i in ai.review if (i.kind, i.field, i.message) not in computed and i not in earlier_mine]
-    review = scribe.review(new_ai, whole, baseline)
+    review = scribe.review(told_mod.less(new_ai, pressed), whole, baseline)
     asked = {m for i in (*ai.review, *old_checks) for m in i.message.split(" | ")}
     came_in = [p["item"] for p in before.get("choices", []) if p.get("list") and p["item"][1].startswith(CODE) and any(x.model_dump() == p["new"] for x in LISTS[p["list"]][0](new_mine))]
     earlier_mine = [i for i in earlier_mine if [i.kind, i.field] not in came_in]      # said once more, and filed this time
@@ -509,7 +510,7 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
             ask(review, i.kind, i.field if own else f"added_words[{sr.item_key(i.message, taken)}]", i.message)
     new_ai.review = review
     state = {(i["kind"], i["field"]): i for i in signing.review_submission(new_ai, new_mine.findings, whole, on_file or {}, [], medications=new_mine.medications, orders=new_mine.orders,
-                                                                           billing=new_mine.billing, follow_up=new_mine.follow_up)["items"]}
+                                                                           billing=new_mine.billing, follow_up=new_mine.follow_up, told=pressed)["items"]}
     seen = {(i.kind, i.field, i.message) for i in ai.review}
     picks = question(st, doubts(added, more, mine, st, earlier, on_file), review, lambda k, f: next((i for i in review if (i.kind, i.field) == (k, f)), None) if (k, f) in state else None,
                      asked, ai, taken, new_mine.findings.plan_text or "", answered)
@@ -603,7 +604,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     ai_row, row = latest()                                               # again under the lock
     old = ai_row["content"]
     ai = scribe.ScribeResult(**{k: old[k] for k in scribe.ScribeResult.model_fields if k in old}).mask_again(masked)
-    new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {}, on_file=on_file,
+    new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {}, on_file=on_file, before_told=old.get("told") or (),
                               answered=_answered(pd.review_state(conn, e, ai_row, row["content"], row["review_decisions"], row["revision"])))
     new_ai._served_by = more._served_by
     try:
@@ -611,7 +612,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     except ValidationError:
         raise pd._err(422, "too_long", "one of the sentences is too long for its field: say it in shorter ones, or write it into the note")
     scribe.check(mine.billing, e["date_of_service"])                     # fills in the NCCI notes of the new lines
-    content = {**draft_out(conn, e, new_ai, masked(whole), ms), "added": {**came, "from": ai_row["version"]}}
+    content = {**draft_out(conn, e, new_ai, masked(whole), ms, old.get("told") or ()), "added": {**came, "from": ai_row["version"]}, **({"told": old["told"]} if old.get("told") else {})}
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s", (encounter_id,)).fetchone()["v"]
     new_row = conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s) "
                            "RETURNING version, transcript, content, created_at", (encounter_id, version, whole, Jsonb(content), scribe.label(), user["sub"])).fetchone()

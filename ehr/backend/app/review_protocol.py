@@ -33,7 +33,7 @@ def _h(*parts, n=16) -> str:
 
 def evaluate(*, encounter_id, source_version: int, working_revision: int | None, ai: scribe.ScribeResult, masked: str,
              on_file: dict, findings: scribe.Exam, billing: scribe.Billing, orders, medications, follow_up,
-             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=(), last: unchanged.Last | None = None) -> dict:
+             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=(), last: unchanged.Last | None = None, told=()) -> dict:
     """Review the exact submitted note. acks: [(item_id, fingerprint)] confirmations to judge. legacy_ids: bare ids
     from the old protocol (only passed when the caller allows them). stops: cds.alerts for the submitted medications (only severity "stop" blocks). on_list: the patient's active medication rows. last: the last signed exam, when "unchanged" was said (unchanged.on_file). Returns
       items      every current item, structured (see `public`)
@@ -51,7 +51,7 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
     taken = unchanged.taken(ai.findings, said, findings, last)
     if sub:
         r0 = sub(ai, findings, masked, on_file, [], medications=medications, orders=orders, billing=billing,
-                 follow_up=follow_up, taken=taken)
+                 follow_up=follow_up, taken=taken, told=told)
     else:
         r0 = signing.review_final(ai, findings, masked, on_file, [])
     fdict = findings.model_dump()

@@ -188,7 +188,7 @@ export function useEncounter(id: string) {
 
   // ---- loading and resuming -------------------------------------------------------------------------------------------------------
   const applyWorking = (ai: Note, w: dr.Working, body: dr.DraftBody) => {
-    const n: Note = { ...ai, findings: { ...ai.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up, treatments: w.content.treatments ?? ai.treatments };
+    const n: Note = { ...ai, findings: { ...ai.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up, treatments: w.content.treatments ?? ai.treatments, told: w.content.told?.length ? w.content.told : ai.told };
     const ds: Decision[] = w.review_decisions.map((d) => ({ item_id: d.item_id, decision: d.decision, fingerprint: d.fingerprint, scope: scopeOf(n, d.item_id) }));
     revisionRef.current = w.revision; setSavedAt(w.updated_at); setReview(body.review); reviewRef.current = body.review;
     // The follow-ups this visit completes are part of the working copy. An empty saved list is a decision ("completes none"), not "nothing saved":
@@ -337,7 +337,8 @@ export function useEncounter(id: string) {
       }
       if (!producer) await words.flush(3000);   // kept as they stand now: should this page end before the answer comes, no older wording comes back beside the note
       const asked = seqRef.current;      // whatever is written into the note after this is not replaced without a question
-      const n = await (producer ? producer() : srv.structure(id, text).catch((x) => { lostMade.current = dr.unknown(x) ? { text, seq: asked } : null; throw x; }));
+      const sent = pressed.current.filter((s) => text.includes(s));      // one pressed while the note is being made stays for the next one
+      const n = await (producer ? producer() : srv.structure(id, text, sent).catch((x) => { lostMade.current = dr.unknown(x) ? { text, seq: asked } : null; throw x; }));
       lostMade.current = null;
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
@@ -345,7 +346,11 @@ export function useEncounter(id: string) {
         const heard = (await refreshChart())?.notes?.find((x: any) => x.version === n.draft_version && x.kind === "ai_draft")?.transcript ?? text;
         if (!alive.current || mine !== genSeq.current) return;
         setTranscript((t) => carry(t, madeUnder(made, base, n), heard)); setMade(heard);
-      } else { setMade(text); void refreshChart(); }
+      } else {      // the rows of a pressed instruction stand in the note as they were shown: its sentence is no dictated text any more
+        const reads = (n as { transcript?: string }).transcript ?? text; delete (n as { transcript?: string }).transcript; pressed.current = pressed.current.filter((s) => !sent.includes(s));
+        if (reads !== text) setTranscript((t) => (t.startsWith(text) ? reads + t.slice(text.length) : carry(t, text, reads)));
+        setMade(reads); void refreshChart();
+      }
       setBase(n); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
       setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
       // a new AI draft: the first copy is saved at once so the server can review it (same counter, new source version)
@@ -357,6 +362,28 @@ export function useEncounter(id: string) {
     }
   }, [id, transcript, made, base, gen.status, sign.status, saveNow, load]);
   makeRef.current = structure;
+
+  // ---- an instruction to the visit assistant was pressed (backend/app/told.py) ---------------------------------------------------------
+  const pressed = useRef<string[]>([]);                                            // before there is a note: they stand in the dictated text, and their rows are filed when it is made
+  /** With a note the rows go into it at once, as if the physician had typed them. "text": the sentence has to be read like dictated words. */
+  const tell = async (words: string, after: string): Promise<"filed" | "there" | "text"> => {
+    if (!noteRef.current) { pressed.current = [...pressed.current.filter((s) => s !== words), words]; return "text"; }
+    if (modeRef.current !== "on") return "text";
+    for (let n = 0; n < 3; n++) {
+      const seen = seqRef.current, { rows } = await srv.told(id, words, noteRef.current, after);
+      if (!alive.current || !rows.length) return "text";
+      if (seen !== seqRef.current) continue;                                       // the note was changed meanwhile: it may hold this by now
+      if (!canEdit.current) throw new Error("The note cannot be changed right now. Press again in a moment.");
+      const add = rows.filter((r) => !r.there);
+      mutate((x) => add.reduce((o: Note, r) => r.list === "orders" ? { ...o, orders: [...o.orders, { kind: r.kind, title: r.title, eye: r.eye }] }
+        : r.list === "medications" ? { ...o, medications: [...o.medications, { name: r.name, eye: r.eye, sig: r.sig }] }
+        : r.list === "follow_up" ? { ...o, follow_up: r.text }
+        : { ...o, findings: { ...o.findings, plan_text: `${String(o.findings.plan_text ?? "").trim().replace(/([^.!?])$/, "$1.")} ${r.text}`.trim() } }, { ...x, told: [...(x.told ?? []).filter((s) => s !== words), words] }));
+      if (!noteRef.current?.told?.includes(words)) throw new Error("The note cannot be changed right now. Press again in a moment.");
+      return add.length ? "filed" : "there";
+    }
+    throw new Error("The note is being changed. Press again in a moment.");
+  };
 
   // ---- words said after the note was made: added to it, nothing else changes (backend/app/additions.py) -----------------------------
   // Everything on screen is saved first, so the server adds to exactly this note. What fails leaves the note and the words where they are.
@@ -395,6 +422,7 @@ export function useEncounter(id: string) {
   // hold: a new draft was asked for and only waits for the last dictated words. It would replace whatever is typed into this one meanwhile.
   const [hold, setHold] = useState(false);
   const editable = open && provider && !hold && gen.status !== "processing" && sign.status !== "submitting";
+  const canEdit = useRef(editable); canEdit.current = editable;
   const mutate = (fn: (n: Note) => Note) => { if (!editable || signing.current || making.current) return; setEdits((c) => c + 1); const n = noteRef.current && fn(noteRef.current); if (n) { noteRef.current = n; setNote(n); touch(); } };
   const setField = (k: string, v: string) => mutate((n) => ({ ...n, findings: { ...n.findings, [k]: v || null } }));
   const upd = (fn: (n: Note) => Note) => mutate(fn);
@@ -404,7 +432,7 @@ export function useEncounter(id: string) {
   const flush = () => { if (modeRef.current === "on" && seqRef.current !== savedSeqRef.current) saveNow(); };   // leaving a field saves now
 
   // prescriptions or the drugs given today changed: the same allergy / drug-disease checks the server applies at Sign
-  const medKey = JSON.stringify(note && [note.medications, givenToday(note)]), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
+  const medKey = JSON.stringify(note && [note.medications, givenToday(note), note.told]), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
   useEffect(() => {
     if (!note || !open) return;
     let newest = true;   // the answer about an earlier list may come late, after the newer one
@@ -539,7 +567,7 @@ export function useEncounter(id: string) {
       if (JSON.stringify([...(fulfilRef.current ?? [])].sort()) !== clickFulfil) { setSign({ status: "failed", message: "The follow-up choice changed after you pressed sign, so nothing was signed. Check it and sign again." }); return; }
       sent.current = screen();
       const r: any = await srv.sign(id, { draft_version: n.draft_version, ...(working ? { acknowledgements: acknowledgements() } : { acknowledged: acknowledged() }), findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications,
-        follow_up: n.follow_up, treatments: sent.current!.treatments, fulfilled_recalls: [...(fulfilRef.current ?? [])], ...(seen ? { medication_list: seen } : {}), ...(letters ? { letters } : {}), ...(glasses ? { glasses } : {}), ...(working ? { working_revision: working } : {}),
+        follow_up: n.follow_up, treatments: sent.current!.treatments, ...(n.told?.length && { told: n.told }), fulfilled_recalls: [...(fulfilRef.current ?? [])], ...(seen ? { medication_list: seen } : {}), ...(letters ? { letters } : {}), ...(glasses ? { glasses } : {}), ...(working ? { working_revision: working } : {}),
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle, background_seconds: c.background,
           open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs, partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } });
       if (!alive.current) return;
@@ -612,7 +640,7 @@ export function useEncounter(id: string) {
 
   const addAmendment = async (text: string) => { try { await srv.amend(id, text); } finally { await load(false); } };      // after a lost answer, too: it may be there
   return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
-    rescued, setRescued, next, editable, setField, upd, structure, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, addAmendment,
+    rescued, setRescued, next, editable, setField, upd, structure, tell, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
     readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, words, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };

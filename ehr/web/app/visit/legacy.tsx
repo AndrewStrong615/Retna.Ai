@@ -45,7 +45,8 @@ type Code = { code: string; description: string; modifiers: string[] };
 // sid / cat: the server's own item id (opaque) and category, set on items the server added; the screen never builds or parses those ids.
 type Item = { kind: string; field: string | null; message: string; sid?: string; cat?: string };
 type Alert = { id: string; severity: string; message: string; source: string };
-type Note = { ambient?: { session_id: string };
+type Note = {
+  told?: string[]; ambient?: { session_id: string };
   sent_to_llm: string; model: string; draft_version: number | null; simulated: boolean; provisional?: boolean; findings: Record<string, string | null>; problems: string[]; total_charges: number;
   review: Item[]; alerts: Alert[]; evidence: { field: string; quote: string }[];
   orders: { kind: string; title: string; eye: string }[]; medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
@@ -54,7 +55,7 @@ type Note = { ambient?: { session_id: string };
 };
 const BLOCKING = ["uncertain", "contradiction", "unsupported", "laterality"];
 // The working copy the server holds (physician-draft) laid over an AI draft.
-const withWorking = (n: Note, w: dr.Working): Note => ({ ...n, findings: { ...n.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up, treatments: w.content.treatments ?? n.treatments });
+const withWorking = (n: Note, w: dr.Working): Note => ({ ...n, findings: { ...n.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up, treatments: w.content.treatments ?? n.treatments, told: w.content.told?.length ? w.content.told : n.told });
 const itemId = (i: Item) => i.sid ?? `${i.kind}:${i.field ?? "-"}`;
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const empty = (v: unknown) => v == null || v === "";
@@ -311,7 +312,9 @@ export default function Visit() {
       // The final draft: checked again against the full dictation and stored; only this one can be signed.
       const n = await api<Note>(`/encounters/${id}/process`, { body: { transcript } });
       tm.current.structMs = Math.round(performance.now() - t0);
-      base.current = n; setMade(transcript);
+      const reads = (n as { transcript?: string }).transcript ?? transcript; delete (n as { transcript?: string }).transcript;      // instructions pressed at the visit assistant for the last note (backend/app/told.py)
+      if (reads !== transcript) setTranscript((t) => (t.startsWith(transcript) ? reads + t.slice(transcript.length) : carry(t, transcript, reads)));
+      base.current = n; setMade(reads);
       setNote(n); noteRef.current = n; setProv(null); setAck({}); setMsg(null); setConflict(null); setRescued([]);
       // The new draft is saved by the normal autosave against the revision this screen already knows (never a freshly fetched one): if another window saved meanwhile, that is a conflict.
       pending.current = null; setSrv(null);
@@ -373,7 +376,7 @@ export default function Visit() {
       sent.current = screen();
       const r = await api(`/encounters/${id}/sign`, { own: 60000, body: { draft_version: note.draft_version, ...(proto ?? { acknowledged: ticked }),
         findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications, follow_up: note.follow_up, treatments: sent.current!.treatments,
-        fulfilled_recalls: [...(fulfil ?? [])],
+        fulfilled_recalls: [...(fulfil ?? [])], ...(note.told?.length && { told: note.told }),
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle,
           background_seconds: c.background, open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs,
           partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } } });

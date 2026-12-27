@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -1118,6 +1118,7 @@ def urgent_noted(encounter_id: UUID, body: UrgentNoted, user=Depends(auth.curren
 
 class Dictation(BaseModel):
     transcript: str = Field(min_length=1, max_length=20000)
+    told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)     # sentences in it that were pressed at the visit assistant: their rows are filed as they were shown
 
 
 def _own_open_encounter(conn, encounter_id, user, lock=True, or_gone=False):
@@ -1168,11 +1169,11 @@ def run_scribe(masked: str, baseline: dict) -> scribe.ScribeResult:
                                                             "retryable": exc.retryable})
 
 
-def draft_out(conn, e, result: scribe.ScribeResult, masked: str, ms: int) -> dict:
-    """The stored content of an AI draft: the reviewed result with its coding problems, alerts and origin."""
+def draft_out(conn, e, result: scribe.ScribeResult, masked: str, ms: int, told=()) -> dict:
+    """The stored content of an AI draft: the reviewed result with its coding problems, alerts and origin. told: sentences pressed at the visit assistant."""
     problems = scribe.check(result.billing, e["date_of_service"]) + treatments_mod.billed_twice(result.billing.procedures)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    return {**result.model_dump(), "problems": problems, "alerts": drug_check.visit(lists, masked, result.medications, result.billing.procedures, None, result.billing.icd10_codes, _plan_words(result.findings), e["dob"], e["date_of_service"]),
+    return {**result.model_dump(), "problems": problems, "alerts": drug_check.visit(lists, told_mod.said(masked, told), result.medications, result.billing.procedures, None, result.billing.icd10_codes, _plan_words(result.findings), e["dob"], e["date_of_service"]),
             "total_charges": scribe.total_charges(result.billing, charges.prices(conn, e["date_of_service"])),
             "drugs_heard": treatments_mod.heard(masked), "drug_quotes": treatments_mod.drug_quotes(masked),
             "model": scribe.label(), "served_by": result._served_by, "simulated": scribe.simulated(),
@@ -1188,15 +1189,26 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     original dictation; no clinical field changes until /sign."""
     all_written(body.transcript)
     e = _own_open_encounter(conn, encounter_id, user, lock=False)   # no lock across the (slow) AI call: see below
-    masked = deid.mask(body.transcript, e["first_name"], e["last_name"], e["dob"])
     baseline = scribe_input(conn, e)
+    said, told = body.transcript, body.told
+    if old := physician_drafts._latest_ai(conn, encounter_id):
+        wd = physician_drafts._latest_rev(conn, encounter_id)
+        said, told = told_mod.again(said, told, old["transcript"], old["content"], wd["content"] if wd and wd["source_draft_version"] == old["version"] else None)
     t0 = time.perf_counter()
-    result = run_scribe(masked, baseline)
+    while True:      # a pressed sentence whose row does not go with the rest of the note is read like any other sentence after all
+        text, told = told_mod.take(said, told)
+        masked = deid.mask(text, e["first_name"], e["last_name"], e["dob"])
+        result = run_scribe(masked, baseline)
+        if not (back := told_mod.unsure(result, told)):
+            break
+        told = [s for s in told if s not in back]
     ms = round((time.perf_counter() - t0) * 1000)
     result.review = scribe.review(result, masked, baseline)
-    out = draft_out(conn, e, result, masked, ms)
+    result = told_mod.file(result, told)
+    out = {**draft_out(conn, e, result, masked, ms, told), **({"told": told} if told else {})}
+    now_reads = {"transcript": text} if text != body.transcript else {}      # what the page shows as dictated from now on
     if provisional:
-        return {"sent_to_llm": masked, "baseline": baseline, "provisional": True, "draft_version": None, **out}
+        return {"sent_to_llm": masked, "baseline": baseline, "provisional": True, "draft_version": None, **out, **now_reads}
     # Only now, for the short write, take the encounter lock (same order as sign and physician-draft saves) and look
     # again: the visit may have been signed while the model was working; the version is numbered under the lock.
     now = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone()
@@ -1205,9 +1217,9 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
                            (encounter_id,)).fetchone()["v"]
     conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
                  "VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s)",
-                 (encounter_id, version, body.transcript, Jsonb(out), scribe.label(), user["sub"]))
+                 (encounter_id, version, text, Jsonb(out), scribe.label(), user["sub"]))
     spoken_words.in_a_note(conn, encounter_id, body.transcript)
-    return {"sent_to_llm": masked, "baseline": baseline, "provisional": False, "draft_version": version, **out}
+    return {"sent_to_llm": masked, "baseline": baseline, "provisional": False, "draft_version": version, **out, **now_reads}
 
 
 class MedCheck(BaseModel):
@@ -1215,6 +1227,7 @@ class MedCheck(BaseModel):
     procedures: list[scribe.Code] = []                          # with treatments: the drugs given today
     treatments: list[treatments_mod.Detail] = []
     diagnoses: list[scribe.Diagnosis] = []
+    told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)
 
 
 @app.post("/encounters/{encounter_id}/check-meds")
@@ -1222,9 +1235,17 @@ def check_meds(encounter_id: UUID, body: MedCheck, user=Depends(auth.require_rol
     """Decision support for the prescriptions and the drugs given today, as the physician edits them (same rules as /sign)."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    masked = _latest_draft(conn, e)["transcript"]      # the same words /sign reads
+    draft = _latest_draft(conn, e)
+    masked = told_mod.said(draft["transcript"], draft["content"].get("told"), body.told)      # the same words /sign reads
     return [a for a in drug_check.visit(lists, masked, body.medications, body.procedures, body.treatments, body.diagnoses, None, e["dob"], e["date_of_service"])
             if a["severity"] == "stop"]
+
+
+@app.post("/encounters/{encounter_id}/told")
+def told_the_assistant(encounter_id: UUID, body: told_mod.Told, user=Depends(auth.require_role("provider")), conn=conn_for):
+    """What a press on an instruction to the visit assistant files, worked out from its words (told.py). Stores nothing."""
+    _own_open_encounter(conn, encounter_id, user, lock=False)
+    return told_mod.look(body)
 
 
 MED_LIST_CHANGED = "The patient's medication list was changed by someone else meanwhile. Nothing was saved: open Review & sign again to see the list as it is now."
@@ -1356,6 +1377,7 @@ class SignIn(BaseModel):
     letters: LettersSeen | None = None           # None: this client did not show them; what was asked for is written, a letter nobody asked for waits for the next visit
     glasses: glasses_mod.Seen | None = None          # None: this client did not ask about a glasses prescription; none is written, and the front desk is told
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
+    told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)     # sentences pressed at the visit assistant (told.py)
     telemetry: Telemetry | None = None
 
 
@@ -1409,7 +1431,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     active = lists["medications"]
     if body.medication_list and body.medication_list.shown != {m["med_id"] for m in active}:
         raise HTTPException(409, {"code": "medication_list_changed", "message": MED_LIST_CHANGED})
-    alerts = drug_check.visit(lists, masked, body.medications, body.billing.procedures, body.treatments, body.billing.icd10_codes, _plan_words(body.findings), e["dob"], e["date_of_service"])
+    alerts = drug_check.visit(lists, told_mod.said(masked, draft["content"].get("told"), body.told), body.medications, body.billing.procedures, body.treatments, body.billing.icd10_codes, _plan_words(body.findings), e["dob"], e["date_of_service"])
     stops = [a for a in alerts if a["severity"] == "stop"]
     # Review of the EXACT submitted note (review_protocol.py): a confirmation counts only for the value it was made
     # about. Saved confirmations of the current working draft count too, but only where their fingerprint still equals
@@ -1424,7 +1446,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         encounter_id=encounter_id, source_version=draft["version"], working_revision=wd["revision"] if live_wd else None,
         ai=ai, masked=masked, on_file=on_file, findings=body.findings, billing=body.billing, orders=body.orders,
         medications=body.medications, follow_up=body.follow_up, stops=alerts, acks=acks, legacy_ids=legacy,
-        carried=review_protocol.carried(draft["content"]), on_list=active, last=unchanged.on_file(conn, e, masked))
+        carried=review_protocol.carried(draft["content"]), on_list=active, last=unchanged.on_file(conn, e, masked), told=(pressed := told_mod.of(draft["content"].get("told"), body)))
     r = rv["r"]
     if rv["open"]:
         raise HTTPException(422, {"code": "review_required", "problems": review_protocol.problems(rv["open"]),
@@ -1486,6 +1508,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                                 for i in rv["items"] if i["item_id"] in rv["accepted"]],
                "billing": body.billing.model_dump(), "orders": [o.model_dump() for o in body.orders],
                "medications": [m.model_dump() for m in body.medications], "follow_up": body.follow_up,
+               **({"told": pressed} if pressed else {}),       # pressed at the visit assistant, in the words that were pressed
                "medication_list": {"changed": [{"from": med_list.label(c["old"]), "to": med_list.label(c["line"])} for c in med_plan if c["old"]],
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
                                    "kept": [med_list.label(rows[k]) for k, a in answers.items() if not a.stop], "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
@@ -1536,7 +1559,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                              "appointments WHERE encounter_id = %s AND status = 'checked-in') RETURNING recall_id", (encounter_id,)).fetchall()
     _late_booking_over(conn, user, *fulfilled, *(r["recall_id"] for r in left_open))
     _reminders_met(conn, user, pid)                                           # a diagnosis signed just now may be what one asks for
-    new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list}, masked)      # the next visit's drug check reads only the chart
+    new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list}, told_mod.said(masked, pressed))      # the next visit's drug check reads only the chart
     for title, said, ask in said_risks.reminders(new_allergies, new_problems):
         # said again while the first reminder is open: that one stays, with its age
         if not conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Said again on ' || current_date || ': \u201c' || %s || '\u201d') WHERE patient_id = %s AND kind = 'clinical' "

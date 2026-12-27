@@ -66,6 +66,7 @@ export type Note = {
   medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
   ambient?: { session_id: string };   // made from this recorded conversation
+  told?: string[];                    // sentences pressed at the visit assistant, whose rows stand in this note (backend/app/told.py)
   added?: Added | null;               // what the words added last brought into the note (backend/app/additions.py)
   treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[]; drug_quotes?: Quote[];   // which drug each procedure used (treatments.ts)
 };

@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth, charges, db, drug_check
+from . import auth, charges, db, drug_check, told as told_mod
 from .main import CLINICAL, _latest_draft, _task, app, chart_lists, conn_for
 from . import letters, summary  # noqa: E402   # after main: it hangs its routes on `app` too
 from .textcheck import required_text
@@ -68,7 +68,8 @@ def fill_treatment(treatment_id: UUID, body: FillIn, user=Depends(auth.require_r
     if body.drug:
         _asked(conn, user, t, f"recorded on the chart: {t['drug']}")
         # nobody could compare it before the signature: the physician hears of a clash with the chart now
-        wrong = drug_check.filled_in(chart_lists(conn, t["patient_id"], active_only=True), _latest_draft(conn, t)["transcript"], t, db.today(conn))
+        draft = _latest_draft(conn, t)
+        wrong = drug_check.filled_in(chart_lists(conn, t["patient_id"], active_only=True), told_mod.said(draft["transcript"], draft["content"].get("told")), t, db.today(conn))
         if wrong:
             _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"Drug warning after the injection: {t['drug']}", t["eye"] if t["eye"] != "NA" else None, "provider",
                   detail=f"The drug was recorded after the visit was signed. {'. '.join(wrong)}."[:2000], urgent=True)
