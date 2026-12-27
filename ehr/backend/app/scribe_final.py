@@ -133,10 +133,8 @@ def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str
         if any(told_mod.own_row(t) for t in told):      # rows of the physician's own saved plan: what was said about them after the press
             from . import own_plans      # late: it reads the drug check, which reads this
             here = {"medications": medications, "orders": orders, "follow_up": [follow_up] if follow_up else [], "plan": told_mod.plan_sentences(plan)}
-            for c in own_plans.contradicted(told, lambda r: any(told_mod.same_row(r, x) for x in here[r["list"]]), transcript, assessment, plan):
-                name = c["row"].get("name") or c["row"].get("title") or c["row"]["text"]
-                out.append(_item({"kind": "contradiction", "field": f"{'plan_text' if c['row']['list'] == 'plan' else c['row']['list']}[own:{'-'.join(sr.words(name)[:4])}]", "code": "own_plan", "message": c["message"],
-                                  "bound": {"row": c["row"], "said": c["said"]}}, edited=True))
+            if c := own_plans.contradicted(told, lambda r: any(told_mod.same_row(r, x) for x in here[r["list"]]), transcript, assessment, plan):
+                out.append(_item({"kind": "contradiction", "field": "plan_text[own plan]", "code": "own_plan", "message": c["message"], "bound": {"rows": c["rows"], "said": c["said"]}}, edited=True))
         out += [_item(i, edited=True) for i in told_mod.other_eye(pressed, orders, medications, assessment)]
         medications = [m for m in medications if not told_mod.is_told(pressed, "medications", m)]
         orders = [o for o in orders if not told_mod.is_told(pressed, "orders", o)]

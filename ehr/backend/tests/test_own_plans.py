@@ -134,6 +134,67 @@ def test_what_was_said_against_a_line_unticks_it():
     assert not [m for m in missed if not m[3] and m not in SAID["missed"]]      # nor does a sentence that stood beside the card leave it
 
 
+THIRD = {p: [op.Row(**r) for r in rows] for p, rows in SAID["third_plans"].items()}
+
+
+def test_a_remark_is_seen_before_the_press_and_asked_about_after_it():
+    """The third reviewer: 52 of 103 remarks left the line ticked, 16 of them shown nowhere, and 52 were silent when they came after the press."""
+    ticked, silent = [], []
+    for plan, said, bad in SAID["third"]:
+        base = SAID["third_base"][plan]
+        card, before = (beside(base + x, rows=THIRD[plan], eye="OD") for x in (said, ""))
+        if any(r["tick"] for r in card["rows"] if bad.lower() in r["label"].lower()):
+            ticked.append([plan, said])
+            assert said in card["also"] or any(said in (r["said"] or "") for r in card["rows"]) or [plan, said] in SAID["third_silent"], said
+        rows = [r["told"] for r in before["rows"] if bad.lower() in r["label"].lower()]
+        if rows and not op.contradicted(rows, lambda r: True, base + said):
+            silent.append([plan, said])
+        assert not op.contradicted([r["told"] for r in card["rows"]], lambda r: True, base + said)      # what stood on the card is not asked about again
+    assert len(ticked) <= SAID["third_ticked"], ticked
+    assert silent == SAID["third_silent"], silent
+
+
+def test_plain_remarks_untick_little_and_never_ask_twice():
+    off, asked_ = set(), set()
+    for plan, rows in THIRD.items():
+        base = SAID["third_base"][plan]
+        before = [r["told"] for r in beside(base, rows=rows, eye="OD")["rows"]]
+        for said in SAID["third_plain"]:
+            if any(not r["tick"] for r in beside(base + said, rows=rows, eye="OD")["rows"]):
+                off.add(said)
+            if op.contradicted(before, lambda r: True, base + said):
+                asked_.add(said)
+    assert len(off) <= SAID["third_plain_unticked"], off
+    assert len(asked_) <= SAID["third_plain_asked"], asked_
+
+
+def test_one_question_holds_all_that_was_said_later():
+    rows = [op.token(r.line("OD")) for r in THIRD["dry"]]
+    q = op.contradicted(rows, lambda r: True, "", None, "Skip the Restasis. The right eye is prosthetic. Return tomorrow.")
+    assert q["said"] == ["Skip the Restasis.", "The right eye is prosthetic.", "Return tomorrow."] and "Restasis" in q["message"] and q["message"].count("Return in 3 months") == 1
+    assert op.contradicted(rows, lambda r: "Restasis" not in str(r), "", None, "Skip the Restasis.") is None      # the line is out of the note
+
+
+def test_a_refused_sentence_never_loses_its_no():
+    """"Avoid heavy lifting, eye rubbing, contact lenses, she understands." became the line "Eye rubbing"."""
+    for t in ("Avoid heavy lifting, eye rubbing, contact lenses, she understands.", "Stop artificial tears, warm compresses, they did not help her.", "She does not need lid scrubs, warm compresses, artificial tears.",
+              "Tried warm compresses, lid scrubs twice daily, artificial tears, all failed for him.", "Hold off on warm compresses, lid scrubs, timolol.", "No timolol, warm compresses twice a day.", "Discontinue eye makeup, warm compresses, timolol."):
+        k = keep(t)
+        assert not k["rows"] and k["left"], (t, k)
+    assert labels(keep("Restasis twice a day both eyes, warm compresses twice a day.")) == ["Warm compresses twice a day"]
+
+
+@pytest.mark.parametrize("plan", ["1. Warm compresses twice a day.\n2. Lid scrubs daily.", "1) Warm compresses twice a day\n2) Lid scrubs daily", "- Warm compresses twice a day\n- Lid scrubs daily", "Plan: warm compresses twice a day. Lid scrubs daily."])
+def test_a_list_is_kept_line_by_line(plan):
+    k = keep(plan)
+    assert labels(k) == ["Warm compresses twice a day", "Lid scrubs daily"] and all(r["tick"] for r in k["rows"]) and not k["left"]
+
+
+@pytest.mark.parametrize("line", ["High blood pressure.", "Smoking 30 years.", "Vision not good enough for driving.", "Baby at home, wash hands.", "School note given.", "Only one good eye.", "Low compliance, education again.", "High risk of vision loss."])
+def test_words_all_known_may_still_tell_of_a_patient(line):
+    assert not any(r["tick"] for r in keep(line)["rows"])
+
+
 def test_an_ordinary_dictation_leaves_the_plan_alone():
     off = [(said[:60], r["label"], r["said"]) for plan, said in SAID["ordinary"] for r in beside(said, rows=ROWS[plan], eye="OD")["rows"] if not r["tick"]]
     assert len(off) <= SAID["ordinary_unticked"], off
@@ -254,7 +315,7 @@ def test_words_said_after_the_press_ask_before_the_signature(env, h, clean, line
     assert not [q for q in asked(c, h, eid, note, told=note["told"]) if "own plan" in q]
     new = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": f"{base} {then}", "told": note["told"]}).json()
     assert len(new["told"]) == 1      # the line stands
-    assert [q for q in asked(c, h, eid, new, 1, told=new["told"]) if q.startswith("From your own plan: ") and then.strip(".") in q]
+    assert [q for q in asked(c, h, eid, new, 1, told=new["told"]) if q.startswith("Said today and not seen beside your own plan: ") and then.strip(".") in q and op.label(line) in q]
     # the same words read beside the card, and pressed all the same
     eid, _, note = visit(c, h, f"{base} {then}")
     note |= {"orders": [], "medications": [], "follow_up": None}
@@ -328,6 +389,17 @@ def test_rename_remove_and_a_name_twice(env, h, clean):  # noqa: F811
     assert c.post(f"/own-plans/{lids}/remove", headers=doc).status_code == 404 and c.post(f"/own-plans/{plan}/rename", headers=doc, json={"name": "x y"}).status_code == 404
     assert [p["name"] for p in c.get("/own-plans", headers=doc).json()] == ["Dry Eye"]
     assert {r["name"]: r["gone"] for r in owner_rows(env, "SELECT name, gone_at IS NOT NULL AS gone FROM own_plans WHERE plan_id = ANY(%s::uuid[])", [plan, lids])} == {"dry eye": True, "lid": True}      # kept, only out of use
+
+
+def test_the_same_name_from_two_windows_at_once_is_one_plan(env, h, clean):  # noqa: F811
+    from concurrent.futures import ThreadPoolExecutor
+    c, doc = env["client"], h["provider"]
+    eid, _, _ = visit(c, h, PLAN)
+    for i in range(4):
+        spelled = [f"race {'abcd'[i]} eye", f"Race-{'abcd'[i]} eyes", f"RACE {'abcd'[i]}  Eye", f"race, {'abcd'[i]} eye"]
+        with ThreadPoolExecutor(4) as pool:
+            got = list(pool.map(lambda n: c.post("/own-plans", headers=doc, json={"encounter_id": eid, "name": n, "rows": [{"list": "plan", "text": "Lid scrubs twice a day."}]}).status_code, spelled))
+        assert sorted(got) == [201, 409, 409, 409], got
 
 
 def test_a_patients_name_cannot_be_saved_even_by_another_program(env, h, clean):  # noqa: F811

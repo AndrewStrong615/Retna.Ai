@@ -133,6 +133,8 @@ class Db:
             raise Signable
         if (rows := self._refills(q, args)) is not None:
             return _Rows(rows)
+        if "'own plans '" in q:      # one visitor: nobody saves at the same moment
+            return _Rows()
         if " own_plans " in q:
             return _Rows(self._own_plans(q, args))
         if q.startswith("INSERT INTO "):

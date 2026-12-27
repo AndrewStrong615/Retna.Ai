@@ -58,6 +58,7 @@ def _name(name: str, e=None) -> str:
 
 
 def _taken(conn, name: str, but=None):
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('own plans ' || current_setting('app.user_id'), 0))")      # "Dry eye" and "dry-eye" saved at the same moment
     if old := next((p for p in _mine(conn) if key(p["name"]) == key(name) and str(p["plan_id"]) != str(but)), None):
         raise HTTPException(409, {"code": "name_taken", "message": f"You have a plan called “{old['name']}” already.", "plan_id": str(old["plan_id"])})
 
