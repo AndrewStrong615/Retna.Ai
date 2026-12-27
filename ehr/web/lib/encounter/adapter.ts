@@ -104,7 +104,7 @@ export type GlassesSeen = { od: string; os: string; on: boolean | null };      /
 export type Letter = { key: string; label: string; name: string | null; said: string | null; off: boolean; why: "note" | "dictation" | "new" };
 export type LettersSeen = { shown: string[]; on: string[] };
 // A note for work or school, or the facts for the insurer (backend/app/papers.py). `need`: nobody has said it. `says`: what will stand on it. `blocked`: why no sheet can be made yet.
-export type Paper = { key: string; label: string; says: string | null; said: string | null; need: "days" | "eye" | null; off: boolean; why: "note" | "dictation"; blocked: string | null };
+export type Paper = { key: string; label: string; says: string | null; said: string | null; need: "days" | "eye" | null; doubt: string | null; heard: boolean; off: boolean; why: "note" | "dictation"; blocked: string | null };
 export type PaperChoice = { key: string; days?: "dates" | "visit only"; starts?: string; ends?: string; eye?: "OD" | "OS" | "OU" };
 export type PapersSeen = { shown: string[]; on: PaperChoice[] };
 export type MedListSeen = { shown: string[]; answers: { med_id: string; stop: boolean; eye: "OD" | "OS" | null }[]; unclear_settled: boolean };

@@ -326,22 +326,28 @@ def other_eye(keys: set, orders, medications, assessment: str | None) -> list[di
 
 
 # ---------- words said behind it ----------
-def against(found: list[dict], after: str | None) -> bool:
+def against(found: list[dict], after: str | None, calm=None) -> str | None:
     """Do the words dictated behind a pressed sentence perhaps change it? "Sorry, left eye.", "Left eye.", "No, skip the OCT.", the same drug or test once more.
     Then the sentence stays in the text and is read together with them. When unsure: yes, which costs a question.
     A change is said right behind it, or it names what it changes. So right behind it only surely harmless sentences count; once a topic of its own was begun ("Here for her
     injection.", "Cornea clear both eyes.", "Assessment: ..."), a sentence with a subject of its own (a complaint, a disease, a part of the eye, a drug) that does not speak of the pressed
-    thing is another matter, and one without ("She does not want to go.", "Both eyes.") still opens it."""
+    thing is another matter, and one without ("She does not want to go.", "Both eyes.") still opens it.
+    Gives the first sentence that may change it. `calm` (papers.py): True = that sentence is surely about something else, False = it speaks of this very thing, None = not known."""
     another = False
     for a, b in sr.sentences(after or ""):
         s = after[a:b]
+        if calm and (known := calm(s)) is not None:
+            if not known:
+                return s
+            another = True
+            continue
         topic = _topic(s, found)
         if (_BINDS if another else _BINDS_NEXT).search(s) and not rows(s) or _clash(s, found):
-            return True
+            return s
         if not (_harmless(s, found) or (topic or another and _subject(s, found)) and not _speaks(s, found)):
-            return True
+            return s
         another = another or topic
-    return False
+    return None
 
 
 # A condition, a doubt, a preference: said right behind a pressed sentence it belongs to it, whatever else it names ("If vision drops.", "Dry eye first.", "Not until the sugars are better.").
@@ -521,7 +527,7 @@ def _placed(r: dict, *, medications, orders, follow_up: str | None, plan: str | 
         return "unsure" if same else "new"
     if r["list"] == "plan":
         if paper := paper_words.read(r["text"], paper_words.ANY_DAY):
-            same = [p for p in paper_words.read("\n".join([plan or "", *(o.title for o in orders)]), paper_words.ANY_DAY) if (p["kind"], p["whom"], (p["drug"] or "").lower()) == (paper[0]["kind"], paper[0]["whom"], (paper[0]["drug"] or "").lower())]
+            same = [p for p in paper_words.read("\n".join([plan or "", *(o.title for o in orders)]), paper_words.ANY_DAY) if paper_words.same(p, paper[0])]
             return "new" if not same else "there" if all(p[k] == paper[0][k] for p in same for k in ("days", "starts", "ends", "limits", "eye")) else "unsure"
         if not (want := next(iter(_letters(r["text"])), None)):      # a sentence of the doctor's own saved plan
             return "there" if any(sr.words(x) == sr.words(r["text"]) for x in plan_sentences(plan)) else "new"

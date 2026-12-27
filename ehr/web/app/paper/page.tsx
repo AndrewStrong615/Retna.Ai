@@ -42,7 +42,7 @@ export default function PaperPage() {
         {p.given_at ? <p data-testid="paper-state"><b>{HOW[p.how]}</b> on {full(day(p.given_at))}, noted by {p.given_by_name}. This is the paper as it went. <button className="mini" onClick={() => window.print()}>Print a copy</button></p>
           : !open ? <p data-testid="paper-state">Not given. {p.resolution}</p> : <>
           {p.ask && <p className="warn" data-testid="ask-first"><b>Ask the physician first.</b> {p.task_detail}</p>}
-          {p.said && <p className="muted">The note says: <q>{p.said}</q></p>}
+          {p.said && !p.task_detail?.includes(p.said) && <p className="muted">The note says: <q>{p.said}</q></p>}
           {(p.ask || asked) && <Told p={p} busy={busy} save={(b) => void save("told", b, "Written down. Now print it.")} />}
           {p.blocked && <p className="warn" data-testid="blocked">{p.blocked}</p>}
           {c && !p.ask && <><div className="row letteracts" role="group" aria-label="Print, then say how it went">
@@ -94,9 +94,9 @@ function Sheet({ c, p }: { c: any; p: any }) {
       <Rows title="Diagnoses in signed notes" head={["Code", "Diagnosis", "First and last visit with it"]} rows={e.diagnoses.map((d: any) => [d.code, d.name, d.first === d.last ? short(d.first) : `${short(d.first)} to ${short(d.last)}, ${d.visits} visits`])} />
       <Rows title="Vision and pressure" head={["Day", "Vision with correction", "Without", "Pressure"]} rows={e.measured.map((m: any) => [short(m.day) + (m.corrected ? "*" : ""), m.cc, m.sc, m.iop])} />
       <Rows title="Treatments given" head={["Day", "Treatment"]} rows={e.treatments.map((t: any) => [short(t.day), t.text])} />
-      <Rows title={c.purpose ? `Other ${c.purpose}, and those of the same kind on the medication list` : "Medicines on the list for this eye"} head={["From", "To", "What", "Reason written for stopping"]}
+      <Rows title={c.purpose ? `Other ${c.purpose}, and those of the same kind on the medication list` : `${c.drug} on the medication list`} head={["From", "To", "What", "Reason written for stopping"]}
         rows={e.tried.map((t: any) => [t.first_known ? short(t.first) : `before ${short(t.first)}`, t.last ? short(t.last) : "still listed", t.text, t.why])} />
-      <Rows title="What the signed notes say about stopping or changing them" head={["Visit", "In the words of the note"]} rows={e.said.map((s: any) => [short(s.day), `“${s.text}”`])} />
+      <Rows title="What the signed notes say about how it went" head={["Visit", "In the words of the note"]} rows={e.said.map((s: any) => [short(s.day), `“${s.text}”${s.no_eye ? " (names no eye)" : ""}`])} />
       <Rows title="Reads of scans" head={["Day", "Scan", "In the words of the read"]} rows={e.reads.map((r: any) => [short(r.day), r.what, `“${r.text}”`])} /></div>)}
     {c.corrections.length > 0 && <Rows title="Corrections written to signed notes" head={["Visit", "Written", "Correction"]} rows={c.corrections.map((x: any) => [short(x.day), short(x.written), x.text])} />}
     {star && <p className="fine">* the note of that day was corrected later: see the corrections.</p>}

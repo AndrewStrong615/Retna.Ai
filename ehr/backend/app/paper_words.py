@@ -4,6 +4,9 @@ A request is a clause that begins with one of the known wordings ("write a work 
 drug, eye) counts only as a whole known wording; anything else leaves the days open, and then somebody asks: a length that nobody said is never guessed. Whatever is told of earlier,
 refused, only perhaps, or for somebody else ("a work note for her husband") is no request here and goes the way it always went.
 
+One sentence may ask for several papers. What a request does not understand of its sentence stays outside its `spans`, so that every other check still reads it: the return visit, the order, the drug behind the comma.
+Whether something said afterwards may change a paper ("Sorry, three days.") is papers.py's to judge (`_changed`).
+
 "She works at a school" asks for nothing. A letter to the DMV, a court or for a disability claim is none of these two papers.
 """
 import datetime as dt
@@ -33,7 +36,7 @@ _WORK = [re.compile(_LEAD + p + r"\b", re.I) for p in (
     rf"{_ART}(?P<back>return(?:ing)?|back|go(?:ing)? back) to (?P<w>{_PLACES}) (?:note|letter|slip)",
     rf"{_ART}(?:doctor'?s? )?(?:off )?(?P<w>{_PLACES}) (?:absence )?{_NOTE}",
     rf"{_ART}(?:doctor'?s? |absence |sick )?{_NOTE} (?:for|to) (?:the |her |his |their )?(?P<w>{_PLACES})")]
-_WORK.append(re.compile(rf"{_START}(?P<verb>excuse) {_HER} (?:from|for) (?:the |her |his |their )?(?P<w>{_PLACES})", re.I))
+_WORK.append(re.compile(rf"{_START}(?P<verb>excuse) (?:{_HER}|(?:(?:mr|mrs|ms)\.? )?(?!(?:the|her|his|their)\b)[\w\[\]']+(?: [\w\[\]']+)?) (?:from|for) (?:the |her |his |their )?(?P<w>{_PLACES})", re.I))
 
 _N = dict(zip("one two three four five six seven eight nine ten eleven twelve thirteen fourteen".split(), range(1, 15))) | {"a": 1, "an": 1}
 _NUM = r"(?:\d{1,2}|" + "|".join(sorted(_N, key=len, reverse=True)) + ")"
@@ -49,27 +52,37 @@ _WHEN = [(re.compile(p + _EDGE, re.I), how) for p, how in (
     (rf"(?:(?:just|only|for|from) )*today,? {_THRU} (?P<d>{_DATE})(?: inclusive)?", "through"),
     (r"(?P<for>(?:just |only )*(?:for )?(?:just |only )?)today(?: only)?", "today"),
     (r"(?P<for>(?:just |only )*(?:for )?(?:just |only )?)tomorrow(?: only)?", "tomorrow"),
-    (rf"(?:for |x ?|times )?(?:the )?(?:next )?(?P<n>{_NUM}) {_UNIT}(?: off)?(?:,? (?:starting|beginning|from|counting from)(?: with)? (?P<from>today|tomorrow|now))?", "long"),
+    (rf"(?:that|saying|stating|states|says|to say)(?: that)? {_SHE} (?:was|were|has been) (?:seen|here|examined)(?: (?:here|in (?:the|our) (?:office|clinic)|at (?:the|our) (?:office|clinic)))?(?: today)?(?: only)?", "visit"),
+    (rf"(?:for |x ?|times )?(?:the )?(?:next )?(?P<n>{_NUM}) {_UNIT}(?! (?:follow|f/?u\b|recheck|return visit|visit|post|check|app(?:oin)?t|ago|left|old|later))(?: off)?(?:,? (?:starting|beginning|from|counting from)(?: with)? (?P<from>today|tomorrow|now))?", "long"),
     (rf"(?:(?:off|out) )?{_THRU} (?P<d>{_DATE})(?: inclusive)?", "through"),
     (rf"(?:{_SHE} )?(?:(?:may|can|will|should|to|is|ok(?:ay)? to|able to|cleared to|go) )*(?:return(?:s|ing)?|(?:be |go(?:ing)? )?back) (?:to {_PLACE} )?(?P<to>)(?:on |starting )?(?P<d>{_DATE})", "back"))]
 _BACK_ON = re.compile(rf"(?:for |on |starting |beginning |effective )?(?P<d>{_DATE}){_EDGE}", re.I)            # "return to work note for Monday"
 _BACK_IN = re.compile(rf"(?:in |after )(?P<n>{_NUM}) {_UNIT}{_EDGE}", re.I)
 
 _DOING = (r"(?:(?:heavy|any|strenuous|overhead|contact|physical|computer|night|hard) )*(?:lifting|bending|straining|stooping|pushing|pulling|running|jumping|swimming|sports?|exercis(?:e|ing)|exertion|activit(?:y|ies)|gym(?: class)?|p\.?e\.?|driving(?: at night)?|"
-          r"climbing(?: ladders)?|ladders|work(?:ing)? at heights|(?:operating |heavy |operating heavy )?machinery|weights|labor|(?<=computer )work|(?:air )?travel|flying)(?: (?:over|more than|greater than|above|heavier than|anything over) \d{1,3} ?(?:pounds|lbs?|kg|kilos))?")
-_LIMIT = rf"(?:no {_DOING}\b(?:(?:,? (?:or|and)|,) (?:no )?{_DOING}\b)*|(?:light|desk|limited|half) (?:duty|work|days?)\b(?: only)?)(?: for (?:the )?(?:next )?{_NUM} (?:day|week|month)s?\b)?"
+          r"climbing(?: ladders)?|ladders|work(?:ing)? at heights|(?:operating |heavy |operating heavy )?machinery|weights|labor|(?<=computer )work|(?:air )?travel|flying)(?: (?:over|more than|greater than|above|heavier than|anything over) (?:\d{1,3}|five|ten|fifteen|twenty|twenty[- ]five|thirty|forty|fifty) ?(?:pounds|lbs?|kg|kilos))?")
+_LIMIT = rf"(?:(?:no|avoid|without) {_DOING}\b(?:(?:,? (?:or|and)|,) (?:no )?{_DOING}\b)*|(?:no|without)(?: any)? (?:limits|limitations|restrictions)\b|full duty\b|(?:light|desk|limited|half) (?:duty|work|days?)\b(?: only)?)(?: for (?:the )?(?:next )?{_NUM} (?:day|week|month)s?\b)?"
 _LIMITS = re.compile(_LIMIT, re.I)
-_BETWEEN = re.compile(r"[\s,:]*(?:(?:and|with|but|also|plus|saying|stating|that says|off|out)\b[ ,:]*)*", re.I)
+_BETWEEN = re.compile(r"[\s,:]*(?:(?:and|with|but|also|plus|saying|stating|that (?:says|states)|to say|off|out)\b[ ,:]*)*", re.I)
 _END = re.compile(r"[\s,.;!]*(?:(?:please|too|as well|also|thanks|thank you|now)\b[\s,.;!]*)*$", re.I)
 
 _PERSON = r"husband|wife|spouse|partner|mother|father|mom|dad|mum|parents?|son|daughter|sister|brother|sibling|friend|family|guardian|care ?givers?|driver|grand\w+|aunt|uncle|boyfriend|girlfriend|companion"
 _AGAINST = re.compile(rf"\b(?:no|not|\w+n't|never|without|declin\w*|refus\w*|already|was|were|had|has|have|gave|given|provided|sent|signed|wrote|written|brought|received|got|last|previous(?:ly)?|prior(?! auth)|old|if|unless|whether|when|once|until she|instead|cancel\w*|void|perhaps|maybe|"
                       rf"might|consider\w*|discuss\w*|ask(?:s|ed|ing)? (?:about|if|whether)|question|dmv|disability|jury|court|pending|approv\w+|denied|denial|expire[sd]?|granted|in place|on file|in process|{_PERSON})\b", re.I)
-_NO = re.compile(rf"\b(?:no|not|\w+n't|without|declin\w*|refus\w*|cancel|skip|forget|hold(?: off)?)\b[^,;]*?\b(?P<w>{_PLACE})\b(?: absence)? (?:excuse|note|letter|slip)\b", re.I)
+_NO = re.compile(rf"\b(?:no (?:need (?:for|of) )?(?:(?:more|new|other|further|additional) )?(?:an? |the )?|(?:not|\w+n't|without|declin\w*|refus\w*|cancel|skip|forget|hold(?: off)?)\b(?: \w+){{0,5}}? )(?P<w>{_PLACE})\b(?: absence)? (?:excuse|note|letter|slip)\b", re.I)
 _TOPIC = re.compile(r"[\s]*(?:[,;]\s*(?:and |then |also )*|(?:and|then) )(?:(?:she|he|they|patient|pt|we) (?:will |should |can |may |to )?|please |will )?(?:return|rtc|follow|see|recheck|continue|start|stop|call|refer|refill|order|repeat|use|take|increase|decrease|taper|switch|schedule|check|"
                     r"dilate|review|discuss|warm|artificial|precautions|return precautions|oct|visual field|letter to (?:the )?(?:pcp|dr|primary|referring))\b", re.I)
-_TOUCHES = re.compile(rf"\b(?:work|school|class|gym|job|note|excuse|excused|slip|off|out|sorry|actually|rather|mean|meant|correction|wait|or|instead|but|limits?|restrict\w*|lift\w*|duty|make (?:it|that)|to {_PLACE})\b", re.I)
-_ABOUT_IT = re.compile(rf"\b(?:make (?:it|that)|excused?|(?:off|out|back to|return(?:ing)? to|miss(?:ing)?|stay home from) (?:of |from )?(?:{_PLACE})\b|(?:{_PLACE}) (?:note|excuse|letter|slip)|the (?:note|excuse|letter) should|on the note)\b|\b(?:off|out) (?:until|till|through|for)\b", re.I)
+# what became of a paper that was there before: "Work note printed.", "School note from her teacher", "Work note request reviewed"
+_DID = re.compile(r"\b(?:printed|done|completed?|handed|faxed|mailed|e-?mailed|reviewed|scanned|filed|dated|says?|said|states|noted|request(?:ed)?|from (?:her|his|their|the|an?) (?!visit)|today was|is (?:in|at|ready))\b", re.I)
+_BECAUSE = re.compile(r"[\s,]*\b(?:because|since|as(?! needed)|due to|given(?= (?:her|his|the|that|failure|poor|persistent|recurrent)))\b[^,;]*", re.I)      # a reason may tell of earlier; it is never copied
+_SETTLED = re.compile(r"\b(?:already|approved|granted|in place|on file|pending|has one|have one)\b", re.I)
+_GONE = re.compile(rf"{_SETTLED.pattern}|\b(?:sent|printed|done|completed?|faxed|mailed|given|provided|received|if|unless|declin\w*|refus\w*|not needed|no longer|cancel\w*)\b", re.I)
+_VISIT = r"(?:return(?!(?:ing)? to )|rtc|f/u|follow(?:ing)?[ -]?up|recheck|re-?check|see (?:her|him|them|back)|(?:bring|have|get|book|schedule) (?:her|him|them|back)|come back|back in|\d+[ -](?:day|week|month) (?:follow|return|recheck)|(?:with|and) (?:follow|return|recheck|oct\b))"
+_SEP = re.compile(rf"\s*(?:[,;:]|\b(?:and|then|also|plus)\b|\b(?={_VISIT}\b))", re.I)
+_DAYS = re.compile(rf"\b(?:days?|weeks?|months?|until|till?|through|thru|starting|beginning|today|tonight|tomorrow|yesterday|{'|'.join(_WEEK)}|weekend|hours?|\d{{1,2}}/\d{{1,2}}|(?:{'|'.join(_MONTHS)})[a-z]* \d)\b", re.I)
+_OFTEN = re.compile(r"\b(?:daily|hourly|nightly|bid|tid|qid|qhs|(?:times?|once|twice) (?:a|per) day|at bedtime|every (?:\w+ )?(?:hours?|night|morning))\b", re.I)      # directions: the drug behind a comma is a prescription
+_FIX_BEHIND = re.compile(r"[\s,;]*(?:oh|no|sorry|actually|wait|oops|correction|rather|i mean|i meant|make (?:it|that)|or)\b(?! (?:heavy|any|strenuous|lifting|bending|driving|swimming|sports?|gym|contact))", re.I)
+_FIXES = r"(?:(?:oh|no|sorry|actually|wait|oops|correction|rather|i mean|i meant|make (?:it|that)|that is|or)\b[\s,.:]*)*"
 
 # ---------- the insurer ----------
 _INS = r"(?:insurance(?: company| carrier| plan)?|insurers?|payers?|payors?|health plan)"
@@ -77,15 +90,17 @@ _AUTH = r"(?:(?:prior|pre) ?auth(?:ori[sz]ation)?s?|preauth(?:ori[sz]ation)?s?|p
 _GET = r"(?:(?:do|start|submit|send|get|obtain|write|request|file|complete|fill out|initiate|prepare|renew|draft|make|need|needs|print)(?: up| out)? )"
 _FACTS = r"(?:letter|note|facts?|sheet|fact sheet|facts sheet|sheet of facts|information|summary|justification|papers?|paperwork)"
 _INSURER = [re.compile(_START + p + r" ", re.I) for p in (
-    rf"(?:{_SHE} )?{_GET}?{_ART}{_AUTH}(?: (?:request|letter|paperwork|papers|form|forms|sheet))?(?: (?:to|with) (?:the |her |his |their )?{_INS})?(?: (?:for|of))?",
+    rf"(?:{_SHE} )?{_GET}?{_ART}{_AUTH}(?: (?:request|letter|paperwork|papers|form|forms|sheet))?(?: (?:to|with) (?:the |her |his |their )?{_INS})?(?:[,:]| (?:for|of))?",
     rf"{_GET}?{_ART}{_FACTS} (?:to|for) (?:the |her |his |their )?{_INS},? (?:for|about|regarding|on|re|why {_SHE} needs?)",
     rf"(?:write|tell|show|explain)(?: to)? (?:the |her |his |their )?{_INS} why {_SHE} needs?")]
-_NEEDS_AUTH = re.compile(rf"^ (?:will )?(?:needs?|requires?) {_ART}{_AUTH}", re.I)
+_NEEDS_AUTH = re.compile(rf" (?:will )?(?:needs?|requires?) {_ART}{_AUTH}", re.I)
 _DOSE = re.compile(r"(?: (?:\d+(?:\.\d+)? ?(?:%|percent|mg|mcg|ml)(?:/\d+(?:\.\d+)? ?ml)?|injections?|shots?|drops?|eye drops?|implants?|tablets?|hd|refills?|treatments?|therapy))*", re.I)
 _THING = [("SLT", r"slt|selective laser trabeculoplasty|laser trabeculoplasty", "pressure"), ("Cataract surgery", r"cataract (?:surgery|extraction)", None), ("Blepharoplasty", r"(?:upper (?:lid |eyelid )?)?blepharoplasty", None),
           ("Ptosis repair", r"ptosis (?:repair|surgery)", None), ("Corneal cross-linking", r"(?:corneal )?cross ?linking", None), ("Punctal plugs", r"punctal plugs?", None), ("YAG capsulotomy", r"yag(?: laser)?(?: capsulotomy)?", None),
           ("Botox", r"botox", None), ("Trabeculectomy", r"trabeculectomy", "pressure"), ("Vitrectomy", r"vitrectomy|ppv", None)]
-_EYE = re.compile(r"\b(?:(?P<OU>both eyes|both|ou|bilateral(?:ly)?|each eye|o\.u\.)|(?P<OD>right(?: eye)?|od|o\.d\.|re)|(?P<OS>left(?: eye)?|os|o\.s\.|le))(?![\w'])", re.I)
+_ALONE = r"(?=\s*(?:[,.;]|$|and\b(?! (?:away|now|before|after))|please\b))"                      # "right away", "before she left" name no eye
+_AN_EYE = (rf"(?:(?P<OU>(?:both|each) eyes?|both{_ALONE}|ou|o\.u\.|bilateral(?:ly)?)|(?P<OD>right eyes?|right{_ALONE}|od|o\.d\.)|(?P<OS>left eyes?|left{_ALONE}|os|o\.s\.))(?![\w'])")
+_EYE_THERE = re.compile(rf"(?:[\s,]*(?:(?:for|in|of|to|and|&) )?(?:the |her |his )?{_AN_EYE})", re.I)
 _BY_MOUTH = frozenset("acetazolamide methazolamide valacyclovir acyclovir doxycycline prednisone minocycline azithromycin".split())
 EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 
@@ -192,33 +207,63 @@ def _sentences(text: str) -> list[tuple[int, int]]:
 
 
 def _clauses(s: str) -> list[int]:
-    return [0] + [m.end() for m in re.finditer(r"[,;:]\s+(?:(?:and|then|also) )*|\s(?:and|then) (?=(?:please |also )?(?:write|give|make|do|print|prepare|excuse|provide|get|submit|start|obtain|she needs|he needs))", s, re.I)]
+    return [0] + [m.end() for m in re.finditer(rf"[,;:]\s+(?:(?:and|then|also) )*|\s(?:and|then|also|plus) (?=(?:please |also |an? |the |her |his )*(?:write|give|make|do|print|prepare|excuse|provide|get|submit|start|obtain|she needs|he needs|note |letter |doctor'?s? |return to |{_PLACE} |{_AUTH}))", s, re.I)]
+
+
+_PERHAPS = re.compile(r"(?:^|[,;:.]\s*|\b(?:and|but|then) )(?:only )?(?:if|unless|when|once|until|after)\b(?! (?:a|per|daily)\b)|\b(?:whether|only if|perhaps|maybe|might|consider\w*|question|declin\w*|refus\w*|cancel\w*|instead|pending)\b", re.I)      # governs what stands behind the comma, too
+_AFTER_WORDS = re.compile(rf"(?<=\w )(?=(?:please )?(?:(?:write|give|make|do|print|prepare|provide|get|submit|start|obtain) (?:{_HER} )?(?:an? |the |her |his )?(?:(?:doctor'?s? |off )?(?:{_PLACE}) |note |letter |{_AUTH})|excuse {_HER} from |{_SHE} needs? an? "
+                          rf"|{_PLACE} (?:note|excuse) for |doctor'?s? note for |{_AUTH} for |letter to the {_INS}))", re.I)
+_NOT_OURS = re.compile(r"\b(?:to|not|\w+n't|will|would|could|can|should|must|may|might|did|does|who|that|which|or|if|until|when|before|after|with|by|asked|told|said|from)\s+$", re.I)
+
+
+def _run_on(s: str) -> list[int]:
+    """Where a request begins in the middle of speech without any commas ("return tomorrow excuse him from gym for two weeks"). It is never sure: somebody is asked."""
+    return [m.start() for m in _AFTER_WORDS.finditer(s) if not _NOT_OURS.search(near := s[max(0, m.start() - 60):m.start()]) and not _AGAINST.search(" ".join(near.split()[-3:]))]
 
 
 def _whom(w: str) -> str:
     return " and ".join(dict.fromkeys(name for part in re.split(r"\s*(?:\band\b|\bor\b|/)\s*(?:from |for )?", w) if (name := next((n for n, p in _WHOM if re.fullmatch(p, part.strip(), re.I)), None))))
 
 
-def _work(raw: str, s: str, day: dt.date) -> dict | None:
-    for at in _clauses(s):
-        for rx in _WORK:
-            if not (m := rx.match(s, at)) or not (whom := _whom(m["w"])):
-                continue
-            verb = "verb" in rx.groupindex
-            b = _behind(s, m.end(), day, bool(m.groupdict().get("back")), verb)
-            front = [x.span() for x in _LIMITS.finditer(s[:at])] if re.fullmatch(rf"(?:{_LIMIT}[ ,;:]*(?:and )?)+", s[:at], re.I) else []      # "No heavy lifting, note for work."
-            if not front and _AGAINST.search(s[:at]) or _AGAINST.search(b["rest"]) or s.rstrip().endswith("?") and not re.match(r"(?:can|could) you", s[at:], re.I):
-                return None
-            letter = re.search(r"\bletter\b", m[0], re.I) and not re.search(r"\bexcuse\b", m[0], re.I)
-            clear = _END.fullmatch(b["rest"]) or _TOPIC.match(b["rest"]) and not _TOUCHES.search(b["rest"])
-            if letter and not clear:
-                return None                                      # "letter to the school about her drops": another letter
-            sure = clear and not b["clash"] and not m.groupdict().get("asks")
-            days, starts, ends = b["span"] if clear and b["span"] else (None, None, None)
-            topic = _TOPIC.search(b["rest"])
-            end = b["end"] if clear else b["end"] + topic.start() if topic else len(s)      # "for 2 to 3 days" belongs to it, whatever it means: it is no visit of ours
-            return {"kind": "work", "whom": whom, "days": days, "starts": starts, "ends": ends, "limits": [raw[x:y] for x, y in front + b["limits"]] if clear else [], "drug": None, "eye": None,
-                    "sure": bool(sure), "at": (at, end)}
+def _tail(tail: str, known: bool = False) -> tuple[str, int]:
+    """What the words behind a request make of it, and how many of them belong to it. "clear": nothing, or something else begins behind a comma. "open": more is said about it that is not
+    understood. "other": it is no request at all (already sent, only perhaps, told of earlier)."""
+    used = 0
+    if m := _BECAUSE.match(tail):
+        if _SETTLED.search(m[0]):
+            return "other", 0
+        used = m.end()
+    rest = tail[used:]
+    if _END.fullmatch(rest) or re.fullmatch(r"[\s,.;:&]*(?:and|also|plus|then)?[\s,.;:&]*", rest, re.I):
+        return "clear", used
+    sep = _SEP.match(rest)
+    if _TOPIC.match(rest if sep else ", " + rest.lstrip()) or re.match(rf"\W*(?:and |then )*{_VISIT}\b", rest, re.I) or known and _drug(rest, len(rest) - len(rest.lstrip(" ,;"))) and _OFTEN.search(rest[:90]):
+        return "clear", used                                     # another order, a visit, a prescription
+    first = re.split(r"[,;]|\b(?:and|then)\b", rest[sep.end():] if sep else rest)[0]
+    if not sep:
+        first = " ".join(first.split()[:5])                      # speech without any commas: what stands far behind is about something else
+    if known and sep:                                            # "for two days, no contact lenses": papers.read judges whether it speaks of the paper
+        return ("other" if _GONE.search(first) else "clear"), used
+    if _AGAINST.search(first) or _DID.search(first):
+        return "other", 0
+    return ("clear" if sep else "open"), used
+
+
+def _one_work(raw: str, s: str, at: int, stop: int, day: dt.date) -> dict | None:
+    for rx in _WORK:
+        if not (m := rx.match(s, at)) or not (whom := _whom(m["w"])) or re.search(rf"\b(?:{_PERSON})\b", m[0], re.I):
+            continue
+        b = _behind(s, m.end(), day, bool(m.groupdict().get("back")), "verb" in rx.groupindex)
+        how, more = _tail(s[b["end"]:stop], bool(b["span"]))
+        first = re.match(rf"[\s,;]*(?:(?!{_VISIT}\b)[^,;])*", s[b["end"]:stop], re.I)[0]
+        letter = re.search(r"\bletter\b", m[0], re.I) and not re.search(r"\bexcuse\b", m[0], re.I)
+        if how == "other" or how == "open" and (letter or not _DAYS.search(first)):
+            return None                                          # "letter to the school about her drops", "school note for large print": something else has to be written
+        if how == "clear" and b["span"] and _FIX_BEHIND.match(s, b["end"]):
+            how, more = "open", 0                                # "for two days, actually three days"
+        days, starts, ends = b["span"] if how == "clear" and b["span"] else (None, None, None)
+        return {"kind": "work", "whom": whom, "days": days, "starts": starts, "ends": ends, "limits": [raw[x:y] for x, y in b["limits"]], "drug": None, "eye": None,
+                "sure": how == "clear" and not b["clash"] and not m.groupdict().get("asks"), "at": (at, b["end"] + (len(first) if how == "open" else more))}      # "for 2 to 3 days" belongs to it, whatever it means: it is no visit of ours
     return None
 
 
@@ -237,93 +282,153 @@ def _drug(text: str, at: int) -> tuple[str, str | None, int] | None:
     return None
 
 
-def _insurer(raw: str, s: str) -> dict | None:
-    for at in _clauses(s):
-        for rx in [*_INSURER, None]:
-            m = rx and rx.match(s, at)
-            if rx and not m:
+def _where(s: str, at: int, drug: frozenset) -> tuple[str | None, int]:
+    """The eye that is named right there, and where it ends. "Right away" and "before she left" name none, and an eye further on is asked about."""
+    eye = None
+    while m := _EYE_THERE.match(s, at):
+        side = next(k for k in ("OD", "OS", "OU") if m[k])
+        if drug & _BY_MOUTH and m[side].lower() == "od":         # once a day
+            break
+        eye, at = side if eye in (None, side) else "OU", _DOSE.match(s, m.end()).end()
+    return eye, at
+
+
+def _one_insurer(raw: str, s: str, at: int, stop: int) -> dict | None:
+    for rx in [*_INSURER, None]:
+        m = rx and rx.match(s, at)
+        if rx and not m:
+            continue
+        start = m.end() if m else at + re.match(_START, s[at:], re.I).end()
+        eye = None
+        if m and (first := re.compile(rf"(?:the |her |his )?{_AN_EYE} ", re.I).match(s, start)):      # "for her right eye Eylea"
+            eye, start = next(k for k in ("OD", "OS", "OU") if first[k]), first.end()
+        if not (d := _drug(s, start)):
+            continue
+        made_of = cds.NAMES.get(d[0].lower(), frozenset())
+        side, end = _where(s, _DOSE.match(s, d[2]).end(), made_of)
+        if not m:                                                # "Eylea needs a prior auth"
+            if not (n := _NEEDS_AUTH.match(s, end)):
                 continue
-            start = m.end() if m else at + re.match(_START, s[at:], re.I).end()
-            if not (d := _drug(s, start)):
-                continue
-            end = _DOSE.match(s, d[2]).end()
-            if not m:                                            # "Eylea needs a prior auth"
-                eye = re.match(rf"(?:,? (?:in |for )?(?:the |her |his )?{_EYE.pattern})?", s[end:], re.I)
-                if not (n := _NEEDS_AUTH.match(s[end + eye.end():])):
-                    continue
-                stop = end + eye.end() + n.end()
-                rest, said_eye = s[stop:], eye[0] + s[stop:]
-            else:
-                rest, said_eye, stop = s[end:], s[end:], len(s.rstrip(" .;!?"))
-            if _AGAINST.search(s[:at]) or _AGAINST.search(rest) or cds.read(rest).ingredients - cds.NAMES.get(d[0].lower(), frozenset()) or s.rstrip().endswith("?") and not re.match(r"(?:can|could) you", s[at:], re.I):
-                return None
-            sides = {x.lastgroup for x in _EYE.finditer(said_eye)}
-            eye = next(iter(sides)) if len(sides) == 1 else "NA" if not sides and cds.NAMES.get(d[0].lower(), frozenset()) & _BY_MOUTH else None
-            name = raw[d[2] - len(d[0]):d[2]] if d[0].lower() in cds.NAMES else d[0]
-            return {"kind": "insurer", "whom": None, "days": None, "starts": None, "ends": None, "limits": [], "drug": name[:1].upper() + name[1:], "eye": eye, "sure": True, "at": (at, max(stop, end))}
+            more, end = _where(s, n.end(), made_of)
+            side = side if more in (None, side) else more if side is None else "OU"
+        eye = side if eye is None else eye if side in (None, eye) else "OU"
+        tail = s[end:stop]
+        how, more = _tail(tail, bool(eye))
+        first = re.split(r"[,;]", re.sub(r"^\s*[,;]", "", tail))[0]
+        other = cds.read(first).ingredients - made_of
+        if how == "other" or other and not _TOPIC.match(tail) and not _BECAUSE.match(tail) and not (eye and _OFTEN.search(first)):
+            return None                                          # "for Eylea or Vabysmo"
+        if eye is None and made_of & _BY_MOUTH and not _EYE_THERE.search(re.sub(r"\bod\b", "", first, flags=re.I)):
+            eye = "NA"
+        name = raw[d[2] - len(d[0]):d[2]] if d[0].lower() in cds.NAMES else d[0]
+        return {"kind": "insurer", "whom": None, "days": None, "starts": None, "ends": None, "limits": [], "drug": name[:1].upper() + name[1:], "eye": eye, "sure": True, "at": (at, end + more)}
     return None
 
 
+def _requests(raw: str, s: str, day: dt.date) -> list[dict]:
+    """The papers one sentence asks for, from left to right. The words in front of one belong to it only if nothing else was asked for in between."""
+    if s.rstrip().endswith("?") and not re.match(r"\W*(?:can|could) you\b", s, re.I):
+        return []
+    clauses, loose = _clauses(s), _run_on(s)
+    starts = [at for at in sorted({*clauses, *loose}) if any(rx.match(s, at) for rx in _WORK + _INSURER)] or [0]
+    out, done = [], 0
+    for i, at in enumerate(starts if len(starts) > 1 or starts != [0] else clauses):
+        stop = starts[i + 1] if starts != [0] and i + 1 < len(starts) else len(s)
+        if at < done:
+            continue
+        since = max(done, at - 800)                               # nobody says "if" that far away; a very long text stays quick
+        front, before = [], s[since:at]
+        if re.fullmatch(rf"(?:{_LIMIT}[ ,;:]*(?:and )?)+", before, re.I):      # "No heavy lifting, note for work."
+            front, before = [(since + x.start(), since + x.end()) for x in _LIMITS.finditer(before)], ""
+        near = before[max([x for x in clauses if since <= x < at] or [since]) - since:]      # the clause right in front of it
+        if _PERHAPS.search(before):
+            continue
+        if not (got := _one_work(raw, s, at, stop, day) or _one_insurer(raw, s, at, stop)) or _AGAINST.search(near) and not (got["days"] or got["eye"]):      # "no contact lenses, work note for two days"
+            continue
+        if at not in clauses:
+            got |= {"sure": False} | ({"eye": None} if got["kind"] == "insurer" else {})
+        if front and got["kind"] == "work":
+            got["limits"], got["at"] = [raw[x:y] for x, y in front] + got["limits"], (front[0][0], got["at"][1])
+        out.append(got)
+        done = got["at"][1]
+        if starts == [0]:
+            break
+    return out
+
+
 def read(text: str | None, day: dt.date) -> list[dict]:
-    """The papers these words ask for, one per place or drug and eye. `said` = the words that ask; `sure` False: they do, but the physician has to say it once more; `spans` = where they stand in the text."""
+    """The papers these words ask for, one per place, or per drug and eye. `said` = the words that ask; `sure` False: they do, but the physician has to say it once more; `spans` = where they stand in the text."""
     text = text or ""
     if not re.search(rf"\b(?:{_AUTH}|excuse|note|letter|slip|{_INS})\b", _plain(text), re.I):
         return []
-    out: dict = {}
+    out: list[dict] = []
     last = None                                                  # the request just said: the next sentence may hold its days or limits
+    unsure = {"days": None, "starts": None, "ends": None, "sure": False}
     for a, b in _sentences(text):
         raw, s = text[a:b], _plain(text[a:b])
         if no := _NO.search(s):
             whom = _whom(no["w"])
-            out = {k: v for k, v in out.items() if v["whom"] != whom}
+            out = [p for p in out if p["whom"] != whom]
             last = None
             continue
-        got = _work(raw, s, day) or _insurer(raw, s)
-        if got:
+        found = _requests(raw, s, day)
+        for got in found:
             x, y = got.pop("at")
             got |= {"said": raw.strip(), "spans": [(a + x, a + y)]}
-            k = (got["kind"], got["whom"], (got["drug"] or "").lower())
-            if (old := out.get(k)) and got["kind"] == "work" and (old["starts"], old["ends"], old["days"]) != (got["starts"], got["ends"], got["days"]):
-                if old["days"] and got["days"]:                  # two different lengths: which one counts?
-                    got |= {"days": None, "starts": None, "ends": None, "sure": False}
-                elif old["days"]:
-                    got |= {x: old[x] for x in ("days", "starts", "ends")}
+            old = next((p for p in out if same(p, got)), None)
             if old:
+                if got["kind"] == "insurer":
+                    got["eye"] = got["eye"] or old["eye"]
+                elif old["days"] and got["days"] and any(old[k] != got[k] for k in ("days", "starts", "ends")):
+                    got |= unsure                                # two different lengths: which one counts?
+                elif old["days"] and not got["days"]:
+                    got |= {k: old[k] for k in ("days", "starts", "ends")}
                 got["limits"] = list(dict.fromkeys(old["limits"] + got["limits"]))
                 got["spans"] = old["spans"] + got["spans"]
-            out[k] = last = got
+                got["said"] = old["said"] if old["said"] == got["said"] else f"{old['said']} {got['said']}"
+                out.remove(old)
+            out.append(got)
+        if found:
+            last = found[-1] if len(found) == 1 else None
             continue
         if last and last["kind"] == "work":
-            more = _behind(s, 0, day, False, True)
-            if more["end"] and _END.fullmatch(more["rest"]) and (more["limits"] or more["span"] and not last["days"]):      # "No lifting for a week.", "Two days."
+            at = re.match(rf"[\s,]*{_FIXES}", s, re.I).end()
+            more = _behind(s, at, day, False, True)
+            if more["end"] > at and _END.fullmatch(more["rest"]):      # "No lifting for a week.", "Two days.", "Sorry, three days."
                 last["limits"] += [x for u, v in more["limits"] if (x := raw[u:v]) not in last["limits"]]
                 if more["span"]:
-                    if last["days"] and more["span"] != (last["days"], last["starts"], last["ends"]):
-                        last |= {"days": None, "starts": None, "ends": None, "sure": False}
-                    else:
-                        last |= dict(zip(("days", "starts", "ends"), more["span"]))
+                    last |= unsure if last["days"] and more["span"] != (last["days"], last["starts"], last["ends"]) or re.search(r"\w", s[:at]) else dict(zip(("days", "starts", "ends"), more["span"]))
                 last["said"] += " " + raw.strip()
                 last["spans"].append((a, b))
                 continue
-        for p in out.values():                                   # "Make it three days.", "She is off work until Friday."
-            if p["kind"] == "work" and _ABOUT_IT.search(s):
-                p |= {"days": None, "starts": None, "ends": None, "sure": False, "said": f"{p['said']} {raw.strip()}"}
         last = None
-    return [{**p, "limits": [x[:1].upper() + x[1:] for x in p["limits"]]} for p in out.values()]
+    return [{**p, "limits": [x[:1].upper() + x[1:] for x in p["limits"]]} for p in out]
+
+
+def same(p, q) -> bool:
+    """One paper, perhaps with other days or before its eye was said?"""
+    return (p["kind"], p["whom"], (p["drug"] or "").lower()) == (q["kind"], q["whom"], (q["drug"] or "").lower()) and (p["kind"] == "work" or p["eye"] == q["eye"] or not p["eye"] or not q["eye"])
 
 
 ANY_DAY = dt.date(2001, 1, 3)
 _LOOSE = re.compile(r"\w{3}")
 
 
+def left(part: str, sentence: str) -> str:
+    """This part of a sentence without the papers that the whole sentence asks for."""
+    at = sentence.lower().find(part.lower())
+    if at < 0:
+        return part if not only_a_paper(part) else ""
+    mine = [(x, y) for p in read(sentence, ANY_DAY) for x, y in p["spans"]]
+    return "".join(" " if any(x <= at + i < y for x, y in mine) else c for i, c in enumerate(part))
+
+
 def covers(part: str, sentence: str) -> bool:
     """Is this part of a plan's sentence one of the two papers? Then nobody has to be asked who does it: signing writes it. Read alone, "note for work" is one also out of "no note for work":
     the whole sentence must ask for it, there."""
-    part, papers = part.strip(" .,;"), read(sentence, ANY_DAY)
-    at = sentence.lower().find(part.lower())
-    if not papers or not part:
-        return False
-    return any(x < at + len(part) and at < y for p in papers for x, y in p["spans"]) and not _LOOSE.search(without(part) or "") if at >= 0 else bool(read(part, ANY_DAY))
+    part = part.strip(" .,;")
+    rest = left(part, sentence)
+    return rest != part and not _LOOSE.search(re.sub(r"\b(?:and|also|then|please|too)\b", " ", rest, flags=re.I))
 
 
 def without(text: str | None) -> str | None:

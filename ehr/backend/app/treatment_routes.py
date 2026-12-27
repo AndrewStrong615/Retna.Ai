@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import auth, charges, db, drug_check, told as told_mod
 from .main import CLINICAL, _latest_draft, _task, app, chart_lists, conn_for
-from . import letters, summary  # noqa: E402   # after main: it hangs its routes on `app` too
+from . import letters, papers, summary  # noqa: E402   # after main: it hangs its routes on `app` too
 from .textcheck import required_text
 from .treatments import EYE, Said, ask_title
 
@@ -56,7 +56,7 @@ class FillIn(BaseModel):
 
 
 @app.post("/treatments/{treatment_id}/fill")
-def fill_treatment(treatment_id: UUID, body: FillIn, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
+def fill_treatment(treatment_id: UUID, body: FillIn, background: BackgroundTasks, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
     """Add the drug or lot number nobody had recorded. What is on record is never changed here."""
     if not (body.drug or body.lot):
         raise HTTPException(422, "nothing to add")
@@ -77,6 +77,8 @@ def fill_treatment(treatment_id: UUID, body: FillIn, user=Depends(auth.require_r
     if charges.chart_changed(conn, t) and body.lot and not charges._plain_lot(t["lot"]):
         _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug whose lot number needs a look", t["eye"] if t["eye"] != "NA" else None, "biller",
               detail=f"{t['name']}, {t['drug']}, {t['done_on']}: the lot number added later reads \u201c{t['lot']}\u201d. If the clinic did not pay for the drug, correct the claim or take it back.")
+    if body.drug:
+        background.add_task(papers.look, user["clinic"], user["sub"], t["patient_id"])      # a sheet that has gone to an insurer says "drug not recorded"
     return t
 
 

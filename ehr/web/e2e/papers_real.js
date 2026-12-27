@@ -123,6 +123,14 @@ async function confirmAll(p) {
   check(/No treatment is on file, right eye/.test(await f.getByTestId('missing').innerText()) && !/No treatment is on file/.test(await paper.innerText()), 'what the record lacks is named for the staff, beside the paper');
   await shot(f, 'papers_insurer_thin');
 
+  // ---- something said later may change it: the words stand beside it and nothing is chosen
+  const E5 = await visit(EXAM + 'Work note for two days. Return in 1 year. Actually make the work note three days.');
+  await openVisit(E5); await doc.click('[data-testid=review-sign]'); await line.waitFor();
+  check(/Said: “.*two days.*three days/.test(await line.getByTestId('paper-doubt').innerText()) && await line.locator('.paperpick [aria-pressed=true]').count() === 0, 'a correction said later is shown, and neither length is chosen');
+  await shot(doc, 'papers_sign_doubt'); await line.getByRole('button', { name: '3 days' }).click();
+  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check((await tasks(E5)).map((t) => t.title).join() === 'Note for work', 'one press settles it');
+
   // ---- left open: the front desk asks, and writes down the answer
   const E3 = await visit(EXAM + 'She needs a note for work.');
   await openVisit(E3); await doc.click('[data-testid=review-sign]'); await line.waitFor(); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
