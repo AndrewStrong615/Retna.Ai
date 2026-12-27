@@ -250,6 +250,12 @@ def _against(conn, t: dict) -> str | None:
     return " ".join(a["message"] for a in (_alerts(lists, m, m["dob"], db.today(conn), "") if m else []) if a["severity"] == "stop" and _reason(a["message"]) not in known) or None
 
 
+def gone_past(lists: dict, m: dict, born, today, said: str, accepted) -> list[str]:
+    """What a label says against one more bottle of this line, of all the warnings (messages) that the physician went past at signing: a refill of latanoprost has nothing to do with the one about timolol."""
+    known = {_reason(x) for x in accepted}
+    return [a["message"] for a in _alerts(lists, m, born, today, said) if a["severity"] == "stop" and _reason(a["message"]) in known]
+
+
 def wait(conn, tasks: list[dict]) -> None:
     """Beside each refill that is still to be called in, `wait` (_against). Looked up with every reading of the list, so it holds whatever way the allergy or the disease came onto the chart (typed,
     signed, joined charts), and it is over when that is."""

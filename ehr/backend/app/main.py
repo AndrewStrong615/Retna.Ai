@@ -1456,6 +1456,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         raise HTTPException(409, {"code": "medication_list_changed", "message": f"Not on the medication list any more as it stood here, so nothing was signed: refill of {'; '.join(unknown)}. Take it off the note, or prescribe it."})
     if both := [med_list.label(r) for r in refills if str(r["med_id"]) in ends]:
         raise HTTPException(422, {"problems": [f"{'; '.join(both)}: refilled in the note, and stopped or changed as well. Take one of the two off."]})
+    despite = {r["med_id"]: calls.gone_past(lists, r, e["dob"], e["date_of_service"], masked, stop_acked.values()) for r in refills}
     unanswered = [q for q in asked_meds if q["row"]["med_id"] not in answers]
     unclear = [] if body.medication_list and body.medication_list.unclear_settled else med_list.unclear(active, _plan_words(body.findings))
 
@@ -1557,7 +1558,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     med_list.apply(conn, user, pid, encounter_id, med_plan, stopped, lambda line: _send_rx(user, line),
                    lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
     med_list.refill(conn, user, e, conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"], refills, same_again.words_for_refills(masked, body.findings),
-                    list(stop_acked.values()), lambda line: _send_rx(user, line), lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
+                    despite, lambda line: _send_rx(user, line), lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
     for q in unanswered:   # it may be stopped or replaced and nobody said whether it is: visible, never silent
         _task(conn, pid, encounter_id, "clinical", f"Medication list: is it stopped? {med_list.label(q['row'])}", q["row"]["eye"], "technician",
               detail=f"{q['why']} It is still on the patient's list, and nobody said at signing. Ask the physician; if it is stopped, press Stop on the chart. Close with the answer.")
@@ -1885,7 +1886,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical", "letter")
     title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
              {"done": "Read the result" if body.result_to_read else None, "not-done": "Not done"} if t["kind"] == "order" else
-             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") else {}).get(body.outcome)
+             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") or t["kind"] == "call" and not t["call_id"] else {}).get(body.outcome)
     if not waiting and t["kind"] == "clinical" and "Medication list:" in t["title"]:
         background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]] if t["encounter_id"] else ())   # a printed page says "ask us"
     if t["report_study_id"]:
@@ -1902,7 +1903,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
                            (user["sub"], t["encounter_id"])).fetchone()
         _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"{title}: {plan_lines.RESULT.sub('', t['title']) if title == 'Read the result' else t['title']}", t["eye"], "provider",
               detail=f"{said} ({f'put on hold until {body.check_on}' if waiting else 'closed'} by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
-                     ")\nDecide whether the patient needs something else.", urgent=t["urgent"])
+                     ")\nDecide whether the patient needs something else." + (f"\nThe patient does not know yet: {t['detail'].split(chr(10) + 'Number:')[0]}" if t["news"] else ""), urgent=t["urgent"])
     return t
 
 

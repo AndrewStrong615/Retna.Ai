@@ -243,7 +243,7 @@ class Db:
             return self.task(patient_id=row["p"], title=row["t"], kind="call", role="frontdesk", due_on=self.v["today"], urgent=row["u"], detail=f"{row['d']}\nNumber: {self.v['patient'].get('phone') or 'none on the chart'}", news=row["n"])
 
         for pattern, run in (
-                (r"UPDATE tasks SET detail = concat\(detail, %s::text\) .* refill_of = %s", lambda: self.change([t for t in mine if t["status"] == "open" and t["refill_of"] == args[2] and not t["refill_off"]], lambda t: {"detail": (t["detail"] or "") + args[0]})),
+                (r"UPDATE tasks SET detail = concat\(detail, %s::text\) .* \(refill_of = %s OR title = %s\)", lambda: self.change([t for t in mine if t["status"] == "open" and (t["refill_of"] == args[2] or t["title"] == args[3]) and not t["refill_off"]], lambda t: {"detail": (t["detail"] or "") + args[0]})),
                 (r"UPDATE tasks SET refill_of = %s WHERE task_id", lambda: self.change([t for t in rx if t["task_id"] == args[1]], {"refill_of": args[0]})),
                 (r"UPDATE tasks SET refill_of = %s WHERE refill_of", lambda: self.change([t for t in rx if t["refill_of"] == args[1]], {"refill_of": args[0]})),
                 (r"SELECT title FROM tasks WHERE patient_id = %s AND cancel_at_pharmacy", lambda: [t for t in rx if t["cancel_at_pharmacy"]]),
@@ -340,7 +340,7 @@ letters.wanted = lambda *a: []
 main._glasses = lambda *a: None
 unchanged.history = lambda conn, e, audit: (conn.v["exams"], conn.v["given"], {str(x["on"]) for x in conn.v["exams"]})      # the earlier signed visits, as lib/demo.ts keeps them
 same_again.last_visit = lambda conn, e, audit: next((same_again.visit(x["on"], x["provider"], True, x["note"] or {}, x["amended"]) for x in conn.v["exams"]), None)
-same_again.ordered = lambda conn, pid: {str(t["refill_of"]): f"{t['created_at']:%b} {t['created_at'].day}" for t in conn.v["tasks"] if t["status"] == "open" and t["refill_of"] and not t["refill_off"] and t["title"].startswith("Refill")}
+same_again.ordered = lambda conn, pid: same_again.by_line({**t, "day": f"{t['created_at']:%b} {t['created_at'].day}"} for t in conn.v["tasks"] if t["status"] == "open" and t["refill_of"] and not t["refill_off"] and t["title"].startswith("Refill"))
 join_charts.mixed_up = lambda *a: None                    # one patient, one chart
 join_charts.others = lambda *a: []
 db.today = lambda conn: conn.v["today"]
@@ -368,7 +368,7 @@ def _sign(conn, visit, body, user):
     tasks, pid = [], x["pid"]
     med_list.apply(conn, user, pid, visit, x["med_plan"], x["stopped"], lambda line: main._send_rx(user, line), lambda *t: tasks.append(t))
     refill = lambda kind, title, eye, role, detail: conn.task(patient_id=pid, encounter_id=visit, kind=kind, title=title, eye=eye, role=role, detail=detail)["task_id"]      # noqa: E731
-    med_list.refill(conn, user, x["e"], "Dr. Demo Provider", x["refills"], same_again.words_for_refills(x["masked"], f), list(x["stop_acked"].values()), lambda line: main._send_rx(user, line), refill)
+    med_list.refill(conn, user, x["e"], "Dr. Demo Provider", x["refills"], same_again.words_for_refills(x["masked"], f), x["despite"], lambda line: main._send_rx(user, line), refill)
     problems, confirmed, on_list = [], [], x["lists"]["problems"]           # as main.sign does with each diagnosis
     for d in b.icd10_codes:
         add, old = problem_list.step(on_list, d.code, d.eye)

@@ -245,9 +245,13 @@ def on_file(conn, e, text: str, findings) -> dict | None:
 
 
 def ordered(conn, pid) -> dict:
-    """Refills that are ordered and not called in yet: {med_id: the day}."""
-    return {str(t["refill_of"]): t["day"] for t in conn.execute("SELECT refill_of, to_char(created_at, 'FMMon FMDD') AS day FROM tasks WHERE patient_id = %s AND kind = 'rx' AND status = 'open' AND refill_of IS NOT NULL "
-                                                              "AND refill_off IS NULL AND starts_with(title, 'Refill') ORDER BY created_at", (pid,)).fetchall()}
+    """Refills that are ordered and not called in yet: {med_id, and the words of the line: the day}. Joined charts may list one line twice."""
+    return by_line(conn.execute("SELECT refill_of, title, to_char(created_at, 'FMMon FMDD') AS day FROM tasks WHERE patient_id = %s AND kind = 'rx' AND status = 'open' AND refill_of IS NOT NULL "
+                                                              "AND refill_off IS NULL AND starts_with(title, 'Refill') ORDER BY created_at", (pid,)).fetchall())
+
+
+def by_line(tasks) -> dict:
+    return {k: t["day"] for t in tasks for k in (str(t["refill_of"]), med_list.refilled(t).lower())}
 
 
 def last_visit(conn, e, audit) -> dict | None:
@@ -544,7 +548,7 @@ def judge(text: str, findings, orders, medications, follow_up, active, file: dic
         if why:
             out.append({"label": label, "why": why})
             continue
-        body, day = r["eye"] == "NA", file["ordered"].get(k)
+        body, day = r["eye"] == "NA", file["ordered"].get(k) or file["ordered"].get(label.lower())
         off = (f"already ordered on {day}, not called in yet" if day else "not an eye drop" if body else "a course with an end" if _COURSE.search(r["sig"] or "") else "refilled last time" if not everything and r not in [x for c in named.values() for x in c] else None)
         rows.append({"kind": "refill", "label": f"Refill {label}", "on": off is None, "why": off, "med": {"name": r["name"], "eye": r["eye"], "sig": r["sig"] or "", "refill": True}, "_r": r})
     out += [{"label": x[:1].upper() + x[1:], "why": "not on the medication list"} for x in dict.fromkeys(unknown)]
@@ -557,7 +561,7 @@ def judge(text: str, findings, orders, medications, follow_up, active, file: dic
         for o in tests_of(last, text):
             if o["kind"] not in ("imaging", "test"):
                 if "plan" in kinds:
-                    out.append({"label": o["title"] + ("" if o["eye"] == "NA" else f" {o['eye']}"), "why": "a referral of last time" if o["kind"] == "referral" else "a treatment is never repeated by a press"})
+                    out.append({"label": o["title"] + ("" if o["eye"] == "NA" else f" {o['eye']}"), "why": "a referral of last time" if o["kind"] == "referral" else "not repeated by a press: order it if it is wanted again"})
                 continue
             if any(_covers(x, o) for x in orders):
                 continue
@@ -572,7 +576,9 @@ def judge(text: str, findings, orders, medications, follow_up, active, file: dic
     unbooked = not _booked(findings, follow_up)
     if unbooked and not returns.named_visits(text) and kinds & {"interval", "plan", "soft"} and not any(_moved(c.quote) for c in said) and not any(returns.relative(p) or _EXTEND.search(p) and not _NOT_EXTENDED.search(p) for s in _sents(text)[min(c.at for c in said):] for p in _parts(s)):
         if last and (r := _interval_row(last)):
-            rows.append({"kind": "return", "label": r, "on": True, "why": None, "follow_up": r})
+            days = returns.return_days(r, None)
+            soon = bool(days) and days[0] < 7        # "Return tomorrow" belonged to that visit
+            rows.append({"kind": "return", "label": r, "on": not soon, "why": "last time it was that soon" if soon else None, "follow_up": r})
 
     # --- is anything left to ask?
     refills, tests = [x["_r"] for x in rows if x["kind"] == "refill"], [x for x in rows if x["kind"] == "test"]
@@ -586,7 +592,9 @@ def judge(text: str, findings, orders, medications, follow_up, active, file: dic
             return bool(tests) or not last or not (last["orders"] or last["tests"])
         if c.kind == "interval":
             return c in due
-        return bool(mixed or rows or out) if last or mixed else c.kind == "plan" and "quiet" not in c.names
+        if mixed or rows or out:
+            return True
+        return c.kind == "plan" and "quiet" not in c.names and not (last and _idle(last, unbooked))      # "Same plan.", and last time it was "Observe. Return January 14.": no row, so the plan itself is shown
 
     if not any(open_(c) for c in said):
         return None
@@ -602,6 +610,24 @@ def judge(text: str, findings, orders, medications, follow_up, active, file: dic
         x.pop("_r", None)
     past = {"on": str(last["on"]), "provider": last["provider"], "plan": last["plan"], "follow_up": last["follow_up"], "amended": last["amended"]} if last and kinds - {"refill", "named"} else None
     return {"message": _ask(quotes)[2], "rows": rows, "out": out, "also": also, "last": past, "doubt": doubt or bool(out) and not rows, "none": _nothing(kinds, rows, out, last, mixed)}
+
+
+# A last plan that asked for nothing: every word of it is one of these, or it only goes on with something. Otherwise "same plan" is asked about, also when no row came of it.
+_IDLE = frozenset("""plan assessment observe observation observing monitor monitoring watch follow followed no not none any new change changes treatment therapy intervention surgery indicated needed necessary required at this time today for now
+ stable reassured reassurance patient the a an and or as in is with both eyes eye right left od os ou return prn if sooner follow-up routine careful clinically well doing continue same current drops""".split())
+_GOES_ON = re.compile(r"\s*(?:plan:? )?(?:continue|continues|cont|stay on|keep on)\b(?! until)", I)
+
+
+def _idle(last: dict, unbooked: bool) -> bool:
+    """Asked only when no row is left, so every test of last time is ordered already."""
+    if last["amended"]:
+        return False
+    for s in _sents(f"{last['plan']}\n{last['follow_up']}"):
+        for p in _parts(s):
+            if _GOES_ON.match(p) or _tests_in(p) or not unbooked and returns.return_days(p, None) or all(w in _IDLE for w in re.findall(r"[\w'-]+", p.lower())):
+                continue
+            return False
+    return bool(last["plan"])
 
 
 _EYE = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}

@@ -137,7 +137,7 @@ def changes(active: list[dict], meds: list, text: str | None = None) -> list[dic
                             and _directions(c["line"]["sig"]) == _directions(m.sig) for c in out):
             continue                                             # as before, or the same prescription twice in one note
         rows = [r for r in active if drugs(r["name"]) & drugs(m.name)]
-        alone = len(rows) == 1 and sum(bool(drugs(x.name) & drugs(m.name)) for x in meds) == 1   # a taper, two strengths, a combination: asked
+        alone = len(rows) == 1 and sum(bool(drugs(x.name) & drugs(m.name)) for x in meds if not getattr(x, "refill", False)) == 1   # a taper, two strengths, a combination: asked. A refill beside it is no second prescription: /sign refuses the two together
         sure = alone and rows[0]["eye"] == m.eye and product(rows[0]["name"]) == product(m.name) and _kind(rows[0]) == _kind(m) and rows[0]["med_id"] not in stopped \
             and _frequency(_directions(m.sig, m.eye)) and _strength_only(rows[0]["name"], m.name)
         out.append({"line": _line(m, rows[0] if sure else None), "old": rows[0] if sure else None})
@@ -314,7 +314,7 @@ def questions(active: list[dict], changed: list[dict], text: str | None, meds: l
     """What the physician is asked about the list before signing: {"row", "why"}, and "ask" where the signing window needs fewer words than a task (the new directions stand there already). The answer: it stays, or it (or one of its eyes) is stopped."""
     gone = {c["old"]["med_id"] for c in changed if c["old"]}
     out = {q["row"]["med_id"]: {"row": q["row"], "why": f"The plan: \u201c{q['quote']}\u201d"} for q in stops(active, text) if q["row"]["med_id"] not in gone}
-    kept = {r["med_id"] for r in same(active, meds)}
+    kept = {r["med_id"] for r in same(active, [m for m in meds if not getattr(m, "refill", False)])}      # refilled, and prescribed in other words as well: asked
     for r in active:
         by = [c["line"] for c in changed if not c["old"] and drugs(r["name"]) & drugs(c["line"]["name"]) and _same_eye(r["eye"], c["line"]["eye"]) and not _elsewhere(r, c["line"])]
         if by and r["med_id"] not in gone | kept | out.keys():
@@ -526,18 +526,19 @@ def refill_lines(active: list[dict], meds: list) -> tuple[list[dict], list[str]]
     return list({r["med_id"]: r for _, r in found if r}.values()), [label(m) for m, r in found if not r]
 
 
-def refill(conn, user, e, who: str, lines: list[dict], words: list[str], despite: list[str], send, task):
-    """Write the refills a signed visit orders, each a task of the technician like one ordered on the phone (calls.py). words: what was dictated, which alone says how many. despite: warnings the physician went past."""
+def refill(conn, user, e, who: str, lines: list[dict], words: list[str], despite: dict, send, task):
+    """Write the refills a signed visit orders, each a task of the technician like one ordered on the phone (calls.py). words: what was dictated, which alone says how many. despite: {med_id: the warnings about this very line that the physician went past}."""
     said = " ".join(f"“{w}”" for w in dict.fromkeys(words))
     how_many = (f"\nDictated: {said} How many bottles and how long: only what these words say, otherwise ask the physician." if said else "\nHow many bottles and how long was not said: ask the physician.")
     for r in lines:
-        # one is on its way already and not called in yet: a second bottle was not asked for, but these words may say more than the first ones
-        if conn.execute("UPDATE tasks SET detail = concat(detail, %s::text) WHERE patient_id = %s AND kind = 'rx' AND status = 'open' AND refill_of = %s AND refill_off IS NULL AND starts_with(title, 'Refill') RETURNING 1",
-                        (f"\nOrdered again by {who} at the visit of {e['date_of_service']:%b %-d}: call in one refill, not two.{how_many}", e["patient_id"], r["med_id"])).fetchall():
+        past = "".join(f"\nOrdered in spite of: {x}" for x in despite.get(r["med_id"], []))
+        # one is on its way already and not called in yet: a second bottle was not asked for, but these words may say more than the first ones. Joined charts may list a line twice: its words count too
+        if conn.execute("UPDATE tasks SET detail = concat(detail, %s::text) WHERE patient_id = %s AND kind = 'rx' AND status = 'open' AND (refill_of = %s OR title = %s) AND refill_off IS NULL AND starts_with(title, 'Refill') RETURNING 1",
+                        (f"\nOrdered again by {who} at the visit of {e['date_of_service']:%b %-d}: call in one refill, not two.{how_many}{past}", e["patient_id"], r["med_id"], refill_title(r))).fetchall():
             continue
         if send(r) == "sent":
             continue
-        t = task("rx", refill_title(r), r["eye"], "technician", f"REFILL ordered by {who} at the visit of {e['date_of_service']:%b %-d}, exactly as it stands on the medication list.{how_many}" + "".join(f"\nOrdered in spite of: {x}" for x in despite)
+        t = task("rx", refill_title(r), r["eye"], "technician", f"REFILL ordered by {who} at the visit of {e['date_of_service']:%b %-d}, exactly as it stands on the medication list.{how_many}" + past
                  + ("\nAn earlier refill of this line is still to be cancelled at the pharmacy. This one is wanted." if to_cancel(conn, e["patient_id"], label(r)) else "")
                  + "\nElectronic prescribing is not live. Print it for the physician's signature or call it in under the physician's authority; close with the pharmacy and how it was sent.")
         conn.execute("UPDATE tasks SET refill_of = %s WHERE task_id = %s", (r["med_id"], t))
