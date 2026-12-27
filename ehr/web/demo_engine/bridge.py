@@ -244,7 +244,7 @@ class Db:
 
         for pattern, run in (
                 (r"UPDATE tasks SET detail = concat\(detail, %s::text\), due_on .* \(refill_of = %s OR lower\(title\) = lower\(%s\)\)", lambda: self.change([t for t in mine if t["status"] == "open" and (t["refill_of"] == args[2] or t["title"].lower() == args[3].lower()) and not t["refill_off"]], lambda t: {"detail": (t["detail"] or "") + args[0], "due_on": t["due_on"] and min(t["due_on"], self.v["today"])})),
-                (r"SELECT to_char\(created_at, 'FMMon FMDD'\) AS day FROM tasks", lambda: [{"day": f"{t['created_at']:%b} {t['created_at'].day}"} for t in rx if t["status"] == "open" and t["title"].lower() in [x.lower() for x in args[1:3]]][:1]),
+                (r"SELECT to_char\(created_at, 'FMMon FMDD'\) AS day, due_on FROM tasks", lambda: [{"day": f"{t['created_at']:%b} {t['created_at'].day}", "due_on": t.get("due_on")} for t in rx if t["status"] == "open" and t["title"].lower() in [x.lower() for x in args[1:3]]][:1]),
                 (r"UPDATE tasks SET refill_of = %s WHERE task_id", lambda: self.change([t for t in rx if t["task_id"] == args[1]], {"refill_of": args[0]})),
                 (r"UPDATE tasks SET refill_of = %s WHERE refill_of", lambda: self.change([t for t in rx if t["refill_of"] == args[1]], {"refill_of": args[0]})),
                 (r"SELECT title FROM tasks WHERE patient_id = %s AND cancel_at_pharmacy", lambda: [t for t in rx if t["cancel_at_pharmacy"]]),

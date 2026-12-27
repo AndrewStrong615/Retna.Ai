@@ -42,8 +42,15 @@ def test_return_visits_said_in_words():
     assert not set(wrong) - set(KNOWN["returns"])
 
 
+def asked(words: str, *drops) -> bool:
+    """Are these refills, filed exactly as they stand on the list, asked about because the words say other directions?"""
+    filed = [scribe.MedDraft(name=name, eye=eye, sig=sig, refill=True) for name, eye, sig in drops]
+    on_list = {"active": [line(n, *d) for n, d in enumerate(drops, 1)]} if len(drops) > 2 else {}
+    return any(i["blocking"] and i["item_id"].endswith("#refill") for i in review(words, note={"medications": filed}, **on_list)[1]["items"])
+
+
 def test_other_directions_beside_a_refill_are_asked_about():
-    """directions: [the words, are they other directions than the list's?]. Both refills are filed as they stand on the list (app/refill_directions.py)."""
-    filed = [scribe.MedDraft(name="Latanoprost 0.005%", eye="OU", sig="1 drop at bedtime", refill=True), scribe.MedDraft(name="Timolol 0.5%", eye="OD", sig="1 drop twice a day", refill=True)]
-    wrong = [w for w, asks in DATA["directions"] if any(i["blocking"] and i["item_id"].endswith("#refill") for i in review(w, note={"medications": filed})[1]["items"]) != asks]
-    assert not wrong
+    """[the words, are they other directions than the list's?] (app/refill_directions.py)"""
+    lat, tim, bri = ("Latanoprost 0.005%", "OU", "1 drop at bedtime"), ("Timolol 0.5%", "OD", "1 drop twice a day"), ("Brimonidine 0.2%", "OU", "1 drop 3 times a day")
+    assert not [w for w, other in DATA["directions"] if asked(w, lat, tim) != other]
+    assert not {w for w, other in DATA["directions_2"] if asked(w, lat, tim, bri) != other} - set(KNOWN["directions_2"])
