@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -1304,7 +1304,8 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
             "changes": [{"from": med_list.label(c["old"]) if c["old"] else None, "to": med_list.label(c["line"])} for c in plan],
             "questions": [{"med_id": q["row"]["med_id"], "label": med_list.label(q["row"]), "eye": q["row"]["eye"], "why": q.get("ask", q["why"])}
                           for q in asked_meds],
-            "same": [med_list.label(r) for r in med_list.same(active, body.medications) ],   # prescribed again word for word: nothing is sent. Also when it is asked about: the note prescribes it, so the window says so
+            "refills": [med_list.label(r) for r in med_list.refill_lines(active, body.medications)[0]],
+            "same": [med_list.label(r) for r in med_list.same(active, [m for m in body.medications if not m.refill])],   # prescribed again word for word: nothing is sent. Also when it is asked about: the note prescribes it, so the window says so
             "unclear": med_list.unclear(active, _plan_words(body)),
             "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled],
             "not_prescribed": own_words.not_prescribed(body.plan_text, body.medications, active),      # drugs that stand in the plan only: one line, holds nothing up
@@ -1446,7 +1447,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         encounter_id=encounter_id, source_version=draft["version"], working_revision=wd["revision"] if live_wd else None,
         ai=ai, masked=masked, on_file=on_file, findings=body.findings, billing=body.billing, orders=body.orders,
         medications=body.medications, follow_up=body.follow_up, stops=alerts, acks=acks, legacy_ids=legacy,
-        carried=review_protocol.carried(draft["content"]), on_list=active, last=unchanged.on_file(conn, e, masked), told=(pressed := told_mod.of(draft["content"].get("told"), body)))
+        carried=review_protocol.carried(draft["content"]), on_list=active, last=unchanged.on_file(conn, e, masked), again=same_again.on_file(conn, e, masked, body.findings), told=(pressed := told_mod.of(draft["content"].get("told"), body)))
     r = rv["r"]
     if rv["open"]:
         raise HTTPException(422, {"code": "review_required", "problems": review_protocol.problems(rv["open"]),
@@ -1472,6 +1473,14 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     if any(a.stop and a.eye and rows[k]["eye"] not in ("OU", a.eye) for k, a in answers.items()):
         raise HTTPException(422, {"problems": ["an answer names an eye that medication is not for"]})
     stopped = [(rows[k], a.eye if rows[k]["eye"] == "OU" else None) for k, a in answers.items() if a.stop]
+    # "Refill all drops.": lines of the list, word for word. One that is not there as it was shown is never made into a prescription, and what is stopped or changed is not refilled as well.
+    refills, unknown = med_list.refill_lines(active, body.medications)
+    ends = {str(k) for k, a in answers.items() if a.stop} | {str(c["old"]["med_id"]) for c in med_plan if c["old"]}
+    if unknown:
+        raise HTTPException(409, {"code": "medication_list_changed", "message": f"Not on the medication list any more as it stood here, so nothing was signed: refill of {'; '.join(unknown)}. Take it off the note, or prescribe it."})
+    if both := [med_list.label(r) for r in refills if str(r["med_id"]) in ends]:
+        raise HTTPException(422, {"problems": [f"{'; '.join(both)}: refilled in the note, and stopped or changed as well. Take one of the two off."]})
+    despite = {r["med_id"]: calls.gone_past(lists, r, e["dob"], e["date_of_service"], masked, stop_acked.values()) for r in refills}
     unanswered = [q for q in asked_meds if q["row"]["med_id"] not in answers]
     unclear = [] if body.medication_list and body.medication_list.unclear_settled else med_list.unclear(active, _plan_words(body.findings))
 
@@ -1573,6 +1582,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                      "the patient (reaction history) before the prescription leaves the clinic; close with what was found.")
     med_list.apply(conn, user, pid, encounter_id, med_plan, stopped, lambda line: _send_rx(user, line),
                    lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
+    med_list.refill(conn, user, e, conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"], refills, same_again.words_for_refills(masked, body.findings),
+                    despite, lambda line: _send_rx(user, line), lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
     for q in unanswered:   # it may be stopped or replaced and nobody said whether it is: visible, never silent
         _task(conn, pid, encounter_id, "clinical", f"Medication list: is it stopped? {med_list.label(q['row'])}", q["row"]["eye"], "technician",
               detail=f"{q['why']} It is still on the patient's list, and nobody said at signing. Ask the physician; if it is stopped, press Stop on the chart. Close with the answer.")
@@ -1876,8 +1887,8 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     key = (task_id, user["role"], user["role"])
     # the study before the task, as removing a page does: a report cannot disappear while its referral is being closed
     conn.execute("SELECT 1 FROM imaging_studies WHERE study_id = (SELECT report_study_id FROM tasks WHERE task_id = %s) FOR SHARE", (task_id,))
-    # a call or its refill: the chart first, as a doctor's answer, a cancelled booking and /sign do
-    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM tasks WHERE task_id = %s AND call_id IS NOT NULL) FOR NO KEY UPDATE", (task_id,))
+    # a call or a refill: the chart first, as a doctor's answer, a cancelled booking and /sign do
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM tasks WHERE task_id = %s AND (call_id IS NOT NULL OR refill_of IS NOT NULL)) FOR NO KEY UPDATE", (task_id,))
     if body.outcome == "waiting":
         t = conn.execute("UPDATE tasks SET due_on = %s, detail = concat_ws(E'\n', detail, concat(current_date, ' ', (SELECT "
                          "full_name FROM users WHERE user_id = %s), ': ', %s::text)) " + mine,
@@ -1916,7 +1927,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical", "letter")
     title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
              {"done": "Read the result" if body.result_to_read else None, "not-done": "Not done"} if t["kind"] == "order" else
-             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") else {}).get(body.outcome)
+             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") or t["kind"] == "call" and not t["call_id"] else {}).get(body.outcome)
     if not waiting and t["kind"] == "clinical" and "Medication list:" in t["title"]:
         background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]] if t["encounter_id"] else ())   # a printed page says "ask us"
     if t["report_study_id"]:
@@ -1933,7 +1944,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
                            (user["sub"], t["encounter_id"])).fetchone()
         _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"{title}: {plan_lines.RESULT.sub('', t['title']) if title == 'Read the result' else t['title']}", t["eye"], "provider",
               detail=f"{said} ({f'put on hold until {body.check_on}' if waiting else 'closed'} by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
-                     ")\nDecide whether the patient needs something else.", urgent=t["urgent"])
+                     ")\nDecide whether the patient needs something else." + (f"\nThe patient does not know yet: {t['detail'].split(chr(10) + 'Number:')[0]}" if t["news"] else ""), urgent=t["urgent"])
     return t
 
 

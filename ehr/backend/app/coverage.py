@@ -319,7 +319,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     """(kind, field, message) for every instruction or abnormal finding the physician spoke that the note does not hold.
     The keyword arguments replace the draft's own lists with the ones being signed. flagged: messages already asking the
     physician about something (a blocking item that names it is enough; it is not asked twice)."""
-    from . import coverage_more, left_out, normal_exam, said_findings, test_results, unchanged           # here, not at the top: they read this module's word lists
+    from . import coverage_more, left_out, normal_exam, said_findings, same_again, test_results, unchanged           # here, not at the top: they read this module's word lists
     findings = findings or result.findings
     medications = result.medications if medications is None else medications
     orders = result.orders if orders is None else orders
@@ -515,5 +515,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     # "exam unchanged from last visit": the last signed findings are offered there, and filed only by a press
     items += unchanged.questions(text, findings)
     items += coverage_more.injections(text, findings, filed, orders, asked, items)
+    # "refill all drops", "same plan as last time": what it stands for is written elsewhere (review_protocol.py shows it)
+    items += same_again.questions(text, findings, result.follow_up if follow_up is ... else follow_up)
     # last: a treatment given today or a drug with its own dosing that is in no entry and in no question by now
     return items + left_out.questions(text, orders, billing or result.billing, " ; ".join(typed), findings.plan_text or "", filed["meds"], asked, items)

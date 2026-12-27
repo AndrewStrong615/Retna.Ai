@@ -12,7 +12,8 @@ import os
 import re
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, model_serializer, model_validator, PrivateAttr, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 
 from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, order_eye, plan_lines, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
 
@@ -134,6 +135,15 @@ class MedDraft(BaseModel):
     name: str
     eye: Literal["OD", "OS", "OU", "NA"]
     sig: str
+    refill: SkipJsonSchema[bool] = False        # a line of the patient's list, word for word, to be refilled (same_again.py). A person's press sets it; the AI's schema does not name it
+
+    @model_serializer(mode="wrap")
+    def _said_only_when_set(self, dump):
+        """Every other line looks as it always did: in a stored draft, in a signed note and in a comparison of the two."""
+        out = dump(self)
+        if not self.refill:
+            out.pop("refill", None)
+        return out
 
 
 class ScribeResult(BaseModel):
@@ -430,6 +440,7 @@ def _claude(text, baseline):
         raise ScribeError("invalid_output", f"AI reply had no structured result (stop_reason={response.stop_reason})", True)
     out = response.parsed_output
     out.review = [i.model_copy(update={"code": None}) for i in out.review]      # the codes are this software's: a question that carried one of ours was dropped as ours
+    out.medications = [m.model_copy(update={"refill": False}) for m in out.medications]      # a refill is a person's press
     out._served_by = response.model   # with a server-side fallback this can differ from MODEL; stored with the draft
     return out
 

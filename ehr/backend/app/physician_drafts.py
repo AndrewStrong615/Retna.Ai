@@ -18,7 +18,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, deid, drug_check, review_protocol, scribe, told as told_mod, unchanged
+from . import audit, auth, deid, drug_check, review_protocol, same_again, scribe, told as told_mod, unchanged
 from .main import app, conn_for
 from .treatments import Detail
 
@@ -103,7 +103,7 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
         masked=masked, on_file=on_file, findings=c.findings, billing=c.billing, orders=c.orders,
         medications=c.medications, follow_up=c.follow_up, stops=alerts,
         acks=[(d["item_id"], d["fingerprint"]) for d in decisions if d["decision"] in ("confirm", "correct")],
-        carried=review_protocol.carried(ai_row["content"]), on_list=lists["medications"], last=unchanged.on_file(conn, e, masked), told=told_mod.of(ai_row["content"].get("told"), c))
+        carried=review_protocol.carried(ai_row["content"]), on_list=lists["medications"], last=unchanged.on_file(conn, e, masked), again=same_again.on_file(conn, e, masked, c.findings), told=told_mod.of(ai_row["content"].get("told"), c))
     present = {i["item_id"] for i in rv["items"]}
     out = []
     for d in decisions:

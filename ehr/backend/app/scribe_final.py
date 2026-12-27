@@ -135,6 +135,7 @@ def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str
         orders = [o for o in orders if not told_mod.is_told(pressed, "orders", o)]
         follow_up = None if told_mod.is_told(pressed, "follow_up", follow_up) else follow_up
     # medications
+    medications = [m for m in medications if not m.refill]      # a refill repeats a line of the patient's list: it is compared with that list (main.sign), not with the dictation
     same = _unchanged_meds(medications, ai.medications)
     named = own_words.eyes_of_the_visit(transcript)
     for i in _fields_unchanged(sr.medication_issues(medications, transcript), same, "medications"):

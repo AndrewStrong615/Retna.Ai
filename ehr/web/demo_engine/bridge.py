@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, over_time, physician_drafts, problem_list, recap, said_risks, scribe, signing, unchanged  # noqa: E402
+from app import additions, audit, calls, cds, charges, coding, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, over_time, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -113,20 +113,26 @@ class Signable(Exception):
     """/sign reached its first write: nothing it checks is left."""
 
 
+TASK = dict.fromkeys(("encounter_id", "eye", "due_on", "detail", "resolution", "done_at", "done_by", "call_id", "refill_of", "refill_off", "news")) | {"urgent": False, "cancel_at_pharmacy": False}
 COLUMNS = dict.fromkeys((*scribe.Exam.model_fields, "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time"))      # of clinical_findings: a box nobody has filled in is there, and empty
 
 
 class Db:
     def __init__(self, visit: dict):
+        self.moment = dt.datetime.now(dt.timezone.utc)      # as in the server's database: everything of one request happens at one moment
         self.v, self.writes, self.unknown = visit, [], None
         if "medications" in visit:      # a line typed in on the chart belongs to no visit
             visit["medications"] = [{"encounter_id": None, **m} for m in visit["medications"]]
+        if "tasks" in visit:
+            visit["tasks"] = [{**TASK, **t} for t in visit["tasks"]]
 
     def execute(self, query, args=()):
         q = " ".join(query.split()) if isinstance(query, str) else ""
         v, ai, wd = self.v, self.v.get("ai_draft"), self.v.get("working")
         if not q:                                  # the only query that is put together from parts: the findings, when every check has passed
             raise Signable
+        if (rows := self._refills(q, args)) is not None:
+            return _Rows(rows)
         if q.startswith("INSERT INTO "):
             return _Rows([self._insert(q, args)])
         if q.startswith("UPDATE "):
@@ -138,7 +144,6 @@ class Db:
                 (r"SELECT (va_sc_od, [\w, ]*) FROM clinical_findings ", lambda: [{k: v["findings"].get(k) for k in q[7:].partition(" FROM")[0].split(", ")}] if v.get("findings") else []),
                 (r"SELECT \* FROM medications .* ORDER BY encounter_id IS NOT NULL", lambda: sorted(v["medications"], key=lambda m: m["encounter_id"] is not None)),
                 (r"SELECT \* FROM (allergies|medications|problems) ", lambda: v[m[1]]),
-                (r"SELECT \* FROM tasks .* call_id IS NOT NULL ", list),      # refills ordered on the phone (calls.py): the demo has no calls
                 (r"SELECT status, due_on, detail FROM tasks ", lambda: [t for t in v["tasks"] if t["kind"] == "rx" and t["encounter_id"] == args[1] and t["title"] in args[2]]),
                 (r"SELECT 1 FROM tasks .* strpos", lambda: [t for t in v["tasks"] if t["kind"] == "rx" and t["title"] == args[1] and args[2] in (t["detail"] or "")
                                                              and t["created_at"] > dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=90)]),
@@ -227,6 +232,55 @@ class Db:
             if re.match(pattern, q):
                 return rows()
 
+    def _refills(self, q, args):
+        """The tasks about refills (med_list.py): ordered at a visit, stopped since, what the pharmacy and the patient must hear. No calls in the demo."""
+        rx = sorted((t for t in self.v.get("tasks", ()) if t["kind"] == "rx"), key=lambda t: (t["created_at"], t["title"]))
+        mine, off = [t for t in rx if t["title"].startswith("Refill")], med_list.AT_PHARMACY
+        lately = lambda t, days: (t["done_at"] or dt.datetime.now(dt.timezone.utc)) > dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)      # noqa: E731
+        closed = {"status": "cancelled", "done_at": dt.datetime.now(dt.timezone.utc)}
+
+        def news(row):                             # the one task of the front desk; the patient's number stands on the chart
+            return self.task(patient_id=row["p"], title=row["t"], kind="call", role="frontdesk", due_on=self.v["today"], urgent=row["u"], detail=f"{row['d']}\nNumber: {self.v['patient'].get('phone') or 'none on the chart'}", news=row["n"])
+
+        for pattern, run in (
+                (r"UPDATE tasks SET detail = concat\(detail, %s::text\), due_on .* \(refill_of = %s OR lower\(title\) = lower\(%s\)\)", lambda: self.change([t for t in mine if t["status"] == "open" and (t["refill_of"] == args[2] or t["title"].lower() == args[3].lower()) and not t["refill_off"]], lambda t: {"detail": (t["detail"] or "") + args[0], "due_on": t["due_on"] and min(t["due_on"], self.v["today"])})),
+                (r"SELECT to_char\(created_at, 'FMMon FMDD'\) AS day, due_on FROM tasks", lambda: [{"day": f"{t['created_at']:%b} {t['created_at'].day}", "due_on": t.get("due_on")} for t in rx if t["status"] == "open" and t["title"].lower() in [x.lower() for x in args[1:3]]][:1]),
+                (r"UPDATE tasks SET refill_of = %s WHERE task_id", lambda: self.change([t for t in rx if t["task_id"] == args[1]], {"refill_of": args[0]})),
+                (r"UPDATE tasks SET refill_of = %s WHERE refill_of", lambda: self.change([t for t in rx if t["refill_of"] == args[1]], {"refill_of": args[0]})),
+                (r"SELECT title FROM tasks WHERE patient_id = %s AND cancel_at_pharmacy", lambda: [t for t in rx if t["cancel_at_pharmacy"]]),
+                (r"SELECT task_id, title FROM tasks WHERE patient_id = %s AND cancel_at_pharmacy", lambda: [t for t in rx if t["cancel_at_pharmacy"]]),
+                (r"SELECT \* FROM tasks .* starts_with\(title, 'Refill'\) AND \(refill_of = %s OR title", lambda: [t for t in mine if (t["refill_of"] == args[1] or t["title"] == args[2]) and (t["status"] == "open" or t["status"] == "done" and not t["refill_off"] and lately(t, 90))]),
+                (r"UPDATE tasks SET refill_off = %s, cancel_at_pharmacy = %s WHERE task_id = ANY", lambda: self.change([t for t in rx if t["task_id"] in args[2]], {"refill_off": args[0], "cancel_at_pharmacy": args[1]})),
+                (r"UPDATE tasks SET refill_off = %s, cancel_at_pharmacy = cancel_at_pharmacy OR", lambda: self.change([t for t in rx if t["refill_of"] and t["refill_off"] in args[3]], lambda t: {"refill_off": args[0], "cancel_at_pharmacy": t["cancel_at_pharmacy"] or t["refill_off"].startswith(off)})),
+                (r"UPDATE tasks SET status = 'cancelled', .* refill_off = %s, cancel_at_pharmacy = due_on IS NOT NULL", lambda: self.change([t for t in rx if t["task_id"] == args[3]], lambda t: {**closed, "done_by": args[0], "resolution": args[1], "refill_off": args[2], "cancel_at_pharmacy": bool(t["due_on"])})),
+                (r"UPDATE tasks SET cancel_at_pharmacy = false WHERE task_id = ANY", lambda: self.change([t for t in rx if t["task_id"] in args[0]], {"cancel_at_pharmacy": False})),
+                (r"UPDATE tasks SET status = 'cancelled', done_at = now\(\), done_by = %s, resolution = 'the refills have changed'", lambda: self.change([t for t in self.v["tasks"] if t["task_id"] in args[1]], {**closed, "done_by": args[0], "resolution": "the refills have changed"})),
+                (r"SELECT task_id, news, title, detail FROM tasks", lambda: [t for t in self.v["tasks"] if t["news"] and t["status"] == "open"]),
+                (r"SELECT news FROM tasks WHERE status = 'done'", lambda: sorted((t for t in self.v["tasks"] if t["news"] and t["status"] == "done" and set(args[0]) & t["news"].keys()), key=lambda t: t["done_at"])),
+                (r"SELECT task_id, call_id, title, status, refill_off", lambda: [{**t, "day": f"{t['created_at']:%b} {t['created_at'].day}"} for t in mine if t["refill_of"] and (lately(t, 14) or t["task_id"] in args[1])]),
+                (r"SELECT \*, to_char\(created_at, 'FMMon FMDD, FMHH12:MI AM'\) AS day FROM tasks", lambda: [{**t, "day": f"{t['created_at']:%b} {t['created_at'].day}, {t['created_at'].hour % 12 or 12}:{t['created_at']:%M %p}"} for t in mine if t["refill_of"] and (
+                    t["cancel_at_pharmacy"] or t["status"] in ("open", "done") and (not t["refill_off"] or t["refill_off"].startswith(off)) and lately(t, 90))]),
+                (r"SELECT \* FROM tasks .* status = 'open' AND starts_with\(title, %s\)", lambda: [t for t in rx if t["status"] == "open" and t["title"].startswith(args[1])]),
+                (r"INSERT INTO tasks .* 'rx', %s, %s, 'technician'", lambda: [self.task(kind="rx", role="technician", **dict(zip(("patient_id", "title", "eye", "detail", "call_id", "refill_of"), args)))]),
+                (r"INSERT INTO tasks .* 'call', ", lambda: [news(args)])):
+            if re.match(pattern, q):
+                return run()
+        return None
+
+    def task(self, **row):
+        """A task made here and stored by lib/demo.ts as it stands."""
+        row = {**TASK, "task_id": str(uuid.uuid4()), "status": "open", "created_at": self.moment, **row}
+        self.v["tasks"] = [*self.v["tasks"], row]
+        self.writes.append(["tasks", row])
+        return row
+
+    def change(self, tasks, new):
+        for t in tasks:
+            what = new(t) if callable(new) else new
+            t |= what
+            self.writes.append(["tasks", {"task_id": t["task_id"], **what}])
+        return tasks
+
     def _insert(self, q, args):
         table, cols, values = re.match(r"INSERT INTO (\w+) \((.*?)\) VALUES \((.*)\)(?: RETURNING .*)?$", q).groups()
         ids = {"notes": "note_id", "physician_drafts": "draft_id", "medications": "med_id"}
@@ -244,8 +298,6 @@ class Db:
     def _update(self, q, args):
         """med_list.stop(): a line leaves the list; its prescription nobody has called in is not needed any more, one on hold says so."""
         v = self.v
-        if q.startswith(("UPDATE tasks SET refill_o", "UPDATE tasks SET cancel_at_pharmacy")):      # refills ordered on the phone (calls.py): the demo has no calls
-            return []
         if q.startswith("UPDATE medications SET status = 'stopped'"):
             by, why, visit, new, mistake, med = args
             rows = [m for m in v["medications"] if m["med_id"] == med]
@@ -277,7 +329,7 @@ def _typed(x, key=""):
             return dt.datetime.fromisoformat(x)
         if key in ("today", "dob", "date_of_service") or key.endswith(("_on", "_day")):
             return dt.date.fromisoformat(x)
-        if key in ("med_id", "recall_id"):
+        if key in ("med_id", "recall_id", "refill_of"):
             return uuid.UUID(x)
     return x
 
@@ -288,6 +340,8 @@ imaging.sweep = lambda conn: None
 letters.wanted = lambda *a: []
 main._glasses = lambda *a: None
 unchanged.history = lambda conn, e, audit: (conn.v["exams"], conn.v["given"], {str(x["on"]) for x in conn.v["exams"]})      # the earlier signed visits, as lib/demo.ts keeps them
+same_again.last_visit = lambda conn, e, audit: next((same_again.visit(x["on"], x["provider"], True, x["note"] or {}, x["amended"]) for x in conn.v["exams"]), None)
+same_again.ordered = lambda conn, pid: same_again.by_line({**t, "day": f"{t['created_at']:%b} {t['created_at'].day}"} for t in conn.v["tasks"] if t["status"] == "open" and t["kind"] == "rx" and not t["refill_off"] and (t["refill_of"] and t["title"].startswith("Refill") or t["title"].startswith("Prescription not sent")))
 join_charts.mixed_up = lambda *a: None                    # one patient, one chart
 join_charts.others = lambda *a: []
 db.today = lambda conn: conn.v["today"]
@@ -314,6 +368,8 @@ def _sign(conn, visit, body, user):
     ai = x["ai"].billing
     tasks, pid = [], x["pid"]
     med_list.apply(conn, user, pid, visit, x["med_plan"], x["stopped"], lambda line: main._send_rx(user, line), lambda *t: tasks.append(t))
+    refill = lambda kind, title, eye, role, detail: conn.task(patient_id=pid, encounter_id=visit, kind=kind, title=title, eye=eye, role=role, detail=detail)["task_id"]      # noqa: E731
+    med_list.refill(conn, user, x["e"], "Dr. Demo Provider", x["refills"], same_again.words_for_refills(x["masked"], f), x["despite"], lambda line: main._send_rx(user, line), refill)
     problems, confirmed, on_list = [], [], x["lists"]["problems"]           # as main.sign does with each diagnosis
     for d in b.icd10_codes:
         add, old = problem_list.step(on_list, d.code, d.eye)
@@ -341,6 +397,16 @@ def _stop(conn, visit, body, user):
     tasks = []
     med_list.tell_pharmacy(med_list.stop(conn, user, conn.v["medications"][0]["med_id"], body.get("reason")), lambda *t: tasks.append(t))
     return tasks
+
+
+def _refill_closed(conn, visit, body, user):
+    """The staff closed a task about a refill: main.task_done."""
+    t = next(t for t in conn.v["tasks"] if t["task_id"] == body["task_id"])
+    if t["title"].startswith(med_list.NOT_WANTED):
+        med_list.pharmacy_heard(conn, t)
+    if t["title"].startswith("Refill") and t["status"] == "cancelled":
+        conn.change([t], {"refill_off": calls.NOT_ORDERED})
+        med_list.refill_news(conn, user, t["patient_id"])
 
 
 def _met(conn, lists):
@@ -387,6 +453,7 @@ CALLS = {
     "look-up": (look_up.Ask, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"]}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
     "over-time": (dict, lambda conn, e, b, u: over_time.build(conn.v["chart"], db.today(conn))),
     "stop-med": (dict, _stop),
+    "refill-closed": (dict, _refill_closed),
     "filled": (dict, _filled),
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
     "codes": (dict, _codes),

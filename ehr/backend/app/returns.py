@@ -26,6 +26,7 @@ def _digits(text: str | None) -> str:
                lambda m: str(int(scribe_review.WORDNUM[m[1].lower()]) + int(scribe_review.WORDNUM[m[2].lower()])), text or "", flags=re.IGNORECASE)
     t = re.sub(r"\bin an? (?=(?:week|month|year)\b)", "in 1 ", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?!half\b)([a-z]+)(?=[ -](?:day|week|month|year)s?\b)", lambda m: scribe_review.WORDNUM.get(m[1].lower(), m[1]), t, flags=re.IGNORECASE)
+    t = re.sub(r"\ban? (?=(?:week|month|year) from (?:now|today)\b)", "1 ", t, flags=re.IGNORECASE)
     return re.sub(r"(\d)-(?=(?:day|week|month|year))", r"\1 ", t, flags=re.IGNORECASE)
 
 
@@ -87,6 +88,7 @@ _VISIT = re.compile(_RETURN + r"|\bsee(?:s me)? in\b|\b(?:visit|appointment|chec
 _IN_FIELD = re.compile(r"\b(?:dfe|hvf|vf|oct|iop|pressure|exam|check|fields?|photos?)\b", re.IGNORECASE)      # in the follow-up field these are visits too
 _THEN = re.compile(r"\s*(?:(?:and|then|again|also) )*(?:(?:at|in|every) )?\d", re.IGNORECASE)        # "..., then 3 months", "... and in 6 months"
 # "next year" is loosely said of tests too: only next to plain words for coming back, or right after a visit ("and again next month")
+_THEN_LATER = re.compile(rf"\s*{_N_UNIT} later\s*[.;]?\s*$", re.IGNORECASE)          # "Post op 1 week and then 1 month later."
 _NEXT = re.compile(r"\b(?:return|come (?:in|back)|follow[- ]?up|see (?:me|you|her|him|them)|(?<!call you )(?<!call us )back)\b.*\bnext (week|month|year)\b", re.IGNORECASE)
 _THEN_NEXT = re.compile(r"\s*(?:(?:and|then|again|also) )*next (week|month|year)\b", re.IGNORECASE)
 _NOT_A_VISIT = re.compile(r"\b(?:last|previous(?:ly)?|history|was|were|had|came|missed|no|not|never|without|instead of|rather than|son|daughter|mother|father|brother|sister|"
@@ -103,6 +105,11 @@ _THEN_REFER = re.compile(r"(?:\A|(?<=\. ))(?:return|come back|rtc|follow up) (to
 _PER = {"d": 1, "w": 7, "m": 30, "y": 365}
 
 
+# "Cut the interval from 12 weeks to 8 weeks", "we went 8 weeks last time": the old interval is no visit
+_WAS = re.compile(rf"\b((?:cut|shorten|reduce|decrease|tighten|extend|lengthen|increase|stretch|widen|push|move|change|go)\b[^.;,\n\d]{{0,40}}?)\bfrom (?:about |every )?{_N_UNIT}(?= (?:out |down |up )?to (?:about |every )?\d)"
+                  rf"|\b(?:we|she|he|they) (?:went|waited|did|made it) (?:about )?{_N_UNIT}(?= (?:last (?:time|visit)|before)\b)", re.IGNORECASE)
+
+
 def corrected(text: str | None) -> bool:
     """Does a spoken correction replace one interval by another here?"""
     return bool(_CORRECTED.search(_digits(text)))
@@ -110,7 +117,7 @@ def corrected(text: str | None) -> bool:
 
 def settled(text: str | None) -> str:
     """The words with spoken numbers as digits and without the intervals a correction replaced: '6 weeks, sorry, 8 weeks' -> '8 weeks'."""
-    return _CORRECTED.sub(lambda m: m["why"] and m["why"].strip() + " " or "", _digits(text))
+    return _CORRECTED.sub(lambda m: m["why"] and m["why"].strip() + " " or "", _WAS.sub(lambda m: f"{m[1] or ''} ", _digits(text)))
 
 
 def same_visit(a: int, b: int) -> bool:
@@ -142,12 +149,13 @@ def _named_visits(text: str | None, field: bool) -> list[int]:      # kept: a di
     for sentence in re.split(r"(?<=[.;\n?])", t):
         if not re.match(r"\s*(?:and )?then\b", sentence, re.IGNORECASE):       # "Return in 1 week. Then again in 6 months."
             going = going if out and going and ended == ";" else 0
-        ended, unsure = sentence[-1:], False
+        ended, unsure, earlier = sentence[-1:], False, None
         for part in re.split(r",|\bthen\b|\b(?=and\b)|\bbut\b|(?<!or )\bso\b", sentence, flags=re.IGNORECASE):
             cond = _IF.search(part)
             before_if, part = unsure, part[:cond.start()] if cond else part
             unsure = unsure or bool(cond)
-            m, visit = _UNIT.search(part), _VISIT.search(part) or field and _IN_FIELD.search(part)
+            m, visit = _UNIT.search(part), _VISIT.search(part) or field and _IN_FIELD.search(part) or earlier and _THEN_LATER.match(part)
+            earlier = earlier or m and not cond and not _NO_INTERVAL.search(part)
             if _NOT_A_VISIT.search(part[:m.start()] if m else part) or _ELSEWHERE.search(part):
                 continue
             if not m:
@@ -188,9 +196,55 @@ _PHONE = re.compile(r"(?:^|(?<=[.;,\n:]))\s*(?:(?:plan|we|i|i'll|we'll|will|plea
                     rf"(?:{_NEWS} {_IN}|{_IN} {_NEWS})(?=\s*(?:[.;,\n]|$|and\b|then\b))", re.IGNORECASE)
 
 
+# "Extend by two weeks", "a month longer", "same interval plus two weeks": more or less than last time, no visit in two weeks. Which one it is then is asked (same_again.py)
+_MORE = r"(?:longer|more(?! or less)|further|sooner|earlier|shorter|less|later(?= than\b))"
+_RELATIVE = re.compile(r"\b(?:extend|lengthen|stretch|increase|widen|shorten|reduce|decrease|push|cut|tighten|space|add|bump)\b(?: (?:out|up|her|him|them|it|the|his|their|next|return|treatment|injection|visits?|follow[- ]?up|interval|spacing|time|by|about|another|an additional|an extra))* "
+                       + _N_UNIT + r"(?: (?:to|onto) (?:the |her |his )?(?:interval|follow[- ]?up|spacing))?|\b(?:interval|follow[- ]?up|same|usual|time)(?: \w+)? (?:plus|minus|and|or)? ?" + _N_UNIT + rf" {_MORE}\b|\b(?:interval|follow[- ]?up|same|usual) (?:plus|minus) " + _N_UNIT
+                       + rf"|\b(?:go|out|see (?:her|him|them|you)|back|return|come back|plan|same|and|by|just|about)(?: (?:back|out|about))* " + _N_UNIT + rf" {_MORE}\b(?! (?:of|if|for|on|drops?))|\b(?:go|back|move) (?:up|out|down|back|off) by " + _N_UNIT + r"|\A\W*(?:about )?" + _N_UNIT + rf" {_MORE}\b(?: than (?:last time|before))?\W*\Z", re.IGNORECASE)
+_NO_INTERVAL = re.compile(r"\b(?:taper\w*|steroids?|antibiotics?|course|shield|patch\w*|work|leave|sutures?|incision|drops?|ointment|dose|dosage|pressure|iop|exposure|screen|contacts?|lens(?:es)?|compress\w*)\b", re.IGNORECASE)
+
+
+def _said_as_more(text: str) -> str:
+    text = re.sub(r"\b(\d+|an?|one|two|three|four|five|six|eight|ten|twelve|few|couple of) (?:more|extra|additional) (?=(?:day|week|month|year))", r"\1 ", text.replace(", ", " "), flags=re.IGNORECASE)
+    return _digits(re.sub(r"\b(?:an?|another) (?=(?:week|month|year)\b)", "1 ", text, flags=re.IGNORECASE))
+
+
+_THAN = re.compile(_N_UNIT + r" (?:longer|sooner|earlier|shorter|later) than (?:last|before|usual|the last|normal|planned)\b", re.IGNORECASE)
+_VERB = re.compile(r"(?:extend|lengthen|stretch|increase|widen|shorten|reduce|decrease|push|cut|tighten|space|add|bump)\b", re.IGNORECASE)
+_AN_AMOUNT = re.compile(rf"\b(?:by|another|an additional|an extra)\b|{_MORE}\b|\b(?:to|onto) (?:the |her |his )?(?:interval|follow[- ]?up|spacing)\b", re.IGNORECASE)
+
+
+def _amounts(part: str):
+    """The places where a part of a sentence changes the interval of last time by an amount, in its own words (_said_as_more)."""
+    if _NO_INTERVAL.search(part):
+        return
+    for m in [*_RELATIVE.finditer(part), *_THAN.finditer(part)]:
+        if _VERB.match(m[0]) and not _AN_AMOUNT.search(m[0]):        # "Extend her 10 weeks", "push out 6 months", "add a 1 month follow-up" name the interval itself; "extend 2 weeks" does not
+            n = _UNIT.search(m[0])
+            if n and _days(n[0]) > (62 if "month" in n[0].lower() else 28) or re.match(r"add\b", m[0], re.IGNORECASE) and re.match(r"\s*(?:follow|f/?u|return|visit|recheck|appointment|check)", part[m.end():], re.IGNORECASE):
+                continue
+        yield m
+
+
+def relative(part: str) -> bool:
+    """Does this part of a sentence change the interval of last time by an amount, instead of naming one?"""
+    return any(_amounts(_said_as_more(part)))
+
+
+def _without_relative(text: str | None) -> str:
+    out = []
+    for x in re.split(r"([.;,\n]|\b(?:and|then)\b)", text or ""):
+        said = _said_as_more(x)
+        for m in sorted(_amounts(said), key=lambda m: -m.start()):       # "Extend by 2 weeks to 10 weeks": "Extend to 10 weeks"
+            said, x = f"{said[:m.start()]} {(v := _VERB.match(m[0])) and v[0] or ''} {said[m.end():]}", ""
+        out.append(x or said)
+    return "".join(out)
+
+
 def _booked(follow_up: str | None, plan: str | None) -> list[int]:
     day0 = dt.date(2000, 1, 1)
-    plan = _PHONE.sub(" ", plan or "")
+    follow_up, plan = (_without_relative(x) for x in (follow_up, plan))
+    plan = _PHONE.sub(" ", plan)
     said = f"{follow_up or ''}\n{plan or ''}"
     mine = recall_due(spoken_interval(follow_up), day0)
     if scribe_review.AS_NEEDED.fullmatch(follow_up or "") and not scribe_review.names_a_visit(plan or ""):      # "only if it comes back": the plan's "should clear in 2 weeks" is no visit; any other interval may be

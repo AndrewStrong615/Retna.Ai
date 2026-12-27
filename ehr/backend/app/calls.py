@@ -236,6 +236,9 @@ def _reason(message: str) -> str:
     return m[1].lower() if m else message.partition(": ")[2].split(" (said today")[0]
 
 
+DESPITE = "Ordered in spite of: "
+
+
 def _against(conn, t: dict) -> str | None:
     """What the chart says NOW against this refill (its task) that no doctor had before them when they ordered it."""
     m = conn.execute("SELECT m.*, p.dob FROM medications m, patients p WHERE m.med_id = %s AND p.patient_id = %s", (t["refill_of"], t["patient_id"])).fetchone()
@@ -243,7 +246,14 @@ def _against(conn, t: dict) -> str | None:
              for n, on in (("allergies", "removed_at IS NULL"), ("problems", "status = 'active'"), ("medications", "status = 'active'"))}
     known = {_reason(x) for a in conn.execute("SELECT w.refills FROM call_answers w JOIN patient_calls c USING (call_id, clinic_id) WHERE c.patient_id = %s AND w.answered_at >= %s", (t["patient_id"], t["created_at"])).fetchall()
              for r in a["refills"] if r["med_id"] == str(t["refill_of"]) or r["line"] == med_list.refilled(t) for x in r["despite"]}
+    known |= {_reason(x.removeprefix(DESPITE)) for x in (t["detail"] or "").splitlines() if x.startswith(DESPITE)}      # ordered at a visit (med_list.refill): what the physician confirmed there
     return " ".join(a["message"] for a in (_alerts(lists, m, m["dob"], db.today(conn), "") if m else []) if a["severity"] == "stop" and _reason(a["message"]) not in known) or None
+
+
+def gone_past(lists: dict, m: dict, born, today, said: str, accepted) -> list[str]:
+    """What a label says against one more bottle of this line, of all the warnings (messages) that the physician went past at signing: a refill of latanoprost has nothing to do with the one about timolol."""
+    known = {_reason(x) for x in accepted}
+    return [a["message"] for a in _alerts(lists, m, born, today, said) if a["severity"] == "stop" and _reason(a["message"]) in known]
 
 
 def wait(conn, tasks: list[dict]) -> None:

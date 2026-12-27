@@ -470,7 +470,7 @@ def compose(conn, letter) -> dict:
                 ("Assessment", [say(f.get("assessment_text"))]),
                 ("Plan", [say(f.get("plan_text"))]),
                 ("Treatment at this visit", [t["name"] + of_eye(t["eye"]) + (f": {t['drug']}" if t["drug"] else "") for t in given]),
-                ("Prescribed at this visit", [m["name"] + of_eye(m["eye"]) + (f": {say(m['sig'])}" if m["sig"] else "") for m in c.get("medications") or []]),
+                ("Prescribed at this visit", [("Refill of " if m.get("refill") else "") + m["name"] + of_eye(m["eye"]) + (f": {say(m['sig'])}" if m["sig"] else "") for m in c.get("medications") or []]),
                 ("Stopped at this visit", [m["was"] + of_eye(m["eye"]) for m in listed.get("stopped") or []]),
                 ("Next visit", [x for x in [say(c.get("follow_up"))] if x not in say(f.get("plan_text"))]),
                 ("Vision and eye pressure", [f"{label}: {v}" for label, v in (("Vision without correction", pair("va_sc")), ("Vision with correction", pair("va_cc")), ("Eye pressure", pair("iop", " mmHg"))) if v]),

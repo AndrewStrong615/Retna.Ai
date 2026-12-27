@@ -509,6 +509,7 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
 // ---- an instruction ("Order an OCT of the nerve, both eyes"): one plain sentence without "Chart"; nothing is done by it
 { const say = (t, s, eye) => { const d = doing(t); eq(d && [d.say, d.eye], s && [s, eye], t); };
   for (const [t, s, eye] of [
+    ['refill all drops', 'Refill all drops.', 'none'], ['can you refill all of her drops?', 'Refill all of her drops.', 'none'], ['same plan as last time', 'Same plan as last time.', 'none'], ['same plan as last time?', null], ['same tests as last time', 'Same tests as last time.', 'none'], ['same plan', null], ['refill all drops except timolol', 'Refill all drops except timolol.', 'none'], ['refill all drops was sent', null],
     ['draft a letter to his PCP', 'Letter to his PCP.', 'none'], ['order an OCT nerve both eyes', 'Order an OCT nerve both eyes.', 'said'], ['refill latanoprost', 'Refill latanoprost.', 'ask'], ['book him in 7 weeks', 'Return in 7 weeks.', 'none'],
     ['start brimonidine', 'Start brimonidine.', 'ask'], ['please order a visual field', 'Order a visual field.', 'ask'], ['can you order an MRI of the brain?', 'Order an MRI of the brain.', 'none'], ['order labs, ESR and CRP', 'Order labs, ESR and CRP.', 'none'],
     ['schedule a follow-up in six months with visual field', 'Return in six months with visual field.', 'none'], ['have her come back in 2 to 3 weeks', 'Have her come back in 2 to 3 weeks.', 'none'], ['see him back tomorrow', 'See him back tomorrow.', 'none'],

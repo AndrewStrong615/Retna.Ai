@@ -46,6 +46,8 @@ const whole = (s: string) => { const t = s.replace(/[\s,;:.!]+$/, ""); return `$
 export const withEye = (say: string, eye: Side) => `${say.replace(/[\s.]+$/, "")}, ${EYES[eye]}.`;
 /** "Both eyes." by itself, behind an instruction that needs an eye. */
 export const onlyEye = (s: string): Side | null => { const m = /^\s*(?:(?:in|for|on|of) )?(?:the )?(?:(right|left)(?: eye)?|(both)(?: eyes)?|(OD|OS|OU))(?:,? (?:only|please|again|too|as well))*\s*[.!]*\s*$/i.exec(s), w = (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").toLowerCase(); return !w ? null : w === "right" || w === "od" ? "OD" : w === "left" || w === "os" ? "OS" : "OU"; };
+// "Refill all drops", "same plan as last time": the line only brings the words into the note; the question there shows the exact rows (app/same_again.py). "Same plan" alone may be about anything, so whole wordings only
+const AGAIN = /^(?:(?:refill|renew) (?:all (?:of )?(?:the |her |his |their |my )?(?:current |usual |same )?(?:eye ?)?(?:drops|meds|medications|medicines)|everything)|(?:(?:do|order|repeat) )?(?:the )?same (?:plan|tests|testing|orders|drops|follow[ -]?up|interval|return(?: visit)?)(?: as)? (?:last (?:time|visit)|before)|repeat (?:the )?(?:plan|tests|orders) (?:of|from) (?:the )?last (?:time|visit))$/i;
 const PART_OF = "(?:(?:optic )?nerves?|macula|disc|retina|rnfl|cornea|angle)";
 const ALSO = new RegExp(`^\\W*(?:and |also |plus )*(?:an? |the )?(?:${PART_OF} )?(?:${TEST}|injections?|laser)(?:,? (?:of the )?${PART_OF})?(?:,? (?:for |of |in )?(?:the )?(?:right eye|left eye|both eyes))?(?:,? please)?\\W*$`, "i");      // "Order an OCT, both eyes. And a visual field.": the second test belongs to it
 const FILLER = /^\s*(?:right|both)\W*$/i;      // "Right. See her in 2 weeks.", "An OCT or a field. Both.": no eye for sure
@@ -56,8 +58,10 @@ const MORE = /^(.*?)(?:[,;]\s*(?:and |then |also )*|\s+(?:and|then|also)\s+(?:th
 export function doing(sentence: string): Doing | null {
   const asked = /\?\s*$/.test(sentence), t = sentence.trim().replace(/[\s?.!]+$/, "").replace(/[\s,]+(?:please|thanks|thank you)$/i, ""), polite = /^(?:please |ok(?:ay)?,? )?(?:(?:can|could|would|will) you|(?:can|could) we)\b/i.test(t), s = t.replace(LEAD, "").replace(/^(get|order|book) (?:me|us) (?=an?\b)/i, "$1 ");
   if (!asked && new RegExp(`^(?:tell|ask|remind) ${STAFF} (?:to|not to|that|about|she|he|they) \\S|^have ${STAFF} (?!(?:been|sent|done|left|told|seen|gone|got|gotten|made|any|already|not|questions?|\\w+ed)\\b)\\w|^let ${STAFF} know(?: that| about)? \\S`, "i").test(s)) return { say: whole(s), eye: "none" };
+  if ((!asked || polite) && AGAIN.test(s)) return { say: whole(s), eye: "none" };
   if (!s || (asked && (!polite || (START.test(s) && !/^(?:refill|renew|prescribe)\b/i.test(s)))) || reminder(sentence) || PAST.test(head(s)) || RESULT.test(thing(s)) || /\b(?:when|why|because of what)$/i.test(s) || NOT_SO.test(s) || /^add\b.*\b(?:allerg\w*|list|chart|problems?|medications?|medicines?)\b/i.test(s)) return null;
   const is = (say: string, eye = false): Doing => ({ say: whole(say), eye: !eye ? "none" : SIDE_WORD.test(say.replace(/\bod\b/g, "")) ? "said" : "ask" });
+  if (/^(?:refill|renew) all (?:of )?(?:\w+ )?(?:eye ?)?(?:drops|meds|medications|medicines)\b/i.test(s)) return is(s);      // "refill all drops except timolol": the eyes stand on the list
   let m: RegExpExecArray | null;
   // the next visit. "Book him in 7 weeks" is written as the note maker knows it
   if ((m = new RegExp(`^(?:book|schedule|make|set up|arrange)(?: (?:${PT}|an?|the|another|her|his))*(?: (?:back|follow[ -]?up|return|recheck|appointment|visit|check|for|to come back))*,? (${TIME})(?=$|[ ,])(.*)$`, "i").exec(s)) && !/^\s*(?:ago|of)\b/i.test(m[2]) && !ANY.test(s.slice(0, s.length - m[1].length - m[2].length))) {

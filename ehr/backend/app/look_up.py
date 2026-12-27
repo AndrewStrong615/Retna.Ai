@@ -381,7 +381,7 @@ def _of_visit(v: dict, notes: list[dict], chart: dict) -> tuple[list[Entry], lis
     bill = c.get("billing") or {}
     out += [one("Diagnosis", f"{d.get('description') or 'Diagnosis'} ({d.get('code')})", d.get("eye")) for d in bill.get("icd10_codes") or []]
     out += [one("Code of the visit", f"{p.get('description') or ''} ({p.get('code')})".strip()) for p in (bill.get("procedures") or []) + (bill.get("diagnostics") or [])]
-    out += [one("Prescribed", ", ".join(x for x in (m.get("name"), m.get("sig")) if x), m.get("eye")) for m in c.get("medications") or []]
+    out += [one("Refill ordered" if m.get("refill") else "Prescribed", ", ".join(x for x in (m.get("name"), m.get("sig")) if x), m.get("eye")) for m in c.get("medications") or []]
     out += [one("Ordered", o["title"], o.get("eye")) for o in c.get("orders") or [] if o.get("title")]
     out += [one("Next visit", c["follow_up"])] if c.get("follow_up") else []
     fixes = [{"on": _day(n["created_at"]), "text": str(n["content"].get("text") or "")} for n in sorted(notes, key=lambda n: n["version"]) if n["kind"] == "amendment" and n["content"].get("text")]

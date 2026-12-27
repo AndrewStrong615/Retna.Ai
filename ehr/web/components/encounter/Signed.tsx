@@ -31,7 +31,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
       {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}
       {f.plan_text && <p><b>Plan:</b> {f.plan_text}</p>}
       <SignedTreatments list={note?.content?.treatments} rows={enc.context?.treatments} encounterId={enc.encounter_id} />
-      {note?.content?.medications?.map((m: any, i: number) => <div key={i} className="item">Rx: {m.name} {EYE(m.eye)} {m.sig}</div>)}
+      {note?.content?.medications?.map((m: any, i: number) => <div key={i} className="item">{m.refill ? "Refill" : "Rx"}: {m.name} {EYE(m.eye)} {m.sig}</div>)}
       {note?.content?.orders?.map((o: any, i: number) => <div key={i} className="item">Order: {o.title} {EYE(o.eye)}</div>)}
       <SignedGlasses w={w} />
       {c?.follow_up && <div className="item">Follow-up: {c.follow_up}</div>}

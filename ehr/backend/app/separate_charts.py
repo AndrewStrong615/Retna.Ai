@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, claims, db, insured, letters, med_list, problem_list, said_risks, scan_orders, second_claims, summary, told as told_mod
+from . import auth, claims, db, deid, insured, letters, med_list, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -57,6 +57,7 @@ def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=De
     clinical, desk = _sort_out(conn, j, before, user, doubtful)
     clinical += _signed_again(conn, j, user)
     calls.separated(conn, user, j)
+    clinical += _refills_again(conn, j, user)
     clinical += _touched(conn, j, clinical)
     desk += _sent_out(conn, j)
     first, last = _on(conn, j["joined_at"]), _day(db.today(conn))
@@ -232,6 +233,34 @@ def _goes_on(conn, m: dict, whose, user, here: str) -> str:
     return f"it is on {here} again." if wanted else f"it is on {here} again. If the pharmacy was told to stop it, tell them that it goes on."
 
 
+def _refills_again(conn, j: dict, user) -> list[str]:
+    """A refill ordered at a visit while the charts were joined may have been written onto one that was open already ("ordered again"): the other person's, or one ordered on the phone that calls.separated
+    has just taken back. Then it has no task of its own, and nobody would call it in."""
+    out = []
+    for e in conn.execute("SELECT e.*, n.content, n.created_at > %s AS joined FROM notes n JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id IN (%s, %s) AND n.kind = 'signed' AND n.created_at > %s::timestamptz - interval '90 days' "
+                          "ORDER BY n.created_at", (j["joined_at"], j["kept"], j["other"], j["joined_at"])).fetchall():
+        pid, eid, c, who = e["patient_id"], e["encounter_id"], e["content"], conn.execute("SELECT full_name FROM users WHERE user_id = %s", (e["provider_id"],)).fetchone()["full_name"]
+        here = "{kept}" if pid == j["kept"] else "{other}"
+        for m in (m for m in c["medications"] if m.get("refill")):
+            title, line = med_list.refill_title(m), f"Refill of {med_list.label(m)}, ordered at the visit of {_day(e['date_of_service'])}: "
+            onto = conn.execute("SELECT patient_id, refill_off, refill_off = %s AND done_at = now() AS just FROM tasks WHERE patient_id IN (%s, %s) AND kind = 'rx' AND title = %s AND strpos(detail, %s) > 0 ORDER BY created_at DESC LIMIT 1",
+                                (JOINED, j["kept"], j["other"], title, f"Ordered again by {who} at the visit of {e['date_of_service']:%b %-d, %Y}: ")).fetchone()
+            if not onto or not e["joined"] and not onto["just"] or onto["patient_id"] == pid and not onto["refill_off"] or conn.execute("SELECT 1 FROM tasks WHERE encounter_id = %s AND kind = 'rx' AND call_id IS NULL AND title = %s", (eid, title)).fetchone():
+                continue
+            row = next((r for r in conn.execute("SELECT * FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall() if med_list.refill_title(r) == title), None)
+            if not row or onto["refill_off"] and onto["refill_off"] != JOINED:
+                out.append(line + (f"that medicine is not on {here}" if not row else f"it has ended since ({onto['refill_off']})") + ", so nothing is called in. Ask the physician.")
+                continue
+            d = _latest_draft(conn, e)
+            words = same_again.words_for_refills(deid.mask(d["transcript"], *deid.names_then(conn, pid, d["created_at"], eid)), SimpleNamespace(plan_text=c["findings"].get("plan_text")))
+            med_list.refill(conn, user, e, who, [row], words, {}, lambda x: _send_rx(user, x), lambda kind, title, eye, role, detail: _task(conn, pid, eid, kind, title, eye, role, detail=detail))      # noqa: B023
+            out.append(line + f"a task of {here} now.")
+    return out
+
+
+JOINED = "two charts had been joined by mistake"      # tasks.refill_off, as calls.separated writes it
+
+
 def _signed_again(conn, j: dict, user) -> list[str]:
     """Each note signed while the charts were joined, oldest first, told once more to the lists of ITS patient, as /sign does: what is there already (written then, or since) stays as it is."""
     notes = conn.execute("SELECT e.*, n.content, n.created_at AS noted FROM notes n JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id IN (%s, %s) AND n.kind = 'signed' AND n.created_at > %s "
@@ -268,7 +297,16 @@ def _signed_again(conn, j: dict, user) -> list[str]:
                 out.append(f"Medicine {x['from']} was changed to {x['to']} at the visit of {on}: changed on {here} too.")
         stopped = [(m, x["eye"]) for x in said.get("stopped", []) for m in own if same(med_list.label(m), x["was"])]
         out += [f"Medicine {med_list.label(m)} was stopped at the visit of {on}: stopped on {here} too." for m, _ in stopped]
-        meds = [SimpleNamespace(**m) for m in c["medications"]]
+        meds = [SimpleNamespace(**m) for m in c["medications"] if not m.get("refill")]
+        # a refill is no prescription: it stands for a line of the list, which may have been the other person's
+        for t in conn.execute("SELECT t.* FROM tasks t WHERE t.encounter_id = %s AND t.kind = 'rx' AND t.call_id IS NULL AND starts_with(t.title, 'Refill') AND t.refill_off IS NULL AND t.status IN ('open', 'done') "
+                              "AND NOT EXISTS (SELECT 1 FROM medications m WHERE m.med_id = t.refill_of AND m.patient_id = t.patient_id) FOR UPDATE", (eid,)).fetchall():
+            line = med_list.refilled(t)
+            if mine_ := next((r for r in rows if r["status"] == "active" and same(med_list.label(r), line)), None):
+                conn.execute("UPDATE tasks SET refill_of = %s WHERE task_id = %s", (mine_["med_id"], t["task_id"]))
+                continue
+            med_list.refills_over(conn, user, [t], "two charts had been joined by mistake", "two charts had been joined by mistake")
+            out.append(f"Refill of {line}, ordered at the visit of {on}: that medicine is not on {here}, so the refill was taken back. Ask the physician.")
         there = lambda m: any(med_list.drugs(r["name"]) & med_list.drugs(m.name) and r["eye"] == m.eye and (r["encounter_id"] in later or r["encounter_id"] == eid and (r["sig"] or "") == (m.sig or "")) for r in rows)      # noqa: E731, B023
         off = {m["med_id"] for m, _ in stopped}
         plan = med_list.changes([m for m in conn.execute("SELECT * FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall() if m["med_id"] not in off], [m for m in meds if not there(m)])
