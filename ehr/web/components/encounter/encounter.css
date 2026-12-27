@@ -599,3 +599,10 @@ html:has(.helper:not(.off)) { scroll-padding-top: 84px; } .ws:has(.helper:not(.o
 /* Questions about the clinic's day (Clinic.tsx): a count, then the patients, one line and one press each. */
 .ws .clinic ul { list-style: none; margin: 8px 0; padding: 0; outline: none; } .ws .clinic li { margin: 6px 0; } .ws .clinic li button { display: flex; gap: 14px; width: 100%; min-height: 44px; text-align: left; align-items: center; font-weight: 400; white-space: normal; } .ws .clinic li .when { flex: none; min-width: 84px; color: var(--muted, #667); font-variant-numeric: tabular-nums; } .ws .clinic li button.urgent { border-color: #d9534f; }
 .ws .clinic .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+
+/* words of the doctor for the next visit (NextTime.tsx): on top of the visit, the technician's page and the chart */
+.ws .ctx.wide > section.nexttime { grid-column: 1 / -1; } .ws section.nexttime.nexttime { border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 0 0 14px; } .ws section.nexttime:has(.now) { border-color: #ead9a8; background: #fffbef; }
+.ws .nexttime h3 { margin: 0 0 2px; font-size: 13px; } .ws .nexttime div + div { margin-top: 10px; } .ws .nexttime ul { list-style: none; margin: 0; padding: 0; }
+.ws .nexttime li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 5px 0; } .ws .nexttime li + li { border-top: 1px solid var(--line); }
+.ws .nexttime .say { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.45; } .ws .nexttime .src { font-size: 13px; color: var(--muted); } .ws .nexttime .acts { display: flex; gap: 8px; }
+.ws .nexttime .done b { font-weight: 500; text-decoration: line-through; color: var(--muted); } .ws .nexttime :is(.kept, .later) b { font-weight: 500; }

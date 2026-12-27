@@ -111,6 +111,7 @@ def full(env, h):
                                                               "provider_id": str(owner_rows(env, "SELECT user_id FROM users WHERE email = 'provider@demo.example'")[0]["user_id"])})
     assert a.status_code == 201, a.text
     eid, _, note, body = new_visit(c, h, INJECTION, pid=pid)
+    assert c.post(f"/encounters/{eid}/next-time", headers=h["provider"], json={"next_id": str(uuid.uuid4()), "words": "check the angle"}).status_code == 200
     s = study(c, h, pid, encounter_id=eid)
     assert up(c, h, s["study_id"], PNG, "image/png", eye="OD").status_code in (200, 201)
     r = c.put(f"/imaging/{s['study_id']}", headers=h["provider"], json={"interpretation": "No new blood.", "image_revision": 1})

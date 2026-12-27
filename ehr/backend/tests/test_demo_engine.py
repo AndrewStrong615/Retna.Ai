@@ -577,6 +577,54 @@ def test_instructions_pressed_at_the_assistant(both):
     same(both, "told the assistant", story)
 
 
+def test_a_note_for_the_next_visit(both):
+    """Said at one visit, shown at the next until Done; the allergy in one counts in the drug check and is not forgotten with Done (app/next_time.py)."""
+    def story(a):
+        said = ["do gonioscopy", "he told me he is allergic to sulfa", "hates the chin rest"]
+        ids = [str(uuid.uuid4()) for _ in said]
+        rows = lambda r: [r[0], [{k: v for k, v in n.items() if k not in ("next_id", "written_at", "by", "ended_by_name")} for n in r[1]["next_time"]] if r[0] == 200 else r[1]["detail"] if isinstance(r[1]["detail"], str) else r[1]["detail"]["message"]]      # noqa: E731
+        press = lambda n, do, eid, role="provider": rows(a(role, "POST", f"/next-time/{ids[n]}", {"do": do, "encounter_id": eid}))      # noqa: E731
+        at = lambda eid: rows((200, ok(a("provider", "GET", f"/encounters/{eid}"))["context"]))      # noqa: E731
+        pid, eid = new_visit(a)
+        out = [rows(a("provider", "POST", f"/encounters/{eid}/next-time", {"next_id": i, "words": w})) for i, w in zip(ids, said)]
+        out += [rows(a("provider", "POST", f"/encounters/{eid}/next-time", {"next_id": str(uuid.uuid4()), "words": "Do gonioscopy."})), press(2, "take back", eid)]
+        out.append(ok(a("provider", "POST", f"/encounters/{eid}/check-meds", {"medications": [{"name": "Sulfacetamide", "sig": "four times a day", "eye": "OD"}]})))
+        _, body = draft(a, eid, "Lens OS clear. Assessment: dry eye. Plan: artificial tears.", [MILD])
+        out += [sign(a, eid, body), at(eid)]
+        _, two = new_visit(a, pid=pid)
+        out += [at(two), press(0, "again", two), press(0, "open", two), press(0, "done", two, "technician"), press(0, "done", two), a("provider", "POST", f"/encounters/{two}/cancel", {"reason": "opened twice", "seen": ["measurements"]})[0]]
+        _, three = new_visit(a, pid=pid)
+        out += [at(three), press(1, "done", three), press(1, "take back", three), press(0, "done", None), press(2, "open", three), at(three)]
+        return [out, chart(a, pid), rows((200, ok(a("provider", "GET", f"/patients/{pid}"))))]
+    same(both, "next time", story)
+
+
+def test_a_note_for_the_next_visit_said_again_and_dictated(both):
+    """The same words at the next visit take the place of the old ones, the dictation keeps every word, and an allergy in one still warns after Done."""
+    def story(a):
+        seen = lambda r: [r[0], [{k: v for k, v in n.items() if k not in ("next_id", "written_at", "by", "ended_by_name")} for n in r[1]["next_time"]] if r[0] == 200 else None]      # noqa: E731
+        keep = lambda eid, words: (i := str(uuid.uuid4()), a("provider", "POST", f"/encounters/{eid}/next-time", {"next_id": i, "words": words}))      # noqa: E731
+        at = lambda eid: seen((200, ok(a("provider", "GET", f"/encounters/{eid}"))["context"]))      # noqa: E731
+        pid, one = new_visit(a)
+        out = [seen(keep(one, w)[1]) for w in ("do gonioscopy", "If the pressure is < 12, stop timolol", "If the pressure is > 12, stop timolol", "remember he is allergic to sulfa")]
+        text = "Lens OS clear. Assessment: dry eye. Plan: artificial tears. Remind me next visit to do gonioscopy."
+        out.append(seen(keep(one, "dilate him")[1]))
+        made = ok(a("provider", "POST", f"/encounters/{one}/process", {"transcript": text}))
+        out += [made.get("transcript"), made["findings"]]
+        _, body = draft(a, one, text, [MILD])
+        out += [sign(a, one, body), at(one)]
+        _, two = new_visit(a, pid=pid)
+        mine, r = keep(two, "Do gonioscopy.")
+        out += [seen(r), seen(a("provider", "POST", f"/next-time/{mine}", {"do": "take back", "encounter_id": two}))]
+        keep(two, "Do gonioscopy")
+        sulfa = next(n["next_id"] for n in ok(a("provider", "GET", f"/encounters/{two}"))["context"]["next_time"] if "sulfa" in n["words"])
+        out.append(seen(a("technician", "POST", f"/next-time/{sulfa}", {"do": "done", "encounter_id": two})))
+        out.append(ok(a("provider", "POST", f"/encounters/{two}/check-meds", {"medications": [{"name": "Sulfacetamide", "sig": "four times a day", "eye": "OD"}]})))
+        out += [at(one), at(two), at(new_visit(a, pid=pid)[1])]
+        return [out, chart(a, pid)]
+    same(both, "next time, said again", story)
+
+
 def test_two_tabs_never_hide_the_newest_edits_or_a_new_warning(both):
     """The demo keeps the last answer about a working copy: one that was on its way while something changed must not be kept as the newest."""
     demo = both[1]
