@@ -113,9 +113,10 @@ const said = (text: string) => { const out: { s: string; raw: string; from: numb
   return out; };
 /** The sentences of a text that are instructions, and the questions in it. "Order an OCT. Both eyes." is one. Everything else that is said with an instruction stays with it, in its place: "Sorry, right eye.",
  *  "Unless the culture is positive.", "She is allergic to sulfa." Behind several it may mean any of them, so they become one line. Nothing is dropped. A note for the next visit never joins an order, they go to
- *  two places: a remark behind it stands in both. `off`: a note that was taken back at once ("Never mind."). */
-export function instructions(text: string): { does: Doing[]; rest: string; off?: true } {
-  const does: Doing[] = [], rest: string[] = [], before: string[] = []; let open = false, asked = false, off = false;
+ *  two places: what is said to change it stands in both.
+ *  `aside`: said beside a note for the next visit and surely no part of it, or not surely one ("She needs an MRI."): the page says that nothing was done with it. `off`: a note that was taken back at once ("Never mind."). */
+export function instructions(text: string): { does: Doing[]; rest: string; off?: true; aside?: string } {
+  const does: Doing[] = [], rest: string[] = [], before: string[] = [], aside: string[] = []; let open = false, asked = false, off = false;
   const all = said(text.replace(CALL, "")), last = all.at(-1);
   const also = (raw: string, s: string) => !!does.length && !/\?/.test(raw) && ALSO.test(s);
   for (const x of all) {
@@ -127,15 +128,16 @@ export function instructions(text: string): { does: Doing[]; rest: string; off?:
     else if (asked && /^\W*(?:and )?if (?:so\b|(?:not|yes|no)\s*,|(?:she|he) (?:did|has|had)\b)/i.test(s)) return { does: [], rest: text.trim() };      // "Did she have one last year? If so, skip it."
     else if (!does.length) before.push(end(s));
     else {
-      const orders = does.filter((y) => !y.next), at = does.findLastIndex((y) => y.next), mine = at >= 0 ? does[at] : null, joined = orders.length ? [{ say: [...orders.map((y) => y.say), end(s)].join(" "), eye: "none" as const }] : [];
+      const orders = does.filter((y) => !y.next), at = goesOn(s) ? does.findLastIndex((y) => y.next) : -1, mine = at >= 0 ? does[at] : null; if (!mine && !orders.length) { aside.push(end(s)); open = asked = false; continue; }
+      const joined = orders.length ? [{ say: [...orders.map((y) => y.say), end(s)].join(" "), eye: "none" as const }] : [];
       does.splice(0, does.length, ...does.filter((y) => y.next && y !== mine), ...(mine ? [{ ...mine, say: `${mine.say} ${end(s)}`, next: `${whole(mine.next!)} ${end(s)}` }] : []), ...joined);
     }
     open = !!d && d.eye === "ask"; asked = !!s && !d && !eye && asks(s) && !also(raw, s);
   }
   const gone = off && !does.length ? { off: true as const } : {};
   if (!does.length) return off ? { does, rest: [...before, ...rest].filter(Boolean).join(" "), ...gone } : { does, rest: text.trim() };
-  if (before.length) does[0] = { ...does[0], say: [...before, does[0].say].join(" "), ...(does[0].next && { next: [...before, whole(does[0].next)].join(" ") }) };
-  return { does, rest: rest.filter(Boolean).join(" ") };
+  if (before.length) { const k = does.findIndex((y) => !y.next); if (k < 0) aside.unshift(...before); else does[k] = { ...does[k], say: [...before, does[k].say].join(" ") }; }
+  return { does, rest: rest.filter(Boolean).join(" "), ...(aside.length && { aside: aside.join(" ") }) };
 }
 /** Asked by a press while somebody dictates: a note for the next visit is one sentence, and what is said behind it to change it. Everything said in that breath is dictated and stays in the text as it was. */
 export function noted(text: string): { does: Doing[]; alone: boolean } {

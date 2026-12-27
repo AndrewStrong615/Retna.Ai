@@ -11,6 +11,7 @@ import { lately, todaysLine, type Over, type Measure } from "@/lib/encounter/ove
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { changedSince, saidSince, stands } from "@/lib/encounter/model";
 import { dateWords } from "@/lib/time";
+import { mixed } from "./next";
 import { instructions, noted, spokenTo, stillAsks, withEye, cannot, type Doing, type Side } from "./doing";
 import { answer, heardSoFar, shortClips, type Answer, type Clip, unsure } from "./answer";
 import { allPassed, asksIn, bare, eyeAlone, freely, hangs, other, plainly, plainPassed, questions, replied, unclear, valueFirst, without, type Ask, type Found } from "./ask";
@@ -255,11 +256,11 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const typed = (words: string) => {
     const t = words.trim(); if (!t || !now.current.can) return;
     setLeft((l) => (l?.why === "hand" ? l : null)); if (!muted.current) setNote("");      // what was said about the question before does not belong under this one; its words are in the text
-    const { does, rest, off } = instructions(bare(t)); if (off && !rest) { drop(); setSheet(null); return tell(NOT_KEPT); }
+    const { does, rest, off, aside } = instructions(bare(t)); if (off && !rest) { drop(); setSheet(null); return tell(NOT_KEPT); }
     // on the chart or beside a phone call there is no note it could go into, and nobody must think that it was ordered
     if (does.length && !now.current.w.enc.encounter_id) { drop(); setSheet(null); setAsked((a) => [...a, { id: ++ids.current, words: does.map((d) => d.say).join(" "), what: "free", lines: [ELSEWHERE], pressed: true }]); if (!rest) return; }
     else if (does.length) {
-      const old = prepare(does, true); if (old.length) tell(`This stands in your text already: ${old.map((s) => `“${s}”`).join(" ")}`);
+      const old = prepare(does, true); if (aside) tell(`Nothing was done with this: “${aside}”. Please tell it by itself.`); else if (old.length) tell(`This stands in your text already: ${old.map((s) => `“${s}”`).join(" ")}`);
       if (!rest) return;
     }
     if (!does.length && refused(t)) return;
@@ -268,9 +269,9 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const tell = (s: string) => setNote((n) => (muted.current ? n : s));      // "the microphone hears the voice" stays for the visit
   /** Asked by press (press.ts). Gives back what belongs into the dictated text: sentences said behind the question. */
   const byVoice = (text: string, live: boolean, part: boolean): string => {
-    const on = now.current.can && now.current.mode !== "off", note = on && live ? noted(text) : null;
-    // while dictating, whatever is said beside a note for the next visit is dictated and may belong to the sentence in front of it: every word stays where it was said
-    if (note?.does.length && !note.alone) { setLeft(null); prepare(note.does, false); tell("All of this is in your text."); return text; }
+    const on = now.current.can && now.current.mode !== "off", note = on ? noted(text) : null;
+    // whatever is said beside a note for the next visit may be a finding or an order of today, and may belong to the sentence in front of it: every word stands in the text, where it was said
+    if (note?.does.length && (live ? !note.alone : !!instructions(text).aside || note.does.some((d) => mixed(d.next!)))) { setLeft(null); prepare(note.does, false); tell("All of this is in your text."); return text; }
     const { does, rest, off } = on ? instructions(text) : { does: [], rest: text, off: undefined }; if (off && !live && !rest) { setLeft(null); setSaid(text); tell(NOT_KEPT); return ""; } if (live && does.length && /[\ue000-\uf8ff]/.test(text)) { setLeft(null); tell("Some of the words were not heard. All of it is in your text."); return text; } if (!does.length) return !live && !part && now.current.can && now.current.mode !== "off" && refused(text) ? "" : questioned(text, live, part);
     // an instruction: while dictating it is written down like every other sentence, else it waits for its press
     const says = does.map((d) => d.say).join(" "), old = prepare(does, !live), out = rest ? questioned(rest, live, part) : ""; if (!rest) { setLeft(null); setSaid(says); }

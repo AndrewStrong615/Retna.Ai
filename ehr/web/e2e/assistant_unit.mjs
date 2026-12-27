@@ -6,7 +6,7 @@ import { allPassed, asksIn, bare, endsAsking, eyeAlone, freely, hangs, other, pa
 import { cannot, doing, instructions, noted, onlyEye, spokenTo, stillAsks, withEye } from '../lib/assistant/doing.ts';
 import { judge, norm, own } from '../lib/assistant/own.ts';
 import { ended, gap, heard, joined, otherEye } from '../lib/assistant/press.ts';
-import { nextTime } from '../lib/assistant/next.ts';
+import { mixed, nextTime } from '../lib/assistant/next.ts';
 import { scansFor } from '../lib/assistant/records.ts';
 import { reminder } from '../lib/assistant/remind.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
@@ -258,6 +258,11 @@ eq(eyeAlone('Left eye.'), 'Left eye.', 'an eye alone'); eq(eyeAlone('OD'), 'OD',
   for (const t of ['Cornea clear. Next time check the angle.', 'Plan: at the next visit, dilate him.', 'If the pressure is above 21 next time, add timolol.', 'Remember he is a poor responder to Avastin.']) { eq(spokenTo(t, ''), { text: t, does: [] }, 'dictation stays dictation: ' + t); eq(questions(t).length + (freely(t) ? 1 : 0), 0, 'and is no question: ' + t); }
   for (const t of ['Chart, remind me next visit to do gonioscopy.', 'Chart, next time check the angle.', 'Chart remind me next visit to do gonioscopy.', 'Chart, note for next time: he hates the chin rest.']) { const r = spokenTo('Cornea clear. ' + t + ' Lens clear.', ''); eq([r.does.length, !!r.does[0]?.next, r.text.includes(r.does[0]?.say), /chart/i.test(r.text), /^Cornea clear\. .* Lens clear\.$/.test(r.text)], [1, true, true, false, true], 'behind "Chart": ' + t); }
   // the sentences of a reviewer: words on the right are what is kept; the others ask for something else, or are orders, reminders of today and dictation
+  for (const s of ['She needs an MRI.', 'Diamox 250 four times a day.', 'Pressure 32 right eye.', 'Patch the left eye.', 'She is allergic to sulfa.', 'Disc is swollen on the left.']) {      // typed beside a note, nothing is done with it, and that is said
+    const r = instructions('Next time check the angle. ' + s); eq([r.does.map((d) => d.next), r.aside], [['check the angle'], s], 'no part of the note: ' + s); }
+  eq(instructions('Retinal tear right eye. Next time check the periphery.').aside, 'Retinal tear right eye.', 'nor in front of it');
+  eq(instructions('Next time check the angle. Never mind, do it today.').does.map((d) => d.next), ['Check the angle. Never mind, do it today.'], 'what changes it stands in the line');
+  eq(['check the angle', 'If the pressure is above 21 next time, add timolol', 'check the angle, the left disc is swollen', 'check the angle and get an OCT', 'check the angle plus an MRI'].map(mixed), [false, false, true, true, true], 'said that only the note is kept');
   const W = JSON.parse(readFileSync(new URL('../../backend/tests/next_time_wordings.json', import.meta.url)));
   for (const [t, want] of W.kept) eq(kept(t), want, 'kept for the next visit: ' + t);
   for (const t of W.other) eq(kept(t), null, 'not for the next visit: ' + t);

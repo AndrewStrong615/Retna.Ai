@@ -380,10 +380,47 @@ BASE = "Cornea clear both eyes. "
     # twice, other words, or nothing else: it stays
     (BASE + "Next time check the angle. Next time check the angle.", "check the angle", None),
     (BASE + "Next time check the angles.", "check the angle", None),
+    (BASE + "Please remind me at the next visit to look at the optic nerve of the left eye.", "look at the optic nerve of the left eye", BASE.strip()),
+    (BASE + "Check the pressure before drops next time.", "check the pressure before drops", BASE.strip()),
+    # today's words are the same as those of a note: they are today's, whatever was kept
+    (BASE + "Get an MRI of the brain now.", "get an MRI of the brain", None),
+    (BASE + "Dilate him now.", "dilate him", None),
+    (BASE + "Dilate him.", "dilate him", None),
+    (BASE + "Do not dilate him next time.", "dilate him", None),
+    (BASE + "Do not start timolol.", "start timolol", None),
+    (BASE + "He is not allergic to sulfa.", "he is allergic to sulfa", None),
+    # what was said to remember, a condition, a drug or an order may be read for today as well
+    (BASE + "Remember he is allergic to sulfa.", "he is allergic to sulfa", None),
+    (BASE + "Remember she needs an MRI.", "she needs an MRI", None),
+    (BASE + "If the pressure is above 21 next time, add timolol.", "If the pressure is above 21 next time, add timolol", None),
+    (BASE + "Next time start timolol.", "start timolol", None),
+    # written down without a comma, two things look like one
+    (BASE + "Next time check the angle order an MRI of the brain.", "check the angle order an MRI of the brain", None),
+    (BASE + "Next time dilate her there is a retinal tear in the left eye.", "dilate her there is a retinal tear in the left eye", None),
 ])
 def test_a_kept_sentence_leaves_the_dictation_only_when_nothing_else_is_in_it(text, kept_words, out):
     from app.next_time import _cut
     assert _cut(text, [kept_words]) == (text if out is None else out)
+
+
+def test_done_on_the_chart_keeps_the_warning_for_the_rest_of_the_day(env, h):  # noqa: F811
+    """The technician presses Done on the chart while the doctor has the visit open: the allergy that is only said there still counts, in the prescription check and in "can she take ..."."""
+    _, pid, nid = signed(env, h, words="she is allergic to sulfa, ask which one")
+    now = visit(env, h, pid)
+    asks = lambda: env["client"].post(f"/encounters/{now}/look-up", headers=h["provider"], json={"question": "Can she take Diamox?"})      # noqa: E731
+    before = asks()
+    assert before.status_code == 200 and "sulfa" in before.text
+    assert press(env, h, nid, "done", who="technician").status_code == 200
+    assert check(env, h, now, "acetazolamide 250 mg") and "sulfa" in asks().text
+
+
+def test_two_open_notes_never_have_the_same_words(env, h):  # noqa: F811
+    _, pid, nid = signed(env, h, words=GONIO)
+    now = visit(env, h, pid)
+    assert press(env, h, nid, "done", now).status_code == 200
+    kept(env, h, now, GONIO)
+    r = press(env, h, nid, "open", now)
+    assert r.status_code == 409 and "kept again" in r.json()["detail"]["message"]
 
 
 def test_the_note_is_made_without_the_kept_sentence_and_never_without_words(env, h):  # noqa: F811

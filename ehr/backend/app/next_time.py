@@ -39,12 +39,12 @@ def of_patient(conn, pid) -> list[dict]:
     return [{k: r[k] for k in SENT} for r in audit.read(conn, "next_time_notes", rows, "next_id")]
 
 
-_OPEN = ("(n.ended_at IS NULL OR n.end_kind = 'done' AND EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = n.ended_encounter AND e.status IN ('queued', 'in-progress')))")
+_OPEN = ("(n.ended_at IS NULL OR n.end_kind = 'done' AND (n.ended_encounter IS NULL AND n.ended_at::date = current_date OR EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = n.ended_encounter AND e.status IN ('queued', 'in-progress'))))")
 
 
 def spoken(conn, pid, said_at=None) -> list[str]:
-    """The words as the drug checks read them, names of the patient masked: of the open ones, and of those ticked off at a visit that is still going on (the technician's Done must not
-    take a warning from the doctor of the same visit). said_at: only what was said at this visit."""
+    """The words as the drug checks read them, names of the patient masked: of the open ones, and of those ticked off on the chart today or at a visit that is still going on (the technician's
+    Done must not take a warning from the doctor of the same visit). said_at: only what was said at this visit."""
     rows = conn.execute("SELECT n.next_id, n.words FROM next_time_notes n WHERE n.patient_id = %s AND " + ("n.encounter_id = %s AND n.end_kind IS DISTINCT FROM 'taken back'" if said_at else _OPEN)
                         + " ORDER BY n.written_at, n.next_id", (pid, *([said_at] if said_at else ()))).fetchall()
     if not rows:
@@ -140,28 +140,29 @@ def without(conn, encounter_id, text: str) -> str:
     return left if re.search(r"\w", left) else text
 
 
-# what may stand around the kept words in their sentence, and is no wish of its own
-_AROUND = {*"""remind me us remember that to at on for in the her his their our this patient patients next time visit appointment appt follow up followup exam check checkup please also and so ok okay oh um uh well now then hey
-can could will would you do not dont don't never let forget set make add create put a another reminder note self myself leave take when she he they comes is back here clinic office about of nv s i want need like it""".split()}
-_TWO = re.compile(r"[;:]|\b(?:and|or|but|unless|today|now|then|also|both today)\b", re.I)
+# The whole of a sentence that is surely nothing but a note for the next visit: a known opening that names that visit, and one plain thing to look at or to repeat, every word of it
+# known. Everything else a doctor may say with it (a drug, an order, a finding, a "not", a "now", a second thing run into it without a comma) stays in the dictation and is read there as well.
+_NEXT = r"(?:(?:at|on|for|during) )?(?:(?:the|her|his|their) )?next (?:time|visit|appointment|follow ?up|exam)"
+_EYE = r"(?:(?:in|of|on) )?(?:(?:the|her|his) )?(?:right|left|both) eyes?"
+_WHAT = (r"(?:gonio(?:scopy)?|angles?|pressures?|iops?|(?:visual )?fields?|(?:optic )?(?:nerves?|discs?)|cups?|corneas?|(?:corneal )?thickness|pachymetry|lens(?:es)?|cataracts?|maculas?|retinas?|"
+         r"periphery|vitreous|lids?|pupils?|visions?|refraction|color vision|motility|topography|schirmer(?: test)?)")
+_THING = (rf"(?:(?:do|redo|repeat|check|recheck|double check|measure|remeasure|look at|examine) (?:(?:the|a|an|another|her|his) )?{_WHAT}(?: again)?(?: {_EYE})?(?: again)?(?: before (?:the )?(?:drops|dilating|dilation))?"
+          rf"|dilate(?: (?:him|her|them|the patient|{_EYE}))?)")
+_POLITE = r"(?:(?:please|ok|okay|um|uh) )*"
+_ONLY = [re.compile(rf"{_POLITE}(?:(?:remind me|do not forget|don't forget|don't let me forget|reminder|note(?: to self)?) )?{_NEXT}(?: (?:remind me )?to)? (?P<thing>{_THING})(?: please)?"),
+         re.compile(rf"{_POLITE}(?:(?:remind me to|do not forget to|don't forget to|don't let me forget to) )?(?P<thing>{_THING}) {_NEXT}(?: please)?")]
 
 
 def _cut(text: str, notes: list[str]) -> str:
-    """Only a sentence that is nothing but an opening and ONE kept thing, that stands there once, and behind which nothing is said that may change it ("Sorry, left eye."): whatever is
-    in doubt stays and is read, asked about or filed like every dictated sentence."""
-    token = lambda x: re.findall(r"[^\W_]+(?:['\u2019][^\W_]+)*|[<>=+\-/]", x.lower().replace("\u2019", "'"))      # noqa: E731
-    for words in notes:
-        want = token(words)
-        if not want or _TWO.search(words) or "," in words and not re.match(r"if\b[^,]*,[^,]*$", words, re.I):
-            continue
-        for a, b in sr.sentences(text):
-            sentence = text[a:b].strip()
-            have = token(sentence)
-            at = next((k for k in range(len(have) - len(want) + 1) if have[k:k + len(want)] == want), None)
-            if at is None or set(have[:at] + have[at + len(want):]) - _AROUND or (where := told._stands(text, sentence)) < 0 or told.against([], text[where + len(sentence):]):
-                continue
+    """Only a sentence that is wholly a plain note for the next visit (`_ONLY`) and was kept, that stands there once, and behind which nothing is said that may change it
+    ("Sorry, left eye."). Twice in the record costs a glance; an order or a finding of today that is gone costs an eye."""
+    token = lambda x: re.findall(r"[^\W_]+(?:'[^\W_]+)*|[^\w\s.,:]", x.lower().replace("\u2019", "'").replace("-", " "))      # noqa: E731
+    kept = {" ".join(token(w)) for w in notes}
+    for a, b in reversed(list(sr.sentences(text))):
+        sentence = text[a:b].strip()
+        m = next((m for rx in _ONLY if (m := rx.fullmatch(" ".join(token(sentence))))), None)
+        if m and m["thing"] in kept and (where := told._stands(text, sentence)) >= 0 and not told.against([], text[where + len(sentence):]):
             text = (text[:where].rstrip(" ") + " " + text[where + len(sentence):].lstrip(" ")).strip(" ")
-            break
     return text
 
 
@@ -186,6 +187,8 @@ def press(next_id: UUID, body: Press, user=Depends(auth.require_role(*CLINICAL))
         if not e or e["patient_id"] != n["patient_id"]:
             raise pd._err(409, "other_visit", "This note belongs to another patient. Reload the page.")
         _not_closed(e)
+    if body.do == "open":      # the same lock as `keep`: the same words must not become two open notes
+        conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (n["patient_id"],))
     n = conn.execute("SELECT * FROM next_time_notes WHERE next_id = %s FOR UPDATE", (next_id,)).fetchone()
     if body.do == "done" and not n["ended_at"]:
         _end(conn, n, "done", e, user)
@@ -204,6 +207,8 @@ def press(next_id: UUID, body: Press, user=Depends(auth.require_role(*CLINICAL))
             raise pd._err(409, "taken_back", "This note was taken back. Say it again to keep it.")
         if n["end_kind"] == "said again":
             raise pd._err(409, "said_again", "The same words were said again since, and that note counts now.")
+        if any(_same(r["words"], n["words"]) for r in conn.execute("SELECT words FROM next_time_notes WHERE patient_id = %s AND ended_at IS NULL", (n["patient_id"],)).fetchall()):
+            raise pd._err(409, "said_again", "The same words were kept again since, and that note counts now.")
         _open(conn, next_id)
     elif body.do == "open" and e and n["again_encounter"] == e["encounter_id"]:      # put off here, by mistake
         conn.execute("UPDATE next_time_notes SET again_encounter = NULL, again_by = NULL, again_at = NULL WHERE next_id = %s", (next_id,))

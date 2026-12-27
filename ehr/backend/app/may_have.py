@@ -374,7 +374,7 @@ def answer(text: str, chart: dict, today: dt.date) -> dict | None:
         return None
     form, what, x = a
     lists = {"allergies": [r for r in chart["allergies"] if not r.get("removed_at")], "medications": [r for r in chart["medications"] if r["status"] == "active"], "problems": [r for r in chart["problems"] if r["status"] == "active"],
-             "next_time": [n["words"] for n in chart.get("next_time") or [] if not n["ended_on"]]}      # an allergy that is only said there (next_time.py)
+             "next_time": [n["words"] for n in chart.get("next_time") or [] if not n["ended_on"] or str(n["ended_on"])[:10] >= str(today)]}      # an allergy that is only said there; ticked off today still counts, as in next_time.spoken
     if x and not _stands(x, lists):
         return None
     born = chart.get("born")
