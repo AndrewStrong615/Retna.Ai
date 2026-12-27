@@ -87,6 +87,29 @@ export type Note = {
   added?: Added | null;               // what the words added last brought into the note (backend/app/additions.py)
   treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[]; drug_quotes?: Quote[];   // which drug each procedure used (treatments.ts)
 };
+/** A row of a pressed instruction or of the doctor's own plan (adapter.ts FiledRow), put into the note as if the physician had typed it. */
+export const withRow = (n: Note, r: { list: "orders"; kind: string; title: string; eye: string } | { list: "medications"; name: string; eye: string; sig: string } | { list: "follow_up" | "plan"; text: string }): Note =>
+  r.list === "orders" ? { ...n, orders: [...n.orders, { kind: r.kind, title: r.title, eye: r.eye }] }
+  : r.list === "medications" ? { ...n, medications: [...n.medications, { name: r.name, eye: r.eye, sig: r.sig }] }
+  : r.list === "follow_up" ? { ...n, follow_up: r.text }
+  : { ...n, findings: { ...n.findings, plan_text: `${String(n.findings.plan_text ?? "").trim().replace(/([^.!?])$/, "$1.")} ${r.text}`.trim() } };
+const ofPlan = (s: string) => { if (!s.startsWith('{"own_plan":')) return null; try { const { own_plan, ...row } = JSON.parse(s); void own_plan; return row; } catch { return null; } };
+const COMMA_EYE: Record<string, string> = { OD: ", right eye", OS: ", left eye", OU: ", both eyes" };
+const rowSays = (r: any) => r.text ? String(r.text).replace(/[.\s]+$/, "") : `${r.title ?? r.name}${COMMA_EYE[r.eye] ?? ""}${r.sig ? `: ${r.sig}` : ""}`;
+const inNote = (n: Note, r: any): boolean => (r.list === "orders" ? n.orders.some((o) => o.title === r.title && o.eye === r.eye) : r.list === "medications" ? n.medications.some((m) => m.name === r.name && m.eye === r.eye && m.sig === r.sig)
+  : r.list === "follow_up" ? n.follow_up === r.text : !!n.findings.plan_text?.includes(r.text));
+/** The entries of `told` in words: pressed sentences as they were said, and those rows of an own plan that still stand in the note. */
+export function toldSays(told: string[], note: Pick<Note, "orders" | "medications" | "follow_up" | "findings">): string {
+  const own = told.flatMap((s) => { const r = ofPlan(s); return r && inNote(note as Note, r) ? [rowSays(r)] : []; }), said = told.filter((s) => !ofPlan(s));
+  return [...(said.length ? [`Told to the assistant and added with a press: ${said.join(" ")}`] : []), ...(own.length ? [`Added from the physician\u2019s own saved plan: ${own.join("; ")}.`] : [])].join(" ");
+}
+/** Rows of an own plan that stood in the note `was`, also with another eye or other directions, and that the note made anew does not hold. */
+export const notPutBack = (was: Note | null, now: Note): string[] => (was?.told ?? []).flatMap((s) => {
+  const r = ofPlan(s); if (!r || inNote(now, r)) return [];
+  if (inNote(was!, r)) return [rowSays(r)];
+  const hand = r.list === "orders" ? was!.orders.find((o) => o.title === r.title) : r.list === "medications" ? was!.medications.find((m) => m.name === r.name) : null;
+  return hand && !inNote(now, { ...hand, list: r.list }) ? [rowSays(hand)] : [];
+});
 /** The recording a draft was made from ("" = dictated or typed). Its words may only come back through that recording, never through a new note made
  *  from the dictation box: the server could not erase that one when the recording is discarded or consent is withdrawn. */
 export const recordingOf = (n?: { ambient?: { session_id?: string } } | null) => n?.ambient?.session_id ?? "";

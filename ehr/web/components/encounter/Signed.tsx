@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { link } from "@/lib/api";
 import { day } from "@/components/Shell";
 import { askBeforeLeaving } from "@/lib/keys";
-import { claimCodes, EXAM, isEmpty, MEASURED } from "@/lib/encounter/model";
+import { claimCodes, EXAM, isEmpty, MEASURED, toldSays } from "@/lib/encounter/model";
 import { EYE } from "@/components/Shell";
 import { SignedTreatments } from "@/components/Treatments";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -39,7 +39,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
       {c?.billing && <div className="item" data-testid="signed-codes">Codes: {[...claimCodes(c.billing), ...c.billing.icd10_codes.map((d: any) => d.code)].join(" · ")}</div>}
       {(enc.notes ?? []).filter((n: any) => n.kind === "amendment").map((n: any) => <div key={n.note_id} className="banner2 warn"><span><b>Amendment v{n.version}</b> {new Date(n.created_at).toLocaleString()}: {n.content.text}</span></div>)}
       {note?.transcript && <details><summary className="muted">Original dictation</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.transcript}</pre></details>}
-      {!!note?.content?.told?.length && <p className="muted small" data-testid="signed-told">Told to the assistant and added with a press: {note.content.told.join(" ")}</p>}
+      {!!note?.content?.told?.length && <p className="muted small" data-testid="signed-told">{toldSays(note.content.told, { findings: {}, orders: [], medications: [], ...note.content })}</p>}
       {w.provider && <div className="row" style={{ marginTop: 8 }}>
         <input style={{ flex: 1 }} value={amend} onChange={(e) => setAmend(e.target.value)} placeholder="Add an amendment (the signed version stays; the patient gets these words on paper)" aria-label="Amendment" />
         <button onClick={() => { setSaving(true); setErr(""); w.addAmendment(amend).then(() => setAmend("")).catch((x) => setErr(String(x.message ?? x))).finally(() => setSaving(false)); }} disabled={saving || !amend.trim()}>Add amendment</button></div>}

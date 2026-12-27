@@ -9,7 +9,7 @@ import { shortcutBlocked } from "@/lib/keys";
 // Each entry keeps its source reachable ("Source": the dictated words or "edited by you") without a badge on every row. Editing never
 // resolves a warning: the physician confirms each one, and the server re-checks at Sign.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { fileAgain, sayAgain, PLAN_LINE, planTasks, giveTasks, addWays, asksEye, billTest, TEST_DONE, TESTS, UNCHANGED, TAKEN_OVER, canPrescribe, dropDiagnosis, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, canPick, EXAM, fileLines, GLASSES, isEmpty, planAdds, nowSays, planEnough, planSays, sayLine, stillAdded, KIND_WORDS, MEASURED, useNew as withNew, type Added, type ExamLine, type PlanTask, type Findings, type Note, type Writing } from "@/lib/encounter/model";
+import { fileAgain, sayAgain, PLAN_LINE, planTasks, giveTasks, addWays, asksEye, billTest, TEST_DONE, TESTS, UNCHANGED, TAKEN_OVER, canPrescribe, dropDiagnosis, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, canPick, EXAM, fileLines, GLASSES, isEmpty, planAdds, nowSays, planEnough, planSays, sayLine, stillAdded, KIND_WORDS, MEASURED, useNew as withNew, type Added, type ExamLine, type PlanTask, type Findings, type Note, type Writing, toldSays } from "@/lib/encounter/model";
 import { LATERAL, askedSide, icdFormatOk, sideOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { EYE } from "@/components/Shell";
@@ -188,7 +188,7 @@ export function NoteColumn({ w }: { w: E }) {
           <button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, orders: n.orders.filter((_, j) => j !== i) }))}>Remove</button></div>)}
         {note.medications.length > 0 && <p className="muted small">Prescriptions are compared with the allergies and diseases on the chart and those said today, from drug labels. Not compared: doses, and most pairs of drugs.</p>}
         {!note.medications.length && !note.orders.length && <p className="muted small">No orders or prescriptions drafted.</p>}
-        <details><summary className="muted small">What was sent for structuring (de-identified)</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.sent_to_llm}</pre>{!!note.told?.length && <p className="small" data-testid="note-told">Told to the assistant and added with a press: {note.told.join(" ")}</p>}</details>
+        <details><summary className="muted small">What was sent for structuring (de-identified)</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.sent_to_llm}</pre>{!!note.told?.length && <p className="small" data-testid="note-told">{toldSays(note.told, note)}</p>}</details>
       </details>
     </div>
   );

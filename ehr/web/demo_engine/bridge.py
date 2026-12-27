@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
+from app import additions, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, own_plan_routes as own_plans, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -133,6 +133,10 @@ class Db:
             raise Signable
         if (rows := self._refills(q, args)) is not None:
             return _Rows(rows)
+        if "'own plans '" in q:      # one visitor: nobody saves at the same moment
+            return _Rows()
+        if " own_plans " in q:
+            return _Rows(self._own_plans(q, args))
         if q.startswith("INSERT INTO "):
             return _Rows([self._insert(q, args)])
         if q.startswith("UPDATE "):
@@ -231,6 +235,22 @@ class Db:
                 (r"SELECT task_id, title, detail, resolution, status", lambda: [{**t, "done": t["done_day"], "made": t["created_day"]} for t in c["tasks"]])):
             if re.match(pattern, q):
                 return rows()
+
+    def _own_plans(self, q, args):
+        """The doctor's own plans (own_plan_routes.py)."""
+        here = [p for p in self.v["own_plans"] if not p["gone_at"]]
+        if q.startswith("SELECT plan_id, name, rows, created_at FROM own_plans WHERE gone_at IS NULL AND"):
+            return sorted((p for p in here if args["p"] is None or str(p["plan_id"]) == str(args["p"])), key=lambda p: p["name"].lower())
+        if q.startswith("INSERT INTO own_plans (name, rows)"):
+            row = {"plan_id": uuid.uuid4(), "name": args[0], "rows": args[1], "created_at": self.moment, "gone_at": None}
+            self.v["own_plans"].append(row)
+        elif m := re.fullmatch(r"UPDATE own_plans SET (gone_at = now\(\)|name = %s) WHERE plan_id = %s(?: RETURNING plan_id, name)?", q):
+            row = next(p for p in here if str(p["plan_id"]) == str(args[-1]))
+            row |= {"gone_at": self.moment} if "now()" in m[1] else {"name": args[0]}
+        else:
+            raise LookupError(f"the demo's database does not know: {q[:160]}")
+        self.writes.append(["own_plans", row])
+        return [{k: row[k] for k in ("plan_id", "name")}]
 
     def _refills(self, q, args):
         """The tasks about refills (med_list.py): ordered at a visit, stopped since, what the pharmacy and the patient must hear. No calls in the demo."""
@@ -457,6 +477,12 @@ CALLS = {
     "listen": (listen.Heard, lambda conn, e, b, u: listen.listen(e, b, u, conn)),      # the visit assistant: today's words against the chart, and what is new since the last visit
     "correct": (corrections.Look, lambda conn, e, b, u: corrections.correct_the_note(e, b, u, conn)),      # one correction of the finished note, before and after
     "told": (main.told_mod.Told, lambda conn, e, b, u: main.told_the_assistant(e, b, u, conn)),      # what a press on an instruction files
+    "own-plans": (dict, lambda conn, e, b, u: own_plans.own_plans(u, conn)),
+    "keep-plan": (own_plans.Note, lambda conn, e, b, u: own_plans.keep_plan(e, b, u, conn)),
+    "save-plan": (own_plans.Save, lambda conn, e, b, u: own_plans.save_plan(b, u, conn)),
+    "use-plan": (own_plans.Use, lambda conn, e, b, u: own_plans.use_plan(e, b, u, conn)),
+    "rename-plan": (dict, lambda conn, e, b, u: own_plans.rename_plan(b["plan_id"], own_plans.Name(name=b["name"]), u, conn)),
+    "remove-plan": (dict, lambda conn, e, b, u: own_plans.remove_plan(b["plan_id"], u, conn)),
     "recap": (dict, lambda conn, e, b, u: recap.recap(e, u, conn)),
     "look-up": (look_up.Ask, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"]}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
     "over-time": (dict, lambda conn, e, b, u: over_time.build(conn.v["chart"], db.today(conn))),

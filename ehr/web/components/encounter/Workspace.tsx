@@ -14,6 +14,7 @@ import { NoteColumn, NoteReview } from "./Note";
 import { useAssistant } from "@/lib/assistant/useAssistant";
 import { AskChart } from "./AskChart";
 import { Assistant, Reminders } from "./Assistant";
+import { MyPlans } from "./MyPlans";
 import { Ready } from "./Ready";
 import { Corrections } from "./Corrections";
 import { ForPatient } from "./ForPatient";
@@ -80,7 +81,8 @@ function Inner({ id }: { id: string }) {
   useEffect(() => { if (form && form.draft !== made) { setForm(null); w.setNotice("The prescription you were writing was closed, because the note has changed. Its words are asked about again."); } }, [made]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { w.setExternal([...amb.blockers, ...(dict.pending && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: live ? "You are dictating. Stop, then sign." : "Your last words are still being written down." }] : []),
     ...(helper.prepared.length ? [{ id: "state:ready", group: "state" as const, fix: "none" as const, message: `Not decided yet: “${helper.prepared[0].say}”` }] : []),
-    ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "Prescribe or cancel the open prescription." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing, helper.prepared[0]?.say]);   // eslint-disable-line react-hooks/exhaustive-deps
+    ...(helper.own.waits ? [{ id: "state:plan", group: "state" as const, fix: "none" as const, message: helper.own.waits }] : []),
+    ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "Prescribe or cancel the open prescription." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing, helper.prepared[0]?.say, helper.own.waits]);   // eslint-disable-line react-hooks/exhaustive-deps
   const mid = useMedia("(min-width: 1100px)");
   const { tm, setListening } = w;
 
@@ -172,7 +174,7 @@ function Inner({ id }: { id: string }) {
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
         {joined && <Assistant a={helper} enc={enc} live={live} off={phase === "processing" || w.sign.status === "submitting"} mic={dict} beside={mid && side} made={!!w.note} words={dictation} start={start}
-          ready={<><Ready a={helper} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} add={() => { if (w.note && !dict.pending) setFinishing("said"); }} />{fixes}</>} once={once}
+          ready={<><MyPlans own={helper.own} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} /><Ready a={helper} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} add={() => { if (w.note && !dict.pending) setFinishing("said"); }} />{fixes}</>} once={once}
           button={(first, plain) => <MicButton w={w} dict={dict} phase={phase} onStart={() => once() && start()} onStop={() => once() && stopped()} secs={recSecs} first={first} plain={plain} />} />}
         <div className={mid ? "paperlay" + (side ? "" : joined ? " open" : " closed") : "onecol"}>
           <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} menu={menu} />
