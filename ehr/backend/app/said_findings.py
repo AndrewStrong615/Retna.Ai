@@ -857,6 +857,7 @@ def read(text: str, loose: bool = False) -> tuple[Finding, ...]:
     if MIXED_UP.search(text):
         out.append(Finding((), frozenset(), "", aside="all"))
     wrong = [s for s, e in spans if REVERSED.search(text[s:e]) or SAID_WRONG.search(text[s:e]) and WHICH.search(text[s:e]) and not (VISION.search(text[s:e]) and not CUP.search(text[s:e]))]
+    taken = max((m.start() for m in sr.TAKEN_BACK.finditer(text)), default=-1)      # the last "scratch that": looked for once, not behind every sentence
     for i, (s, e) in enumerate(spans):
         sent, after = text[s:e], text[slice(*spans[i + 1])] if i + 1 < len(spans) else ""
         flat = " ".join(raw[s:e].split())
@@ -894,9 +895,9 @@ def read(text: str, loose: bool = False) -> tuple[Finding, ...]:
         corrected, taken_back = bool(sr.CORRECTION.search(sent)), bool(cov.TAKEN_BACK.search(sent + " " + after)) and not sr.sides(after[:40])      # "Scratch that, right eye." only moves it
         spoken = bool(SPOKEN.search(sent)) and not (loose and any_eye and STRUCTURE.search(sent) and _hits(sent))      # "The right macula is flat, there is a tear in the periphery." is an exam
         theirs = hearsay(sent, text[max(0, s - 60):s], False)      # all of it, the second eye too: "Dr. Kim noted macula OD membrane, OS edema"
-        doubtful = bool(hearsay(COMPARED.sub(" ", sent), text[max(0, s - 60):s]) or corrected or MAYBE.search(sent) or sr.CORRECTION.search(after[:40]) or ne.TAKEN_BACK.search(sent + " " + after) or sr.TAKEN_BACK.search(text[e:])
+        doubtful = bool(hearsay(COMPARED.sub(" ", sent), text[max(0, s - 60):s]) or corrected or MAYBE.search(sent) or sr.CORRECTION.search(after[:40]) or ne.TAKEN_BACK.search(sent + " " + after) or e <= taken
                         or ne.THAT_WAS.match(after) or an_eye or ne.ELSEWHERE.search(sent) or cov.NOT_MINE.search(sent) or ne.NO_VIEW.search(sent) or bool(wrong) and s < wrong[-1])
-        unsaid = bool(s in told_of or wrong and s < wrong[-1] or sr.CORRECTION.search(after[:40]) or ne.TAKEN_BACK.search(sent + " " + after) or sr.TAKEN_BACK.search(text[e:]) or ne.THAT_WAS.match(after) or ne.ELSEWHERE.search(COMPARED.sub(" ", sent)) or cov.NOT_MINE.search(sent)
+        unsaid = bool(s in told_of or wrong and s < wrong[-1] or sr.CORRECTION.search(after[:40]) or ne.TAKEN_BACK.search(sent + " " + after) or e <= taken or ne.THAT_WAS.match(after) or ne.ELSEWHERE.search(COMPARED.sub(" ", sent)) or cov.NOT_MINE.search(sent)
                       or KIN.search(sent) or OVER.match(after) or SEEN_IN.search(after))
         if again:                                                 # "Lens 2+ NS OD. Same OS.", "Left eye: same." = everything of the right eye
             first = out if opening and opening["colon"] or head or re.search(r"\b(?:all|both|everything)\b", sent, I) else out[latest:]
