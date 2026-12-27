@@ -156,7 +156,51 @@ def test_a_correction_said_much_later_opens_it_too(said, after):
     assert told.take(f"{BASE} {said} Here for her yearly exam. Cornea clear both eyes. {after}", [said])[1] == []
 
 
-@pytest.mark.parametrize("said, least", [("Order topography right eye.", 24), ("Tell the front desk to call his daughter.", 23), ("Letter to his PCP.", 24), ("Order an OCT macula both eyes.", 18), ("Start doxycycline 50 mg twice a day.", 15), ("Refer to neurology.", 24)])
+# ---------- what the second reviewer found (600 instructions, 420 sentences said behind them) ----------
+@pytest.mark.parametrize("words, want", [
+    ("Refer back to Dr. Smith, OD.", []), ("Refer to optometrist OD.", []), ("Start doxycycline 100 mg od for one month.", []), ("Start prednisone 40 mg daily od.", []), ("Start timolol once a day OD.", ["Prescribe timolol, right eye: once a day"]),
+    ("Letter to Dr. Kim start timolol twice a day right eye.", []), ("Letter to PCP return in 4 weeks.", []), ("Tell the front desk to call him order an OCT macula right eye.", []),
+    ("Tell the front desk to call her to schedule the surgery.", ["Task for the front desk: call her to schedule the surgery"]),
+    ("Start timolol twice a day four times a day right eye.", []), ("Start timolol at night twice a day right eye.", []), ("Start Vigamox 3 to 4 times a day right eye.", []), ("Start timolol right eye.", []),
+    ("Start timolol every morning and at bedtime right eye.", ["Prescribe timolol, right eye: every morning and at bedtime"]), ("Start latanoprost once a day at bedtime both eyes.", ["Prescribe latanoprost, both eyes: once a day at bedtime"]),
+    ("Start Pred Forte q2h right eye.", ["Prescribe Pred Forte, right eye: q2h"]), ("Refer to retina completed.", []), ("Order an A1c completed today.", []), ("Order FAF and photos and OCT right eye.", []),
+    ("Return in 4 weeks for Eylea.", ["Return in 4 weeks for Eylea"]), ("Order a visual field 24-2 both eyes.", ["Order: Visual field 24-2, both eyes"])])
+def test_eyes_that_are_none_and_directions_that_do_not_fit(words, want):
+    assert labels(words) == want
+
+
+@pytest.mark.parametrize("said, after", [(s, a) for s, more in {
+    "Order an OCT macula right eye.": ("If vision drops.", "Nerve, not macula.", "It should be the optic nerve.", "Once the hemorrhage clears.", "Vision is too poor for the scan.", "Of the nerve, that is."),
+    "Start timolol twice a day right eye.": ("If the pain persists.", "She is allergic.", "She gets headaches from beta blockers.", "He prefers laser.", "She stopped that last year because of burning.", "He is allergic to that."),
+    "Schedule cataract surgery right eye.": ("Unless vision improves.", "She is happy with her vision.", "Get the diabetes under control first.", "Dry eye first.", "Pain first, let's sort out the ulcer."),
+    "Schedule Eylea injection right eye in 4 weeks.": ("The macula is dry so we can extend.", "Vision is 20/20, we can pause."), "Refer to retina.": ("Vision is stable, I will follow her here.", "Cornea too.", "Glaucoma."),
+    "Return in 4 weeks.": ("Sooner if the pain comes back.",), "Ask the technician to dilate him.": ("Narrow angles.",)}.items() for a in more])
+def test_conditions_and_preferences_open_it_whatever_disease_they_name(said, after):
+    assert told.take(f"{BASE} {said} {after}", [said])[1] == [] == told.take(f"{BASE} {said} Assessment: dry eye. {after}", [said])[1]
+
+
+@pytest.mark.parametrize("before, said", [
+    ("Plan: start timolol twice a day left eye.", "Start timolol twice a day right eye."), ("Plan: start timolol once a day right eye.", "Start timolol twice a day right eye."), ("Plan: stop timolol.", "Start timolol twice a day right eye."),
+    ("Plan: schedule cataract surgery right eye.", "Schedule cataract surgery left eye.")])
+def test_a_pressed_drug_or_operation_never_answers_for_another_one_that_was_dictated(env, h, before, said):
+    assert told.take(f"{BASE} {before} {said}", [said])[1] == []
+    c = env["client"]
+    eid, _, note = make(c, h, f"{before} {said}", [said])
+    assert not note.get("told") and asked(c, h, eid, note)
+    assert told.look(told.Told(words=said, plan_text=before))["rows"] == []
+
+
+@pytest.mark.parametrize("first, second", [("Letter to his PCP.", "Tell the front desk to send a letter to his PCP."), ("Return in 4 weeks.", "Tell the front desk to book her for next month."), ("Have the tech repeat the pressures.", "Ask the tech to recheck the pressure both eyes.")])
+def test_the_same_wish_to_the_staff_and_in_the_note_is_not_filed_twice(first, second):
+    for a, b in ((first, second), (second, first)):
+        if not (one := told.rows(a)) or not (two := told.rows(b)):
+            continue
+        lists = {k: [told._Line(r) for r in one if r["list"] == k] for k in ("orders", "medications")}
+        text = {"follow_up": next((r["text"] for r in one if r["list"] == "follow_up"), None), "plan": next((r["text"] for r in one if r["list"] == "plan"), None)}
+        assert told.place(two, **lists, **text) == ["unsure"], (a, b)
+
+
+@pytest.mark.parametrize("said, least", [("Order topography right eye.", 19), ("Tell the front desk to call his daughter.", 19), ("Letter to his PCP.", 19), ("Order an OCT macula both eyes.", 14), ("Start doxycycline 50 mg twice a day.", 14), ("Refer to neurology.", 20)])
 def test_an_instruction_pressed_first_stays_finished_through_an_ordinary_dictation(said, least):
     """Pressed before anything was dictated: a whole visit comes behind it, and most of them say nothing about it."""
     visits = json.loads((pathlib.Path(__file__).parent / "whole_visits.json").read_text())

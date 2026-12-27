@@ -77,10 +77,15 @@ _THING = re.compile(rf"(?:(?:cataract|glaucoma|retinal?|eyelid|lid|strabismus|co
 _REASON = frozenset("""for of the a an her his with and to rule out ro r/o check checking evaluate evaluation evaluating follow monitor monitoring possible suspected suspicion new acute chronic mild moderate severe advanced early dry wet hole tear tears scar ulcer pain loss vision
     pressure nerve disc macula macular retina retinal cornea corneal lens iris angle angles lid lids narrow open closed progression progressing thinning bleeding fluid floaters flashes double headache headaches suspect worsening swelling swollen high low blurry blurred field defect
     growth lesion mass eye eyes orbit orbits brain head neck chest spine contrast baseline another repeat stat urgent urgently asap emergent routine dilated full formal color threshold central peripheral wide angle anterior posterior segment
-    clinic service specialist surgeon consult consultation opinion here soon annual yearly""".split())
-_VISIT_WORDS = _REASON | frozenset("visit appointment exam examination recheck repeat test photos photo oct octs iop dilation refraction post op postop postoperative check-up checkup follow-up up gonioscopy pachymetry topography scan scans measurements vf hvf".split())
+    clinic service specialist surgeon consult consultation opinion here soon annual yearly without blood sugar 24-2 10-2 30-2""".split())
+_VISIT_WORDS = _REASON | frozenset("visit appointment exam examination recheck repeat test photos photo oct octs iop dilation eylea avastin lucentis vabysmo injection injections refraction post op postop postoperative check-up checkup follow-up up gonioscopy pachymetry topography scan scans measurements vf hvf".split())
 _SIG = frozenset("""once twice one two three four five six seven eight ten twelve half a an per times time x day days daily every other hour hours hourly week weeks month months at bedtime night nightly morning evening noon for then to and by mouth orally while awake as needed with food meals
     drop drops tablet tablets capsule capsules mg ml bid tid qid qhs qam qpm prn po gtt qd qod ribbon inch around the clock in""".split())
+
+
+# these stand in names of the list as well, and say when, whether or for whom something is done
+_NO_DISEASE = frozenset("""accompanied according acting affected affecting alternating associated based being classified coded combined completed defined delayed during family failed fitting following fully healing including increased decreased inhaled involving partially preceded
+    primarily prolonged provided releasing requiring resolved resulting retained screening specified swimming testing treated triggered underdosing underlying unqualified unspecified""".split())
 
 
 @functools.lru_cache(maxsize=1)
@@ -88,7 +93,7 @@ def _diseases() -> frozenset:
     """The words of the ICD-10 list that are no everyday words ("except", "should", "treatment" stand in it too)."""
     with open(os.path.join(os.path.dirname(__file__), "coding_data", "icd10cm-2026-eye.tsv"), encoding="utf-8") as f:
         text = " ".join(line.split("\t", 1)[1] for line in f)
-    return frozenset(re.findall(r"[a-z]{4,}", text.lower())) - own_words._common()
+    return frozenset(re.findall(r"[a-z]{4,}", text.lower())) - own_words._common() - _NO_DISEASE
 
 
 def _fine(rest: str, known: frozenset = _REASON, times: int = 1) -> bool:
@@ -108,6 +113,8 @@ def _eye(text: str) -> tuple[str, str] | None:
     named = {"OD" if m["od"] else "OS" if m["os"] else "OU" for m in _EYE.finditer(text)}
     if any(re.match(r"\s+(?!for\b|and\b|with\b|to\b)", text[m.end():]) and not _TIME.match(text[m.end():].lstrip()) and not re.match(r"\s+(?:stat|urgent(?:ly)?|asap)\b", text[m.end():], I) for m in _EYE.finditer(text)):
         return None      # "for left eye strabismus": without the eye the words say something else
+    if re.search(r"\b(?:dr\.? [\w'-]+(?: [\w'-]+)?|optometrists?|doctors?),? o\.?d\b", text, I):
+        return None      # an optometrist's title
     rest = _EYE.sub(" ", text)
     if len(named) > 1 or order_eye._EYEISH.search(order_eye._NO_SIDE.sub(" ", rest)):
         return None
@@ -124,18 +131,25 @@ def _order(kind: str, title: str, eye: str) -> dict:
     return {"list": "orders", **o.model_dump()}
 
 
+def _runs_on(what: str) -> bool:
+    """"Letter to Dr. Kim start timolol ...", "call him order an OCT ...": a second instruction said without a stop. "Call her to schedule the surgery" is one."""
+    return any(_OPENING.match(what[x.end():]) and not re.search(r"\b(?:to|the|an?|his|her|their|about|for|of|on|prior|in|from|with)$", what[:x.start()], I) for x in re.finditer(r"\s+", what))
+
+
 def _one(p: str) -> list[dict] | None:
     """The rows of one part of the sentence."""
     if m := _STAFF.fullmatch(p):
         tech = _IS_TECH.fullmatch(m["a"] or m["b"] or m["c"])
         eyes = sr.sides(p)
         # a drug needs the drug check, a visit is booked from the note, and a second instruction is not the staff's: none of these may hide in a message
-        if own_words.drugs_said(p) or own_words._drugs(p) or returns.return_days(m["what"], None) or any(_OPENING.match(m["what"][x.end():]) for x in re.finditer(r"[,;.]\s*(?:and |then )*|\s(?:and|then) ", m["what"])):
+        if _runs_on(m["what"]) or own_words.drugs_said(p) or own_words._drugs(p) or returns.return_days(m["what"], None) or any(_OPENING.match(m["what"][x.end():]) for x in re.finditer(r"[,;.]\s*(?:and |then )*|\s(?:and|then) ", m["what"])):
             return None
         return [_order("test" if tech else "referral", p, "OU" if len(eyes) == 2 else next(iter(eyes), "NA"))]
     if _DOUBT.search(p):
         return None
     if _LETTER.fullmatch(p):
+        if _runs_on(p[len("letter to "):]):
+            return None
         wants = _letters(p + ".")
         return [{"list": "plan", "text": _title(p) + "."}] if len(wants) == 1 and not wants[0]["off"] and wants[0]["key"] not in ("letter", "other letter") else None
     if _DILATE.fullmatch(p):
@@ -169,13 +183,26 @@ def _one(p: str) -> list[dict] | None:
     needs = bool(_EYED.search(_ELSEWHERE.sub(" ", what)))
     if needs and eye == "NA":
         return None
-    if two := re.fullmatch(rf"({_ONE_TEST}) and (?:an? |the )?({_ONE_TEST})\b(.*)", what, I):         # two tests are two orders: each is done and ticked off by itself
+    if (two := re.fullmatch(rf"({_ONE_TEST}) and (?:an? |the )?({_ONE_TEST})\b(.*)", what, I)) and not _EYED.search(two[3]):         # two tests are two orders: each is done and ticked off by itself
         return [_order("imaging" if _IMAGING.search(t) else "test", again + (t if again else _title(t)) + two[3], eye) for t in two.group(1, 2)]
     if len(_EYED.findall(what)) > 1 and re.search(r",|\band\b|\bplus\b|\bwith\b", what, I) and needs:
         return None
     named = {what for what, _, names, _ in order_details.GROUPS if order_details._names(names, first)}
     kind = "procedure" if _CARED.search(first) or "laser or surgery" in named else "imaging" if _IMAGING.search(first) or "visual field" in named else "test" if _EYED.search(first) else plan_lines._kind(first)[0]
     return [_order(kind, again + what, eye)]
+
+
+_OFTEN = re.compile(r"\b(?:(?:once|twice|(?:one|two|three|four|five|six|eight|\d+) times|\d+x) (?:a |per |each |every )?da(?:y|ily)|(?:once|twice) (?:a|per|every) (?:week|month)|daily|every (?:other )?(?:(?:\w+ )?hours?|day|night|morning|evening|week)|q ?\d+ ?h(?:ours?|rs?)?|hourly|nightly|bid|tid|qid|qhs|qam|qpm|qd|qod|"
+                    r"(?:at |every )?(?:bedtime|night)|(?:in the )?(?:morning|evening)|at noon|as needed|prn|around the clock)\b", I)
+
+
+def _clear(sig: str) -> bool:
+    """Do the directions say how often, and only one thing? "Twice a day four times a day", "at night twice a day", "3 to 4 times a day" do not; "every morning and at bedtime", "... then once a day", "once a day at bedtime" do."""
+    found = list(_OFTEN.finditer(sig))
+    if not found or re.search(r"\d ?(?:to|or|-) ?\d|\b(?:one|two|three|four|five|six) (?:to|or) (?:two|three|four|five|six|eight)\b", sig, I):
+        return False
+    return all(re.search(r"\b(?:and|then)\b", sig[a.end():b.start()], I) or re.fullmatch(r"(?:once|one time|1x).*|daily|qd", a[0], I) and re.search(r"bedtime|night|morning|evening|noon", b[0], I) or b[0].lower() in ("as needed", "prn", "around the clock")
+               for a, b in zip(found, found[1:]))
 
 
 _DROPPED = {"in", "on", "to", "the", "of", "a", "an", "drop", "drops", "eye", "eyes", "her", "his", "ophthalmic", "solution", "start"}
@@ -187,13 +214,13 @@ def _drug(what: str) -> list[dict] | None:
     n = own_words._drugs(what)[0][2]
     sent = f"Start {what}."
     line = own_words.prescription(n, sent, sent)
-    if not line or line["eye"] == "NA" and not own_words._oral(line["words"]):
+    if not line or (line["eye"] == "NA") != bool(own_words._oral(line["words"])) or not _clear(line["sig"]):      # a tablet has no eye ("100 mg od" is once a day), a drop has one
         return None
     m = scribe.MedDraft(name=line["name"], eye=line["eye"], sig=line["sig"])
-    said, sig = (re.findall(r"[a-z]+|\d[\d./%]*", t.lower()) for t in (_EYE.sub(" ", what), m.sig))
+    said, sig = (re.findall(r"q\d+h|[a-z]+|\d[\d./%]*", t.lower()) for t in (_EYE.sub(" ", what), m.sig))
     left = [w for w in said if w not in sig and w not in m.name.lower() and w not in _DROPPED]
     # "twice a day the day of surgery", "four times a day both lids", "then recheck": directions that lost a word, or hold one that is none
-    if left or not sig or any(w not in _SIG and not w[0].isdigit() for w in sig) or re.search(r"\bthe\b(?! (?:morning|evening|clock)\b)", m.sig, I):
+    if left or not sig or any(w not in _SIG and not re.match(r"\d|q\d+h$", w) for w in sig) or re.search(r"\bthe\b(?! (?:morning|evening|clock)\b)", m.sig, I):
         return None
     return [{"list": "medications", **m.model_dump()}]
 
@@ -272,12 +299,20 @@ def against(found: list[dict], after: str | None) -> bool:
     for a, b in sr.sentences(after or ""):
         s = after[a:b]
         topic = _topic(s, found)
+        if (_BINDS if another else _BINDS_NEXT).search(s) and not rows(s) or _clash(s, found):
+            return True
         if not (_harmless(s, found) or (topic or another and _subject(s, found)) and not _speaks(s, found)):
             return True
         another = another or topic
     return False
 
 
+# A condition, a doubt, a preference: said right behind a pressed sentence it belongs to it, whatever else it names ("If vision drops.", "Dry eye first.", "Not until the sugars are better.").
+_BINDS = re.compile(r"^\W*(?:(?:and|but|so) )*(?:if|unless|until|once(?! (?:a|per|daily|every)\b)|when(?:ever)?|after|before|provided|assuming|as soon as|in case|get|first|not|sooner|earlier)\b|^\W*[\w ]{1,20} first\b|\bfirst\W*$|\bunless\b|\b(?:should|could|would|may ?be|perhaps|consider)\b(?! normally)|\bprefers?\b|\bhappy\b|\bready\b|\bextend\b|\bso (?:we|i)\b|"
+                    r"\b(?:i|we)(?:'ll| will| can)(?: just)? (?:follow|watch|treat|wait|hold|keep|manage|do)\b|\b(?:follow|treat|watch|manage) (?:him|her|them|it)(?: here)?\W*$|, not (?:the )?[\w ]{2,20}\W*$|, that is\W*$|\bwe can (?:pause|skip|stop|extend|wait|leave)|\b(?:is|are) (?:enough|gone)\W*$|"
+                    r"\b(?:stopped|allergic to|take|took|tried|try|use|used|had|get|got|do|does|did|tolerate|afford) (?:it|that|this|them|those)\b|\ballergic\W*$|\b(?:beta|carbonic|prostaglandin|calcium|alpha)[ -](?:blockers?|anhydrase|analogs?|agonists?)\b", I)
+_BINDS_NEXT = re.compile(_BINDS.pattern + r"|\b(?:if|until|when|whenever|before|enough|wait\w*|watch\w*|stopped|allerg\w*|because|due to|weeks? (?:is|are)|(?:ten|\w+) weeks?\W*$)\b", I)
+_ASIDE = re.compile(r"\W*(?:(?:all |her |his |the )*questions (?:were |have been )?answered|(?:no known (?:drug )?allergies|nkda)|(?:past )?(?:ocular|medical|family|social) history (?:of|is|was|includes|notable)\b[^,;]*|(?:we )?(?:discussed|reviewed) (?:the )?risks and benefits|(?:she|he|patient) (?:understands|agrees|expressed understanding))\W*", I)
 _HEADING = re.compile(r"^\W*(?:assessment|impression|diagnos[ie]s|plan|exam(?:ination)?|slit lamp(?: exam)?|dilated exam|fundus(?: exam)?|a/p|a|p)\s*:\s*", I)
 _MEASURED = re.compile(r"(?!.*%)(?=.*(?:\d|\b(?:cf|hm|lp|nlp)\b))\W*(?:(?:the|right|left|both|eyes?|od|os|ou|pressures?|iop|va|visual acuity|vision|acuity|is|was|are|and|by|applanation|tono-?pen|goldmann|icare|at|with|without|correction|glasses|sc|cc|ph|pinhole|no improvement|mm ?hg|cf|hm|lp|nlp|[\d/:.+-]+)\b\W*)+", I)
 _KEEPS = re.compile(rf"(?:please )?(?:continue|keep(?: {_PT})? on|stay on)\b (?P<what>\S.*)", I)
@@ -288,7 +323,7 @@ def _harmless(sentence: str, found: list[dict]) -> bool:
     """Is this sentence, dictated behind a pressed one, surely about something else? Only known whole kinds of sentences are: a plain finding, a measurement, the name of a
     disease, a drug that goes on, another instruction. A list of ways to take something back is never complete ("On second thought, no.", "She declined the drop.", "Once a day.")."""
     t = re.sub(r"^(?:(?:the )?patient|she|he) has ", "", _HEADING.sub("", " ".join(sentence.split())), flags=I)
-    if not re.search(r"\w", t) or _MEASURED.fullmatch(t):
+    if not re.search(r"\w", t) or _MEASURED.fullmatch(t) or _ASIDE.fullmatch(t):
         return True
     if _FIX.search(t):
         return False
@@ -306,11 +341,12 @@ def _harmless(sentence: str, found: list[dict]) -> bool:
     return any(c[1].search(t) for c in CONCEPTS) and not _TIME.search(t) and _fine(t, _OF_DISEASE)
 
 
+_SYMPTOM = (r"pain(?:ful|less)?|itch\w*|burning|gritt\w*|redness|tearing|discharge|floaters?|flash(?:es)?|curtain|blurr\w*|distort\w*|glare|halos|double vision|light sensitiv\w*|headaches?|vision|trauma|diabet\w*|glaucoma|"
+            r"degeneration|hypertension|allergic|complaints?|symptoms?|bump|swelling|swollen")
 _OPENS = re.compile(rf"^\W*(?:okay,? |so,? )*(?:(?:she|he|(?:the |this )?patient)(?: is|'s)? )?(?:here (?:today )?(?:for|because|with)|(?:annual|yearly|routine|comprehensive|diabetic|complete)\b.*\bexam|complains of|presents with|new patient|referred by|woke up|"
                     rf"{_N}[ -]years?[ -]old|type [12] diabetes)\b|\b(?:follow(?:ing)?[ -]?up (?:for|of|visit)|post[ -]?op(?:erative)? (?:day|week|month)|follow[ -]?up(?:\W*$|,)|{_N} (?:days?|weeks?|months?|years?) (?:after|status post|ago|out|on|since))\b|"
                     r"^\W*(?:assessment|impression|diagnos[ie]s|plan|exam(?:ination)?|slit lamp(?: exam)?|dilated exam|fundus(?: exam)?)\s*:\s*\w|"
-                    r"\b(?:pain(?:ful|less)?|itch\w*|burning|gritt\w*|redness|tearing|discharge|floaters?|flash(?:es)?|curtain|blurr\w*|distort\w*|glare|halos|double vision|light sensitiv\w*|headaches?|vision|trauma|diabet\w*|glaucoma|"
-                    r"degeneration|hypertension|allergic|complaints?|symptoms?|bump|swelling|swollen)\b", I)
+                    rf"\b(?:{_SYMPTOM})\b", I)
 _POINTS = re.compile(r"\b(?:it|that|this|these|those|(?:this|that|the \w+) one|one more|same|too|also|as well|only|just|no need|without|both(?! eyes)|all)\b", I)      # words of a correction: then it is no topic of its own
 _CLINICAL = re.compile(r"\b(?:lids?|lash(?:es)?|conjunctiva\w*|sclera\w*|cornea\w*|chamber|iris|pupils?|lens|vitreous|macula\w*|retina\w*|disc|nerves?|vessels?|periphery|angles?|gonioscopy|cup|cell|flare|cataracts?|drusen|edema|fluid|hemorrhages?|tears?|"
                        r"breaks?|holes?|detachment|traction|staining|infiltrate|hypopyon|precipitates|synechiae|pigment|microaneurysms|exudates|neovascular\w*|membrane|iol|pressures?|iop|acuity|motility|extraocular|risks|warnings|precautions|"
@@ -322,12 +358,24 @@ _KIND_WORDS = {"imaging": r"scans?|tests?|testing|imaging|pictures?|photos?", "t
                "follow_up": r"returns?|rtc|(?:come|bring|back) .*|see (?:him|her|them)|next visit|follow[ -]?up(?! for| of| visit)|recheck|(?:in|for) (?:\w+ ){1,3}(?:days?|weeks?|months?|years?)|tomorrow|next (?:week|month|year)|monday|tuesday|wednesday|thursday|friday", "plan": r"letters?|writ(?:e|ten)|pcp|primary (?:care|doctor)|send|sent|dr|doctors?"}
 
 
+_TELLS = re.compile(r"\b(?:was|were|is|are|does|did|will|gone|went|please|everything|every (?:time|one)|enough|fine|good|better|stable|clinic|doctor|specialist|service|follows|out of|ruled|checked|can|own|one|ones|we|i|you|for (?:her|him))\b", I)      # "Burning was terrible.", "Glaucoma please.": a remark, no complaint
+_COMPLAINS = re.compile(r"^\W*(?:((?:she|he|(?:the |this )?patient)) (?:has|is having|reports|notes|noticed|complains of|describes|denies|feels)\b.*|"
+                        r"(?:(?:no|some|mild|moderate|severe|new|red|sudden|occasional|worsening|both|left|right|irritated|dry|sore|swollen|crusty|watery|branch|central|primary|open|angle|ocular|contact|metal|bump|and) )*(?:trauma|pain\w*|itch\w*|crusty|burning|gritt\w*|red\w*|tearing|discharge|floaters?|"
+                        r"flash(?:es)?|curtain|blurr\w*|distort\w*|glare|halos|double vision|light sensitiv\w*|headaches?|diabet\w*|glaucoma|macular|hypertension|keratoconus|occlusion|complaints?|symptoms?|bump|swelling|metal)\b)", I)
+
+
+def _clash(sentence: str, found: list[dict]) -> bool:
+    """Another service named by itself behind a referral ("Cornea too.", "Glaucoma."), narrow angles behind "dilate him"."""
+    return any(x["list"] == "orders" and (x["kind"] == "referral" and re.fullmatch(rf"\W*(?:and |to |or |also )*{_SERVICE.pattern}(?: too| also| please| instead)?\W*", sentence, I)
+                                          or _DROPS_IN.search(x["title"]) and re.search(r"\bangles?\b(?!.*\bopen\b)|angle.closure", sentence, I)) for x in found)
+
+
 def _topic(sentence: str, found: list[dict]) -> bool:
     """Does this sentence surely begin something else: why the patient is here, a finding of the exam, the assessment?"""
     eyes = {x["eye"] for x in found if x.get("eye") in ("OD", "OS")}
     if len(eyes) == 1 and sr.sides(sentence) - eyes and not sr.sides(sentence) & eyes:
         return False
-    return bool(_OPENS.search(sentence)) and (":" in sentence or not _POINTS.search(sentence)) or bool(_MEASURED.fullmatch(sentence) and re.search(r"pressure|iop|vision|va\b|acuity", sentence, I)) or bool((seen := sf.read(sentence)) and all(f.sure for f in seen) and _harmless(sentence, found))
+    return bool(m := _OPENS.search(sentence)) and (":" in sentence or not _POINTS.search(sentence)) and (not re.fullmatch(_SYMPTOM, m[0], I) or bool(c := _COMPLAINS.match(sentence)) and (bool(c[1]) or not _TELLS.search(sentence))) or bool(_MEASURED.fullmatch(sentence) and re.search(r"pressure|iop|vision|va\b|acuity", sentence, I)) or bool((seen := sf.read(sentence)) and all(f.sure for f in seen) and _harmless(sentence, found))
 
 
 def _subject(sentence: str, found: list[dict]) -> bool:
@@ -376,7 +424,17 @@ def _eyes(e: str) -> set[str]:
 
 
 _BOOK, _DROPS_IN = re.compile(r"Book the visit\b", I), re.compile(r"\bdilat", I)
-_ERRAND = frozenset("call phone ring tell ask remind let know get give send contact message front desk office staff reception receptionist technician tech nurse have request obtain renew his her him them their she that patient please".split())
+_ERRAND = frozenset("call phone ring tell ask remind let know get give send contact message front desk office staff reception receptionist technician tech nurse have request obtain renew his her him them their she that patient please repeat recheck again check measure eye eyes both right left back".split())
+
+
+def _about(title: str) -> set[str]:
+    """What a word to the staff is about: "the pressures" is "the pressure"."""
+    return {w.removesuffix("s") for w in set(sr.content(title)) - _ERRAND}
+
+
+def _books(title: str) -> bool:
+    """Is this order for the staff the return visit itself?"""
+    return bool(_BOOK.match(title) or plan_lines.errand(title) and re.search(rf"\b(?:book|schedule|see|bring) {_PT}\b|\b(?:return|follow[ -]?up) (?:visit|appointment)\b", title, I))
 
 
 def _alike(o, r: dict) -> bool:
@@ -396,9 +454,10 @@ def _placed(r: dict, *, medications, orders, follow_up: str | None, plan: str | 
         if any(sr.words(o.title) == sr.words(r["title"]) and o.eye == r["eye"] for o in same):
             return "there"
         if plan_lines.errand(r["title"]):              # "Call his son" beside "call his daughter" are two; "Phone the daughter" is the same one
-            want = set(sr.content(r["title"])) - _ERRAND
-            same = [o for o in orders if _BOOK.match(o.title) and _BOOK.match(r["title"]) or _DROPS_IN.search(o.title) and _DROPS_IN.search(r["title"]) or (have := set(sr.content(o.title)) - _ERRAND) & want or have == want]
-        return "unsure" if same or _BOOK.match(r["title"]) and (follow_up or "").strip() else "new"
+            want = _about(r["title"])
+            same = [o for o in orders if _BOOK.match(o.title) and _BOOK.match(r["title"]) or _DROPS_IN.search(o.title) and _DROPS_IN.search(r["title"]) or (have := _about(o.title)) & want or have == want]
+        letter = re.search(r"\bletter\b", r["title"], I) and _letters(plan)
+        return "unsure" if same or letter or _books(r["title"]) and (follow_up or "").strip() else "new"
     if r["list"] == "medications":
         same = [m for m in medications if _related(m.name, r["name"])]
         if any((sr.words(m.name), m.eye, sr.words(m.sig)) == (sr.words(r["name"]), r["eye"], sr.words(r["sig"])) for m in same):
@@ -406,8 +465,8 @@ def _placed(r: dict, *, medications, orders, follow_up: str | None, plan: str | 
         return "unsure" if same else "new"
     if r["list"] == "plan":
         have, want = _letters(plan), _letters(r["text"])[0]
-        return "there" if any(w["key"] == want["key"] for w in have) else "new"
-    if any(_BOOK.match(o.title) for o in orders):
+        return "there" if any(w["key"] == want["key"] for w in have) else "unsure" if any(re.search(r"\bletter\b", o.title, I) for o in orders) else "new"
+    if any(_books(o.title) for o in orders):
         return "unsure"
     have, want = returns.return_days(follow_up, plan), returns.return_days(r["text"], None)
     if not have:
@@ -428,6 +487,23 @@ def _stands(text: str, sentence: str) -> int:
     return at
 
 
+_REQUEST = re.compile(r"\b(?:start|begin|prescribe|add|give|put|try|use|stop|discontinue|hold|increase|decrease|reduce|change|switch|taper|cut|replace|schedule|book|plan(?:ned|ning)?(?!\s*:)|proceed|set up|recommend|do|perform|surgery for)\b", I)
+
+
+def said_before(found: list[dict], text: str | None) -> bool:
+    """Was another wish about the same drug, operation or laser dictated as well ("Plan: start timolol twice a day left eye.", then "right eye" is pressed; "stop timolol")? The review holds
+    a drug or an operation for filed once it stands in the note for either eye, so the pressed one would answer for the other. Read together they are asked about."""
+    for a, b in sr.sentences(text or ""):
+        s = text[a:b]
+        if not _REQUEST.search(s):
+            continue
+        named = [s[i:j] for i, j, *_ in own_words.drugs_said(s)]
+        for x in found:
+            if x["list"] == "medications" and any(_related(n, x["name"]) for n in named) or x["list"] == "orders" and x["kind"] == "procedure" and _CARED.search(s) and (_things(x["title"]) & _things(s) or not _things(s) & _things("SLT YAG LPI PRP cataract surgery injection")):
+                return True
+    return False
+
+
 def take(text: str, told: list[str]) -> tuple[str, list[str]]:
     """The dictation without the pressed sentences whose rows can be filed, and those sentences. What is said later may still change one: then it stays."""
     out, kept = text, []
@@ -438,7 +514,7 @@ def take(text: str, told: list[str]) -> tuple[str, list[str]]:
         behind = text[_stands(text, s) + len(s):]
         for x in kept:
             behind = behind.replace(x, " ")
-        if against(rows(s), behind):
+        if against(rows(s), behind) or said_before(rows(s), text[:_stands(text, s)]):
             kept.remove(s)
     for s in kept:
         at = out.find(s)
@@ -553,7 +629,7 @@ class Told(BaseModel):
 def look(body: Told) -> dict:
     """What a press on this sentence files. Stores nothing. rows [] = read the sentence like dictated words."""
     found = rows(body.words)
-    if not found or against(found, body.said_after):
+    if not found or against(found, body.said_after) or said_before(found, body.plan_text):
         return {"rows": []}
     at = place(found, medications=body.medications, orders=body.orders, follow_up=body.follow_up, plan=body.plan_text)
     if "unsure" in at:

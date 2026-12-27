@@ -337,7 +337,8 @@ export function useEncounter(id: string) {
       }
       if (!producer) await words.flush(3000);   // kept as they stand now: should this page end before the answer comes, no older wording comes back beside the note
       const asked = seqRef.current;      // whatever is written into the note after this is not replaced without a question
-      const n = await (producer ? producer() : srv.structure(id, text, pressed.current.filter((s) => text.includes(s))).catch((x) => { lostMade.current = dr.unknown(x) ? { text, seq: asked } : null; throw x; }));
+      const sent = pressed.current.filter((s) => text.includes(s));      // one pressed while the note is being made stays for the next one
+      const n = await (producer ? producer() : srv.structure(id, text, sent).catch((x) => { lostMade.current = dr.unknown(x) ? { text, seq: asked } : null; throw x; }));
       lostMade.current = null;
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
@@ -346,7 +347,7 @@ export function useEncounter(id: string) {
         if (!alive.current || mine !== genSeq.current) return;
         setTranscript((t) => carry(t, madeUnder(made, base, n), heard)); setMade(heard);
       } else {      // the rows of a pressed instruction stand in the note as they were shown: its sentence is no dictated text any more
-        const reads = (n as { transcript?: string }).transcript ?? text; delete (n as { transcript?: string }).transcript; pressed.current = [];
+        const reads = (n as { transcript?: string }).transcript ?? text; delete (n as { transcript?: string }).transcript; pressed.current = pressed.current.filter((s) => !sent.includes(s));
         if (reads !== text) setTranscript((t) => (t.startsWith(text) ? reads + t.slice(text.length) : carry(t, text, reads)));
         setMade(reads); void refreshChart();
       }
