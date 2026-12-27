@@ -136,6 +136,7 @@ def plain(x, key=""):
     if isinstance(x, list):
         return [plain(v) for v in x]
     if isinstance(x, str):
+        x = re.sub(r"(?<=\d, )\d{1,2}:\d\d [AP]M\b", "WHEN", x)      # "ordered on Dec 27, 4:24 AM": the two run one after the other, perhaps a minute apart
         x = re.sub(r'; say how the injected drug is billed: [^"\\]*', "", x)      # the demo does not bill the drug (LEFT_OUT)
         return re.sub(r"\d{4}-\d\d-\d\d[T ]\d\d:[\d:.]+(Z|[+-]\d\d:\d\d)?", "WHEN", re.sub(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}|^u-\w+$|(?<=#\d:)[0-9a-f]{12}$", "ID", x))
     return x
