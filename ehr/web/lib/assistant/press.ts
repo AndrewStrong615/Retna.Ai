@@ -141,6 +141,8 @@ export function findingIn(s: string): number {
   }, at = found();
   return VALUE(s.slice(r.at, front)) ? 0 : at;
 }
+/** Behind a comma stands something of today's exam: "do gonio next visit, lens clear both eyes". */
+export const holdsFinding = (s: string) => !/^\W*(?:and |also |so )*if\b/i.test(s) && [...s.matchAll(SEP)].some((m) => { const t = s.slice(m.index + m[0].length); return !/^\s*:/.test(m[0]) && !/^(?:if|unless|when|because|and if)\b/i.test(t) && VALUE(t.split(SEP)[0]); });
 const BACK = /^(?:never ?mind(?: that| it)?|cancel (?:it|that|(?:the|that|this) reminder)|scratch (?:that|it)|forget (?:about )?(?:it|that)|no reminder)[.!]*$/i;
 /** Reminders among what was said. Each keeps its whole sentence; what may be a finding in it goes into the dictated text as well: twice is seen, not at all is lost. Every other sentence is what it would be without them,
  *  but one that is no plain question stays dictated. Nothing dictated (`live` false): a remark behind a reminder belongs to it. */

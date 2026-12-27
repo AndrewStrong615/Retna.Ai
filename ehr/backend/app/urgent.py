@@ -268,3 +268,8 @@ def before_drops(allergies: list[dict], problems: list[dict]) -> list[str]:
     said = lambda x: x.rstrip(". ")   # noqa: E731
     return ([f"Problem list: {said(p['description'])}" for p in problems if (p.get("code") or "").startswith(_NARROW_CODES) or _NARROW.search(_OPEN.sub(" ", p.get("description") or ""))]
             + [f"Allergy to {said(a['substance'])}" for a in allergies if _DROPS.search(a["substance"])])
+
+
+def noted(notes: list[str]) -> list[str]:
+    """The same out of the doctor's notes for the next visit (next_time.py): "Narrow angles, do not dilate"."""
+    return [f"Doctor's note: \u201c{w}\u201d" for w in notes if _NARROW.search(_OPEN.sub(" ", w)) or _DROPS.search(w) and re.search(r"\ballerg|\breact|\bno (?:more )?(?:trop|phenyl|cyclo|atrop)", w, re.I)]

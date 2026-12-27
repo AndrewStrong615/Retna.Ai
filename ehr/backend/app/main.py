@@ -538,6 +538,7 @@ def _chart(conn, patient_id, queue_role=None):
             **{n: (lambda n=n: chart_list(conn, patient_id, n)) for n in LISTS},
             "asked": lambda: asked(conn, patient_id),
             "calls": lambda: calls.of_patient(conn, patient_id),   # what the patient said on the phone, and the answers
+            "next_time": lambda: next_time.of_patient(conn, patient_id),   # what a physician wants to be told at the next visit
             "pressure": lambda: pressure.goals(conn, patient_id),   # target and highest per eye (glaucoma only)
             "treatments": lambda: treatments_mod.history(conn, patient_id, removed=True),
             "appointments": lambda: audit.read(conn, "appointments", q(
@@ -587,7 +588,8 @@ def chart_list(conn, patient_id, name, active_only=False):
 
 
 def chart_lists(conn, patient_id, active_only=False):
-    return {n: chart_list(conn, patient_id, n, active_only) for n in LISTS}
+    """`next_time`: the words of the notes for the next visit, which every drug check reads beside the lists (said_risks.not_on_chart)."""
+    return {n: chart_list(conn, patient_id, n, active_only) for n in LISTS} | ({"next_time": next_time.spoken(conn, patient_id)} if active_only else {})
 
 
 def asked(conn, patient_id) -> dict:
@@ -1022,8 +1024,8 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
-            "alerts": alerts, "rules_version": cds.RULES_VERSION}
+    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]) + urgent.noted(lists["next_time"]), "pressure": goals,
+            "next_time": next_time.shown(conn, e), "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
 @app.put("/encounters/{encounter_id}/findings")
@@ -1568,7 +1570,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                              "appointments WHERE encounter_id = %s AND status = 'checked-in') RETURNING recall_id", (encounter_id,)).fetchall()
     _late_booking_over(conn, user, *fulfilled, *(r["recall_id"] for r in left_open))
     _reminders_met(conn, user, pid)                                           # a diagnosis signed just now may be what one asks for
-    new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list}, told_mod.said(masked, pressed))      # the next visit's drug check reads only the chart
+    new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list, "next_time": next_time.spoken(conn, pid, encounter_id)}, told_mod.said(masked, pressed))      # the next visit's drug check reads only the chart
     for title, said, ask in said_risks.reminders(new_allergies, new_problems):
         # said again while the first reminder is open: that one stays, with its age
         if not conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Said again on ' || current_date || ': \u201c' || %s || '\u201d') WHERE patient_id = %s AND kind = 'clinical' "
@@ -1715,6 +1717,7 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
     conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (e["patient_id"],))      # a doctor may be answering this patient's call at this moment
     conn.execute("UPDATE encounters SET status = 'cancelled', cancelled_at = now(), cancelled_by = %s, cancel_reason = %s "
                  "WHERE encounter_id = %s", (user["sub"], body.reason, encounter_id))
+    next_time.visit_cancelled(conn, encounter_id)
     # The booking it came from is open again: the front desk checks the patient in anew, or says what became of it.
     back = conn.execute("UPDATE appointments SET status = 'scheduled', encounter_id = NULL WHERE encounter_id = %s "
                         "AND status = 'checked-in' RETURNING appointment_id", (encounter_id,)).fetchall()
@@ -2308,6 +2311,8 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
     if not a:
         raise HTTPException(409, "only a scheduled appointment can be marked no-show or cancelled, and only a "
                                  "checked-in one 'left without being seen'")
+    if body.status == "left":
+        next_time.visit_cancelled(conn, a["encounter_id"])
     calls.booking_over(conn, user, a, {"no-show": "The patient did not come to the appointment of ", "cancelled": "Cancelled: the appointment of ", "left": "The patient left without being seen: the appointment of "}[body.status] + calls._day(conn, a["starts_at"]) + ".")
     r = a["recall_id"] and conn.execute("SELECT status FROM recalls WHERE recall_id = %s FOR UPDATE",
                                         (a["recall_id"],)).fetchone()
@@ -2667,6 +2672,7 @@ from . import statements  # noqa: E402,F401   # Bills and receipts on paper (mig
 from . import record_copy  # noqa: E402,F401   # A copy of the record for the patient (migration 054): /patients/{id}/record-copies
 from . import spoken_words  # noqa: E402   # Dictated words that are in no note yet (migration 050): GET/PUT .../spoken-words
 from . import assistant_kept  # noqa: E402   # The visit assistant: reminders and lines that were seen (migration 058): GET/PUT .../assistant-kept
+from . import next_time  # noqa: E402   # Notes for the next visit, kept until Done (migration 059): POST .../next-time, /next-time/{id}
 from . import listen  # noqa: E402,F401   # The visit assistant: what was said against this patient's chart: POST .../listen
 from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant: a question in the doctor's own words, answered with this patient's own entries: POST .../look-up
 from . import over_time  # noqa: E402,F401   # The visit assistant: one eye over the years, with its drops and treatments: GET .../over-time

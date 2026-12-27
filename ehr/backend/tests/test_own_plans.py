@@ -164,6 +164,7 @@ def test_plain_remarks_untick_little_and_never_ask_twice():
                 off.add(said)
             if op.contradicted(before, lambda r: True, base + said):
                 asked_.add(said)
+    # among them "Pressure went up from last visit." (a steroid) and "Will treat both eyes." (one eye was chosen): a fourth reviewer asked for these two
     assert len(off) <= SAID["third_plain_unticked"], off
     assert len(asked_) <= SAID["third_plain_asked"], asked_
 
@@ -188,6 +189,32 @@ def test_a_refused_sentence_never_loses_its_no():
 def test_a_list_is_kept_line_by_line(plan):
     k = keep(plan)
     assert labels(k) == ["Warm compresses twice a day", "Lid scrubs daily"] and all(r["tick"] for r in k["rows"]) and not k["left"]
+
+
+@pytest.mark.parametrize("plan, kept", [
+    ("Do not\nwear contact lenses.", ["x Do not wear contact lenses"]), ("Avoid sun, wind and\ncontact lens wear.", ["x Avoid sun, wind and contact lens wear"]),
+    ("Do not:\n- wear contact lenses\n- swim", ["Do not: wear contact lenses", "Do not: swim"]), ("Stop:\nWarm compresses\nLid scrubs", ["Stop: Warm compresses", "Stop: Lid scrubs"]),
+    ("Hold\n- warm compresses\n- lid scrubs", ["Hold: warm compresses", "Hold: lid scrubs"]), ("Hold\nWarm compresses\nLid scrubs", ["Hold: Warm compresses", "Hold: Lid scrubs"]),
+    ("If worse:\nPatch at night\n\nLid scrubs daily", ["x Lid scrubs daily", "If worse: Patch at night"]), ("Left eye:\n- Wear a shield at night", []), ("She declined:\nlid scrubs daily", []),
+    ("Plan:\n- Lid scrubs daily\n  for two weeks\n- Warm compresses twice a day", ["x Lid scrubs daily for two weeks", "x Warm compresses twice a day"])])
+def test_a_heading_belongs_to_every_line_below_it(plan, kept):
+    """A fourth reviewer: "Do not:" and "Wear contact lenses" became two lines, and the second was ticked."""
+    assert [("x " if r["tick"] else "") + r["label"] for r in keep(plan)["rows"]] == kept
+
+
+def test_a_sentence_is_only_cut_into_parts_that_stand_by_themselves():
+    for t in ("Limit computer work, contact lens wear, artificial tears four times a day.", "Rest from reading, contact lens wear, timolol twice a day.", "Dislikes warm compresses, lid scrubs, artificial tears.", "Struggles with warm compresses daily, lid scrubs daily, timolol daily."):
+        assert not keep(t)["rows"], t
+
+
+@pytest.mark.parametrize("said, eye, shown_", [("Will treat the left eye.", "OD", True), ("Left eye with 1 mm hypopyon.", "OD", True), ("Left eye quiet.", "OD", False), ("Left eye with 1 mm hypopyon.", "OU", False)])
+def test_what_is_said_of_the_other_eye_stands_beside_the_card(said, eye, shown_):
+    assert (said in beside(said, eye=eye)["also"]) is shown_
+
+
+@pytest.mark.parametrize("said, off", [("Discharge patient.", True), ("Discharge.", True), ("No change at this time.", True), ("No changes were made.", True), ("No change in current management.", True), ("No change in vision.", False), ("Vision 20/30 right, 20/40 left with correction.", False), ("Mucous discharge both eyes.", False)])
+def test_nothing_new_and_no_visit_untick_the_plan(said, off):
+    assert all(r["tick"] is not off for r in beside(said)["rows"])
 
 
 @pytest.mark.parametrize("line", ["High blood pressure.", "Smoking 30 years.", "Vision not good enough for driving.", "Baby at home, wash hands.", "School note given.", "Only one good eye.", "Low compliance, education again.", "High risk of vision loss."])

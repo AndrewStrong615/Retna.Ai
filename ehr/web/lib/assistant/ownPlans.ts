@@ -31,8 +31,8 @@ const SAVE_TOO = [new RegExp(`^(?:save|keep|store|remember) (?:this|the|today(?:
   new RegExp(`^(?:save|store) (?:plan as )?${MINE}(.+ ${TAIL})$`, "i"), new RegExp(`^(?:save|store|keep) (?:my |the )?plan as ${MINE}(.+)$`, "i"), new RegExp(`^(?:create|make|build) (?:a |my )?(?:new )?plan (?:called|named|for) ${MINE}(.+)$`, "i"), new RegExp(`^(?:create|build|(?:turn|make) this into) ${MINE}(.+ ${TAIL})$`, "i"),
   new RegExp(`^(?:save|store|name|call) (?:this|it)(?: plan)?(?:,? and)? call it ${MINE}(.+)$`, "i"), new RegExp(`^name this(?: plan)? ${MINE}(.+)$`, "i"), new RegExp(`^(?:make|save) ${MINE}(.+ ${TAIL}) (?:out of|from) (?:this|it)(?: (?:note|plan|visit))?$`, "i")];
 const SAVE_ONLY = /^(?:save|store|keep) (?:this|the|today(?:'|\u2019)?s|my)(?: current| whole| entire| treatment)? plan(?: (?:for (?:later|next time|other patients|future patients|reuse)|to my plans))?$|^add (?:this|it) to my plans$|^(?:create|make) (?:a |an? new |an own )(?:plan|template)(?: (?:from|out of) (?:this|it)(?: note| plan)?)?$|^(?:save|keep|store) (?:this|it) (?:as a plan|(?:as one of|in|to|under|with) my plans)$/i;
-const NO_NAME = /^(?:plan (?:to|for)|is|it is|are|was|draft|final|needed|before|above|below|pdf|long|soon|well|usual|baseline|her|his|their|(?:the )?last|previous|prior|old|current)\b/i;
-const NEXT = /,\s*|;\s*|\s+(?=(?:and|then) (?:order|start|stop|sign|return|refer|prescribe|see|send|refill|repeat|tell|print|add|give|do|make|have|call|get|schedule|book|close|finish|put)\b)|\s+(?=then\b)/i;
+const NO_NAME = /^(?:plan (?:to|for)|create|make|build|is|it is|are|was|draft|final|needed|before|above|below|pdf|long|soon|well|usual|baseline|her|his|their|(?:the )?last|previous|prior|old|current|now|(?:the )?next|later|tomorrow|today|her|him|them|(?:this|the) patient|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+const NEXT = /,\s*|;\s*|\s+(?=(?:and|then) (?:order|start|stop|sign|return|refer|prescribe|see|send|refill|repeat|tell|print|add|give|do|make|have|call|get|schedule|book|close|finish|put)\b)|\s+(?=(?:then|without|minus|except|but)\b)/i;
 const USE = /^((?:load|pull up|bring up|get|fill in|i want|i(?:'|\u2019)?d like|give me|treat with|start (?:her|him|them|the patient) on|do|use|add|start|begin|apply|file|open|insert|enter|order|run|follow|go with|put in|show(?: me)?|give (?:her|him|them|the patient)|put (?:her|him|them|the patient) on) )?((?:my|our|the) )?((?:(?:usual|own|standard|regular|normal|typical|saved) )*)(.+?)((?:,? (?:as usual|as always|like always|again|please|today|now|here|for (?:her|him|them|this patient|the patient)))*)$/i;
 
 /** "dry eye plan for both eyes, and order an OCT": the name, and what is none of it. No eye is kept with a plan, so one is not asked about either. */
@@ -86,7 +86,7 @@ const sure = (o: Own, said: string, plans: Plan[]) => {
   if (o.do === "use") return !!o.plan || (!o.also && ends(t.replace(EYE, ""), KIND) && o.name.split(" ").length <= 5);
   // the name is all that stands behind "as": it ends in "plan" ("... as my stye plan cornea clear" does not), or it is as short as a name is
   const words = o.name.split(" ");
-  return !o.also && !/[,;:\d]/.test(t) && !EYE.test(t) && !/\b(?:and|but|with|no|not|she|he|her|his)\b/i.test(o.name) && !new RegExp(`\\b${TAIL}\\b`, "i").test(o.name) && words.length <= (ends(t, TAIL) ? 5 : 2);
+  return !o.also && !/[,;:\d]/.test(t) && !EYE.test(t) && !/\b(?:and|but|with|no|not|she|he|her|his)\b/i.test(o.name) && !new RegExp(`\\b${TAIL}\\b`, "i").test(o.name) && words.length <= (ends(t, TAIL) ? 5 : /\bplan\b/i.test(t) ? 2 : 0);
 };
 
 /** The own plans named in a text, and the rest of it. `before`: it was dictated behind this text, and only what begins with "Chart" is taken out. An eye in a sentence of its own belongs to the

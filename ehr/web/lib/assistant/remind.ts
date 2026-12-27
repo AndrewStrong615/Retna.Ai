@@ -3,6 +3,8 @@
 // doctor has left the visit and come back (useKept.ts), until "Done", the signature or the next day. Nothing here can ring at an hour or on another day, so the answer always says so instead of guessing whether that was meant:
 // a first version refused "another day" by its words, and a reviewer got it wrong both ways ("call her on Monday" was kept, "tell her to start the drops tomorrow" refused).
 
+import { nextTime } from "./next.ts";
+
 const MIND = "(?:remind me|do(?:n't| not) (?:let me )?forget|i need (?:a )?reminder|(?:set|make|add|create|put)(?: me)? (?:a |another )?reminder|reminder(?= to\\b|:))";
 // "Before she leaves, remind me to ...": the time in front of it belongs to it
 const WHEN = "(?:before (?:she|he|they|the patient|i|we) \\w+(?: today)?|at the end(?: of (?:the|this) (?:visit|exam))?|(?:when|once|after|as soon as|in) [a-z' ]{2,30}?|later|tomorrow|today|tonight)";
@@ -15,7 +17,7 @@ const tidy = (s: string) => s.replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " 
 
 /** What is to be remembered, null when these words ask for no reminder. `timed`: they name a time or another day, so the answer says first that nothing will ring. `at`: where it begins in the words. */
 export function reminder(s: string): { text: string; timed: boolean; at: number } | null {
-  const t = tidy(s), m = LEAD.exec(t); if (!m) return null;
+  const t = tidy(s), m = LEAD.exec(t); if (!m || nextTime(t)) return null;      // words for the next visit are kept on the patient, not for today (next.ts)
   const mine = !!m[1] || !/^remind me$/i.test(m[2]), said = t.slice(m[0].length), rest = said.replace(/^(?:(?:please|also)[ ,]+)*/i, "");
   if (!mine && !said.startsWith(":") && (ASKS.test(rest) || (/^(?:(?:again|please)[ ,]+)*about\b/i.test(rest) && !SOON.test(rest)))) return null;
   const from = rest.replace(/^[:,\s]*(?:(?:to|about|that(?= ))\b[.,]?\s+)?/i, ""), text = from.replace(/[\s.?!,;:]+$/, "");

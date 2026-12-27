@@ -116,6 +116,10 @@ def _rows(chart: dict, today: dt.date, days: dict) -> list[tuple]:
                 out.append((made, 5, f"{'Ordered' if t['kind'] == 'order' else 'Referred'}: {title}" + (". Still open" if t["status"] == "open" else "")))
             if t["status"] != "open" and _day(t.get("done_at")):
                 out.append((_day(t["done_at"]), 5, f"{title}: {'done' if t['status'] == 'done' else 'not done'}" + (f", {t['resolution']}" if t.get("resolution") else "")))
+    for n in chart.get("next_time") or []:
+        out.append((n["said_on"], 5, f"Note for the next visit: {n['words']}" + ("" if n["ended_on"] else ". Still open")))
+        if n["ended_on"]:
+            out.append((n["ended_on"], 5, f"Note for the next visit, done: {n['words']}"))
     kinds = {"no-show": "Missed appointment (no-show)", "left": "Left without being seen", "cancelled": "Cancelled appointment of that day"}
     for a in chart["appointments"]:
         day, why = _day(a["starts_at"]), f": {a['reason']}" if a["reason"] else ""

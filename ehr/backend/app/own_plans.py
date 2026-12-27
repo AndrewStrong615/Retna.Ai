@@ -163,7 +163,7 @@ _VOCABULARY = _SIG | _FORM | _ORDER | _BACK | _ADVICE
 
 
 # general advice says what to do; "Smoking for years", "Only one good eye" tell of a patient in words that are all known
-_ADVISES = re.compile(r"\b(?:use|avoid|wear|wash|call|keep|return|protect|stop|continue|apply|take|rest|sleep|elevate|limit|reduce|decrease|increase|eat|follow|check|do not|don't|no (?!questions?\b)\w+|discard|dispose|replace|clean|shake|wait|blink|tape|patch|monitor|rinse|lubricate|discuss\w*|"
+_ADVISES = re.compile(r"\b(?:use|avoid|(?<!lens )(?<!lenses )wear|wash|call|keep|return|protect|stop|continue|apply|take|rest|sleep|elevate|limit|reduce|decrease|increase|eat|follow|check|do not|don't|no (?!questions?\b)\w+|discard|dispose|replace|clean|shake|wait|blink|tape|patch|monitor|rinse|lubricate|discuss\w*|"
                       r"explain\w*|review\w*|recommend\w*|advis\w*|counsel\w*|encourag\w*|emphasi\w*|reassur\w*|educat\w*|instruct\w*|observ\w*|stay|compress(?:es)?|hygiene|scrubs?|wipes|artificial tears|humidifiers?|goggles|sunglasses|shields?|pads?|ice|tears|precautions|warnings?|handouts?|leaflets?|"
                       r"rule|breaks|vitamins|supplements?|diet|exercises|occlusion|grid|glasses full[- ]time|protection|protective|elevat\w*|(?:annual|yearly) dilated|adherence|drink|questions answered|tinted|prism)\b", I)
 
@@ -268,16 +268,51 @@ class Note(BaseModel):
     assessment_text: str | None = Field(None, max_length=20000)
 
 
+_OFTEN = re.compile(r"\b(?:daily|nightly|bid|tid|qid|qhs|hourly|prn|once|twice|times|bedtime|every|q ?\d+ ?h|(?:as|when|if) needed|at night|in the morning)\b", I)
+
+
 def _parts(s: str, e) -> list[str]:
     """"Artificial tears four times a day both eyes, warm compresses twice a day.": a sentence that is refused only for its drug or eye, cut at its commas. Never one whose parts may
     hang together: "Hold off on warm compresses, lid scrubs, timolol.", "Lid scrubs, warm compresses, she forgets."."""
     if about_patient(s, e) or _AGAINST.search(s) or _UNDONE.search(s) or _TODAY.search(s) or _HISTORY.search(s) or re.search(r"\b(?:otherwise|except|but|then|when|because|since|as|defer|failed|need|discontinue)\b", s, I):
         return [s]
     parts = [x.strip(" .") for x in re.split(r",\s+", s)]
-    return parts if len(parts) > 1 and all(len(x.split()) > 1 and not re.match(r"(?:and|or|to|with|for)\b", x, I) for x in parts) and any(own_words.drugs_said(x) for x in parts) else [s]
+    # "Limit computer work, contact lens wear, timolol twice a day.": a part stands by itself only with directions of its own, and nothing unknown may stand anywhere
+    alone = lambda x: _OFTEN.search(x) and not re.match(r"(?:and|or|to|with|for)\b", x, I) and (own_words.drugs_said(x) or not _left(_UNIT.sub(" ", _COUNT.sub(" ", x)), _ADVICE))      # noqa: E731
+    return parts if len(parts) > 1 and all(map(alone, parts)) and any(own_words.drugs_said(x) for x in parts) else [s]
 
 
 _ITEM = re.compile(r"^\s*(?:(?:[-*•–]|\(?\d{1,2}[.)])(?:\s+|$)|plan\s*:\s*)+", I)      # "1. ", "- ", "Plan: "
+_HANGS = re.compile(r"\b(?:and|or|to|the|a|an|with|for|in|of|on|at|by|no|not|never|avoid|stop|hold|skip|except|but|if|when|until|then|do|don't|should|must|discontinue|declin\w*|refus\w*)\W*$", I)
+
+
+def _lines(plan: str) -> tuple[list[str], list[str]]:
+    """The lines of a typed plan, and apart from them those below a heading: "Avoid:", "Left eye:" or "Hold" belongs to every line of its list and stands in front of each."""
+    below, lines, head, listed = [], [], None, False
+    for x in plan.splitlines():
+        item, x = bool(_ITEM.match(x)) and not re.match(r"\s*plan\s*:", x, I), " ".join(x.split())
+        last = lines[-1] if lines and lines[-1][-1:] not in ".!?;" and head is None else None
+        if not re.search(r"\w", x):
+            head = None
+            lines.append("")      # a new paragraph: nothing goes on over it
+        elif re.fullmatch(r"\W*plan\s*:\s*", x, I):
+            head = None
+        elif x.endswith(":"):
+            head, listed = x.rstrip(" :"), False
+        elif head is not None and (item or not listed):
+            below.append(f"{head}: {_ITEM.sub('', x)}")
+            listed = listed or item
+        elif last and not item and x[:1].islower():
+            lines[-1] += " " + x      # the sentence goes on
+        elif last and (item and not _ITEM.match(last) or _HANGS.search(last)):
+            head, listed = _ITEM.sub("", lines.pop()), item
+            below.append(f"{head}: {_ITEM.sub('', x)}")
+        else:
+            head = None
+            lines.append(x)
+    return below, [x for x in lines if x]
+
+
 _SMALL = frozenset("taper continue start begin add keep use using take taking prescribe order get obtain return follow recheck see back come in for a an the of and to with at both eyes eye right left ou od os her him up visit check on labs please again".split())
 _BODY = re.compile(r"\b(?:ct|cta|mri|mra|pet|head|chest|brain|orbits?|carotid|coronary|echo\w*|x-?rays?)\b", I)
 
@@ -308,7 +343,8 @@ def keep(note: Note, e) -> dict:
         add(label({"list": "orders", **o.model_dump()}), lambda o=o: Row(list="orders", kind=o.kind, title=_SEE.sub(r"\1 the patient", re.sub(r"^\W*(?:please )?(?:order|get|obtain) (?:an? )?(?=\w)", "", _without_eye(o.title), flags=I)),
                                                                           eyed=not told._ELSEWHERE.search(o.title) and not _BODY.search(o.title) and (o.eye != "NA" or bool(told._EYED.search(o.title)))),
             "treatments are ordered for one patient at a time" if o.kind == "procedure" else _eye_trouble(o.title, o.eye if o.eye != "NA" else (_eyes_in(o.title) or ["OU"])[0]))
-    sentences = [t for x in (note.plan_text or "").splitlines() for s in told.plan_sentences(_ITEM.sub("", x)) if re.search(r"\w", t := _ITEM.sub("", s).strip())]
+    below, lines = _lines(note.plan_text or "")
+    sentences = [t for x in lines for s in told.plan_sentences(_ITEM.sub("", x)) if re.search(r"\w", t := _ITEM.sub("", s).strip())]
     back = (note.follow_up or "").strip()
     if not returns.return_days(back, None) and not _PRN.search(back) and returns.return_days(back, note.plan_text):       # the visit that signing would book from the plan
         back = next((s for s in sentences if returns.return_days(None, s) and re.search(returns._RETURN, s, I)), back)
@@ -319,10 +355,12 @@ def keep(note: Note, e) -> dict:
     for t in (x for s in sentences for x in _parts(s, e)):
         if not set(sr.words(t)) <= held:
             add(t, lambda t=t: _sentence(t))
+    for t in below:      # kept with its heading and never ticked by itself
+        add(t, lambda t=t: _sentence(t))
     if len(rows) > MOST:
         left += [{"label": label(r.line(None)), "why": f"a plan holds {MOST} lines"} for r in rows[MOST:]]
         rows = rows[:MOST]
-    return {"rows": [{**r.kept(), "label": label(r.line(None)), "tick": not (new := unknown(r)), **({"new": new[:4]} if new else {})} for r in rows], "left": left}
+    return {"rows": [{**r.kept(), "label": label(r.line(None)), "tick": not (new := unknown(r) or [w for w in below if r.list == "plan" and _words(w) == _words(r.text)]), **({"new": new[:4]} if new else {})} for r in rows], "left": left}
 
 
 def _sentence(s: str) -> Row:
@@ -338,33 +376,33 @@ _ANY = {"medications": re.compile(r"\b(?:drops?|drugs?|medic\w+|meds|steroids?|a
 _AGAINST = re.compile(r"\b(?:no|not|never|none|nothing|without|\w+n't|cannot|stop\w*|hold\w*|skip\w*|avoid\w*|declin\w*|refus\w*|prefer\w*|instead|only|unless|if|until|wait\w*|observ\w*|off|allerg\w*|intoleran\w*|react\w*|burn\w*|sting\w*|stung|respon\w*|induced|side effects?|bother\w*|hates?|"
                       r"already|enough|too many|afford|cost\w*|expensive|elsewhere|other|another|different|same|change\w*|switch\w*|start\w*|continu\w*|refill\w*|went up|done|was|were|last|previous\w*|prior|tried|alone|first|later|away|leave|as they are)\b", I)
 # said of the whole plan, whatever it holds
-_NOTHING_NOW = re.compile(r"\b(?:hold(?:ing)? (?:off|on|everything)|come off (?:everything|all)|not (?:today|now|yet)|nothing (?:today|now|new|for now|more)|no (?:new )?treatment|no changes?(?=\W*$|,| (?:today|now|for now|needed|in (?:the |her |his )?(?:plan|treatment|drops|medic\w+|management|regimen)|to (?:the )?(?:plan|treatment|drops)))|change nothing|observ(?:e|ation)(?: only)?|just (?:watch|observe|monitor)|watch(?:ful)? wait\w*|hospice|comfort care|declin\w+|refus\w+|wants? to (?:wait|think)|think about it|"
-                          r"defer\w*|postpone\w*|on hold|leave (?:it|things|everything)|stays? the same|(?:do|does) not want|doesn't want|don't want|at (?:target|goal)|discharged|discharge (?:her|him|from|home)|instead\W*$|rather|admit\w*|stay(?:s|ing)? (?:with|on)|one (?:drop|drug|thing) at a time|(?:wants?|prefers?) .* first)\b", I)
+_NOTHING_NOW = re.compile(r"\b(?:hold(?:ing)? (?:off|on|everything)|come off (?:everything|all)|not (?:today|now|yet)|nothing (?:today|now|new|for now|more)|no (?:new )?treatment|no changes?(?=\W*$|,| (?:is |are |was |were )?(?:today|now|right now|at this (?:time|point)|for (?:now|the moment|the time being)|needed|necessary|required|indicated|made)\b| (?:in|to|with) (?:\w+ ){0,3}(?:plan|treatment|therapy|drops|medic\w+|meds|management|regimen))|change nothing|observ(?:e|ation)(?: only)?|just (?:watch|observe|monitor)|watch(?:ful)? wait\w*|hospice|comfort care|declin\w+|refus\w+|wants? to (?:wait|think)|think about it|"
+                          r"defer\w*|postpone\w*|on hold|leave (?:it|things|everything)|stays? the same|(?:do|does) not want|doesn't want|don't want|at (?:target|goal)|discharged|discharge (?:her|him|from|home|(?:the )?patient)|discharge(?=\W*\Z)(?<=\Adischarge)|instead\W*$|rather|admit\w*|stay(?:s|ing)? (?:with|on)|one (?:drop|drug|thing) at a time|(?:wants?|prefers?) .{0,80} first)\b", I)
 # whole sentences that are no news about any row (never when they name the row itself)
 _PTS = r"(?:(?:she|he|the patient|patient|we|i) )?"
 _FINE = re.compile(rf"\W*(?:no missed (?:drops|doses)|medications? (?:list )?reviewed|(?:new )?glasses prescription given|stable on treatment|no (?:eye )?drops at home|no new complaints|no (?:known )?(?:drug |medication )?allerg(?:y|ies)|nkda|"
                    rf"{_PTS}(?:is )?(?:does not use|does not take|not using|not taking|not on|never used|has never used) any (?:eye )?(?:drops|medications?)(?: now| yet| at home)?|(?:no previous|no prior) treatment|never treated(?: before)?|{_PTS}(?:has not tried|never tried) anything(?: yet| before)?|nothing tried(?: so far| yet)?|"
                    rf"{_PTS}(?:artificial tears|over[- ]the[- ]counter (?:drops|tears)|tears)(?: alone)? (?:did not|do not|are not|were not|have not|don't|didn't|aren't) (?:help|helping|helped|enough|been enough)(?: her| him)?(?: enough)?|"
-                   rf"(?:let us|let's|{_PTS}(?:will |wants? to |would like to |agrees to )?)(?: ?(?:start|begin)) (?:the )?(?:treatment|today|treatment today|treatment now)|will treat(?: (?:the )?(?:both|right|left) eyes?)?|needs treatment(?: now| today)?|good candidate for drops|"
+                   rf"(?:let us|let's|{_PTS}(?:will |wants? to |would like to |agrees to )?)(?: ?(?:start|begin)) (?:the )?(?:treatment|today|treatment today|treatment now)|will treat|needs treatment(?: now| today)?|good candidate for drops|"
                    rf"{_PTS}(?:understands?|agrees?|is happy)(?: with)?(?: (?:the|this|it))?(?: (?:plan|diagnosis))?(?:,? and agrees)?|discussed the (?:diagnosis|findings|results)(?:,? (?:she|he) (?:agrees|understands))?|compliance is good|good compliance|dilated today|(?:she|he) (?:came|is here) with (?:her|his) (?:husband|wife|daughter|son|mother|father|sister|brother)|"
                    rf"(?:she|he) works at (?:a|the) computer(?: all day)?|(?:exam|cornea) (?:otherwise )?unchanged|(?:the )?(?:right|left) eye (?:is )?worse than (?:the )?(?:right|left)(?: eye)?|both eyes are affected(?:, (?:right|left) worse than (?:right|left))?|same in both eyes|(?:symptoms|chronic) (?:for|since) (?:\w+ ){{1,2}}(?:days|weeks|months|years))\W*", I)
 _BACK_ELSE = re.compile(r"\bback (?:pain|surgery|hurts?|aches?|injury|spasms?|problems?)\b|\b(?:is|are|came|got|just) back from\b|\blost to follow[ -]?up\b", I)
 _SOON = re.compile(r"^\W*(?:in )?(?:\d+|an?|one|two|three|four|five|six|eight|ten|twelve)(?: (?:to|or) \w+)? (?:days?|weeks?|months?)\b(?! (?:ago|old|after|of|post|history|now|out))", I)
-_AHEAD = re.compile(r"\b(?:check\w*|recheck\w*|see|seen|call us|visit|back)\b.*\b(?:next (?:week|month|year)|(?:in|within) (?:\w+ ){1,2}(?:days?|weeks?|months?|years?))\b|\bhand(?:ing)? (?:her|him|them) over\b|\btransfer\w*|\buntil (?:january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|fall|winter)\b", I)
+_AHEAD = re.compile(r"\b(?:check\w*|recheck\w*|see|seen|call us|visit|back)\b.{0,120}\b(?:next (?:week|month|year)|(?:in|within) (?:\w+ ){1,2}(?:days?|weeks?|months?|years?))\b|\bhand(?:ing)? (?:her|him|them) over\b|\btransfer\w*|\btakes? over\b|\bfollows (?:her|him|them)\b|\buntil (?:january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|fall|winter)\b", I)
 # one eye named as the only one, or taken back; an eye that sees nothing
 _ONLY_SIDE = re.compile(r"\b(?:just|only|really|wrong (?:eye|side)|not (?:in |on )?the (?:right|left)|about the (?:right|left)|(?:it|this|that)(?: is|'s) (?:in |on )?the (?:right|left))\b", I)
 _NO_EYE = re.compile(r"\bprosthe\w+|\benucleat\w*|\beviscerat\w*|\bphthis\w*|\bartificial eye|\bglass eye|\bblind\b|\blost (?:the|her|his) (?:right|left)|\bno light perception|\bnlp\b", I)
 _DENIED = re.compile(r"^\W*(?:no|denies|negative for|without)\b", I)
 # words that the drug check does not take for a disease of the chart, and that are news about a kind of drug or a test all the same: this list only ever adds a question
 _NEWS = [(k, re.compile(rf"\b(?:{v})", I)) for k, v in {
-    "steroid": r"infiltrat|ulcer|infect|dendrit|herpe|hsv\b|zoster|shingles|fung|acanthamoeba|endophthalmitis|toxoplasm|syphil|tubercul|tb\b|steroids?\b|melt",
+    "steroid": r"infiltrat|ulcer|infect|dendrit|herpe|hsv\b|zoster|shingles|fung|acanthamoeba|endophthalmitis|toxoplasm|syphil|tubercul|tb\b|steroids?\b|melt|epithelial defect|abrasion|glaucoma suspect|has glaucoma|(?:pressures?|iops?|tmax)\b.{0,30}\b(?:2[5-9]|[3-7]\d|high|elevated|up)\b",
     "prostaglandin drop": r"uveitis|iritis|macular edema|cme\b|herpe|pregnan|nursing\b|breast|prostaglandin",
     "beta blocker": r"pulse\b|asthma|copd|inhaler|wheez|oxygen\b|heart\b|faint|passed out|pacemaker|bradycard|beta[- ]?blocker|nursing\b|breast|yellow (?:cap|top)",
-    "carbonic anhydrase inhibitor": r"sulfa|kidney|renal|dialysis|stones?\b|sickle|pregnan|nursing\b|breast", "tetracycline": r"pregnan|nursing\b|breast|child|esophag|reflux", "alpha agonist": r"infant|toddler|baby\b|drowsy|nursing\b|breast",
-    "anti-inflammatory (NSAID)": r"ulcer|melt|asthma", "miotic": r"detach|tears?\b|uveitis|iritis|narrow", "dilating drop": r"narrow|occludable|shallow|angle closure|(?:has|have|needs?|wants?) to drive|drove", "antiviral": r"kidney|renal",
+    "carbonic anhydrase inhibitor": r"sulfa|kidney|renal|dialysis|stones?\b|sickle|gutta|fuchs|endotheli|corneal? (?:is |looks |remains )?(?:edema|swollen|oedema)|pregnan|nursing\b|breast", "tetracycline": r"pregnan|nursing\b|breast|child|esophag|reflux", "alpha agonist": r"infant|toddler|baby\b(?! aspirin)|drowsy|nursing\b|breast",
+    "anti-inflammatory (NSAID)": r"ulcer|melt|asthma", "miotic": r"detach|tears?\b|uveitis|iritis|narrow", "dilating drop": r"narrow|occludable|shallow|slit angle|plateau|angles?\b.{0,20}\b(?:closure|slit|barely|grade [01]|closed)\b|(?:has|have|needs?|wants?) to drive|drove", "antiviral": r"kidney|renal",
 }.items()]
 _LOW = re.compile(r"\b(?:light perception|hand motions?|count(?:ing)? fingers|nlp|lp|hm|cf)\b", I)
-_CORRECTS = re.compile(r"\b(?:sorry|correction|i mean|i meant|scratch|actually|no,)\b", I)
+_CORRECTS = re.compile(r"\b(?:sorry|(?<!with )(?<!without )(?<!with best )correction|i mean|i meant|scratch|actually|no,)\b", I)
 
 _CLASSES = {"steroid": {"corticosteroid"}, "prostaglandin drop": {"prostaglandin", "latanoprost"}, "beta blocker": {"beta blocker"}, "carbonic anhydrase inhibitor": {"carbonic drops", "carbonic tablets"}, "antiviral": {"acyclovir", "penciclovir", "ganciclovir"},
             "tetracycline": {"tetracycline"}, "antibiotic drop": {"fluoroquinolone", "aminoglycoside", "macrolide"}, "dilating drop": {"dilating"}, "anti-inflammatory (NSAID)": {"nsaid"}, "miotic": {"miotic"}}
@@ -452,6 +490,15 @@ def spoken(masked: str, *typed: str | None, but=()) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+_WELL = re.compile(r"\b(?:clear|quiet|normal|flat|healthy|unremarkable|white|fine|good|no)\b", I)      # nothing to treat in the other eye
+
+
+def _one_side(s: str) -> set[str]:
+    """The one eye that this sentence is about, also "the left cornea"."""
+    got = {"OD" if w.lower() in ("right", "od") else "OS" for w in re.findall(r"\b(?:right|left|od|os)\b", s, I)}
+    return got if len(got) == 1 and not re.search(r"\bboth\b|\bou\b", s, I) else set()
+
+
 def beside(rows: list[Row], name: str, eye: str | None, note: Note, masked: str, lists: dict, plan_words: str, dob, day, drafted=()) -> dict:
     """The card: which rows one press files, which are shown unticked because something was said today, and which are not offered, each with its reason."""
     from . import may_have      # late: it reads the letters, which read this
@@ -492,7 +539,9 @@ def beside(rows: list[Row], name: str, eye: str | None, note: Note, masked: str,
         tips = [t for t in ([] if news in tips else [news] if news else []) if t] + tips
         out.append({"row": line, "label": says, "tick": not quote and not news, "said": quote, "tips": tips})
     said = [r["said"] for r in out if r["said"]]
-    also = [s for s in sentences if not any(s in q for q in said) and any(heard(r["row"], [s]) or not _elsewhere(r["row"], s) for r in out)][:6]
+    other = {"OD": {"OS"}, "OS": {"OD"}}.get(eye) if any(r["row"].get("eye") == eye for r in out) else None
+    also = [s for s in sentences if not any(s in q for q in said) and (any(heard(r["row"], [s]) or not _elsewhere(r["row"], s) for r in out) or other and _one_side(s) == other and not _WELL.search(s))]
+    also = [s for s in also if s in set(sorted(also, key=lambda s: not (_AGAINST.search(s) or _CORRECTS.search(s)))[:6])]
     out = [{**r, "told": token(r["row"], *[*dict.fromkeys(said), *also][:SHOWN])} for r in out]
     return {"name": name, "eyed": any(r.eyed for r in rows), "eye": eye, "rows": out, "out": off, "also": also}
 
