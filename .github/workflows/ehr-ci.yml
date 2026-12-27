@@ -45,7 +45,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ehr == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15   # a hang must fail, not run for hours
+    timeout-minutes: 20   # a hang must fail, not run for hours; the suite itself takes 9 to 14 minutes, by machine and by how the files are dealt
     services:   # three servers: run_tests.sh runs a third of the test files on each, at the same time
       postgres:
         image: postgres:16
