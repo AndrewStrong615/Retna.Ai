@@ -96,7 +96,7 @@ export const withRow = (n: Note, r: { list: "orders"; kind: string; title: strin
 const ofPlan = (s: string) => { if (!s.startsWith('{"own_plan":')) return null; try { const { own_plan, ...row } = JSON.parse(s); void own_plan; return row; } catch { return null; } };
 const COMMA_EYE: Record<string, string> = { OD: ", right eye", OS: ", left eye", OU: ", both eyes" };
 const rowSays = (r: any) => r.text ? String(r.text).replace(/[.\s]+$/, "") : `${r.title ?? r.name}${COMMA_EYE[r.eye] ?? ""}${r.sig ? `: ${r.sig}` : ""}`;
-const inNote = (n: Note, r: any): boolean => (r.list === "orders" ? n.orders.some((o) => o.title === r.title && o.eye === r.eye) : r.list === "medications" ? n.medications.some((m) => m.name === r.name && m.eye === r.eye && m.sig === r.sig)
+export const inNote = (n: Note, r: any): boolean => (r.list === "orders" ? n.orders.some((o) => o.title === r.title && o.eye === r.eye) : r.list === "medications" ? n.medications.some((m) => m.name === r.name && m.eye === r.eye && m.sig === r.sig)
   : r.list === "follow_up" ? n.follow_up === r.text : !!n.findings.plan_text?.includes(r.text));
 /** The entries of `told` in words: pressed sentences as they were said, and those rows of an own plan that still stand in the note. */
 export function toldSays(told: string[], note: Pick<Note, "orders" | "medications" | "follow_up" | "findings">): string {
@@ -126,7 +126,9 @@ export type Added = { words: string; nothing: boolean; fields: string[]; lines: 
 export const ADDED_WORDS = "added_words";
 export const choiceOf = (n: Note, i: { kind: string; field: string | null; message: string }) =>
   n.added?.choices.find((c) => c.item[0] === i.kind && c.item[1] === i.field && i.message.split(" | ").includes(c.message)) ?? null;   // message: another question about that line later on is not this one
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// the same line, in whatever order its fields come: the database gives them back in an order of its own
+const inOrder = (_: string, v: unknown) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v;
+const same = (a: unknown, b: unknown) => JSON.stringify(a, inOrder) === JSON.stringify(b, inOrder);
 const linesOf = (n: Note, l: ListName): any[] => (l === "medications" || l === "orders" ? n[l] : n.billing[l]);
 const withLines = (n: Note, l: ListName, v: any[]): Note => (l === "medications" || l === "orders" ? { ...n, [l]: v } : { ...n, billing: { ...n.billing, [l]: v } });
 /** The sentence of the plan that still says the old value, while it stands there ("" = none). */

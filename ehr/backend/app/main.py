@@ -1121,6 +1121,7 @@ def urgent_noted(encounter_id: UUID, body: UrgentNoted, user=Depends(auth.curren
 class Dictation(BaseModel):
     transcript: str = Field(min_length=1, max_length=20000)
     told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)     # sentences in it that were pressed at the visit assistant: their rows are filed as they were shown
+    working_revision: int | None = Field(None, ge=1)     # the saved note this one replaces, as the page shows it: its corrections are kept (additions.keep). None = there is none
 
 
 def _own_open_encounter(conn, encounter_id, user, lock=True, or_gone=False):
@@ -1195,6 +1196,10 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     said, told = body.transcript, body.told
     if old := physician_drafts._latest_ai(conn, encounter_id):
         wd = physician_drafts._latest_rev(conn, encounter_id)
+        if body.working_revision and not provisional:
+            from . import additions      # it needs this module
+            if kept := additions.keep(conn, e, user, body.transcript, body.working_revision, baseline):
+                return {"baseline": baseline, "provisional": False, **kept.pop("draft"), "kept": kept}
         said, told = told_mod.again(said, told, old["transcript"], old["content"], wd["content"] if wd and wd["source_draft_version"] == old["version"] else None)
     t0 = time.perf_counter()
     while True:      # a pressed sentence whose row does not go with the rest of the note is read like any other sentence after all
@@ -1215,11 +1220,13 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     # again: the visit may have been signed while the model was working; the version is numbered under the lock.
     now = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone()
     _not_closed(now)
+    if body.working_revision and (wd := physician_drafts._latest_rev(conn, encounter_id)) and wd["revision"] != body.working_revision:      # corrected in another window meanwhile
+        raise physician_drafts._err(409, "revision_conflict", "the note changed since you opened it: no new one was made", current_revision=wd["revision"], working=physician_drafts._public(wd))
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s",
                            (encounter_id,)).fetchone()["v"]
-    conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
-                 "VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s)",
-                 (encounter_id, version, text, Jsonb(out), scribe.label(), user["sub"]))
+    row = conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
+                       "VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s) RETURNING version, transcript, content, created_at",
+                       (encounter_id, version, text, Jsonb(out), scribe.label(), user["sub"])).fetchone()
     spoken_words.in_a_note(conn, encounter_id, body.transcript)
     return {"sent_to_llm": masked, "baseline": baseline, "provisional": False, "draft_version": version, **out, **now_reads}
 

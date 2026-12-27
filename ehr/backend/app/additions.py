@@ -10,7 +10,12 @@ Before, one forgotten sentence meant making the whole note again, which threw aw
 - What the physician took out does not come back because a model repeats the earlier dictation.
 - The new AI draft is the old one plus the additions, stored with the WHOLE dictation, so every review check reads all of it. The physician's working copy
   gets the same additions. An earlier answer stays only while the server computes the same item for it: same value, same chart value, same message.
-"""
+
+"Make the note again" (/process) goes the same way once the physician has changed or confirmed anything in the note (`keep`). A second reading of old words never says
+them quite as the first did ("Timoptic" for timolol, one line per eye), and every rule that tried to find the correction again in the new draft let an old eye back in.
+So nothing old is read twice: only what was said after the end of the old dictation is filed; every change inside it is one question, and the note stays as it is."""
+import difflib
+import functools
 import re
 import time
 from dataclasses import dataclass, field
@@ -103,6 +108,44 @@ def new_words(now: str, was: str) -> str | None:
     return None
 
 
+_LEAD = re.compile(r"((?:assessment|impression|diagnos[ei]s|plan|exam(?:ination)?|slit lamp(?: exam)?|dilated exam|fundus(?: exam)?|a/p)\s*:)\s*", I)
+_NO_LINK = {"right", "left", "both", "eye", "eyes", "od", "os", "ou", "the", "a", "an", "and", "in", "of", "on", "for", "with", "to", "is", "at", "patient"}
+
+
+def _pieces(text: str) -> list[tuple[str, str, int]]:
+    """(how it is compared, as written, where its sentence begins) of each sentence, a heading apart from what stands behind it. Only case, spaces and the full stop do not count:
+    "2.00" is not "-2.00", and "? POAG" is not "POAG"."""
+    out, sign, at = [], "", 0
+    for a, b in sr.sentences(text or ""):
+        t = _flat(text[a:b]); m = _LEAD.match(t); a = at if sign else a
+        for x in (m[1], t[m.end():]) if m else (t,):
+            x = _flat(f"{sign} {x}"); k = re.sub(r"[\s.;,]+$", "", x).lower()
+            if sign := x if k and not re.search(r"\w", k) else "":      # "? POAG": the sign belongs to what stands behind it
+                at = a
+                continue
+            out += [(k, x, a)] if k else []
+    return out + ([(sign, sign, at)] if sign else [])
+
+
+def changed_words(now: str, was: str) -> tuple[str, list[tuple[str, str]]]:
+    """The dictation as it stands now beside the one the note was made from: (what was said after its end, [(what stood there, what stands there now)]). Only the end is new. Whatever
+    was changed, moved, taken out or put in above it is never read again: read beside the note it brought the old eye back, or both, or missed the sentence behind it that took it back.
+    Nor is the end, when it may belong to such a place, says once more what stands above, or goes on with the last sentence."""
+    one, two = _pieces(was), _pieces(now)
+    ops = [x for x in difflib.SequenceMatcher(None, [k for k, *_ in one], [k for k, *_ in two], autojunk=False).get_opcodes() if x[0] != "equal"]
+    words = lambda ps: {w for k, *_ in ps for w in re.findall(r"\w+", k) if w not in _NO_LINK}      # noqa: E731
+    say = lambda ps: " ".join(t for _, t, _ in ps)      # noqa: E731
+    new, changed, gone = "", [], set()
+    for op, i, j, k, n in ops:
+        if op == "insert" and i == len(one):
+            if not words(two[k:n]) & gone and not any(x[0] in {y[0] for y in one} and words([x]) and x[0][-1] != ":" for x in two[k:n]):
+                new = now[two[k][2]:].strip()
+                continue
+        changed.append((say(one[i:j]), say(two[k:n])))
+        gone |= words(one[i:j]) - words(two[k:n])
+    return new, changed
+
+
 def _meet(a: str, b: str) -> bool:
     """Two lines that can be about one eye (OU and "no eye given" are about both)."""
     return a == b or bool({a, b} & {"OU", "NA"})
@@ -156,19 +199,23 @@ def _plainly_normal(finding: str, structure: str) -> bool:
     return agreement.is_normal(finding, structure) and not re.search(r"\d", finding) and not (structure == "anterior_chamber" and re.search(r"\bflat\b", finding, I))
 
 
-def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scribe.ScribeResult) -> Steps:
+def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scribe.ScribeResult, above: str = "") -> Steps:
     """What of `more` (the new words, structured) fits into the note as the physician has it, and what meets something that stands there. A model may
-    report the earlier dictation once more: what the old draft held already counts only if the new words name it."""
+    report the earlier dictation once more: what the old draft held already counts only if the new words name it. above: the earlier dictation as it reads now, when it was changed."""
     st, said, stems = Steps(), scribe._norm(added), _stems(added)
     quotes: dict[str, list[str]] = {}
     for e in more.evidence:
         quotes.setdefault(e.field, []).append(scribe._norm(e.quote))
     swept = normal_exam.covered(more)                                    # "normal" from one sentence about many structures
     # and what it fills when the earlier dictation is read with it, then also the assessment as the physician has it (typed by hand)
-    heard, typed = (ai.model_copy(deep=True, update={"findings": mine.findings.model_copy()}) for _ in range(2))
-    if swept:
-        normal_exam.fill(heard, earlier.rstrip() + "\n" + added, scribe.Evidence)
-        normal_exam.fill(typed, f"{earlier.rstrip()}\nAssessment: {mine.findings.assessment_text or ''}\n{added}", scribe.Evidence)
+    def normal(k: str, last: str = "") -> bool:
+        return all(getattr(filled(t, last).findings, k) == "normal" for t in {earlier, above or earlier})      # a finding just written into the text above is not "the rest" either
+
+    @functools.cache
+    def filled(before: str, last: str):
+        r = ai.model_copy(deep=True, update={"findings": mine.findings.model_copy()})
+        normal_exam.fill(r, f"{before.rstrip()}\n{last}{added}", scribe.Evidence)
+        return r
     for k, new in more.findings.model_dump().items():
         old, qs, first = getattr(mine.findings, k), quotes.get(k, []), getattr(ai.findings, k)
         if not new or k not in TEXTS and qs and not any(q in said for q in qs) and any(q in scribe._norm(earlier) for q in qs):
@@ -182,14 +229,16 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
             continue
         if old and k in swept and (_plainly_normal(old, sr.family(k)) or any(_only_the_rest(q, said) for q in qs)):
             continue                                                     # "Exam normal" beside "clear"; "the rest of the exam is normal": what stands there is not the rest
-        if not old and k in swept and getattr(typed.findings, k) != "normal":
-            if first or getattr(heard.findings, k) == "normal":          # taken out by hand, or against the assessment typed by hand: both are asked about
+        if not old and k in swept and not normal(k, f"Assessment: {mine.findings.assessment_text or ''}\n"):
+            if first or normal(k):          # taken out by hand, or against the assessment typed by hand: both are asked about
                 st.conflicts.append({"field": k, "old": "", "new": new, "was": "nothing", "say": new})
             continue                                                     # "Trace cell right eye." was said before: it stays empty and normal_exam asks
         new = OPENS.sub("", new) or new                                  # "Sorry, 3+ NS" is filed without the "sorry": the sentence is asked about
         if _same(old, new) and first and not _same(first, new):
             continue                                                     # the physician's own value already (typed, or taken from an earlier question): the draft's differs, and that is answered
-        if not old or _same(old, new):
+        if not old and first and not any(q in said for q in qs) and not _label(k) & set(sr.words(added)):
+            st.conflicts.append({"field": k, "old": "", "new": new, "was": "nothing (you took it out)", "say": new})      # the earlier dictation once more, in other words
+        elif not old or _same(old, new):
             st.findings[k] = new
         else:
             st.conflicts.append({"field": k, "old": old, "new": new, "was": old, "say": new})
@@ -204,9 +253,10 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
                 continue
             old = [x for x in of(mine) if rival(x, new)]
             again = again or not named and [x for x in of(ai) if rival(x, new)]      # a code of the draft in another shape (67028-RT, now 67028-RT-59)
-            if old or again or not named and name in ("medications", "orders"):      # again: the physician took it out; not named: the new words say nothing of it
+            out = name == "icd10_codes" and not named and any(not any(same(x, y) for y in of(mine)) for x in of(ai))      # a code nobody named, where the physician took one out
+            if old or again or out or not named and name in ("medications", "orders"):      # again: the physician took it out; not named: the new words say nothing of it
                 st.conflicts.append({"list": name, "old": old[0].model_dump() if len(old) == 1 else None, "new": new.model_dump(),
-                                     "was": "; ".join(say(x) for x in old) or ("nothing (you took it out)" if again else "nothing"), "say": say(new)})
+                                     "was": "; ".join(say(x) for x in old) or ("nothing (you took it out)" if again else "nothing (you took a diagnosis out)" if out else "nothing"), "say": say(new)})
             else:
                 st.lines.setdefault(name, []).append(new)
     if new := (more.follow_up and AS_A_CHANGE.sub("Return in ", more.follow_up, count=1)):
@@ -477,10 +527,13 @@ def _answered(state: dict) -> set[str]:
     return {f"{i['kind']}:{i['field']}|{m}" for i in state["items"] if i["item_id"] in done for m in i["message"].split(" | ")} | {d["item_id"] for d in state["decisions"] if d["item_id"] not in there}
 
 
-def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: str, added: str, whole: str, baseline: dict, before: dict, on_file: dict | None = None, answered: set = frozenset(), before_told=()):
+def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: str, added: str, whole: str, baseline: dict, before: dict, on_file: dict | None = None, answered: set = frozenset(), before_told=(), changed=()):
     """The two notes with the additions: (AI draft, physician's copy, what came in). Texts are de-identified. before: content["added"] of the old draft.
     answered: "kind:field|message" of the questions that have been answered, and the ids of answered ones about a line that is gone."""
-    st = compare(mine, more, added, earlier, ai)
+    above = whole.rstrip().removesuffix(added) if changed else earlier      # the earlier dictation as it reads now
+    if changed:      # words that were changed or taken out are not offered any more: the question about the text quotes them
+        before = {**before, "choices": [p for p in before.get("choices", []) if _flat(p["say"]).lower() not in _flat(earlier).lower() or _flat(p["say"]).lower() in _flat(above).lower()]}
+    st = compare(mine, more, added, earlier, ai, above)
     new_ai, new_mine = apply(ai, st, more), apply(mine, st)
     # Items the provider reported itself are kept; what the checks computed is computed again, on the whole dictation. Questions of an earlier
     # addition come back last: scribe.review must not take them for its own.
@@ -514,8 +567,13 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     state = {(i["kind"], i["field"]): i for i in signing.review_submission(new_ai, new_mine.findings, whole, on_file or {}, [], medications=new_mine.medications, orders=new_mine.orders,
                                                                            billing=new_mine.billing, follow_up=new_mine.follow_up, told=pressed)["items"]}
     seen = {(i.kind, i.field, i.message) for i in ai.review}
-    picks = question(st, doubts(added, more, mine, st, earlier, on_file), review, lambda k, f: next((i for i in review if (i.kind, i.field) == (k, f)), None) if (k, f) in state else None,
+    # "Sorry, the left eye." right behind a drug is asked about with that drug (scribe_review.medication_issues), once is enough
+    odd = [d for d in doubts(added, more, mine, st, earlier, on_file) if not any(i.kind == "laterality" and (i.field or "").startswith("medications[") and f'. {d[0]}", filed as' in i.message for i in review)]
+    picks = question(st, odd, review, lambda k, f: next((i for i in review if (i.kind, i.field) == (k, f)), None) if (k, f) in state else None,
                      asked, ai, taken, new_mine.findings.plan_text or "", answered)
+    if changed:      # the dictated text itself was changed. Nothing of that is filed or taken out: the physician says what it means for the note
+        said = "; ".join(f"“{a}” now reads “{b}”" if a and b else f"“{a}” was taken out" if a else f"“{b}” was put in" for a, b in changed)
+        ask(review, "uncertain", f"added_words[{sr.item_key(said, taken)}]", f"Check the note: the dictated text was changed, the note was not. {said}")
     # An open question of an earlier addition that hung on another check's item: when that check now says something else, it is asked in its own name.
     def over(p: dict) -> bool:
         """Answered, the note holds the new value (also in other words), or later words say another value for the same thing. Nothing else ends a question."""
@@ -597,16 +655,24 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     added = new_words(body.transcript, ai_row["transcript"])
     if not added:
         raise pd._err(422, "dictation_changed", "the earlier dictation itself was changed: make the note again")
-    earlier, said, whole = masked(ai_row["transcript"]), masked(added), ai_row["transcript"].rstrip() + "\n" + added
+    return _file(conn, e, user, baseline, latest, added, [], ai_row["transcript"].rstrip() + "\n" + added)
+
+
+def _file(conn, e, user, baseline: dict, latest, added: str, changed: list[tuple[str, str]], whole: str) -> dict:
+    """The new words go into the note as the physician has it: a new draft version and a new working copy. latest() -> the two rows they are added to, or the refusal."""
+    encounter_id = e["encounter_id"]
+    masked = lambda t: deid.mask(t, e["first_name"], e["last_name"], e["dob"])      # noqa: E731
+    ai_row, _ = latest()
+    earlier, said = masked(ai_row["transcript"]), masked(added)
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
     t0 = time.perf_counter()
-    more = run_scribe(said, {**baseline, "earlier dictation, already in the note (context for the new words only)": earlier})
+    more = run_scribe(said, {**baseline, "earlier dictation, already in the note (context for the new words only)": earlier}) if said else scribe.structure("", {})
     ms = round((time.perf_counter() - t0) * 1000)
     _not_closed(conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone())
     ai_row, row = latest()                                               # again under the lock
     old = ai_row["content"]
     ai = scribe.ScribeResult(**{k: old[k] for k in scribe.ScribeResult.model_fields if k in old}).mask_again(masked)
-    new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {}, on_file=on_file, before_told=old.get("told") or (),
+    new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {}, on_file=on_file, before_told=old.get("told") or (), changed=[(masked(a), masked(b)) for a, b in changed],
                               answered=_answered(pd.review_state(conn, e, ai_row, row["content"], row["review_decisions"], row["revision"])))
     new_ai._served_by = more._served_by
     try:
@@ -630,3 +696,24 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
         "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, gen_random_uuid(), %s) RETURNING *",
         (encounter_id, e["patient_id"], e["provider_id"], row["revision"] + 1, version, Jsonb(saved), Jsonb(decisions), user["sub"])).fetchone()
     return _answer(conn, e, new_row, new_rev)
+
+
+def keep(conn, e, user, transcript: str, working_revision: int, baseline: dict) -> dict | None:
+    """The note is made again: with everything the physician changed, pressed, answered or confirmed in it. None = nothing of that kind stands there, so it can be made anew."""
+    seen = pd._latest_ai(conn, e["encounter_id"])
+
+    def latest():
+        ai_row, row = pd._latest_ai(conn, e["encounter_id"]), pd._latest_rev(conn, e["encounter_id"])
+        if ai_row["version"] != seen["version"] or not row or row["source_draft_version"] != ai_row["version"] or row["revision"] != working_revision:
+            raise pd._err(409, "revision_conflict", "the note changed since you opened it: no new one was made", current_revision=row["revision"] if row else 0, working=pd._public(row) if row else None)
+        return ai_row, row
+    ai_row, row = latest()
+    if ai_row["content"].get("redacted"):      # made from a recording that was taken back: its words may still stand in the physician's copy, and must not come into a new note
+        return None
+    of = lambda c: pd.DraftContent(**{k: c.get(k) for k in ("findings", "billing", "orders", "medications", "follow_up")}).model_dump()      # noqa: E731
+    if not (of(ai_row["content"]) != of(row["content"]) or row["content"].get("treatments") or set(row["content"].get("told") or ()) - set(ai_row["content"].get("told") or ()) or row["review_decisions"]):
+        return None
+    if (ai_row["content"].get("ambient") or {}).get("session_id"):
+        raise pd._err(409, "from_recording", "this note was made from a recorded conversation: write the words into the note")
+    added, changed = changed_words(transcript, ai_row["transcript"])
+    return _file(conn, e, user, baseline, latest, added, changed, transcript) if added or changed else _answer(conn, e, ai_row, row)

@@ -35,6 +35,8 @@ const IDLE_AFTER_MS = 15000, DEBOUNCE_MS = 1200, POLL_MS = 15000;
 const NOTHING: Findings = {};
 const FINDING_FIELD = /^[a-z_]+_(od|os)$|^(eom|test_results|assessment_text|plan_text)$/;
 
+const NOTHING_NEW = "The dictated words say nothing new, so your note stays as it is.";
+
 export function useEncounter(id: string) {
   const [me, setMe] = useState<Role | null>(null);
   const [enc, setEnc] = useState<any>(null);
@@ -338,9 +340,16 @@ export function useEncounter(id: string) {
         setGen({ status: "idle" }); return setNotice("A note was already made in another window; it is shown here.");
       }
       if (!producer) await words.flush(3000);   // kept as they stand now: should this page end before the answer comes, no older wording comes back beside the note
+      setNotice((x) => (x === NOTHING_NEW ? "" : x));
+      // A note stands here already: what the physician changed or confirmed in it stays (backend/app/additions.py, keep), so it is saved first, and the server adds the new words to exactly that.
+      const again = !producer && !!noteRef.current && modeRef.current === "on";
+      if (again && (!await saveNow() || seqRef.current !== savedSeqRef.current)) {
+        if (!alive.current || mine !== genSeq.current) return;
+        return setGen(conflictRef.current ? { status: "idle" } : { status: "failed", error: "Your latest changes could not be saved, so no new note was made", retryable: true });
+      }
       const asked = seqRef.current;      // whatever is written into the note after this is not replaced without a question
       const sent = pressed.current.filter((s) => text.includes(s));      // one pressed while the note is being made stays for the next one
-      const n = await (producer ? producer() : srv.structure(id, text, sent).catch((x) => { lostMade.current = dr.unknown(x) ? { text, seq: asked } : null; throw x; }));
+      const n = await (producer ? producer() : srv.structure(id, text, sent, again ? revisionRef.current : undefined).catch((x) => { lostMade.current = dr.unknown(x) ? { text, seq: asked } : null; throw x; }));
       lostMade.current = null;
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
@@ -353,6 +362,15 @@ export function useEncounter(id: string) {
         if (reads !== text) setTranscript((t) => (t.startsWith(text) ? reads + t.slice(text.length) : carry(t, text, reads)));
         setMade(reads); void refreshChart();
       }
+      const { kept, ...draft } = n as Note & { kept?: Parameters<typeof applyWorking>[2] };
+      if (kept?.working) {      // the note as the physician has it, with the new words in it, is saved already
+        const a = applyWorking(draft, kept.working, kept), same = draft.draft_version === noteRef.current!.draft_version;
+        if (same) setNotice(NOTHING_NEW);
+        noteRef.current = a.n; setNote(a.n); setBase(draft); decRef.current = a.ds; setDecisions(a.ds); setServerProblems((cur) => withSides(cur, draftProblems(draft)));
+        setRescued([]); setGen({ status: "idle" }); setSign({ status: "idle" }); setStaleSource(null); pending.current = null;
+        seqRef.current++; savedSeqRef.current = seqRef.current; setSeq(seqRef.current); setReviewSeq(seqRef.current); if (!same) setAddedAt(seqRef.current); setStatus("saved");
+        return;
+      }
       const gone = notPutBack(noteRef.current, n); if (gone.length) setNotice(`From your own plan, not in the new note: ${gone.join("; ")}. Please check.`);
       setBase(n); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
       setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
@@ -360,6 +378,9 @@ export function useEncounter(id: string) {
       seqRef.current++; setSeq(seqRef.current); if (modeRef.current !== "off") { if (modeRef.current === "unknown") { try { await dr.getDraft(id); setMode("on"); modeRef.current = "on"; } catch (x) { if (dr.toError(x).code === "unavailable") { setMode("off"); modeRef.current = "off"; } } } if (modeRef.current === "on") { setStatus("modified"); saveNow(); } }
     } catch (x: any) {
       if (!alive.current || mine !== genSeq.current) return;
+      if (!producer && x?.status === 409 && x.detail?.code === "revision_conflict") {      // another window saved or made a note meanwhile: nothing was made here
+        const e = dr.toError(x); setGen({ status: "idle" }); setConflict({ kind: "revision", working: e.working, current: e.current_revision }); return setStatus("conflict");
+      }
       setGen({ status: "failed", error: errText(x), unknown: dr.unknown(x), retryable: x?.detail?.retryable ?? x?.retryable ?? true });
       if (producer) throw x;
     }
@@ -676,8 +697,8 @@ export function useEncounter(id: string) {
 
   const addAmendment = async (text: string) => { try { await srv.amend(id, text); } finally { await load(false); } };      // after a lost answer, too: it may be there
   return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
-    rescued, setRescued, next, editable, setField, upd, structure, tell, fileOwn, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, setNextTime, addAmendment,
+    rescued, setRescued, next, editable, setField, upd, structure, tell, fileOwn, addWords, addError, adding, canAdd, saidMore: !!since, /** dictated words that correct the note: their row waits for a press */ correcting: fixes.rows.some((r) => !r.typed), justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, setNextTime, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
-    readiness, recheckAtSign, fixes, finalizeBasis, setExternal, leaveOut, words, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
+    readiness, recheckAtSign, fixes, finalizeBasis, setExternal, leaveOut, words, changed, fromRecording, corrections, /** the note is made again around what the physician changed: nothing of it is replaced */ stay: mode === "on" && !(base as { redacted?: boolean } | null)?.redacted, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
 }

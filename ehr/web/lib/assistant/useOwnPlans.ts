@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errText } from "@/lib/api";
 import { askBeforeLeaving } from "@/lib/keys";
 import * as srv from "@/lib/encounter/adapter";
+import { inNote } from "@/lib/encounter/model";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import type { Side } from "./doing";
 import { named, type Own, type Plan } from "./ownPlans";
@@ -23,9 +24,12 @@ const noEye = (v: srv.UsePlan) => JSON.stringify([v.name, v.also, v.rows.map((r)
 const short = (s: string) => (s.length > 28 ? `${s.slice(0, 26).trimEnd()}\u2026` : s);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+const filedLine = (name: string, rows: { label: string }[]) => `In the note now, from your plan “${name}”: ${rows.map((r) => r.label).join("; ")}.`;
+
 export function useOwnPlans(w: ReturnType<typeof useEncounter>, on: boolean) {
   const [plans, setPlans] = useState<Plan[]>([]), [card, setCard] = useState<Card | null>(null), ids = useRef(0);
   const id: string | undefined = w.enc?.encounter_id, now = useRef({ w, card, id }); now.current = { w, card, id };
+  const [filed, setFiled] = useState<{ name: string; rows: srv.UsePlan["rows"]; said: string } | null>(null);
   const load = useCallback(() => srv.ownPlans().then((p) => { setPlans(p); return p; }), []);
   useEffect(() => { if (on && id) load().catch(() => {}); }, [on, id, load]);      // could not be read: it is read again when one is asked for
   useEffect(() => { if (!on || !id) setCard(null); }, [on, id]);
@@ -75,9 +79,16 @@ export function useOwnPlans(w: ReturnType<typeof useEncounter>, on: boolean) {
       if (!(c.v.eye === c.eye ? same(v, c.v) : noEye(v) === noEye(c.v)) || still.eye !== c.eye || basisNow.current !== asked) return patch(c.n, { v, busy: false, changed: true });
       const rows = v.rows.filter((r) => still.ticks[rowKey(r.row)] ?? r.tick); if (!rows.length) return patch(c.n, { busy: false });
       now.current.w.fileOwn(rows); setCard(null);
-      now.current.w.setNotice(`In the note now, from your plan “${v.name}”: ${rows.map((r) => r.label).join("; ")}.`);
+      const said = filedLine(v.name, rows); setFiled({ name: v.name, rows, said }); now.current.w.setNotice(said);
     } catch (x) { lost(c, x); }
   };
+  // what the line says must stay true: a row that was corrected or taken out, or that a new note does not hold, leaves it, and with the last one the line goes
+  useEffect(() => {
+    if (!filed) return;
+    if (w.notice !== filed.said) { setFiled(null); return; }      // put away, or something else is said there by now
+    const rows = w.note ? filed.rows.filter((r) => inNote(w.note!, r.row)) : []; if (rows.length === filed.rows.length) return;
+    const said = rows.length ? filedLine(filed.name, rows) : ""; setFiled(rows.length ? { ...filed, rows, said } : null); w.setNotice(said);
+  }, [filed, w.note, w.notice]);   // eslint-disable-line react-hooks/exhaustive-deps
   const save = async (replaces?: string) => {
     const c = now.current.card, name = c?.kind === "save" ? c.name.trim() : ""; if (c?.kind !== "save" || !c.v || c.busy || !name) return;
     const rows = c.v.rows.filter((r) => c.ticks[rowKey(kept(r))] ?? r.tick).map(kept); if (!rows.length) return;

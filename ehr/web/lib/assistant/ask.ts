@@ -149,13 +149,15 @@ const TOLD = /^(?:and |so |please )?(?:what (?:was|were|is|are) (?:a|an|once|tho
 const NO_VALUE = /\b(?:(?:in|since|before|after|until|from|of) (?:(?:january|february|march|april|may|june|july|august|september|october|november|december) )?(?:19|20)\d\d|(?:last|past) \d{1,2} (?:days|weeks|months|years|visits))\b/gi, VALUES = /\d|\b(?:ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|point|plus|minus)\b/i;
 const sure = (asked: string) => new RegExp(`^(?:and |so |please )?${SURE}\\?$`, "i").test(asked) && !VALUES.test(asked.replace(/(?:above|over|higher than|below|under|lower than) \d{1,2}\b/i, ""));
 const titles = (text: string) => text.replace(/\b(dr|mr|mrs|ms)\./gi, "$1_");      // their full stop ends no sentence
+/** "When did she stop, timolol?": the speech engine hears a breath before a drug name as a comma. Only the one comma of the sentence, and only between "stop" or "start" and the drug it ends with ("what is she allergic to, sulfa?" is asked of the patient). */
+const breath = (q: string) => q.replace(/^([^,]*\b(?:start|stop)(?:p?ed|p?ing)?), ([a-z]+)(?=[?.!]?\s*$)/i, (all, a, w) => (PARTS.has(w.toLowerCase()) ? `${a} ${w}` : all));
 export function freely(text: string): Found | null {
   const m = FREE.exec(titles(text)); if (!m || questions(text).length) return null;
-  const start = m.index + m[0].indexOf(m[1]), words = text.slice(start, start + m[1].length), asked = bare(words);
+  const start = m.index + m[0].indexOf(m[1]), words = text.slice(start, start + m[1].length), lead = words.length - bare(words).length, asked = breath(bare(words));
   const drug = /^(?:and |so |please )?(?:can|could|may) (?:she|he|they|the patient) (?:still )?(?:take|have|use|tolerate) (.*?)(?:,? (?:in|on|for) the (?:right|left) eye|,? (?:right|left) eye)?\?$/i.exec(asked);
   if (drug && !drug[1].toLowerCase().split(" ").every((w) => PARTS.has(w))) return null;      // "could she have GCA?", "can she have surgery Friday?" is dictated
   if (!sure(asked) && (asked.length > 160 || /,|\b(?:you|your|yours|do(?:n't)? we (?:start|stop|try|add|do|switch|change|go|see|give|get|wait|keep|continue))\b/i.test(asked) || TOLD.test(asked) || (asked.match(VERB) ?? []).length > 1 || VALUES.test(asked.replace(NO_VALUE, "")))) return null;
-  return { what: "free", eye: null, start, end: start + m[1].length, words: words.trim() };
+  return { what: "free", eye: null, start, end: start + m[1].length, words: (asked === bare(words) ? words : words.slice(0, lead) + asked).trim() };
 }
 // One microphone for the note and for questions: "What was her last pressure?" needs no "chart" in front. The strictest rule of all, because nobody was addressed: a sentence of its own at the very end,
 // in the order of words that only a question has, that asks for what a record knows (last, first, ever, when, why, how many), and EVERY word of it is one of the words below, with a thing of the record
@@ -173,7 +175,7 @@ const meant = (t: string) => { const [p, more] = findNames(t); return p && !more
 /** The last sentence as a question to the assistant, though nobody said "chart". */
 export function plainly(text: string): Found | null {
   const m = /(?:^|[.?!\n\]]\s*)([^.?!\n\]]{8,160}[?.!])\s*$/.exec(titles(text)); if (!m) return null;
-  const start = m.index + m[0].indexOf(m[1]), end = start + m[1].length, words = text.slice(start, end), orders = TO_US.test(words), t = words.replace(new RegExp(`^${OPENS}(?:(?:can|could|would|will) you (?:please )?)?`, "i"), ""), filed = /\bon file\b/i.test(t);
+  const start = m.index + m[0].indexOf(m[1]), end = start + m[1].length, words = breath(text.slice(start, end)), orders = TO_US.test(words), t = words.replace(new RegExp(`^${OPENS}(?:(?:can|could|would|will) you (?:please )?)?`, "i"), ""), filed = /\bon file\b/i.test(t);
   const all = read(t); if (all?.ask && all.ask !== "what is still open" && !/^(?:what|compare)/.test(all.ask)) return { ...all, start, end, words: words.trim() };      // "Catch me up.", "Summarize the last three visits.": nobody says that to a patient
   if (new RegExp(`^${WAKE}\\b`, "i").test(words) || (!orders && (!TURNS.test(words) || !RECORD.test(words) || (!words.endsWith("?") && !INVERTED.test(words))))) return null;
   const parts = t.toLowerCase().replace(/\bdr_ [a-z'-]+/g, " ").replace(/[’']s\b/g, "").replace(/\b(?:above|over|below|under) \d{1,2}\b/g, "above").split(/[^a-z0-9'-]+/).filter(Boolean);

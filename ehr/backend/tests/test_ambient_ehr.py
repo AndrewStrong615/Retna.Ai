@@ -296,6 +296,20 @@ def test_consent_withdrawal_erases_transcript_and_unsigned_draft_and_blocks_sign
     assert SECRET_WORD not in str(owner_rows(env, "SELECT detail FROM audit_logs"))
 
 
+def test_a_withdrawn_conversation_does_not_come_back_with_the_physicians_copy(env, h):
+    """The physician's saved copy of a note from a recording still holds what was said there. "Make the note again" keeps a physician's copy, but never that one."""
+    c, hd = env["client"], h["provider"]
+    eid, sid = session(c, h, texts=ROUTINE)
+    note = finalize(c, hd, sid).json()
+    x = {k: note[k] for k in ("findings", "billing", "orders", "medications", "follow_up")}
+    x["findings"]["cornea_od"] = f"clear, {SECRET_WORD}"
+    r = c.put(f"/encounters/{eid}/physician-draft", headers=hd, json={"source_draft_version": note["draft_version"], "expected_revision": 0, "request_id": str(uuid.uuid4()), "content": x, "review_decisions": []})
+    assert r.status_code == 200, r.text
+    assert act(c, hd, sid, "withdraw-consent").status_code == 200
+    r = c.post(f"/encounters/{eid}/process", headers=hd, json={"transcript": TEXT, "working_revision": 1})
+    assert r.status_code == 200 and "kept" not in r.json() and SECRET_WORD not in r.text
+
+
 def test_discard_after_finalize_is_the_same_wipe(env, h):
     c = env["client"]
     eid, sid = session(c, h)

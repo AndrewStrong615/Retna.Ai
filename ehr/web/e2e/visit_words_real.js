@@ -127,9 +127,15 @@ async function apiLogin(seeded) {
     await page.waitForFunction(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
     await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await page.waitForTimeout(500);
     let v = drafts();
-    check(await again() === 1 && drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'opened again, "make the note again" asks before it replaces the correction');
-    if (isNew) await page.click('button:has-text("Keep my draft")');
+    if (isNew) {      // the new screen keeps the correction, so there is nothing to ask; the old one still replaces it, after its warning
+      check(await again() === 0, 'opened again, "make the note again" needs no warning'); await page.locator('text=your note stays as it is').waitFor();
+      check(drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'nothing new was said: the corrected note stays as it is');
+      await box.fill(await box.inputValue() + ' Vitreous clear OU.'); await make.click();
+      for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
+      await signable(); check(drafts() === v + 1 && await assessment.inputValue() === 'cataract OU, my own words' && /clear/.test(psql(`SELECT content->'findings'->>'vitreous_od' FROM physician_drafts WHERE encounter_id = '${E}' ORDER BY revision DESC LIMIT 1`)), 'made again: the correction and the new finding stand in it'); check(await page.locator('text=your note stays as it is').count() === 0, 'and the line about nothing new is gone');
+    } else check(await again() === 1 && drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'opened again, "make the note again" asks before it replaces the correction');
     await assessment.fill(before); saved(before);
+    if (isNew) await box.fill('Vitreous clear OU. ' + FIRST + ' Start timolol OS twice daily.');      // an exam finding said behind the plan is asked about
     v = drafts(); check(await again() === 0, 'nothing corrected: it does not ask');
     for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
     check(drafts() === v + 1, 'and makes the note'); await signable();
@@ -180,17 +186,17 @@ async function apiLogin(seeded) {
     await page.waitForTimeout(1500); await fresh();
     await page.evaluate(() => { window.AudioContext = class { sampleRate = 16000; destination = {}; createScriptProcessor() { return (window.__node = { connect() {}, disconnect() {} }); } createMediaStreamSource() { return { connect() {} }; } close() {} };
       window.__sound = (level) => window.__node.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4800).fill(level) } }); });
-    await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0)); await mic.click(); await signable();
+    await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0)); await page.waitForTimeout(500); /* sooner it is a double click */ await mic.click(); await signable();
     check(await posts() === 0, 'a third of a second of silence: nothing to write down');
-    await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0.3)); await mic.click(); await page.waitForTimeout(200);
+    await page.waitForTimeout(500); await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0.3)); await page.waitForTimeout(500); await mic.click(); await page.waitForTimeout(200);
     check(await posts() === 1 && await sign.isDisabled(), 'a third of a second of speech right before Stop is written down as well');
     // a draft that failed: trying again asks about what was corrected meanwhile
     if (isNew) {
       leave = true; await fresh(); await page.route('**/process', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"synthetic failure"}' }));
       await make.click(); await page.getByTestId('gen-failed').waitFor(); await page.unroute('**/process'); await assessment.fill('typed after the failure');
-      await page.getByTestId('gen-failed').locator('button').click(); await page.locator('[role=alertdialog]').waitFor();
-      check(await assessment.inputValue() === 'typed after the failure', '"Try again" after a failed draft asks before it replaces what was typed since');
-      await page.click('button:has-text("Keep my draft")'); await assessment.fill(before); await box.fill(await box.inputValue() + ' Uses a cane.'); await more.waitFor();
+      await page.getByTestId('gen-failed').locator('button').click(); await page.getByTestId('gen-failed').waitFor({ state: 'detached' }); await signable();
+      check(await assessment.inputValue() === 'typed after the failure', '"Try again" after a failed draft keeps what was typed since');
+      await assessment.fill(before); await box.fill(await box.inputValue() + ' Uses a cane.'); await more.waitFor();
       leave = false; asked.length = 0; await inMenu(page, 'visit-menu', 'save-exit'); await page.waitForTimeout(1500);
       check(asked.join() === 'confirm' && page.url().includes(E), '"Save & exit" with words that no note holds asks, on an iPad too');
       await out.click();

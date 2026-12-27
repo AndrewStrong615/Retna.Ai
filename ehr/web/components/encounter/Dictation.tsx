@@ -52,7 +52,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
   if (!w.open || !w.provider) return null;
   // Words that are in no note yet and still need a decision (a passage without words, a name that may be a drug): first answered, then the note is made.
   const from = w.note && w.transcript.startsWith(w.made) ? w.made.length : 0, unclear = !w.fromRecording && dict.asks(w.transcript, from).length > 0;
-  const run = () => { if (unclear && !dict.pending) { setConfirm(false); return; } if (w.note && w.corrections > 0 && !confirm) { setConfirm(true); return; } setConfirm(false); if (dict.pending) onFinish(); else w.structure(); };
+  const run = () => { if (unclear && !dict.pending) { setConfirm(false); return; } if (w.note && w.corrections > 0 && !w.stay && !confirm) { setConfirm(true); return; } setConfirm(false); if (dict.pending) onFinish(); else w.structure(); };
   // Making the note anew replaces it, so once there is a note its button waits until somebody has gone to the dictated words (new words are added in the review instead).
   // From then on the box also keeps its larger size: if it shrank when the cursor left it, everything below would jump away under the press that made it leave.
   const [at, setAt] = useState<string | null>(null), anew = !w.note || at === w.made || confirm || busy || !w.transcript.startsWith(w.made), went = () => setAt(w.made);

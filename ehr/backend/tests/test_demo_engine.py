@@ -306,7 +306,8 @@ def test_a_refill_that_does_not_come_and_one_beside_an_open_prescription(both):
     def story(a):
         pid, eid = new_visit(a, {"medications": [("latanoprost 0.005%", "OU", "at bedtime")]})
         seen = []
-        task = lambda role, title: next(t for t in ok(a(role, "GET", "/tasks")) if t["patient_id"] == pid and t["title"].startswith(title))      # noqa: E731
+        # by title: the refills of one signing have the same moment in the database, so which of them it lists first is chance
+        task = lambda role, title: min((t for t in ok(a(role, "GET", "/tasks")) if t["patient_id"] == pid and t["title"].startswith(title)), key=lambda t: t["title"])      # noqa: E731
         close = lambda role, t, outcome, **more: a(role, "POST", f"/tasks/{t['task_id']}/done", {"resolution": "tried", "outcome": outcome, **more})      # noqa: E731
 
         def visit(say, meds):
@@ -557,6 +558,22 @@ def test_words_added_to_an_edited_note(both):
         assert [x[0] for x in out] == [200, 200, 200, 409]
         return out
     same(both, "added words", story)
+
+
+def test_a_new_note_keeps_what_the_physician_corrected(both):
+    """The timolol corrected to the left eye and the follow-up changed, one more finding, a new note: both come back; and the same with words that speak against one of them."""
+    def story(a):
+        _, eid = new_visit(a)
+        first = "Lids normal both eyes. Cornea clear both eyes. Assessment: glaucoma both eyes, mild. Plan: observe. Start timolol 0.5% twice daily both eyes. Return in 4 months."
+        note = ok(a("provider", "POST", f"/encounters/{eid}/process", {"transcript": first}))
+        content = {**{k: note[k] for k in NOTE[1:]}, "follow_up": "Return in 6 months", "medications": [{**m, "eye": "OS"} for m in note["medications"]]}
+        out = [a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"source_draft_version": 1, "expected_revision": 0, "request_id": str(uuid.uuid5(uuid.NAMESPACE_URL, eid)), "content": content, "review_decisions": []})]
+        out.append(a("provider", "POST", f"/encounters/{eid}/process", {"transcript": first, "working_revision": 7}))      # not the note on the screen
+        for k, more in enumerate((" Pupils round and reactive both eyes.", " Timolol both eyes twice daily.")):
+            out.append(a("provider", "POST", f"/encounters/{eid}/process", {"transcript": first + more, "working_revision": k + 1}))
+            assert ok(out[-1])["kept"]["working"]["revision"] == k + 2
+        return [*out, a("provider", "GET", f"/encounters/{eid}/physician-draft")]
+    same(both, "a new note after corrections", story)
 
 
 def test_instructions_pressed_at_the_assistant(both):

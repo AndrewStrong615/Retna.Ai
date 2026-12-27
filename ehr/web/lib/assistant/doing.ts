@@ -3,7 +3,7 @@
 // Pure (e2e/assistant_unit.mjs). Whole known openings only: whatever is in doubt is no instruction, and its words stay where they are.
 import { PARTS } from "../speech/names.ts";
 import { bare, freely, hangs, questions, WAKE } from "./ask.ts";
-import { aboutNext, goesOn, mixed, nextTime, nextTimeLast, opens, takenBack } from "./next.ts";
+import { OF_A_NOTE, aboutNext, goesOn, mixed, nextTime, nextTimeLast, opens, takenBack } from "./next.ts";
 import { reminder } from "./remind.ts";
 import { heard, holdsFinding, sentences } from "./press.ts";
 
@@ -112,7 +112,11 @@ export function cannot(sentence: string): string | null {
   if (/^(?:sign|finish|close|lock|submit)\b.*\b(?:note|visit|chart|encounter|claim)$/i.test(s)) return "The assistant never signs. That is your press on Review & sign.";
   if (new RegExp(`^(?:(?:send|give|forward)\\b.*\\b${STAFF}|message ${STAFF}|(?:message|note) (?:to|for) ${STAFF})\\b`, "i").test(s)) return "Say it as “Tell the front desk to ...” with what they should do, and it is ready to add.";
   if (new RegExp(`^(?:send|fax|e-?mail|mail|forward)\\s+\\S|^(?:text|call|phone|page) (?:${PT}|(?:the |her |his )?(?:dr|doctor|pharmacy|pcp|family|daughter|son|wife|husband|mother|father)\\b)`, "i").test(s)) return "The assistant sends nothing and calls nobody. “Letter to ...” or “Tell the front desk to ...” is ready to add.";
-  if (/^(?:delete|remove|cancel|erase|undo|take off) (?:the|his|her|this|that|it|all|my|an?)\b/i.test(s)) return "The assistant takes nothing off the chart or the note. Please do that at the entry itself.";
+  if (OF_A_NOTE.test(s)) return "A note for the next visit is ended with “Done” or “Take back” beside it. Then say the new one.";
+  if (/^(?:delete|remove|cancel|erase|take off) (?:(?:the|her|his|my|this|that|these|all|both|last|first|second|of) )*reminders?(?: (?:to|about|for|that)\b.*)?$/i.test(s)) return "Press “Done” beside the reminder, then it is gone.";
+  if (/^(?:undo|revert)\b/i.test(s)) return "Nothing was undone. “Undo” stands beside a correction until the next change of the note. Everything else is changed at its line in the note.";
+  if (/^(?:delete|remove|cancel|erase|take off) (?:the |his |her |this |my )?(?:follow[- ]?up|return|recall)(?: (?:visit|appointment))?\W*$/i.test(s)) return "The return visit was not taken out. Clear its box in the note, or say another time, like “Return in 3 months instead.”";
+  if (/^(?:delete|remove|cancel|erase|take off) (?:the|his|her|this|that|it|all|my|an?)\b/i.test(s)) return "Nothing was taken out. In a finished note one thing at a time can be: “Cancel the OCT.”, “Take out the timolol.” What stands on the chart is ended at its own line there.";
   if (/^(?:(?:what|which) (?:codes? )?(?:should|can|do|could) (?:i|we) (?:bill|code|charge)\b.*|bill\b.*|(?:what(?: is|(?:'|\u2019)s) )?(?:the )?(?:diagnosis|icd(?:-?10)?|cpt|billing) codes?\b.*|code (?:for|this)\b.*)$/i.test(s)) return "The assistant chooses no codes. The note itself offers them, for its assessment and for what was done.";
   if (/^(?:translate|print|teach)\b|^explain\b.*\bto (?:her|him|them|the (?:patient|family|daughter|son|wife|husband))\b/i.test(s)) return "The assistant cannot do that. After signing there is a page for the patient to take home, in English.";
   return null;

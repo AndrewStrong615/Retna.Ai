@@ -144,13 +144,12 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
       check(copy() === 'clear, old scar at last' && await conflict.count() === 0, 'the connection is back: the last words are on file');
 
       // the note is made again, and the answer never comes: no other window's note
-      page.lose(/^POST .*\/process$/, 'arrived'); await page.fill('#tx', said.replace('cataract both eyes', 'cataract and dry eye both eyes')); await t('structure').click();
-      const yes = page.getByRole('button', { name: /Replace|Make it again|Make the note again|Yes/ }); if (await yes.count()) await yes.first().click();
+      page.lose(/^POST .*\/process$/, 'arrived'); await page.fill('#tx', `${said} Vitreous clear both eyes.`); await t('structure').click();
       const versions = () => psql(`SELECT count(*) FROM notes WHERE encounter_id = '${E}'`);
       for (let i = 0; i < 80 && page.sent.length < 4; i++) await sleep(250);
       check(versions() === '2' && new Set(page.sent).size === 1, '(the new note did arrive, once)'); await sleep(1000); page.found();
-      const assessment = page.locator('#f-assessment_text'); for (let i = 0; i < 160 && !/ry eye/.test(await assessment.inputValue().catch(() => '')); i++) await sleep(250);
-      check(/ry eye/.test(await assessment.inputValue()), 'the page fetches a note whose answer got lost by itself', await page.says());
+      const vitreous = page.locator('#f-vitreous_od'); for (let i = 0; i < 160 && !/clear/.test(await vitreous.inputValue().catch(() => '')); i++) await sleep(250);
+      check(/clear/.test(await vitreous.inputValue()) && await cornea.inputValue() === 'clear, old scar at last', 'the page fetches a note whose answer got lost by itself', await page.says());
       await sleep(17000);
       check(await conflict.count() === 0 && versions() === '2', 'and it is no other window\'s note', await page.says());
 
@@ -258,8 +257,8 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
       const copy = () => psql(`SELECT content->'findings'->>'cornea_od' FROM physician_drafts WHERE encounter_id = '${E}' ORDER BY revision DESC LIMIT 1`);
       for (let i = 0; i < 60 && copy() !== mine; i++) await sleep(250);
       const h = await req.allHeaders(), r = await fetch(req.url(), { method: 'POST', headers: { 'content-type': 'application/json', authorization: h.authorization, 'x-aetheris-save': h['x-aetheris-save'] }, body: req.postData() });
-      if (!r.ok) throw new Error('the slow request: ' + r.status); page.found(); await t('conflict').waitFor({ timeout: 40000 });
-      check(await cornea.inputValue() === mine && copy() === mine, 'words written after a lost note are not replaced when that note arrives after all: the page asks', `on file: ${copy()}\n${await page.says()}`);
+      const made = psql(`SELECT count(*) FROM notes WHERE encounter_id = '${E}' AND kind = 'ai_draft'`); page.found(); await sleep(16000);      // the look for other windows has run once more
+      check(r.status === 409 && made === '1' && await cornea.inputValue() === mine && copy() === mine, 'words written after a lost note are not replaced when that note arrives after all: the server makes none from the older note', `on file: ${copy()}\n${await page.says()}`);
       await page.context().close();
     },
   });

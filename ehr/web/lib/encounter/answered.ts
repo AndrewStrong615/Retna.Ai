@@ -10,10 +10,15 @@ const eyesOf = (t: string) => {
   return od && os ? "OU" : od ? "OD" : os ? "OS" : "";
 };
 
+const SMALL = new Set("plan please also and then we i to for of the a an with in order orders ordered get obtain schedule do repeat refer referral consult test scan imaging today right left both eye eyes od os ou bilateral new her him his their".split(" "));
+const words = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !SMALL.has(w));
+/** "orders[oct]~oct macula~visual field": the question quotes this very order that was taken out, and beside it nothing but orders that stay. */
+const quotes = (s: string, i: Item) => { const [p, own, stay] = s.split("~"), said = words((i.message.match(/"[^"]+"/g) ?? []).join(" ")); return i.field === p && !!own && own.split(" ").every((w) => said.includes(w)) && said.every((w) => `${own} ${stay}`.split(" ").includes(w)); };
+
 export function answered(f: Pick<Fix, "settles" | "was">, i: Item, was: Item[]): boolean {
   if (!i.blocking || i.kind === "alert" || !i.field || !i.actions.includes("correct") || i.code === "exam_vs_assessment" || /: a stopped |to be replaced was/.test(i.message)) return false;
-  // "field" is the question about that field; 'orders[|OCT macula' the one that quotes this title
-  const about = f.settles.some((s) => { const [p, must] = s.split("|"); return must ? i.field!.startsWith(p) && i.message.includes(`"${must}"`) : i.field === p || i.field === `${p}]` || i.field!.startsWith(`${p}#`); });
+  // "field" is the question about that field; 'orders[|OCT macula' the one that quotes this title; '~': quotes() above
+  const about = f.settles.some((s) => { if (s.includes("~")) return quotes(s, i); const [p, must] = s.split("|"); return must ? i.field!.startsWith(p) && i.message.includes(`"${must}"`) : i.field === p || i.field === `${p}]` || i.field!.startsWith(`${p}#`); });
   if (!about) return false;
   const lost = /does not say (.*?) as dictated/.exec(i.message)?.[1];
   if (lost && !f.settles.includes(lost)) return false;
