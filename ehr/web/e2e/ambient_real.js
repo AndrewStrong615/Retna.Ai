@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const { freshCode } = require('./totp');
-const { pressSign } = require('./visit');
+const { pressSign, windowReady } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -338,7 +338,7 @@ const metrics = {};
     await pi.screenshot({ path: `${SHOTS}/g2_ipad_recording.png` });
     await pi.tap('[data-testid=amb-stop]'); await pi.waitForSelector('[data-testid=ready]', { timeout: 20000 });
     await pi.screenshot({ path: `${SHOTS}/g3_ipad_ready.png` });
-    await pi.tap('[data-testid=review-sign]'); await pi.tap('[data-testid=confirm-sign]'); await pi.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 });
+    await pi.tap('[data-testid=review-sign]'); await windowReady(pi); await pi.tap('[data-testid=confirm-sign]'); await pi.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 });
     check(signedNotes(E) === 1, 'G: routine visit signed on the iPad layout');
     check(!pi.errs.length, 'G: no page errors');
     await pi.context().close();
