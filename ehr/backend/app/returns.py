@@ -188,13 +188,31 @@ _PHONE = re.compile(r"(?:^|(?<=[.;,\n:]))\s*(?:(?:plan|we|i|i'll|we'll|will|plea
                     rf"(?:{_NEWS} {_IN}|{_IN} {_NEWS})(?=\s*(?:[.;,\n]|$|and\b|then\b))", re.IGNORECASE)
 
 
-# "Extend by two weeks": two weeks more than last time, no visit in two weeks. Which one it is then is asked (same_again.py)
-_LONGER = re.compile(r"\b(?:extend|lengthen|stretch|increase|widen|shorten|reduce|decrease|push)\b(?: (?:out|her|him|them|it|the|her|his|their|next|treatment|injection|visit|follow[- ]?up|interval|spacing|time))* by (?:an?(?:other)? |another |about )?" + _N_UNIT, re.IGNORECASE)
+# "Extend by two weeks", "a month longer", "same interval plus two weeks": more or less than last time, no visit in two weeks. Which one it is then is asked (same_again.py)
+_MORE = r"(?:longer|more|further|sooner|earlier|shorter|less|later)"
+_RELATIVE = re.compile(r"\b(?:extend|lengthen|stretch|increase|widen|shorten|reduce|decrease|push|cut|tighten|space|add)\b(?: (?:out|her|him|them|it|the|his|their|next|return|treatment|injection|visits?|follow[- ]?up|interval|spacing|time|by|about|another|an additional|an extra))* "
+                       + _N_UNIT + r"(?: (?:to|onto) (?:the |her |his )?(?:interval|follow[- ]?up|spacing))?|\b(?:interval|follow[- ]?up|same|usual|time)(?: \w+)? (?:plus|minus|and|or)? ?" + _N_UNIT + rf" {_MORE}\b|\b(?:interval|follow[- ]?up|same|usual) (?:plus|minus) " + _N_UNIT
+                       + rf"|\b(?:go|out|see (?:her|him|them|you)|back|return|come back|plan|same|and|by|just|about)(?: (?:back|out|about))* " + _N_UNIT + rf" {_MORE}\b(?! (?:of|if|for|on|drops?))|\b(?:go|back|move) (?:up|out|down|back|off) by " + _N_UNIT + r"|\A\W*(?:about )?" + _N_UNIT + rf" {_MORE}\b(?: than (?:last time|before))?\W*\Z", re.IGNORECASE)
+_NO_INTERVAL = re.compile(r"\b(?:taper\w*|steroids?|antibiotics?|course|shield|patch\w*|work|leave|sutures?|incision|drops?|ointment|dose|dosage|pressure|iop|exposure|screen|contacts?|lens(?:es)?|compress\w*)\b", re.IGNORECASE)
+
+
+def _said_as_more(text: str) -> str:
+    text = re.sub(r"\b(\d+|an?|one|two|three|four|five|six|eight|ten|twelve|few|couple of) (?:more|extra|additional) (?=(?:day|week|month|year))", r"\1 ", text.replace(", ", " "), flags=re.IGNORECASE)
+    return _digits(re.sub(r"\b(?:an?|another) (?=(?:week|month|year)\b)", "1 ", text, flags=re.IGNORECASE))
+
+
+def relative(part: str) -> bool:
+    """Does this part of a sentence change the interval of last time by an amount, instead of naming one?"""
+    return bool(_RELATIVE.search(_said_as_more(part))) and not _NO_INTERVAL.search(part)
+
+
+def _without_relative(text: str | None) -> str:
+    return "".join(" " if relative(x) else x for x in re.split(r"([.;,\n]|\b(?:and|then)\b)", text or ""))
 
 
 def _booked(follow_up: str | None, plan: str | None) -> list[int]:
     day0 = dt.date(2000, 1, 1)
-    follow_up, plan = (_LONGER.sub(" ", x or "") for x in (follow_up, plan))
+    follow_up, plan = (_without_relative(x) for x in (follow_up, plan))
     plan = _PHONE.sub(" ", plan)
     said = f"{follow_up or ''}\n{plan or ''}"
     mine = recall_due(spoken_interval(follow_up), day0)

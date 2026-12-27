@@ -83,12 +83,13 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
     if last and (odd := unchanged.doubtful(ai.findings, said, findings, last)):
         raw.append((f"uncertain:{unchanged.DOUBT}", "uncertain", unchanged.DOUBT, odd[0], odd[1], "finding", None))
     # "refill all drops", "same plan as last time": the net asked without knowing the list or the last visit; here both are known
-    repeat, held = same_again.judge(said, findings, orders, medications, follow_up, on_list, again), []
+    about = lambda row: codes.get(row[0]) == coverage.CODE and row[2].startswith("medications[") and row[5] != "ambient"
+    repeat, held = same_again.judge(said, findings, orders, medications, follow_up, on_list, again, [x for row in raw if about(row) for x in own_words.quoted(row[3])]), []
     for row in list(raw):
         item_id, _, field, message, content, category, _ = row
         if category == "ambient":
             continue
-        if field == same_again.FIELD or codes.get(item_id) == coverage.CODE and (q := own_words.quoted(message)) and field.startswith("medications[") and all(same_again.replaced(x, said, findings, on_list, again) for x in q) \
+        if field == same_again.FIELD or about(row) and (q := own_words.quoted(message)) and all(same_again.replaced(field, x, said, findings, on_list, again) for x in q) \
                 or same_again.from_last(row[1], content, said, findings, again) or repeat and field == "follow_up" and message.endswith("no return interval in it"):
             raw.remove(row)
             held.append(item_id)
