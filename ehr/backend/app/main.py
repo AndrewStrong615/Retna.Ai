@@ -911,7 +911,9 @@ REMINDERS = "(SELECT count(*) FROM assistant_kept k WHERE k.encounter_id = e.enc
 def list_encounters(day: dt.date | None = None, user=Depends(auth.current_user), conn=conn_for):
     """Worklist: one day's encounters (default today) with patient names. Cancelled ones, and empty ones of
     patients who left unseen, are in the chart only. `reminders`: how many the reader's own visits still hold (assistant_kept.py); of others' visits always 0."""
-    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS provider, {LEFT_UNSEEN} AS left_unseen, {REMINDERS} FROM encounters e "
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS provider, {LEFT_UNSEEN} AS left_unseen, {REMINDERS}, "
+                        "(SELECT f.dilation_time FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) AS dilation_time, "
+                        "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started FROM encounters e "
                         "JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                         "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' "
                         f"AND NOT {PATIENT_LEFT} ORDER BY e.created_at",
@@ -1771,6 +1773,22 @@ LATE_AFTER = "r.due_on + least(30, greatest(0, r.due_on - e.date_of_service) / 4
 # Both days for the return visit that appointment a was booked for; NULL for any other appointment.
 RETURN_OF = ", ".join(f"(SELECT {x} FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) WHERE r.recall_id = a.recall_id AND r.status = 'scheduled') AS {name}"
                       for x, name in (("r.due_on", "due_on"), (LATE_AFTER, "late_after")))
+# The visit that ordered recall r gave an injection into the eye. For the doctors' question "who missed their injection"; the front desk's chart has no treatments, so neither have its lists.
+INJECTED = "EXISTS (SELECT 1 FROM treatments t WHERE t.encounter_id = r.encounter_id AND t.code = '67028' AND t.removed_at IS NULL)"
+
+
+# The visit e that the doctor began on the day of booking a without the front desk's check-in, which would join the two (check_in).
+SEEN_WITHOUT_DESK = ("e.patient_id = a.patient_id AND e.provider_id = a.provider_id AND e.date_of_service = a.starts_at::date AND "
+                     "(e.status IN ('queued', 'in-progress') OR (e.status IN ('signed', 'billed') AND e.signed_at > a.created_at)) "
+                     "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id)")
+
+
+def _not_for_the_desk(user, rows: list[dict]) -> None:
+    if user["role"] not in CLINICAL:
+        for r in rows:
+            r.pop("injected")
+
+
 # An appointment of recall r still to come, or a visit that began and is not signed (that one is on GET /encounters/unsigned).
 BOOKED = ("EXISTS (SELECT 1 FROM appointments a LEFT JOIN encounters v ON v.encounter_id = a.encounter_id WHERE a.recall_id = r.recall_id AND "
           "(a.status = 'checked-in' AND v.status IN ('queued', 'in-progress') OR a.status = 'scheduled' AND a.starts_at::date >= current_date))")
@@ -2147,13 +2165,15 @@ def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.requi
 
 
 @app.get("/appointments", dependencies=[Depends(auth.require_role(*FRONT))])
-def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn=conn_for):
+def list_appointments(day: dt.date | None = None, unresolved: bool = False, user=Depends(auth.current_user), conn=conn_for):
     """The day's schedule with each patient's latest insurance check (today's, if any). unresolved=true: instead, past
     appointments with no outcome: never checked in, or checked in but the visit never signed (`note_started`: the
     doctor has to finish it). 12 hours old, so no time zone calls today past."""
     rows = conn.execute(
         f"SELECT a.*, {RETURN_OF}, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
         "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, (SELECT full_name FROM users u WHERE u.user_id = a.provider_id) AS provider, "
+        f"EXISTS (SELECT 1 FROM recalls r WHERE r.recall_id = a.recall_id AND {INJECTED}) AS injected, "
+        f"a.status = 'scheduled' AND EXISTS (SELECT 1 FROM encounters e WHERE {SEEN_WITHOUT_DESK}) AS visit_begun, "
         "el.active AS insurance_active, el.copay, payer_key(p.second_payer_id) AS second_payer, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
@@ -2164,6 +2184,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
         "WHERE CASE WHEN %s THEN (a.status = 'scheduled' OR (a.status = 'checked-in' AND e.status NOT IN ('signed', "
         "  'billed'))) AND a.starts_at < now() - interval '12 hours' "
         "  ELSE a.starts_at::date = coalesce(%s, current_date) END ORDER BY a.starts_at", (unresolved, day)).fetchall()
+    _not_for_the_desk(user, rows)
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "appointments", rows, "appointment_id")
 
@@ -2389,12 +2410,12 @@ FREE = ("NOT EXISTS (SELECT 1 FROM recalls x WHERE x.recall_id = a.recall_id AND
 
 
 @app.get("/recalls", dependencies=[Depends(auth.require_role(*FRONT))])
-def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", conn=conn_for):
+def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", user=Depends(auth.current_user), conn=conn_for):
     """status=due is the front desk's follow-up list: everything a signed plan or a missed appointment left to book.
     With what is needed to act: phone, the last booking and what became of it, and an upcoming appointment of the same
     patient that was booked without naming this follow-up."""
     rows = conn.execute(
-        f"SELECT r.*, CASE WHEN e.encounter_id IS NOT NULL THEN {LATE_AFTER} END AS late_after, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, last.status AS last_status, last.starts_at AS last_starts_at, "
+        f"SELECT r.*, {INJECTED} AS injected, CASE WHEN e.encounter_id IS NOT NULL THEN {LATE_AFTER} END AS late_after, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, last.status AS last_status, last.starts_at AS last_starts_at, "
         "(SELECT user_id FROM users u WHERE u.role = 'provider' AND u.disabled_at IS NULL AND u.user_id IN "
         "  (last.provider_id, e.provider_id) ORDER BY u.user_id = last.provider_id DESC LIMIT 1) AS provider_id, nxt.appointment_id AS other_appointment_id, "
         "nxt.starts_at AS other_starts_at, nxt.reason AS other_reason "
@@ -2406,6 +2427,7 @@ def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", 
         f"  AND {FREE} AND a.status = 'scheduled' AND a.starts_at > now() ORDER BY a.starts_at LIMIT 1) nxt "
         "  ON r.status = 'due' "
         "WHERE r.status = %s ORDER BY r.due_on, r.created_at", (status,)).fetchall()
+    _not_for_the_desk(user, rows)
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "recalls", rows, "recall_id")
 

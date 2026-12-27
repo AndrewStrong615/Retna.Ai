@@ -299,6 +299,8 @@ const task = (db: Db, pid: string, eid: string | null, kind: string, title: stri
   db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail, urgent });
 // an appointment that carries no open follow-up yet
 const free = (db: Db, a: Row) => !db.recalls.some((r) => r.recall_id === a.recall_id && ["due", "scheduled"].includes(r.status));
+/** The visit that ordered this return gave an injection into the eye (main.INJECTED). */
+const injected = (db: Db, back?: Row) => !!back?.encounter_id && (db.treatments ?? []).some((t) => t.encounter_id === back.encounter_id && t.code === "67028" && !t.removed_at);
 const withName = (db: Db, r: Row): Row => { const p = db.patients.find((x) => x.patient_id === r.patient_id)!; return { ...r, first_name: p.first_name, last_name: p.last_name, dob: p.dob, language: p.language ?? null, needs_interpreter: p.needs_interpreter ?? null }; };
 
 // as LATE_AFTER in backend/app/main.py: [days between the visit and the return, the last day it can wait]
@@ -574,7 +576,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const d = q.get("day") ?? today(), late = new Date(Date.now() - 12 * 36e5).toISOString();
     return db.appointments.filter((a) => (q.get("unresolved") === "true" ? (a.status === "scheduled" || (a.status === "checked-in" && !["signed", "billed"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)!.status))) && a.starts_at < late : ymd(new Date(a.starts_at)) === d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
       const el = [...db.eligibility].reverse().find((x) => x.patient_id === a.patient_id && x.checked_at.slice(0, 10) === today()), back = db.recalls.find((r) => r.recall_id === a.recall_id && r.encounter_id && r.status === "scheduled");
-      return { ...withName(db, a), due_on: back?.due_on ?? null, late_after: back ? waits(db, back)[1] : null, provider: "Dr. Demo Provider", days_away: Math.round((Date.parse(ymd(new Date(a.starts_at))) - Date.parse(today())) / 864e5), visit_status: db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status ?? null, note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), insurance_active: el?.active ?? null, copay: el?.copay ?? null, balance: account(db, a.patient_id).balance };
+      return { ...withName(db, a), injected: injected(db, db.recalls.find((r) => r.recall_id === a.recall_id)), visit_begun: a.status === "scheduled" && db.encounters.some((e) => e.patient_id === a.patient_id && e.provider_id === a.provider_id && e.date_of_service === ymd(new Date(a.starts_at)) && e.status !== "cancelled" && (!e.signed_at || e.signed_at > a.created_at) && !db.appointments.some((x) => x.encounter_id === e.encounter_id)), due_on: back?.due_on ?? null, late_after: back ? waits(db, back)[1] : null, provider: "Dr. Demo Provider", days_away: Math.round((Date.parse(ymd(new Date(a.starts_at))) - Date.parse(today())) / 864e5), visit_status: db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status ?? null, note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), insurance_active: el?.active ?? null, copay: el?.copay ?? null, balance: account(db, a.patient_id).balance };
     });
   }
   if (p[0] === "appointments" && p.length === 1) {
@@ -623,7 +625,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   const leftUnseen = (e: Row) => db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left") && !db.notes.some((n) => n.encounter_id === e.encounter_id);
   const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id] && !db.words?.[e.encounter_id]?.words && !held(e.encounter_id, "reminder").length;   // as the API: measured, a physician still has to look
-  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e) }));
+  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === (q.get("day") ?? today()) && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), dilation_time: db.findings[e.encounter_id]?.dilation_time ?? null, note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (path === "/diagnosis-codes") return ask("diagnosis-codes", body);
   if (path === "/billing-codes") return ask("billing-codes", {});
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
@@ -1022,7 +1024,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const last = db.appointments.filter((a) => a.recall_id === r.recall_id).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).at(-1);
       const nxt = db.appointments.filter((a) => a.patient_id === r.patient_id && free(db, a) && a.status === "scheduled" && a.starts_at > now())
         .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
-      return { ...withName(db, r), phone: pat(r.patient_id).phone, late_after: r.encounter_id ? waits(db, r)[1] : null, last_status: last?.status ?? null, last_starts_at: last?.starts_at ?? null, provider_id: PROVIDER,
+      return { ...withName(db, r), injected: injected(db, r), phone: pat(r.patient_id).phone, late_after: r.encounter_id ? waits(db, r)[1] : null, last_status: last?.status ?? null, last_starts_at: last?.starts_at ?? null, provider_id: PROVIDER,
         other_appointment_id: nxt?.appointment_id ?? null, other_starts_at: nxt?.starts_at ?? null, other_reason: nxt?.reason ?? null };
     });
   }
