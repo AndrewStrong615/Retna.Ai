@@ -185,9 +185,9 @@ async function apiLogin(seeded) {
     await page.waitForTimeout(1500); await fresh();
     await page.evaluate(() => { window.AudioContext = class { sampleRate = 16000; destination = {}; createScriptProcessor() { return (window.__node = { connect() {}, disconnect() {} }); } createMediaStreamSource() { return { connect() {} }; } close() {} };
       window.__sound = (level) => window.__node.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4800).fill(level) } }); });
-    await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0)); await mic.click(); await signable();
+    await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0)); await page.waitForTimeout(500); /* sooner it is a double click */ await mic.click(); await signable();
     check(await posts() === 0, 'a third of a second of silence: nothing to write down');
-    await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0.3)); await mic.click(); await page.waitForTimeout(200);
+    await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0.3)); await page.waitForTimeout(500); await mic.click(); await page.waitForTimeout(200);
     check(await posts() === 1 && await sign.isDisabled(), 'a third of a second of speech right before Stop is written down as well');
     // a draft that failed: trying again asks about what was corrected meanwhile
     if (isNew) {
