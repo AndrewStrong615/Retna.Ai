@@ -128,7 +128,14 @@ async function apiLogin(seeded) {
     await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await page.waitForTimeout(500);
     let v = drafts();
     check(await again() === 1 && drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'opened again, "make the note again" asks before it replaces the correction');
-    if (isNew) await page.click('button:has-text("Keep my draft")');
+    if (isNew) {      // the new screen says what was changed, and a new note keeps it; the old one still replaces it, after its warning
+      check(/You changed: the assessment\. A new note keeps this/.test(await page.getByTestId('your-changes').innerText()), 'it names what was changed and says that it stays');
+      await page.click('button:has-text("Keep this note")'); check(await page.getByTestId('confirm-restructure').count() === 0 && drafts() === v, '"Keep this note": nothing happens');
+      check(await again() === 1, 'asked again'); await page.getByTestId('confirm-restructure').click();
+      for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
+      await signable(); check(drafts() === v + 1 && await assessment.inputValue() === 'cataract OU, my own words', 'made again: the correction stands in the new note');
+      await page.waitForTimeout(400); v = drafts();
+    }
     await assessment.fill(before); saved(before);
     v = drafts(); check(await again() === 0, 'nothing corrected: it does not ask');
     for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);

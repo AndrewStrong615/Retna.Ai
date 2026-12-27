@@ -190,6 +190,18 @@ def test_no_order_of_steps_brings_an_old_value_back_without_a_question(seed):
         mine = pd.DraftContent(**{k: v for k, v in note.model_dump().items() if k in pd.DraftContent.model_fields})
 
 
+@pytest.mark.parametrize("more", ["Timolol both eyes twice daily.", "Latanoprost at bedtime left eye.", "Lens 2+ NS right eye.", "Pressure 18 right, 17 left."])
+def test_another_eye_or_drug_said_since_asks_nothing_about_the_rest(more):
+    """An eye named later leaves "Order visual field both eyes" without its eye in the new draft, and "twice daily" is no return visit: neither makes a question."""
+    base = "Cornea clear both eyes. Assessment: glaucoma both eyes, mild. Plan: observe. Order OCT optic nerve both eyes. Order visual field both eyes. Return in 4 months."
+    ai = draft(base)
+    mine = pd.DraftContent(**{k: v for k, v in ai.model_copy(deep=True).model_dump().items() if k in pd.DraftContent.model_fields})
+    mine.orders, mine.follow_up = [o for o in mine.orders if "field" not in o.title], "Return in 6 months"
+    mine.findings.plan_text = "observe. Order OCT optic nerve both eyes. Return in 6 months."
+    note, _, asked = kept.merge(ai, mine, draft(f"{base} {more}"), fresh=more)
+    assert (["field" in o.title for o in note.orders], note.follow_up, asked) == ([False], "Return in 6 months", [])
+
+
 # ---------- the route ----------
 
 def make(c, h, eid, words, revision=None, who="provider"):

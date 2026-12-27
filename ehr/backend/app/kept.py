@@ -28,6 +28,15 @@ _ANY_OF = {"medications": re.compile(r"\b(?:the|her|his|these|those|that|all) (?
            "orders": re.compile(r"\b(?:the|that|those|all) (?:\w+ )?(?:scans?|imaging|images?|pictures?|photos?|tests?|orders?|referrals?)\b", re.I)}
 
 
+_OFTEN = re.compile(r"\b(?:once|twice|(?:two|three|four|six|\d) times) (?:a day|daily|per day)\b", re.I)      # how often a drop is taken is no return visit
+
+
+def _eye(x) -> str:
+    """The eye of a line; an order filed without one may name it in its title ("Order visual field both eyes")."""
+    named = sr.sides(getattr(x, "title", "")) if x.eye == "NA" else ()
+    return "OU" if len(named) == 2 else next(iter(named), x.eye)
+
+
 def say(lst: str, x) -> str:
     """A line in plain words, as the question and the notice name it."""
     if lst == "medications":
@@ -72,7 +81,7 @@ class _Merge:
         if not self.fresh:
             return False
         if lst in ("medications", "orders"):
-            return bool(_ANY_OF[lst].search(self.fresh)) or told_mod.against([{"list": lst, **x.model_dump()} for x in xs], self.fresh, another=True)
+            return bool(_ANY_OF[lst].search(self.fresh)) or told_mod.against([{"list": lst, **x.model_dump(), "eye": _eye(x)} for x in xs], self.fresh, another=True)
         return self.back or any(add._stems(x.description) & add._stems(self.fresh) for x in xs)
 
     def _field(self, k: str) -> bool:
@@ -112,7 +121,7 @@ class _Merge:
         a, b, n = (x.follow_up or None for x in (was, self.mine, now))
         if add._same(a, b) or add._same(b, n):
             return
-        touched = bool(self.fresh) and told_mod.against([{"list": "follow_up", "text": b or a}], self.fresh, another=True)
+        touched = bool(self.fresh) and told_mod.against([{"list": "follow_up", "text": b or a}], _OFTEN.sub("", self.fresh), another=True)
         if not touched and (add._same(n, a) or not n and b and self.pressed_visit):      # pressed, then corrected: its old words stand nowhere any more
             self.note.follow_up = b
             self.put.append(b or "no return visit")
@@ -142,10 +151,12 @@ class _Merge:
             else:
                 pairs.append((a, None))
         at = lambda x: next((i for i, y in enumerate(out) if same(x, y)), None)      # noqa: E731
+        # "Order visual field both eyes" is the same order when the new draft leaves its eye open, because another eye was named since
+        alike = lambda x, y: same(x, y) or lst == "orders" and same(x.model_copy(update={"eye": _eye(x)}), y.model_copy(update={"eye": _eye(y)}))      # noqa: E731
         # a line of the new draft that nobody has seen yet, about the same thing: it may be this one in other words
         strange = lambda x: next((y for y in new if _kin(lst, x, y) and not any(same(y, z) for z in (*old, *mine))), None)      # noqa: E731
         for a, m in pairs:
-            i, there = at(a), m is not None and at(m) is not None
+            i, there = next((i for i, y in enumerate(out) if alike(a, y)), None), m is not None and at(m) is not None
             touched = self._line(lst, a, *([m] if m else []))
             if i is None and there:
                 continue
@@ -155,7 +166,7 @@ class _Merge:
                     continue
                 if m is not None and not there:
                     out[i] = m.model_copy()
-                out[:] = [x for x in out if not same(a, x)]
+                out[:] = [x for x in out if m is not None and same(m, x) or not alike(a, x)]
                 self.put.append(f"no {say(lst, a)}" if m is None else say(lst, m))
             elif other := strange(m or a):
                 self._ask_line(lst, other, m, a)
@@ -214,7 +225,7 @@ class _Merge:
                     self._ask_text(k, " ".join(sa[i:j]), " ".join(come))
         if did:
             setattr(self.note.findings, k, " ".join(x if x[-1] in ".!?" else x + "." for x in sn[:-1]) + (" " if len(sn) > 1 else "") + sn[-1] if sn else None)
-            self.put.append(f"your changes in the {name}")
+            self.put.append(f"the {name} as you changed it")
 
     def _ask_text(self, k: str, gone: str, words: str) -> None:
         """The changed sentence stands otherwise in the new note. The answer puts the physician's sentence behind it; where one was only taken out there is nothing to put in."""
