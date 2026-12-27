@@ -1,5 +1,8 @@
 """One press on an instruction to the visit assistant finishes it (app/told.py): the row it shows is the row that is filed, nobody asks about it again, and
 whatever is not sure takes the old way. First the sentences alone, then the routes on a real PostgreSQL. Synthetic patients only."""
+import json
+import pathlib
+
 import pytest
 
 from app import main, scribe, told  # noqa: F401   (main first: it imports the rest in the right order)
@@ -140,6 +143,24 @@ def test_two_different_things_are_both_filed():
     "Tell the front desk to call his daughter.": ("His son.",), "Refer to retina.": ("She declined the referral.", "Urgently."), "Return in 4 weeks.": ("Six is better.",)}.items() for a in more])
 def test_whatever_is_said_right_behind_it_opens_it_unless_it_is_surely_something_else(said, after):
     assert told.take(f"{BASE} {said} {after}", [said])[1] == []
+
+
+@pytest.mark.parametrize("said, after", [(s, a) for s, more in {
+    "Order an OCT macula right eye.": ("Make it both eyes.", "Do the left too.", "She declined the OCT.", "Take that off.", "In 3 months.", "She does not want that.", "We did that already.", "My mistake, the left.", "Left.", "O.S.", "Both.", "The right one is fine.",
+                                       "Ditto left.", "It was the left eye I wanted scanned.", "I said right but it is left.", "The order should be for the left eye.", "Change the order to left.", "Disregard everything I told the assistant.", "Repeat the OCT next year."),
+    "Start timolol twice a day right eye.": ("Use the 0.25 percent.", "Left eye too.", "Both eyes.", "She cannot use beta blockers.", "Start it next week.", "In place of brimonidine.", "Once a day.", "Observe for now.", "She refuses drops."),
+    "Return in 4 weeks.": ("Six weeks.", "Make it 6 weeks.", "Sooner if worse.", "Follow up 2 weeks.", "No follow up needed.", "Dilate next time."),
+    "Schedule cataract surgery right eye.": ("Left eye first.", "She wants to think about it.", "She is not ready.", "She wants the left eye done."),
+    "Refer to retina.": ("Urgently.", "She does not want to go.", "I will treat it here.")}.items() for a in more])
+def test_a_correction_said_much_later_opens_it_too(said, after):
+    assert told.take(f"{BASE} {said} Here for her yearly exam. Cornea clear both eyes. {after}", [said])[1] == []
+
+
+@pytest.mark.parametrize("said, least", [("Order topography right eye.", 24), ("Tell the front desk to call his daughter.", 23), ("Letter to his PCP.", 24), ("Order an OCT macula both eyes.", 18), ("Start doxycycline 50 mg twice a day.", 15), ("Refer to neurology.", 24)])
+def test_an_instruction_pressed_first_stays_finished_through_an_ordinary_dictation(said, least):
+    """Pressed before anything was dictated: a whole visit comes behind it, and most of them say nothing about it."""
+    visits = json.loads((pathlib.Path(__file__).parent / "whole_visits.json").read_text())
+    assert sum(told.take(f"{said} {v['say']}", [said])[1] == [said] for v in visits) >= least
 
 
 SAID = "Order an OCT macula right eye."

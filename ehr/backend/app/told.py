@@ -264,8 +264,18 @@ def other_eye(keys: set, orders, medications, assessment: str | None) -> list[di
 # ---------- words said behind it ----------
 def against(found: list[dict], after: str | None) -> bool:
     """Do the words dictated behind a pressed sentence perhaps change it? "Sorry, left eye.", "Left eye.", "No, skip the OCT.", the same drug or test once more.
-    Then the sentence stays in the text and is read together with them. When unsure: yes, which costs a question."""
-    return any(not _harmless(after[a:b], found) for a, b in sr.sentences(after or ""))
+    Then the sentence stays in the text and is read together with them. When unsure: yes, which costs a question.
+    A change is said right behind it, or it names what it changes. So right behind it only surely harmless sentences count; once a topic of its own was begun ("Here for her
+    injection.", "Cornea clear both eyes.", "Assessment: ..."), a sentence with a subject of its own (a complaint, a disease, a part of the eye, a drug) that does not speak of the pressed
+    thing is another matter, and one without ("She does not want to go.", "Both eyes.") still opens it."""
+    another = False
+    for a, b in sr.sentences(after or ""):
+        s = after[a:b]
+        topic = _topic(s, found)
+        if not (_harmless(s, found) or (topic or another and _subject(s, found)) and not _speaks(s, found)):
+            return True
+        another = another or topic
+    return False
 
 
 _HEADING = re.compile(r"^\W*(?:assessment|impression|diagnos[ie]s|plan|exam(?:ination)?|slit lamp(?: exam)?|dilated exam|fundus(?: exam)?|a/p|a|p)\s*:\s*", I)
@@ -294,6 +304,52 @@ def _harmless(sentence: str, found: list[dict]) -> bool:
     if (seen := sf.read(t)) and all(f.sure for f in seen):      # "Macula flat both eyes."; an exam of the lens beside its operation is no other matter
         return not (re.search(r"\blens\b|cataract|pciol|pseudophak", t, I) and any(x["list"] == "orders" and x["kind"] == "procedure" for x in found))
     return any(c[1].search(t) for c in CONCEPTS) and not _TIME.search(t) and _fine(t, _OF_DISEASE)
+
+
+_OPENS = re.compile(rf"^\W*(?:okay,? |so,? )*(?:(?:she|he|(?:the |this )?patient)(?: is|'s)? )?(?:here (?:today )?(?:for|because|with)|(?:annual|yearly|routine|comprehensive|diabetic|complete)\b.*\bexam|complains of|presents with|new patient|referred by|woke up|"
+                    rf"{_N}[ -]years?[ -]old|type [12] diabetes)\b|\b(?:follow(?:ing)?[ -]?up (?:for|of|visit)|post[ -]?op(?:erative)? (?:day|week|month)|follow[ -]?up(?:\W*$|,)|{_N} (?:days?|weeks?|months?|years?) (?:after|status post|ago|out|on|since))\b|"
+                    r"^\W*(?:assessment|impression|diagnos[ie]s|plan|exam(?:ination)?|slit lamp(?: exam)?|dilated exam|fundus(?: exam)?)\s*:\s*\w|"
+                    r"\b(?:pain(?:ful|less)?|itch\w*|burning|gritt\w*|redness|tearing|discharge|floaters?|flash(?:es)?|curtain|blurr\w*|distort\w*|glare|halos|double vision|light sensitiv\w*|headaches?|vision|trauma|diabet\w*|glaucoma|"
+                    r"degeneration|hypertension|allergic|complaints?|symptoms?|bump|swelling|swollen)\b", I)
+_POINTS = re.compile(r"\b(?:it|that|this|these|those|(?:this|that|the \w+) one|one more|same|too|also|as well|only|just|no need|without|both(?! eyes)|all)\b", I)      # words of a correction: then it is no topic of its own
+_CLINICAL = re.compile(r"\b(?:lids?|lash(?:es)?|conjunctiva\w*|sclera\w*|cornea\w*|chamber|iris|pupils?|lens|vitreous|macula\w*|retina\w*|disc|nerves?|vessels?|periphery|angles?|gonioscopy|cup|cell|flare|cataracts?|drusen|edema|fluid|hemorrhages?|tears?|"
+                       r"breaks?|holes?|detachment|traction|staining|infiltrate|hypopyon|precipitates|synechiae|pigment|microaneurysms|exudates|neovascular\w*|membrane|iol|pressures?|iop|acuity|motility|extraocular|risks|warnings|precautions|"
+                       r"a1c|blood (?:sugar|pressure)|sugars?|asthma|medications?|drops?|injections?|surgery|laser|amsler|compresses|scrubs|vitamins|tears|glasses|lesion|chalazion|stye|allerg(?:y|ies)|performed|injected|implant|retinopathy|return(?:s| in| for| as| tomorrow)|warm|breakup|schirmer|oct|octs|fields?|photos|biometry)\b", I)
+_TAKEN_BACK = re.compile(r"\b(?:instead|declin\w*|refus\w*|skip\w*|hold (?:off|that|it|on)|let'?s (?:hold|not|wait)|cancel\w*|forget|undo|second thoughts?|not (?:needed|necessary|today|yet|now)|(?:the )?other (?:eye|one|side)|wrong|change (?:that|it|my)|"
+                         r"delete|erase|remove that|strike|leave (?:that|it) out|don'?t (?:do|order|start|send|give|book|schedule|call)|do not (?:do|order|start|send|give|book|schedule|call)|postpone\w*|defer\w*|on hold|both of (?:them|those|these)|all of (?:that|those|this)|orders?|ordered|wanted|wants?(?! to proceed)|assistant|disregard|ignore|mistake|make it|(?:do|does|did)(?:n'?t| not) (?:want|need|have to)|no need|treat|(?:eye|one|side|left|right|him|her|it|that|field|oct) too|too\W*$|as well|(?<!about the )same|ditto|likewise|scanned|imaged|already|(?:was|is|been|got) done|done (?:last|before|elsewhere|at))\b", I)
+_KIND_WORDS = {"imaging": r"scans?|tests?|testing|imaging|pictures?|photos?", "test": r"scans?|tests?|testing|labs?|blood ?work|dilat\w*", "procedure": r"surger\w*|lasers?|inject\w*|operat\w*|procedures?|treat\w*|observ\w*|biometry|pre-?op",
+               "referral": r"referrals?|refer(?:red)?|specialists?|dr|doctors?|appointments?|calls?(?! right away| if| us| for)|phone|daughter|son|wife|husband|family", "medications": r"drops?|medic\w+|meds?|ointments?|gels?|prescri\w+|tablets?|pills?|antibiotics?|steroids?|treat\w*|observ\w*|bottles?|gtts?",
+               "follow_up": r"returns?|rtc|(?:come|bring|back) .*|see (?:him|her|them)|next visit|follow[ -]?up(?! for| of| visit)|recheck|(?:in|for) (?:\w+ ){1,3}(?:days?|weeks?|months?|years?)|tomorrow|next (?:week|month|year)|monday|tuesday|wednesday|thursday|friday", "plan": r"letters?|writ(?:e|ten)|pcp|primary (?:care|doctor)|send|sent|dr|doctors?"}
+
+
+def _topic(sentence: str, found: list[dict]) -> bool:
+    """Does this sentence surely begin something else: why the patient is here, a finding of the exam, the assessment?"""
+    eyes = {x["eye"] for x in found if x.get("eye") in ("OD", "OS")}
+    if len(eyes) == 1 and sr.sides(sentence) - eyes and not sr.sides(sentence) & eyes:
+        return False
+    return bool(_OPENS.search(sentence)) and (":" in sentence or not _POINTS.search(sentence)) or bool(_MEASURED.fullmatch(sentence) and re.search(r"pressure|iop|vision|va\b|acuity", sentence, I)) or bool((seen := sf.read(sentence)) and all(f.sure for f in seen) and _harmless(sentence, found))
+
+
+def _subject(sentence: str, found: list[dict]) -> bool:
+    """Has it a subject of its own: a complaint, a disease, a part of the eye, a treatment that was given, a return visit, a drug (unless a drug was pressed)?"""
+    return bool(_OPENS.search(sentence) or _CLINICAL.search(sentence)) or any(c[1].search(sentence) for c in CONCEPTS) or not any(x["list"] == "medications" for x in found) and bool(own_words.drugs_said(sentence))
+
+
+def _speaks(sentence: str, found: list[dict]) -> bool:
+    """Does this sentence speak of a pressed thing, by its name or its kind, or does it take something back?"""
+    t = " ".join(sentence.split())
+    if _FIX.search(t) or _TAKEN_BACK.search(t):
+        return True
+    said = set(sr.content(t))
+    named = [t[a:b] for a, b, *_ in own_words.drugs_said(t)]
+    for x in found:
+        if re.search(rf"\b(?:{_KIND_WORDS[x['kind'] if x['list'] == 'orders' else x['list']]})\b", t, I) and not (x["list"] == "medications" and named and not any(_related(n, x["name"]) for n in named)):
+            return True
+        if x["list"] == "orders" and (_things(x["title"]) - {"macula", "optic nerve"}) & (_things(t) | said):
+            return True
+        if x["list"] == "medications" and (any(_related(n, x["name"]) for n in named) or not named and re.search(r"%|\b(?:mg|daily|bid|tid|qid|qhs|hourly|bedtime|times? a day|once|twice|(?:every|each) (?:day|hour|night|morning)|for (?:\w+ ){1,3}(?:days?|weeks?|months?))\b", t, I)):
+            return True
+    return False
 
 
 class _Line:
