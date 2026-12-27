@@ -174,7 +174,7 @@ const meant = (t: string) => { const [p, more] = findNames(t); return p && !more
 export function plainly(text: string): Found | null {
   const m = /(?:^|[.?!\n\]]\s*)([^.?!\n\]]{8,160}[?.!])\s*$/.exec(titles(text)); if (!m) return null;
   const start = m.index + m[0].indexOf(m[1]), end = start + m[1].length, words = text.slice(start, end), orders = TO_US.test(words), t = words.replace(new RegExp(`^${OPENS}(?:(?:can|could|would|will) you (?:please )?)?`, "i"), ""), filed = /\bon file\b/i.test(t);
-  const all = read(t); if (all?.ask && all.ask !== "what is still open" && !/^what/.test(all.ask)) return { ...all, start, end, words: words.trim() };      // "Catch me up.", "Summarize the last three visits.": nobody says that to a patient
+  const all = read(t); if (all?.ask && all.ask !== "what is still open" && !/^(?:what|compare)/.test(all.ask)) return { ...all, start, end, words: words.trim() };      // "Catch me up.", "Summarize the last three visits.": nobody says that to a patient
   if (new RegExp(`^${WAKE}\\b`, "i").test(words) || (!orders && (!TURNS.test(words) || !RECORD.test(words) || (!words.endsWith("?") && !INVERTED.test(words))))) return null;
   const parts = t.toLowerCase().replace(/\bdr_ [a-z'-]+/g, " ").replace(/[’']s\b/g, "").replace(/\b(?:above|over|below|under) \d{1,2}\b/g, "above").split(/[^a-z0-9'-]+/).filter(Boolean);
   const strange = parts.filter((w) => !known(w)); if (strange.length === 1 && strange[0] === meant(t)) parts[parts.indexOf(strange[0])] = "timolol";

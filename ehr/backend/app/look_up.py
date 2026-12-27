@@ -545,8 +545,7 @@ def _found(question: str, chart: dict, today: dt.date) -> dict:
         return out | alone | {"read_as": []} | _newest(n, chart)
     if beside := exam_beside.answer(question, chart):      # what was described last, for the page to lay beside today's note
         return out | alone | {"read_as": [], "beside": beside}
-    if exam_beside.whole_visit(question):
-        question = exam_beside.SINCE
+    question = exam_beside.as_visit(question) or question
     if listed := kinds.answer(question, chart, today):      # every row of that kind; below it what the notes say in these words
         return out | {"kind": listed}
     text = question
@@ -557,7 +556,7 @@ def _found(question: str, chart: dict, today: dt.date) -> dict:
     named = {k for k, rx in _EYE if rx.search(whole)}
     if one := since.answer(whole, text, q.since, q.until, named, chart, today):
         period = one.pop("period")
-        asked = {"beside": exam_beside.then(chart, None, set() if "OU" in named else named)} if since.understand(whole) == ("last", None) else {}
+        asked = {"beside": exam_beside.then(chart, None, set() if "OU" in named else named, asked[0] == "mine")} if (asked := since.understand(whole)) in (("last", None), ("mine", None)) else {}
         return out | (alone | {"period": period} if one["last"] or not period else {}) | {"since": one} | asked      # below a stretch of time: the notes of its visits, in their own words
     if q.since is None and q.until is None and (may := may_have.answer(text, chart, today)):      # "could she have Eylea in 2019?" is another question
         # below it every entry that names the drug or its kind; several rows have a button each

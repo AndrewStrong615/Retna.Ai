@@ -816,8 +816,8 @@ def last_exam(conn, visits: list[dict]) -> dict | None:
         return None
     note = audit.read(conn, "notes", conn.execute("SELECT note_id, content FROM notes WHERE encounter_id = %s AND kind = 'signed' ORDER BY version DESC LIMIT 1", (v["encounter_id"],)).fetchall(), "note_id")
     row, since = rows[v["encounter_id"]], (note[0]["content"].get("unchanged") if note else None) or {}
-    told = lambda x: [a["text"] for a in x.get("amendments") or [] if a.get("text") and not a.get("glasses")]  # noqa: E731
-    earlier = [f"Visit of {x['date_of_service']}: {t}" for x in visits if x is not v and str(x["date_of_service"]) in since.values() for t in told(x)]          # the words come from there
+    told = lambda x: [a["text"] for a in x.get("amendments") or [] if a.get("text") and not a.get("glasses") and not a.get("billing")]  # noqa: E731
+    earlier = [f"Visit of {x['date_of_service']}: {t}" for n, x in enumerate(visits) if x is not v and (n < visits.index(v) or str(x["date_of_service"]) in since.values()) for t in told(x)]          # a newer visit without an exam; or the words come from there
     return {"encounter_id": v["encounter_id"], "on": v["date_of_service"], "provider": v["provider"], "findings": {k: row[k] for k in SHOWN if _full(row, k)},
             "since": since, "amended": told(v) + earlier}
 

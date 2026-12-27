@@ -69,8 +69,8 @@ async function apiLogin(seeded) {
     for (const [w, h] of [[834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `it fits a screen ${w} wide`); await shot(`beside-${w}`); } await page.setViewportSize({ width: 1440, height: 1000 });
 
     // ---- 3. one structure, one eye, the other way in
-    await ask('compare the nerve with last time'); check(/0\.6/.test(await flat('exam-beside')) && new RegExp(day(200)).test(await flat('exam-beside')) && /0\.7/.test(await flat('beside-differ')) && /left eye: 0\.5/.test(await flat('beside-before')) && !/Lens|Cornea/.test(await flat('exam-beside')), 'the newest visit that described it, with its day: ' + await flat('exam-beside'));
-    await ask('what is different about the left eye'); check(/PCIOL/.test(await flat('beside-differ')) && !/\bOD\b|right eye:/.test(await flat('beside-differ') + await flat('beside-same')), 'one eye alone: ' + await flat('exam-beside'));
+    await ask('compare the nerve with last time'); check(/0\.6/.test(await flat('exam-beside')) && new RegExp(day(200)).test(await flat('exam-beside')) && /0\.7/.test(await flat('beside-differ')) && /left eye: 0\.5/.test(await flat('beside-before')) && /drusen were in the right eye/.test(await flat('beside-corrected')) && !/Lens|Cornea/.test(await flat('exam-beside')), 'the newest visit that described it, with its day: ' + await flat('exam-beside'));
+    await ask('what is different about the left eye'); await unfold(page); check(await t('since').count() === 1 && /PCIOL/.test(await flat('beside-differ')) && !/\bOD\b|right eye:/.test(await flat('beside-differ') + await flat('beside-same')), 'one eye alone: ' + await flat('exam-beside'));
     await ask('what changed since the last visit'); await unfold(page); check(await t('since').count() === 1 && await t('exam-beside').count() === 1 && /PCIOL/.test(await flat('beside-differ')), '"what changed" begins with the exam and has its rows below'); await shot('beside-since'); await page.keyboard.press('Escape');
 
     // ---- a chart that may hold two people; and equal words

@@ -59,7 +59,41 @@ def test_the_whole_visit_has_the_exam_above_what_changed_on_the_chart(q):
 
 @pytest.mark.parametrize("q", W["other"])
 def test_other_questions_are_what_they_were(q):
-    assert exam_beside.understand(q) is None and not exam_beside.whole_visit(q)
+    assert exam_beside.understand(q) is None and not exam_beside.as_visit(q)
+
+
+@pytest.mark.parametrize("eye, q", [(e, q) for e, qs in W["eye_itself"].items() for q in qs])
+def test_an_eye_is_more_than_its_exam(eye, q):
+    """The same exam words beside a pressure of 38: the pressure has to stand there as well."""
+    assert exam_beside.understand(q) is None
+    r = look_up.search(q, chart(note(V2, {"macula_od": "flat", "macula_os": "flat", "iop_od": "14", "iop_os": "15"}), note(V3, {"macula_od": "flat", "macula_os": "flat", "iop_od": "38", "iop_os": "39"})), TODAY)
+    assert r["beside"]["eyes"] == [eye] and list(r["beside"]["fields"]) == [f"macula_{eye.lower()}"] and eye in [e["eye"] for e in r["since"]["eyes"]]
+    assert {"OD": "38", "OS": "39"}[eye] in json.dumps(r["since"], default=str) and {"OD": "14", "OS": "15"}[eye] in json.dumps(r["since"], default=str)
+
+
+def test_my_last_exam_is_not_a_colleagues():
+    c = chart(note(V2, {"lens_od": "mine"}), note(V3, {"lens_od": "theirs"}), note(V3, {"text": "Lens was 1+."}, "amendment", 2)) | {"me": "a"}
+    for v, who in zip(c["encounters"], "aab"):
+        v["provider_id"] = who
+    for q in W["mine"]:
+        x = beside(q, c)
+        assert x["fields"]["lens_od"]["text"] == "mine" and x["mine"] and x["on"] == "2026-03-10" and [a["on"] for a in x["amended"]] == ["2026-11-08"], q
+        assert beside(q, c | {"me": "z"})["fields"] == {}
+    assert beside("compare the exam with last time", c)["fields"]["lens_od"]["text"] == "theirs"
+    assert look_up.search("compare today to when I last saw her", c, TODAY)["beside"]["fields"]["lens_od"]["text"] == "mine"
+
+
+def test_a_correction_of_a_visit_that_left_the_part_out_stands_there_too():
+    c = chart(note(V1, {"lens_od": "clear"}), note(V1, {"text": "too old"}, "amendment", 2), note(V2, {"optic_nerve_od": "0.6"}), note(V3, {"macula_od": "flat"}), note(V3, {"text": "Optic nerve right eye was 0.8, left out by mistake."}, "amendment", 2))
+    assert [a["on"] for a in beside("compare the nerve with last time", c)["amended"]] == ["2026-11-08"]
+    assert len(beside("compare the periphery with last time", c)["amended"]) == 2      # nothing describes it, unless a correction does
+
+
+def test_a_newer_visit_without_an_exam_is_named():
+    c = chart(note(V2, {"macula_od": "flat"}), note(V3, {"pupils_od": "PERRL"}))
+    x = beside("compare the exam with last time", c)
+    assert x["bare"] == "2026-11-08" and list(x["fields"]) == ["macula_od"] and "bare" not in beside("compare the macula with last time", c)
+    assert list(beside("compare the exam with last time", chart(note(V3, {"pupils_od": "PERRL"})))["fields"]) == ["pupils_od"]
 
 
 def test_a_part_the_last_exam_left_out_comes_from_the_visit_that_described_it_with_its_day():
@@ -91,7 +125,7 @@ def test_two_visits_of_one_day_the_later_signature_counts():
 
 def test_random_charts_against_a_second_count():
     rng, asked = random.Random(5), [("compare the exam with last time", None, ("od", "os")), *((qs[0], (part,), ("od", "os")) for part, qs in W["parts"].items()), ("Compare the right macula to the previous exam", ("macula",), ("od",)),
-                                    ("Is the retina stable compared to last visit?", BACK, ("od", "os")), ("Is the left eye different from last visit?", None, ("os",))]
+                                    ("Is the retina stable compared to last visit?", BACK, ("od", "os")), ("What is new on the left eye exam?", None, ("os",))]
     for _ in range(400):
         ids, days = [uuid.UUID(int=n + 1) for n in range(rng.randint(0, 6))], rng.sample(range(1, 900), 6)
         vs = [visit(v, D(2024, 1, 1) + dt.timedelta(days=d), rng.choice(["signed", "signed", "billed", "cancelled", "queued"])) for v, d in zip(ids, days)]
@@ -105,18 +139,20 @@ def test_random_charts_against_a_second_count():
         real = sorted([v for v in vs if v["status"] in ("signed", "billed")], key=lambda v: v["date_of_service"])      # oldest first: the last one that has it wins
         for q, parts, eyes in asked:
             want, used, last = {}, set(), None
+            none = not any(k.rsplit("_", 1)[0] in WHOLE and (x or "").strip() for v in real for n in notes if n["encounter_id"] == v["encounter_id"] and n["kind"] == "signed" for k, x in n["content"]["findings"].items())
             for v in real:
                 f = next(n["content"] for n in notes if n["encounter_id"] == v["encounter_id"] and n["kind"] == "signed")
                 here = {k: x.strip() for k, x in f["findings"].items() if x and x.strip()}
                 exam = any(k.rsplit("_", 1)[0] in WHOLE for k in here)
-                if parts is None and exam:
+                if parts is None and (exam or none and here):      # pupils alone count only where nothing else is on file
                     want = {}
                 for k, x in here.items():
-                    if (exam if parts is None else re.sub("_o[ds]$", "", k) in parts) and (k == "eom" or k[-2:] in eyes):
+                    if ((exam or none) if parts is None else re.sub("_o[ds]$", "", k) in parts) and (k == "eom" or k[-2:] in eyes):
                         want[k] = {"text": x, "on": str(v["date_of_service"]), "since": f["unchanged"].get(k)}
                 last = str(v["date_of_service"]) if exam else last
+            first = min((w["on"] for w in want.values()), default="")
             used = {w["on"] for w in want.values()} | {w["since"] for w in want.values() if w["since"]}
-            fixes = sorted(n["content"]["text"] for n in notes if n["kind"] == "amendment" for v in real if v["encounter_id"] == n["encounter_id"] and str(v["date_of_service"]) in used)
+            fixes = sorted(n["content"]["text"] for n in notes if n["kind"] == "amendment" for v in real if v["encounter_id"] == n["encounter_id"] and (str(v["date_of_service"]) in used or str(v["date_of_service"]) > first))
             got = beside(q, c)
             assert (got["fields"], got["on"], sorted(a["text"] for a in got["amended"])) == (want, last, fixes), (q, c)
 
