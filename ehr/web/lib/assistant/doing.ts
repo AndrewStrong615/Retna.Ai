@@ -148,7 +148,7 @@ export function noted(text: string): { does: Doing[]; alone: boolean } {
 export function asDictated(text: string, live: boolean): Doing[] | null {
   const { does, alone } = noted(text), x = instructions(text);
   if (x.off || (does.length && (live ? !alone : !!x.aside || does.some((d) => mixed(d.next!))))) return does;
-  return live && !x.does.length && heard(text, true).asks.some((q) => q.what === "free" && aboutNext(q.words)) ? [] : null;
+  return live && !x.does.length && heard(text, true).asks.some((q) => (q.what === "free" || q.what === "remind") && aboutNext(q.words)) ? [] : null;
 }
 const later = (s: string, behind: { s: string }[]): Doing | null => {
   const d = doing(bare(s)); if (!d?.next) return null;
