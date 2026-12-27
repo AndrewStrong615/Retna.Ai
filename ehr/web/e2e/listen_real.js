@@ -118,6 +118,8 @@ async function apiLogin(seeded) {
     await page.fill('#f-assessment_text', 'Cataract OS'); await page.locator('#f-assessment_text').blur(); await page.waitForTimeout(2500); await page.getByTestId('dict-toggle').click();
     await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 });
 
+    // the pretend voice says no words: what the engine made of it is a mark ("words missing"), kept with the visit within two seconds, and rightly holds the signature. The doctor leaves it out
+    await page.waitForTimeout(2500); await page.fill('#tx', ''); await page.waitForTimeout(2500); check(!await page.getByTestId('heard-missing').count(), 'what was heard of the pretend voice is left out');
     await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('review-sign').waitFor({ state: 'attached' }); await page.waitForFunction(() => !document.querySelector('[data-testid=review-sign]').disabled, null, { timeout: 15000 });
     await page.getByTestId('review-sign').click(); await page.getByTestId('sum-codes').waitFor(); await page.waitForTimeout(1500); await page.getByRole('dialog').getByRole('button', { name: /^Sign/ }).click(); await page.getByTestId('signed-banner').waitFor({ timeout: 20000 });
     const note = JSON.stringify((await api(`/encounters/${E}`, { token: prov })).notes); check(!/On file|last pressure|Differs/i.test(note), 'signed all the same, and nothing of it is in the note');
