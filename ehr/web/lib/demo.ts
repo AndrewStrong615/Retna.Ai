@@ -19,7 +19,7 @@ import { engine, notKept, warm } from "./demo_engine";
 import { uuid } from "./encounter/drafts";
 import { find, near } from "./demo_patients";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; own_plans?: Row[]; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -322,7 +322,7 @@ const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointm
 // ---- the endpoints ----
 const checking = new Set<string>(), failed = new Map<string, string>();
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
-  if (!/\/(process|listen|told|recap|look-up|over-time|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
+  if (!/\/(process|listen|told|own-plans|keep-plan|use-plan|recap|look-up|over-time|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
   let db = load();
   const url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
   const done = <T,>(x: T) => (save(db), x);
@@ -365,12 +365,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   // `none`: a question about a patient with no visit open (backend/app/ask_chart.py): asked as a visit of today would, which is in no list.
   const ask = async (name: string, data: unknown, eid?: string, about: Row = {}, none?: Row) => {
     const at = none ?? (eid ? enc(eid) : null), visit = at ? visitOf(db, at, me.sub) : null;
-    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap", "look-up", "over-time"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, at!, lists(at!.patient_id).asked) }) } : { today: today(), user: me.sub, ...about }, data);
+    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap", "look-up", "over-time"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, at!, lists(at!.patient_id).asked) }), ...about } : { today: today(), user: me.sub, ...about }, data);
     db = load();
     const at_once = now();   // one answer, one time: rows a moment apart would change places in a list
     if (r.status) fail(detailText(r.detail), r.status, r.detail);
     for (const [table, row] of r.rows ?? []) {
       if (eid) openEnc(eid);
+      if (table === "own_plans") { db.own_plans = [...(db.own_plans ?? []).filter((x) => x.plan_id !== row.plan_id), row]; continue; }
       if (!["notes", "physician_drafts"].includes(table)) {   // the medication list and its prescriptions, as /sign changed them
         const t = table as "medications" | "tasks", id = t === "tasks" ? "task_id" : "med_id", at = db[t].findIndex((x) => x[id] === row[id]);
         const full = { ...db[t][at], ...row, ...(row.stopped_by ? { stopped_by_name: "Dr. Demo Provider" } : {}), recorded_at: row.recorded_at ?? at_once };
@@ -717,6 +718,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       unsigned: [...new Set(db.encounters.filter((x) => x.patient_id === patient_id && ["queued", "in-progress"].includes(x.status)).map((x) => x.date_of_service as string))].sort() };
   }
   if (p[2] === "listen" || p[2] === "told" || p[2] === "recap" || p[2] === "look-up" || p[2] === "over-time") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
+  if (p[0] === "own-plans" || p[2] === "keep-plan" || p[2] === "use-plan") {      // the doctor's own plans
+    need(role, "provider"); const mine = { own_plans: db.own_plans ?? [] }, eid = p[0] === "encounters" ? p[1] : body?.encounter_id;
+    if (eid) { openEnc(eid); return ask(p[2] ?? "save-plan", body, eid, mine); }
+    return ask(p[2] ? `${p[2]}-plan` : "own-plans", p[2] ? { ...body, plan_id: p[1] } : {}, undefined, mine);
+  }
   if (p[2] === "assistant-kept") {      // reminders and lines that were seen (backend/app/assistant_kept.py)
     openEnc(p[1]);
     if (method === "GET") return { reminders: held(p[1], "reminder").map(({ item, text }) => ({ item, text })), seen: held(p[1], "seen").map((x) => x.item).sort() };

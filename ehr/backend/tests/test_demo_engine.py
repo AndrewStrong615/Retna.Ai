@@ -577,6 +577,38 @@ def test_instructions_pressed_at_the_assistant(both):
     same(both, "told the assistant", story)
 
 
+def test_a_plan_saved_and_used_at_the_next_patient(both):
+    """backend/app/own_plans.py: kept, listed, used beside another chart, renamed, replaced, deleted."""
+    def story(a):
+        body = lambda n: {**{k: n[k] for k in ("orders", "medications", "follow_up")}, "plan_text": n["findings"]["plan_text"], "assessment_text": n["findings"]["assessment_text"]}      # noqa: E731
+        say = ("Cornea with 2 plus punctate staining both eyes. Assessment: dry eye syndrome both eyes. Plan: start Restasis one drop twice a day both eyes. Start erythromycin ointment at bedtime both eyes. "
+               "Warm compresses twice a day. Order meibography both eyes. Return in 6 weeks.")
+        _, one = new_visit(a)
+        note = ok(a("provider", "POST", f"/encounters/{one}/process", {"transcript": say}))
+        note["medications"] = [{"name": "Restasis", "eye": "OU", "sig": "one drop twice a day"}, {"name": "erythromycin ointment", "eye": "OU", "sig": "at bedtime"}]      # as pressed by the physician
+        out = [a("provider", "GET", "/own-plans"), a("provider", "POST", f"/encounters/{one}/keep-plan", body(note))]
+        assert len(ok(out[1])["rows"]) == 5
+        rows = [{k: v for k, v in r.items() if k not in ("label", "tick")} for r in out[1][1]["rows"]]
+        keep = lambda **k: a("provider", "POST", "/own-plans", {"encounter_id": one, "name": "my dry eye plan", "rows": rows, **k})      # noqa: E731
+        out += [keep(), keep(), keep(name="Wet eyes", rows=[{"list": "plan", "text": "Tell her daughter."}])]
+        out += [keep(replaces=out[3][1]["detail"]["plan_id"]), a("provider", "GET", "/own-plans")]
+        plan = ok(out[-1])[0]["plan_id"]
+        _, two = new_visit(a, {"medications": [("Restasis 0.05%", "OU", "BID")], "allergies": ["erythromycin"]})
+        use = lambda **k: a("provider", "POST", f"/encounters/{two}/use-plan", {"plan_id": plan, "eye": "OU", "transcript": "Return in 3 months.", **k})      # noqa: E731
+        out.append(use())
+        assert len(ok(out[-1])["out"]) == 2 and any(r["said"] for r in out[-1][1]["rows"])
+        note = ok(a("provider", "POST", f"/encounters/{two}/process", {"transcript": "Cornea clear both eyes. Assessment: dry eye syndrome both eyes."}))
+        out.append(use(transcript="", **body(note)))
+        got = [r for r in ok(out[-1])["rows"] if r["tick"]]
+        content = {**{k: note[k] for k in NOTE[1:]}, "orders": [{k: r["row"][k] for k in ("kind", "title", "eye")} for r in got if r["row"]["list"] == "orders"], "told": [r["told"] for r in got]}
+        assert content["orders"]
+        out.append(a("provider", "PUT", f"/encounters/{two}/physician-draft", {"expected_revision": 0, "source_draft_version": 1, "content": content, "review_decisions": [], "request_id": str(uuid.uuid4())}))
+        out += [a("provider", "POST", f"/own-plans/{plan}/rename", {"name": "Dry eye, step 2"}), a("provider", "GET", "/own-plans"), a("provider", "POST", f"/own-plans/{plan}/remove", {}), a("provider", "GET", "/own-plans"), use()]
+        assert out[-1][0] == 404 and ok(out[-2]) == []
+        return out
+    same(both, "a doctor's own plan", story)
+
+
 def test_two_tabs_never_hide_the_newest_edits_or_a_new_warning(both):
     """The demo keeps the last answer about a working copy: one that was on its way while something changed must not be kept as the newest."""
     demo = both[1]

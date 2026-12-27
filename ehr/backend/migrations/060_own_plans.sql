@@ -6,8 +6,8 @@ CREATE TABLE own_plans (
   plan_id     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   clinic_id   uuid NOT NULL DEFAULT current_clinic() REFERENCES clinics (clinic_id),
   provider_id uuid NOT NULL DEFAULT current_app_user() REFERENCES users (user_id),
-  name        text NOT NULL CHECK (length(name) BETWEEN 2 AND 60 AND name = btrim(name)),
-  rows        jsonb NOT NULL CHECK (jsonb_typeof(rows) = 'array' AND jsonb_array_length(rows) BETWEEN 1 AND 12),
+  name        text NOT NULL CHECK (length(name) >= 2) CHECK (length(name) <= 60) CHECK (name = btrim(name)),
+  rows        jsonb NOT NULL CHECK (jsonb_typeof(rows) = 'array') CHECK (jsonb_array_length(rows) >= 1) CHECK (jsonb_array_length(rows) <= 12),
   created_at  timestamptz NOT NULL DEFAULT now(),
   gone_at     timestamptz
 );

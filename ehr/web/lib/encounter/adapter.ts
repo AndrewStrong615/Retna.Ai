@@ -14,8 +14,23 @@ export const getImaging = (patientId: string) => api(`/patients/${patientId}/ima
 /** told: the sentences in it that were pressed at the visit assistant (backend/app/told.py). The answer's `transcript`, if any, is what counts as dictated from now on. */
 export const structure = (id: string, transcript: string, told: string[] = []) => api<Note & { transcript?: string }>(`/encounters/${id}/process`, { body: { transcript, ...(told.length && { told }) } });
 /** What a press on an instruction files, worked out by the server from its words. No rows = it is read like dictated words. Stores nothing. */
-export type ToldRow = { label: string; there: boolean } & ({ list: "orders"; kind: string; title: string; eye: string } | { list: "medications"; name: string; eye: string; sig: string } | { list: "follow_up" | "plan"; text: string });
+export type FiledRow = { list: "orders"; kind: string; title: string; eye: string } | { list: "medications"; name: string; eye: string; sig: string } | { list: "follow_up" | "plan"; text: string };
+export type ToldRow = { label: string; there: boolean } & FiledRow;
 export const told = (id: string, words: string, note: Note | null, said_after = "") => api<{ rows: ToldRow[] }>(`/encounters/${id}/told`, { body: { words, said_after, ...(note && { medications: note.medications, orders: note.orders, follow_up: note.follow_up, plan_text: note.findings.plan_text ?? null }) } });
+// A doctor's own plans (backend/app/own_plans.py; lib/assistant/useOwnPlans.ts is the only caller). Keep and use store nothing: only save, rename and remove do.
+const ofNote = (n: Note | null) => (n ? { medications: n.medications, orders: n.orders, follow_up: n.follow_up, plan_text: n.findings.plan_text ?? null, assessment_text: n.findings.assessment_text ?? null } : {});
+/** One row as it is kept: the words, never an eye. */
+export type KeptRow = { list: "medications" | "orders" | "follow_up" | "plan"; kind?: string; title?: string; name?: string; sig?: string; text?: string; eyed?: boolean };
+type Out = { label: string; why: string }[];
+export type KeepPlan = { rows: (KeptRow & { label: string; tick: boolean })[]; left: Out };
+/** A plan beside this patient. told: what goes into the note's `told` with the row; said: a sentence of today about the same thing. */
+export type UsePlan = { name: string; eyed: boolean; eye: string | null; rows: { row: FiledRow; label: string; told: string; tick: boolean; said: string | null; tips: string[] }[]; out: Out };
+export const ownPlans = () => api<{ plan_id: string; name: string; eyed: boolean; rows: string[] }[]>("/own-plans");
+export const keepPlan = (id: string, n: Note) => api<KeepPlan>(`/encounters/${id}/keep-plan`, { body: ofNote(n) });
+export const usePlan = (id: string, plan_id: string, eye: string | null, n: Note | null, transcript: string) => api<UsePlan>(`/encounters/${id}/use-plan`, { body: { plan_id, eye, ...ofNote(n), ...(transcript.trim() && { transcript }) } });
+export const savePlan = (encounter_id: string, name: string, rows: KeptRow[], replaces?: string) => api<{ plan_id: string; name: string }>("/own-plans", { body: { encounter_id, name, rows, ...(replaces && { replaces }) } });
+export const renamePlan = (plan_id: string, name: string) => api<{ name: string }>(`/own-plans/${plan_id}/rename`, { body: { name } });
+export const removePlan = (plan_id: string) => api(`/own-plans/${plan_id}/remove`, { body: {} });
 // ICD-10 codes by words, or the best matches for the assessment (backend/app/diagnosis_search.py). Offers only: nothing is stored.
 // problems = the patient's problem list: today's assessment names no stage, the list does, then that code stands first (on_list = the codes that came from there).
 type Dx = Note["billing"]["icd10_codes"][number];

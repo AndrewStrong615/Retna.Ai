@@ -12,7 +12,7 @@ export type Side = "OD" | "OS" | "OU";
 export const EYES: Record<Side, string> = { OD: "right eye", OS: "left eye", OU: "both eyes" };
 
 const PT = "(?:(?:the |this )?patient|pt|her|him|them)";
-const LEAD = /^(?:(?:please|also|and|then|now|so|ok|okay|yes|go ahead and|(?:can|could|would|will) you|(?:can|could) we|i (?:want|need) (?:you )?to|i(?:'|\u2019)?d like (?:you )?to|i would like (?:you )?to|we need to|let(?:'|\u2019)?s)\b[\s,]*)+/i;
+export const LEAD = /^(?:(?:please|also|and|then|now|so|ok|okay|yes|go ahead and|(?:can|could|would|will) you|(?:can|could) we|i (?:want|need) (?:you )?to|i(?:'|\u2019)?d like (?:you )?to|i would like (?:you )?to|we need to|let(?:'|\u2019)?s)\b[\s,]*)+/i;
 const NUM = "(?:\\d{1,3}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen|eighteen)", UNIT = "(?:day|week|month|year)s?", TIME = `(?:in |for )?(?:about |around )?${NUM}(?:(?: to | or |\\s?-\\s?)${NUM})?[ -]${UNIT}|in (?:a couple(?: of)?|a few) ${UNIT}|tomorrow|next (?:week|month|year)`;
 const TEST = "(?:octs?|octa|(?:humphrey |goldmann |automated )?visual fields?(?: tests?)?|hvfs?|fields?|(?:fundus |disc |color |colour |optic nerve |anterior segment |external )?photos?|photographs?|autofluorescence|faf|b[ -]?scans?|a[ -]?scans?|ultrasounds?|ubm|topograph(?:y|ies)|tomography|pentacam|pachymetr(?:y|ies)|gonioscopy|biometr(?:y|ies)|iol ?master|specular microscopy|endothelial cell count|icg|(?:fluorescein |indocyanine green )?angiogra(?:m|phy)s?|erg|schirmer(?:'s)?(?: tests?)?)";
 const CARE = "(?:surger(?:y|ies)|operation|phaco|lasers?|slt|yag|lpi|prp|iridotomy|capsulotomy|trabeculoplasty|trabeculectomy|vitrectomy|blepharoplasty|injections?|cataract extraction)";

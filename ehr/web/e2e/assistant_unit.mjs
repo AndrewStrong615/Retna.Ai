@@ -5,6 +5,7 @@ import { acuity, agoClips, answer, dateClips, heardSoFar, shortClips } from '../
 import { allPassed, asksIn, bare, endsAsking, eyeAlone, freely, hangs, other, passed, plainly, plainPassed, questions, read, replied, unclear, valueFirst, without } from '../lib/assistant/ask.ts';
 import { cannot, doing, instructions, onlyEye, spokenTo, stillAsks, withEye } from '../lib/assistant/doing.ts';
 import { judge, norm, own } from '../lib/assistant/own.ts';
+import { ownIn, ownPlan } from '../lib/assistant/ownPlans.ts';
 import { ended, gap, heard, joined, otherEye } from '../lib/assistant/press.ts';
 import { scansFor } from '../lib/assistant/records.ts';
 import { reminder } from '../lib/assistant/remind.ts';
@@ -580,4 +581,22 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   const dir = new URL('../../backend/tests/', import.meta.url), strs = [], walk = (x) => { if (typeof x === 'string') strs.push(x); else if (x && typeof x === 'object') Object.values(x).forEach(walk); };
   for (const f of readdirSync(dir)) if (f.endsWith('.json')) walk(JSON.parse(readFileSync(new URL(f, dir))));
   eq([strs.length > 40000, strs.filter((s) => spokenTo(s, '').text !== s)], [true, []], 'an ordinary dictation stays as it is'); }
+// ---- the doctor's own plans
+{ const P = ['dry eye', 'glaucoma workup', 'post cataract drops', 'new wet AMD'].map((name, i) => ({ plan_id: `${i}`, name, eyed: true, rows: [] }));
+  const short = (o) => (!o ? null : o.do === 'use' ? [o.plan?.name ?? `? ${o.name}`, o.eye ?? '', o.also].join('|') : o.do === 'save' ? `save ${o.name}` : 'list');
+  // [said, typed, while dictating]
+  for (const [t, typed, dictated = typed] of [['My usual dry eye plan', 'dry eye||'], ['Do my usual plan', 'list', null], ['Usual glaucoma workup', 'glaucoma workup||'], ['Post cataract drops as usual', 'post cataract drops||'], ['my glaucoma plan', 'glaucoma workup||'],
+    ['Save this plan as my dry eye plan', 'save dry eye'], ['save this plan', 'save '], ['call this my red eye plan', 'save red eye'], ['my plans', 'list'], ['delete my dry eye plan', 'list'], ['do my dry eye plan, both eyes', 'dry eye|OU|'], ['my dry-eye plan OD please', 'dry eye|OD|'],
+    ['put her on my dry eye plan', 'dry eye||'], ['could you do my dry eye plan?', 'dry eye||'], ['my dry eye plan but without the restasis', 'dry eye||but without the restasis', null], ['my dry eye plan and return in 4 weeks', 'dry eye||and return in 4 weeks', null],
+    ['my uveitis plan', '? uveitis||', null], ['use my wet AMD plan', '? wet AMD||', null], ...['keep this as is', 'save this as a draft', 'dry eye', 'glaucoma plan', 'Did my dry eye plan help?', 'start timolol twice a day', 'do the uveitis workup', 'what is my plan for glaucoma', 'stop my dry eye plan', 'same plan', 'her dry eye plan', 'what was the last plan'].map((x) => [x, null])])
+    eq([short(ownPlan(t, P)), short(ownPlan(t, P, true))], [typed, dictated], t);
+  for (const t of ['My dry eye plan', 'my usual plan for dry eye', 'usual glaucoma workup']) eq(short(ownPlan(t, [])) !== null && ownPlan(t, [], true) === null, t !== 'my usual plan for dry eye', `a doctor without plans: ${t}`);
+  const both = (t, d) => { const r = ownIn(t, P, d); return [r.own.map(short), r.rest]; }, said = { before: '' };
+  eq(both('My dry eye plan. Both eyes.'), [['dry eye|OU|'], ''], 'the eye behind it'); eq(both('My dry eye plan. Return in 6 weeks.'), [['dry eye||'], 'Return in 6 weeks.'], 'the rest goes on');
+  eq(both('Cornea clear. Chart. Do my dry eye plan. Return in 4 weeks.', said), [['dry eye||'], 'Cornea clear. Return in 4 weeks.'], 'dictated: only what follows "chart" is taken out');
+  eq(both('My dry eye plan. Cornea clear.', said), [[], 'My dry eye plan. Cornea clear.'], 'without "chart" it stays in the text'); eq(both('chart, my dry eye plan.', { before: 'I reviewed her' }), [[], 'chart, my dry eye plan.'], 'a sentence begun before goes on');
+  eq(both('Chart, my dry eye plan but not the drops.', said)[0], [], 'more than a name: it stays in the text');
+  const strs = [], walk = (x) => { if (typeof x === 'string') strs.push(x); else if (x && typeof x === 'object') Object.values(x).forEach(walk); }, dir = new URL('../../backend/tests/', import.meta.url);
+  for (const f of readdirSync(dir)) if (f.endsWith('.json')) walk(JSON.parse(readFileSync(new URL(f, dir))));
+  eq(strs.filter((s) => ownIn(s, P, said).own.length), [], 'an ordinary dictation is no plan of the doctor'); }
 console.log(bad ? `${bad} of ${n} FAILED` : `ok: ${n} checks of the assistant's questions, answers and voice`); process.exit(bad ? 1 : 0);

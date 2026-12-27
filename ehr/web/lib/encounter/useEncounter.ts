@@ -16,7 +16,7 @@ import { claim, errText, leaveTo, noteArrived, role, type Role } from "@/lib/api
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
-import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type ExamLine, type Unchanged, type Own, type Rx, type Write, type Findings, type Item, type Note } from "./model";
+import { choiceOf, notPutBack, planSays, withRow, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type ExamLine, type Unchanged, type Own, type Rx, type Write, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 import { givenToday, warnedAbout } from "./treatments";
 import { clock, useSpokenWords } from "./useSpokenWords";
@@ -351,6 +351,7 @@ export function useEncounter(id: string) {
         if (reads !== text) setTranscript((t) => (t.startsWith(text) ? reads + t.slice(text.length) : carry(t, text, reads)));
         setMade(reads); void refreshChart();
       }
+      const gone = notPutBack(noteRef.current, n); if (gone.length) setNotice(`From your own plan, not in the new note, because it holds something like it already: ${gone.join("; ")}. Please check.`);
       setBase(n); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
       setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
       // a new AI draft: the first copy is saved at once so the server can review it (same counter, new source version)
@@ -375,14 +376,19 @@ export function useEncounter(id: string) {
       if (seen !== seqRef.current) continue;                                       // the note was changed meanwhile: it may hold this by now
       if (!canEdit.current) throw new Error("The note cannot be changed right now. Press again in a moment.");
       const add = rows.filter((r) => !r.there);
-      mutate((x) => add.reduce((o: Note, r) => r.list === "orders" ? { ...o, orders: [...o.orders, { kind: r.kind, title: r.title, eye: r.eye }] }
-        : r.list === "medications" ? { ...o, medications: [...o.medications, { name: r.name, eye: r.eye, sig: r.sig }] }
-        : r.list === "follow_up" ? { ...o, follow_up: r.text }
-        : { ...o, findings: { ...o.findings, plan_text: `${String(o.findings.plan_text ?? "").trim().replace(/([^.!?])$/, "$1.")} ${r.text}`.trim() } }, { ...x, told: [...(x.told ?? []).filter((s) => s !== words), words] }));
+      mutate((x) => add.reduce(withRow, { ...x, told: [...(x.told ?? []).filter((s) => s !== words), words] }));
       if (!noteRef.current?.told?.includes(words)) throw new Error("The note cannot be changed right now. Press again in a moment.");
       return add.length ? "filed" : "there";
     }
     throw new Error("The note is being changed. Press again in a moment.");
+  };
+
+  /** The ticked rows of the doctor's own plan, exactly as they stood on its card (backend/app/own_plans.py). Each brings its own entry for `told`. */
+  const fileOwn = (rows: { row: srv.FiledRow; told: string }[]) => {
+    if (modeRef.current !== "on" || !canEdit.current) throw new Error("The note cannot be changed right now. Press again in a moment.");
+    const all = rows.map((r) => r.told);
+    mutate((x) => rows.map((r) => r.row).reduce(withRow, { ...x, told: [...(x.told ?? []).filter((s) => !all.includes(s)), ...all] }));
+    if (!all.every((s) => noteRef.current?.told?.includes(s))) throw new Error("The note cannot be changed right now. Press again in a moment.");
   };
 
   // ---- words said after the note was made: added to it, nothing else changes (backend/app/additions.py) -----------------------------
@@ -640,7 +646,7 @@ export function useEncounter(id: string) {
 
   const addAmendment = async (text: string) => { try { await srv.amend(id, text); } finally { await load(false); } };      // after a lost answer, too: it may be there
   return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
-    rescued, setRescued, next, editable, setField, upd, structure, tell, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, addAmendment,
+    rescued, setRescued, next, editable, setField, upd, structure, tell, fileOwn, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
     readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, words, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
