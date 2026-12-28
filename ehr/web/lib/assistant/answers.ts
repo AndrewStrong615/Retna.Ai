@@ -134,6 +134,7 @@ export type Found = { card: Card; said: Said; line: number; /** "Use â€œ4 weeksâ
 export function find(cards: Card[], words: string, asked: string | null, named = true): Found | "two" | "none" | null {
   if (/\?\s*$/.test(words)) return null;
   const t = trim(flat(words)), here = cards.find((c) => c.id === asked), fits: Found[] = []; if (!t || t.split(" ").length > 16) return null;
+  if (here && !may(here) && here.buttons.some((b) => flat(b.label) === t)) return "none";
   if (here && may(here)) { const by = here.buttons.filter((b) => !BY_HAND.includes(b.id) && says(b).includes(t)); if (by.length === 1) return { card: here, said: {}, line: -1, press: by[0].label }; if (by.length) return "none"; }
   const plain = parse(words);
   if (plain) return here && step(here, plain) !== null ? { card: here, said: plain, line: -1 } : "none";
