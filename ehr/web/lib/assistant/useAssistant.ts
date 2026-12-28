@@ -218,6 +218,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     if (!can || mode === "off" || !w.enc) return text;
     pressed.current = false;
     if (waits && answered(text, "said", began)) return "";
+    const said1 = asksIn(text).length ? "" : answer1.current.passed(began); if (said1) return `${said1} ${text}`;      // "Right eye." "Lids clear.": it was dictated, not an answer
     const others = ownPlans(text, { before: w.transcript }); if (others !== null) { if (!others) return ""; text = others; }
     const l = last.current, soon = !!l && began - at.current < 8000, before = told.current; told.current = null;
     let lead = "", qs = asksIn(text); if (!qs.length && soon && !l!.back && (sided.current || l!.what === "free")) { const o = other(text); if (o) qs = [o]; } const same = before ? qs.find((q) => q.what === before.q.what && q.eye === before.q.eye) : undefined;       // answered already, while the passage was being heard again

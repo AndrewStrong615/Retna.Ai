@@ -1,18 +1,18 @@
 // "Which eye?" "Both eyes.": the note's open questions answered in words, without a browser. Fixed cards as they stand on the page, then random cards whose truth is known:
 // never a button whose words were not said, never the other eye's. node --experimental-transform-types e2e/answers_unit.mjs
-import { find, nextQuestion, parse, step } from '../lib/assistant/answers.ts';
+import { find, nextQuestion, parse, step, takesBack } from '../lib/assistant/answers.ts';
 let n = 0, bad = 0; const eq = (a, b, msg) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; if (bad < 40) console.error(`FAILED ${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); } };
 const EYES = ['OD', 'OS', 'OU'], SAY = { OD: 'right eye', OS: 'left eye', OU: 'both eyes' };
 const btn = (id, label, off = false) => ({ id, label, off }), grp = (name = '', on = null, can = EYES) => ({ name, on, can });
 const card = (x) => ({ id: 'c', kind: 'uncertain', title: '', buttons: [], groups: [], parts: [], rest: false, doubt: false, ...x });
 
 /** The page in small: what a pick or a press changes. Returns the buttons pressed and the eyes picked, in order. */
-function play(cards, words, asked = 'c', named = true) {
-  cards = structuredClone(cards); const f = find(cards, words, asked, named); if (!f || typeof f === 'string') return { found: f, did: [] };
+function play(cards, words, asked = 'c', named = true) {      // named = false: dictated
+  cards = structuredClone(cards); const f = find(cards, words, asked, !named); if (!f || typeof f === 'string') return { found: f, did: [] };
   const c = cards.find((x) => x.id === f.card.id), did = []; let got = false;
   for (let i = 0; i < 6; i++) {
     const s = f.press ? { press: c.buttons.findIndex((b) => b.label === f.press) } : step(c, f.said, f.line, got);
-    if (s === null || s === 'wait' || s === 'eye') return { found: f, card: c, did, end: s };
+    if (s === null || typeof s === 'string') return { found: f, card: c, did, end: s };
     if ('pick' in s) { c.groups[s.pick].on = s.eye; got = true; did.push(`${c.groups[s.pick].name}=${s.eye}`); c.chosen?.(c); refresh(c); continue; }
     const b = c.buttons[s.press]; did.push(b.label); if (b.off) did.push('PRESSED WHILE OFF');
     if (b.id === 'write-it') { c.form = 1; c.groups = [grp()]; c.buttons = [btn('write-rx-file', 'Prescribe timolol: choose the eye', true), btn('', 'Cancel')]; refresh(c); got = false; continue; }
@@ -54,6 +54,21 @@ did(two, 'left eye', [], 'which of the two?', 'e'); did(two, 'the cornea is the 
 for (const kind of ['alert', 'allergy']) for (const t of ['yes', 'keep it', 'seen, keep it', 'confirm', 'leave it out', 'right eye', 'timolol: keep it']) did(card({ kind, title: 'Timolol', groups: [grp()], buttons: [btn('confirm-item', 'Seen, keep it'), btn('drop-dx', 'Remove it'), btn('confirm-item', 'Leave it out')] }), t, [], `a warning is never answered in words: ${t}`);
 did(card({ ...tim, id: 'c', form: 2, groups: [grp(), grp()], buttons: [btn('write-rx-file', 'Prescribe both', true)] }), 'both eyes', [], 'a form of two drugs'); did(card({ title: 'Acetazolamide', doubt: true, buttons: [btn('file-lines', 'Put 1 line in the note'), btn('confirm-item', 'Leave it out')] }), 'yes', [], 'something was said against it');
 did([{ ...tim, id: 'a' }, { ...tim, id: 'b' }], 'timolol is for both eyes', [], 'two cards of that name', 'c'); did(card({ title: 'Diagnosis', buttons: [btn('open-codes', 'Open codes'), btn('edit-item', 'Edit below')] }), 'yes', []); did(card({ title: 'Diagnosis', buttons: [btn('open-codes', 'Open codes')] }), 'open codes', []);
+// ---- what a reviewer pressed by mistake
+const side = card({ id: 's', kind: 'laterality', title: 'OCT macula, left eye', buttons: [btn('confirm-item', 'Confirm as dictated'), btn('edit-item', 'Edit below')] }), referral = card({ id: 'r', title: 'Referral', order: true, buttons: [btn('add-dictated', 'Add to note'), btn('confirm-item', 'Leave it out')] }), claim = card({ id: 'b', title: 'Test done today', buttons: [btn('bill-test', 'Add 92250 to the claim'), btn('confirm-item', 'Not on the claim')] });
+for (const t of ["That's right.", 'confirm', 'as dictated', 'correct', 'yes', 'right eye']) did(side, t, [], `check the eye: ${t}`, 's'); did(side, 'confirm as dictated', ['Confirm as dictated'], undefined, 's');
+did([flop, { ...flop, id: 'm2', title: 'Kormadex', drug: 'kormadex' }], 'prescribe both', [], 'both drugs, or both eyes?', 'm'); did([flop, { ...flop, id: 'm2', title: 'Kormadex', drug: 'kormadex' }], 'both', [], 'both drugs, or both eyes?', 'm'); did(flop, 'both', ['=OU', 'Prescribe flubbox, both eyes: twice a day'], 'the only one: both eyes', 'm');
+for (const t of ['prescribe both', 'leave out both of them']) eq(find([flop, tim], t, 'm'), 'two', t);
+for (const t of ['done today, left eye', 'order it for the left eye', 'left eye, leave it out']) did(flop, t, [], `no such button, so no eye is chosen: ${t}`, 'm'); for (const t of ['okay, right', 'Yes, right.', 'yeah right', 'well, right']) did(flop, t, [], `no eye: ${t}`, 'm');
+for (const t of ['right', 'the right one', 'on the right', 'it is on the right', 'just the right eye', 'right eye only', 'only the right eye']) did(flop, t, ['=OD', 'Prescribe flubbox, right eye: twice a day'], undefined, 'm'); did(flop, 'bilateral', ['=OU', 'Prescribe flubbox, both eyes: twice a day'], undefined, 'm');
+did(referral, 'order it', ['Add to note'], undefined, 'r'); did(claim, 'add it', ['Add 92250 to the claim'], undefined, 'b'); did(claim, 'add it to the exam', [], undefined, 'b'); did(inj, "it's been done today", ['Intravitreal injection done today, right eye'], undefined, 'i'); did(inj, 'I gave it today', ['Intravitreal injection done today, right eye'], undefined, 'i');
+eq(find([flop], 'no', 'm'), 'none', 'no: which button?'); eq(find([tim], 'order timolol', 't'), null, 'a named thing without such a button is an instruction like before'); eq(find([side], 'leave out the oct', 's'), 'none', 'leave out: no such button');
+eq(play([{ ...tim, id: 't', form: 1, groups: [grp('', 'OD')], buttons: [btn('write-rx-file', 'Prescribe timolol, right eye: x'), btn('', 'Cancel')] }], 'right eye', 't').end, 'ask', 'the form has that eye already');
+// dictated: the whole wording, with "eye"; an eye never prescribes by itself; nothing that is said to a patient
+for (const t of ['Right.', 'The left.', 'Both.', 'On the right.', 'Bilateral.', 'Yes.', 'Go ahead.', 'Do it.', "That's right.", 'Yes, right eye.', 'Okay, left eye.', 'Right eye:', 'Left eye,', 'Both eyes...', 'Right eye\u2026', 'Right side.', 'No.']) for (const c of [flop, two, lids, inj, referral, claim]) did(c, t, [], `dictated: ${t}`, c.id, false);
+{ const r = play([flop], 'Left eye.', 'm', false); eq([r.did, r.end], [['=OS'], 'ask'], 'a dictated eye is chosen, not prescribed'); } did({ ...flop, groups: [grp('', 'OS')], buttons: [btn('add-dictated', 'Prescribe flubbox, left eye: twice a day'), btn('confirm-item', 'Leave it out')] }, 'Prescribe it.', ['Prescribe flubbox, left eye: twice a day'], undefined, 'm', false);
+did(lids, 'Both eyes.', ['Lids 1+ blepharitis=OU', 'Put 1 line in the exam'], 'dictated', 'x', false); did(inj, 'Done today, right eye.', ['Intravitreal injection done today, right eye'], 'dictated', 'i', false); did(inj, 'Leave it out.', ['Leave it out'], 'dictated', 'i', false);
+for (const t of ['undo', 'Undo that.', 'take that back', 'undo my last answer']) eq(takesBack(t), true, t); for (const t of ['undo the bandage', 'take it back to the pharmacy', 'take it out']) eq(takesBack(t), false, t);
 // ---- no answer at all: these words go where they always went
 for (const t of ['Left eye?', 'no', 'maybe', 'not the left eye', 'left eye only for now', 'right eye hurts', 'corneal ulcer left eye', 'cornea clear both eyes', 'stop timolol both eyes', 'yes and order an OCT', 'done today but not the left eye', 'leave it out for now and call her', 'she uses both eyes', 'right, left eye', 'no, left eye', 'sign it', 'sign the note', 'yes sign', 'yes yes maybe', 'leave it'])
   eq(parse(t), null, `no answer: ${t}`);
@@ -84,7 +99,7 @@ for (let i = 0; i < 60000; i++) {
   if (r.did.includes('PRESSED WHILE OFF')) no('pressed while off'); if (['alert', 'allergy'].includes(c.kind)) no('a warning'); if (r.end === 'loop') no('loop');
   if (picks.some((x) => x.slice(-2) !== eye)) no('an eye nobody said'); if (eye && sides.some((s) => s !== eye)) no("the other eye's button"); if (picks.length > 1) no('two lines, one eye');
   if (last && act && !MEANS[act].test(last)) no('another button than the words'); if (last && !act && !picks.length) no('an eye alone pressed something'); if (last && !act && !/^(?:prescribe |put )/i.test(last)) no('an eye alone may only file what waited for it');
-  if (names ? !`${c.title} ${c.parts.join(' ')}`.toLowerCase().includes(who) : c.id !== asked) no('another card'); if (!named && c.id !== asked) no('dictated: only the question that is asked');
+  if (!named && last && /^prescribe/i.test(last) && !act) no('a dictated eye prescribed'); if (names ? !`${c.title} ${c.parts.join(' ')}`.toLowerCase().includes(who) : c.id !== asked) no('another card'); if (!named && c.id !== asked) no('dictated: only the question that is asked');
   if (names && picks.length && c.parts.length && !picks[0].toLowerCase().includes(who)) no('another line');
   if (last && names && act && c.parts.length > 1) no('a button about all lines for one that was named');
   last ? pressed++ : picked++;

@@ -10,11 +10,11 @@ export type Card = {
   id: string; kind: string; /** "Timolol" */ title: string; buttons: Button[]; groups: Group[];
   /** the lines of the question, each in its words; rest: something else stands there as well that none of the lines hold */ parts: string[]; rest: boolean;
   /** something said may speak against it: it is read first, so "yes" is no answer */ doubt: boolean;
-  /** the open prescription form: how many drugs are in it */ form?: number;
+  /** the open prescription form: how many drugs are in it */ form?: number; /** an order or a referral was dictated */ order?: boolean;
 };
-type Act = "leave" | "done" | "todo" | "prescribe" | "write" | "add" | "new" | "both" | "addnew" | "plan" | "keep" | "nobody" | "task" | "tasks" | "bill" | "nobill" | "remove" | "confirm" | "yes";
-export type Said = { eye?: Side; act?: Act };
-export type Step = { pick: number; eye: Side } | { press: number } | /** the button is there and cannot be pressed yet */ "wait" | /** an eye first */ "eye" | null;
+type Act = "leave" | "done" | "todo" | "prescribe" | "write" | "add" | "put" | "new" | "both" | "addnew" | "plan" | "keep" | "nobody" | "task" | "tasks" | "bill" | "nobill" | "remove" | "confirm" | "yes";
+export type Said = { eye?: Side; act?: Act; /** "both", by itself: both eyes or both drugs */ both?: boolean; /** dictated */ said?: boolean };
+export type Step = { pick: number; eye: Side } | { press: number } | /** the button is there and cannot be pressed yet */ "wait" | /** an eye first */ "eye" | /** everything is chosen: only "prescribe it" is missing */ "ask" | null;
 
 const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 const flat = (s: string) => ` ${s.toLowerCase().replace(/[’`]/g, "'").replace(/\bo\. ?([dsu])\.?(?= |$|[,.;])/g, "o$1").replace(/\bcan't\b/g, "can not").replace(/n't\b/g, " not").replace(/'(?:s|re)\b/g, " is").replace(/[^a-z0-9.%/+?]+/g, " ").replace(/\.(?!\d)/g, " ")} `.replace(/\s+/g, " ").trim().split(" ").map((x) => (NUMBERS.includes(x) ? String(NUMBERS.indexOf(x)) : x)).join(" ");
@@ -23,11 +23,11 @@ const trim = (t: string) => t.replace(/^(?:(?:um|uh|er|please|okay|ok|well)(?: |
 const TEXT = "(?: only)?", IT = "(?:it|that|this|them|those|these)";
 const ACTS: [Act, string][] = [
   ["leave", `leave (?:${IT} )?out|leave out ${IT}|skip ${IT}|(?:do not|not) add ${IT}`],
-  ["done", `(?:it |that )?(?:is |was |has been |were )?(?:already )?(?:done|given|performed) today|(?:it|that) (?:is|was|has been) (?:done|given|performed)`],
+  ["done", `(?:it |that )?(?:is |was |has been |is been |were )?(?:already )?(?:done|given|performed) today|(?:it|that) (?:is|was|has been|is been) (?:done|given|performed)|i (?:did|gave|performed) ${IT} today`],
   ["todo", `(?:it |that )?(?:is |has )?(?:still )?to be done|order ${IT}|make ${IT} an order|(?:it|that) is an order`],
   ["prescribe", `prescribe(?: ${IT})?`],
   ["write", "write (?:the|a) prescription"],
-  ["add", `(?:put|add|file) ${IT}(?: (?:in|into|to|in to)(?: (?:the|my))? (?:note|exam))?|(?:put|add) (?:the |both )?lines? (?:in|into|to|in to)(?: (?:the|my))? (?:note|exam)`],
+  ["add", `add ${IT}`], ["put", `(?:put|file) ${IT}|(?:put|add|file) ${IT} (?:in|into|to|in to)(?: (?:the|my))? (?:note|exam)|(?:put|add) (?:the |both )?lines? (?:in|into|to|in to)(?: (?:the|my))? (?:note|exam)`],
   ["new", "(?:use |take )?the (?:new|last) (?:1|value)"], ["both", "keep both|keep them both"], ["addnew", "add the new 1"],
   ["plan", `(?:keep |leave |add |put |file )(?:${IT} )?(?:as |in |to |into |in to )(?:the )?plan(?: text)?${TEXT}|(?:just |only )?(?:as )?(?:the )?plan text${TEXT}|(?:just|only) (?:in |as )?the plan`],
   ["keep", `(?:the )?note is right|keep ${IT}(?: as ${IT} is)?|leave ${IT} as ${IT} is|(?:keep|leave) the note(?: as it is)?|keep what (?:is there|the note says)`],
@@ -36,23 +36,28 @@ const ACTS: [Act, string][] = [
   ["bill", `bill (?:for )?${IT}|(?:add|put) ${IT} (?:to|on|onto) the claim`], ["nobill", `not on the claim|do not bill (?:for )?${IT}|(?:do not|not) (?:add|put) ${IT} (?:to|on|onto) the claim`],
   ["remove", `remove ${IT}|(?:remove|delete) the (?:code|diagnosis)|take (?:${IT}|the code|the diagnosis) off`],
   ["confirm", `confirm(?: ${IT})?|(?:confirm )?(?:${IT} )?as dictated|(?:that|it) is (?:correct|right)`],
-  ["yes", `(?:yes|yeah|yep)(?: (?:do ${IT}|go ahead))?|do ${IT}|go ahead`]];
+  ["yes", `(?:yes|yeah|yep|yup|sure)(?: (?:do ${IT}|go ahead))?|do ${IT}|go ahead`]];
 const ACT = ACTS.map(([a, s]) => [a, new RegExp(`^(?:${s})$`)] as const);
-const EYE: [Side, string][] = [["OD", "(?:the )?right (?:eye|side)|od"], ["OS", "(?:the )?left (?:eye|side)|os"], ["OU", "(?:the )?both(?: eyes| sides)?|ou"]];
+const EYE: [Side, string][] = [["OD", "(?:just |only )?(?:the )?right (?:eye|side)(?: only)?|od(?: only)?"], ["OS", "(?:just |only )?(?:the )?left (?:eye|side)(?: only)?|os(?: only)?"], ["OU", "(?:the )?both (?:eyes|sides)|bilateral(?:ly)?|ou"]];
 const LEAD = "(?:(?:it |that |this |they )?(?:is |are |was |were |should be |goes |go )?(?:for |in |on )?|make it |make that |choose |use it in |use it on |it )";
 const EYES = EYE.map(([e, s]) => [e, new RegExp(`^${LEAD}(?:${s})$`)] as const);
 /** "right" and "left" by themselves name an eye only when nothing stands before them: "that is right" is a yes, "one is left" is a rest. */
-const eyeOf = (t: string): Side | undefined => (t === "right" || t === "the right" ? "OD" : t === "left" || t === "the left" ? "OS" : EYES.find(([, rx]) => rx.test(t))?.[0]);
+const eyeOf = (t: string): Side | undefined => { const bare = /^(?:(?:the )?(right|left)(?: 1)?|(?:it is )?(?:on|in) the (right|left))$/.exec(t); return bare ? ((bare[1] ?? bare[2]) === "right" ? "OD" : "OS") : EYES.find(([, rx]) => rx.test(t))?.[0]; };
 const actOf = (t: string): Act | undefined => ACT.find(([, rx]) => rx.test(t))?.[0];
 const NOT: Act[] = ["leave", "plan", "keep", "nobody", "nobill"], AT_END = new RegExp(`^(.+?) ((?:for |in |on )?(?:${EYE.map(([, s]) => s).join("|")}))$`), AT_START = new RegExp(`^(${LEAD}(?:${EYE.map(([, s]) => s).join("|")})) (?:and )?(.+)$`);
 
-/** The words as an answer, whatever the question is; null: they are none. A question mark is a question. */
-export function parse(words: string): Said | null {
-  if (/\?\s*$/.test(words)) return null;
-  const t = trim(flat(words)); if (!t || t.split(" ").length > 14) return null;
-  return read(t);
+/** The words as an answer, whatever the question is; null: they are none. A question mark is a question.
+ *  said: dictated. Then half a sentence or a heading ("Right eye:") is none, nor "right" without "eye", nor what one says to the patient ("yes", "go ahead"). */
+export function parse(words: string, said = false): Said | null {
+  if (/\?\s*$/.test(words) || (said && HALF.test(words))) return null;
+  const all = flat(words), t = trim(all); if (!t || t.split(" ").length > 14) return null;
+  const it = read(t); if (!it) return null;
+  if (it.eye && /\b(?:okay|ok|well|yes|yeah|yep|yup|sure)\b/.test(all) && (said || !/\beyes?\b|\bo[dsu]\b/.test(t))) return null;      // "okay, right" is a yes
+  return said ? dictated(t, it) : it;
 }
+const HALF = /(?:[:,;…-]|\.\.)\s*$/, dictated = (t: string, it: Said): Said | null => (it.act === "yes" || it.act === "confirm" || it.both || /\b(?:right|left)\b(?! eye)|\bbilateral/.test(t) ? null : { ...it, said: true });
 function read(t: string): Said | null {
+  if (/^(?:(?:it is )?(?:for|in|on) )?both$/.test(t)) return { eye: "OU", both: true };
   const eye = eyeOf(t); if (eye) return { eye };
   const act = actOf(t); if (act) return { act };
   const yes = /^(?:yes|yeah|yep) (.+)$/.exec(t), no = /^no (.+)$/.exec(t);
@@ -63,21 +68,22 @@ function read(t: string): Said | null {
 }
 
 const label = (b: Button) => b.label.toLowerCase(), ways = (b: Button) => label(b).split(" · ");
-const HAS: Record<Exclude<Act, "yes">, (b: Button) => boolean> = {
+const HAS: Record<Exclude<Act, "yes">, (b: Button, c: Card) => boolean> = {
   leave: (b) => b.id === "confirm-item" && label(b) === "leave it out",
   done: (b) => b.id === "add-dictated" && ways(b).some((x) => /\bdone today\b/.test(x)) && !ways(b).some((x) => x.startsWith("to be done")),
-  todo: (b) => b.id === "add-dictated" && ways(b).some((x) => x.startsWith("to be done")) && !ways(b).some((x) => /\bdone today\b/.test(x)),
+  todo: (b, c) => b.id === "add-dictated" && ((!!c.order && label(b) === "add to note") || ways(b).some((x) => x.startsWith("to be done"))) && !ways(b).some((x) => /\bdone today\b/.test(x)),
   prescribe: (b) => (b.id === "add-dictated" || b.id === "write-rx-file") && label(b).startsWith("prescribe "),
   write: (b) => b.id === "write-it",
-  add: (b) => b.id === "file-lines" || b.id === "file-again" || (b.id === "add-dictated" && label(b).startsWith("add to note")),
+  add: (b, c) => HAS.put(b, c) || b.id === "bill-test",
+  put: (b) => b.id === "file-lines" || b.id === "file-again" || (b.id === "add-dictated" && label(b).startsWith("add to note")),
   new: (b) => b.id === "use-new", both: (b) => b.id === "keep-both" && label(b) === "keep both", addnew: (b) => b.id === "keep-both" && label(b) === "add the new one",
   plan: (b) => ["confirm-item", "add-dictated", "into-plan", "words-into-plan"].includes(b.id) && /\bplan text only\b/.test(label(b)) && !/\bdone today:/.test(label(b)),
   keep: (b) => b.id === "confirm-item" && /^(?:the note is right|keep )/.test(label(b)) && !label(b).includes("plan text"),
   nobody: (b) => b.id === "confirm-item" && label(b) === "nobody needs to be told",
   task: (b) => b.id === "make-tasks" && label(b).startsWith("make a task"), tasks: (b) => b.id === "make-tasks" && label(b).startsWith("make all"),
   bill: (b) => b.id === "bill-test", nobill: (b) => b.id === "confirm-item" && label(b) === "not on the claim",
-  remove: (b) => b.id === "drop-dx",
-  confirm: (b) => b.id === "confirm-item" && /^confirm /.test(label(b)),
+  remove: (b) => b.id === "drop-dx" || b.id === "remove-item",
+  confirm: () => false,      // "that is right" may be meant for the patient, or for the other eye: only the button's own words, "confirm as dictated"
 };
 const PLUS = ["file-lines", "file-again", "make-tasks", "bill-test", "write-rx-file"], RIVALS = ["use-new", "keep-both", "drop-dx", "into-plan", "words-into-plan", "add-dictated"];
 const CHOOSE = /choose the eye first/i;
@@ -86,14 +92,15 @@ const yes = (c: Card): Button[] => { const plus = c.buttons.filter((b) => PLUS.i
 const eyesIn = (s: string): Side[] => [...new Set([...s.toLowerCase().matchAll(/\b(right|left|both) eyes?\b/g)].map((m) => ({ right: "OD", left: "OS", both: "OU" } as const)[m[1] as "right"]))];
 /** A button that says a value ("Use “4 weeks”") is also pressed by the value. */
 const says = (b: Button): string[] => { const v = /“([^”…]+)”/.exec(b.label)?.[1]; return ["use-new", "confirm-item"].includes(b.id) && v ? [flat(b.label), flat(v), flat(v).replace(/^return in /, "")] : [flat(b.label)]; };
-const BY_HAND = ["edit-item", "edit-plan", "open-codes", "open-lists", "restore-item", "remove-item", "undo-confirm", ""];
+const BY_HAND = ["edit-item", "edit-plan", "open-codes", "open-lists", "restore-item", "undo-confirm", ""];
 const may = (c: Card) => c.kind !== "alert" && c.kind !== "allergy";
 
 /** What to do next on this question for this answer. The caller does it, reads the question anew and asks again, until nothing is left or it has to wait.
  *  line: the one line that was named; got: the eye was chosen already (the page may have moved on since). */
 export function step(c: Card, said: Said, line = -1, got = false): Step {
   if (!may(c) || (c.form ?? 0) > 1) return null;      // two drugs in one form: which of them has this eye?
-  const { eye, act } = said; let chosen = got;
+  const { eye, act } = said, can = (a: Act) => (a === "yes" ? yes(c).length === 1 : c.buttons.some((b) => HAS[a](b, c)) || (a === "prescribe" && !c.form && c.buttons.some((b) => b.id === "write-it"))); let chosen = got;
+  if (act && !can(act)) return null;      // no such button: then no eye is chosen either
   if (eye && !got) {
     if (c.groups.length) {
       const open = c.groups.flatMap((g, i) => (g.on ? [] : [i])), at = line >= 0 ? c.groups.findIndex((g) => g.name === c.parts[line]) : c.groups.length === 1 ? 0 : open.length === 1 ? open[0] : -1;
@@ -103,13 +110,14 @@ export function step(c: Card, said: Said, line = -1, got = false): Step {
     } else if (!act) return !c.form && c.buttons.some((b) => b.id === "write-it") ? { press: c.buttons.findIndex((b) => b.id === "write-it") } : null;      // the form asks for the eye
   }
   if (!act) {      // only the eye was missing: the button it was missing for. The open form is pressed by a yes: what the drug needs was not surely understood
+    if (c.form && c.groups.length === 1 && c.groups[0].on === eye && c.buttons.some((b) => b.id === "write-rx-file" && !b.off)) return "ask";
     if (!chosen || c.form || (c.doubt && c.parts.length) || c.groups.some((g) => !g.on)) return null;
-    const on = c.buttons.filter((b) => b.id === "file-lines" || HAS.prescribe(b)); return on.length === 1 ? push(c, on, eye) : null;
+    const on = c.buttons.filter((b) => b.id === "file-lines" || HAS.prescribe(b, c)); return on.length === 1 && said.said && HAS.prescribe(on[0], c) ? "ask" : on.length === 1 ? push(c, on, eye) : null;
   }
   if (act === "yes") return push(c, yes(c), eye);
   if (act === "prescribe" && !c.form && c.buttons.some((b) => b.id === "write-it")) return { press: c.buttons.findIndex((b) => b.id === "write-it") };
-  if (line >= 0 && (c.parts.length > 1 || (act !== "add" && c.rest))) return null;      // that button is about all the lines, not about the one that was named
-  return push(c, c.buttons.filter(HAS[act]), eye);
+  if (line >= 0 && (c.parts.length > 1 || (!["add", "put"].includes(act) && c.rest))) return null;      // that button is about all the lines, not about the one that was named
+  return push(c, c.buttons.filter((b) => HAS[act](b, c)), eye);
 }
 const push = (c: Card, on: Button[], eye?: Side): Step => {
   if (on.length !== 1) return null; const [b] = on, sides = eyesIn(b.label);
@@ -130,21 +138,29 @@ function unnamed(t: string, name: string): Said | null {
   return put(["it"]) ?? put([]);
 }
 export type Found = { card: Card; said: Said; line: number; /** "Use “4 weeks”" said by its value */ press?: string };
-/** Which open question these words answer, and how. "two": more than one. "none": they are an answer, but the question asked has no such button. null: no answer at all. */
-export function find(cards: Card[], words: string, asked: string | null, named = true): Found | "two" | "none" | null {
+const takes = (c: Card) => c.groups.length > 0 || c.buttons.some((b) => b.id === "write-it");
+/** Which open question these words answer, and how. "two": more than one. "none": they are an answer, but the question asked has no such button. null: no answer at all.
+ *  said: dictated. Then only the question that is asked can be meant. */
+export function find(cards: Card[], words: string, asked: string | null, said = false): Found | "two" | "none" | null {
   if (/\?\s*$/.test(words)) return null;
   const t = trim(flat(words)), here = cards.find((c) => c.id === asked), fits: Found[] = []; if (!t || t.split(" ").length > 16) return null;
+  if (here && !said && /^(?:no|nope)$/.test(t)) return "none";
   if (here && !may(here) && here.buttons.some((b) => flat(b.label) === t)) return "none";
-  if (here && may(here)) { const by = here.buttons.filter((b) => !BY_HAND.includes(b.id) && says(b).includes(t)); if (by.length === 1) return { card: here, said: {}, line: -1, press: by[0].label }; if (by.length) return "none"; }
-  const plain = parse(words);
+  if (here && may(here)) { const by = here.buttons.filter((b) => !BY_HAND.includes(b.id) && says(b).includes(t)); if (by.length === 1 && !(said && HALF.test(words))) return { card: here, said: {}, line: -1, press: by[0].label }; if (by.length) return "none"; }
+  const plain = parse(words, said);
+  if (plain?.both && here && (here.groups.length > 1 || here.parts.length > 1 || cards.filter(takes).length > 1)) return "two";      // both eyes, or both drugs?
   if (plain) return here && step(here, plain) !== null ? { card: here, said: plain, line: -1 } : "none";
+  if (said && HALF.test(words)) return null;
+  if (here && !said && /^(?:prescribe|order|add|do|file|put|bill|make|leave out|skip|remove) (?:them )?both(?: of (?:them|those|these))?$/.test(t)) return "two";
   let any = false;
-  for (const c of named ? cards : here ? [here] : []) for (const [name, line] of [[c.title, -1] as const, ...c.parts.map((p, i) => [p, i] as const)]) {
-    const said = unnamed(t, name); if (!said) continue; any = true;
-    if (step(c, said, line) !== null && !fits.some((f) => f.card === c && f.line === line)) fits.push({ card: c, said, line });
+  for (const c of said ? (here ? [here] : []) : cards) for (const [name, line] of [[c.title, -1] as const, ...c.parts.map((p, i) => [p, i] as const)]) {
+    const as = unnamed(t, name), it = as && said ? dictated(t, as) : as; if (!it) continue; any ||= !!it.act && NOT.includes(it.act);
+    if (step(c, it, line) !== null && !fits.some((f) => f.card === c && f.line === line)) fits.push({ card: c, said: it, line });
   }
-  return fits.length === 1 ? fits[0] : fits.length ? "two" : any ? "none" : null;
+  return fits.length === 1 ? fits[0] : fits.length ? "two" : any ? "none" : null;      // "prescribe timolol, left eye" where the button says the right one: an instruction like any other
 }
+/** "Undo that.", right behind an answer. */
+export const takesBack = (words: string) => /^(?:(?:undo|revert)(?: (?:it|that|this|(?:the|my) last (?:1|answer|change)))?|take (?:it|that|this) back)$/.test(trim(flat(words)));
 const ASKS = /^(?:(?:go to|show me|read me|ask me|what is) )?(?:the |my )?(next|first) (?:open )?question(?: in the note)?$|^what are (?:the|my) (?:open )?questions$/;
 const STILL = /^(?:what is|is anything|is there anything) (?:still )?open(?: in (?:the|this|my) note)?$|^(?:what|which) questions are (?:still )?open$|^what do i (?:still )?(?:have|need) to answer$/;
 /** "Next question.", "What is still open?": asks the note's questions. About "her", or what is due or overdue, it is her record that is asked. */
