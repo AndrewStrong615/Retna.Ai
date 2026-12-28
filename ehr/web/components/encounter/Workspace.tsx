@@ -137,7 +137,7 @@ function Inner({ id }: { id: string }) {
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
       <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} panel={joined} />{!joined && fixes}</>;
   const side = w.open && (joined ? draft || amb.phase !== "off" : w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
-  const review = <NoteReview w={w} writing={writing} setWriting={setWriting} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
+  const review = <NoteReview w={w} writing={writing} setWriting={setWriting} answers={helper.answers} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
   const waits = dict.pending || w.gen.status === "processing" || w.sign.status === "submitting";
   const menu = <Menu label="More for this visit" testId="visit-menu">

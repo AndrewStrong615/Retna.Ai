@@ -439,3 +439,32 @@ def test_what_is_said_about_time_afterwards_is_in_the_directions_or_they_stay_em
                                                  ("Eylea right eye today and prednisolone four times a day.", "latanoprost", ["prednisolone"])])
 def test_a_part_of_a_combined_drug_on_the_list_is_not_the_drug(plan, listed, names):
     assert [x["name"] for x in own_words.not_prescribed(plan, [], [{"name": listed, "eye": "OU", "sig": "at bedtime"}])] == names
+
+
+@pytest.mark.parametrize("paper", ["Work note for two days.", "School note for today.", "Prior auth for Eylea right eye.", "Work note until Friday."])
+@pytest.mark.parametrize("line", ["Start timolol twice a day both eyes.", "Start latanoprost at bedtime both eyes.", "Start brimonidine twice a day left eye.", "Start ketorolac four times a day left eye."])
+def test_a_paper_beside_a_drug_takes_nothing_from_it(line, paper):
+    """Before, 0 of 10 drugs kept their one press beside a work note or a prior authorization."""
+    name, went = line.split()[1], []
+    for plan in (line, f"{line} {paper}", f"{paper} {line}"):
+        said = f"Plan: {line}" if plan.startswith(line) else line
+        r = own_words.prescription(name, said, f"Assessment: dry eye both eyes. Plan: {plan} Return in 4 months.")
+        went.append(r and (r["name"], r["eye"], r["sig"]))
+    assert went[0] and went == [went[0]] * 3
+
+
+def test_a_paper_for_this_very_drug_and_the_other_eye_is_no_help():
+    line = "Plan: Start brimonidine twice a day left eye."
+    assert own_words.prescription("brimonidine", line, f"Assessment: glaucoma both eyes. {line} Return in 4 months.")
+    assert own_words.prescription("brimonidine", line, f"Assessment: glaucoma both eyes. {line} Prior auth for brimonidine right eye. Return in 4 months.") is None
+
+
+@pytest.mark.parametrize("line, paper", [
+    ("Start timolol twice a day both eyes.", "Prior auth for Rocklatan both eyes because timolol gave her asthma."),
+    ("Start ketorolac four times a day right eye.", "Work note for two days because he is allergic to ketorolac."),
+    ("Start Durezol four times a day right eye.", "Work note for two days because she uses the drops every hour for two days."),
+    ("Start moxifloxacin four times a day right eye.", "School note. Five days."),
+])
+def test_what_a_paper_says_of_the_drug_still_counts(line, paper):
+    name = line.split()[1]
+    assert own_words.prescription(name, f"Plan: {line}", f"Assessment: dry eye both eyes. Plan: {line} {paper} Return in 4 months.") is None

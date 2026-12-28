@@ -24,6 +24,7 @@ import { AddService, DxPick, useBillingCodes, VisitCode } from "./Codes";
 import { Menu, MenuItem } from "./Menu";
 import { ExamDiffers } from "./ExamBeside";
 import { EyeB } from "./Header";
+import { AskedLine, type Answers } from "./AskedLine";
 import "./signing.css";
 
 type E = ReturnType<typeof useEncounter>;
@@ -203,7 +204,7 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
 /** go: put the words said after the note was made into it (a running microphone is stopped first); live: words may still arrive; waiting: on its way. */
 export type Adding = { go: () => void; live: boolean; unclear: boolean; waiting: boolean };   // unclear = the dictated words still hold an open question
 
-type Form = { writing: Writing | null; setWriting: (v: Writing | null) => void };
+type Form = { writing: Writing | null; setWriting: (v: Writing | null) => void; /** the open questions, answered in words (lib/assistant/useAnswers.ts) */ answers: Answers };
 export function NoteReview({ w, add, ...form }: { w: E; add: Adding } & Form) {
   const { note } = w;
   if (!note) return null;
@@ -255,7 +256,7 @@ function SidePick({ at, w }: { at: number; w: E }) {
   return !p ? null : <EyePick about={p.description || p.code} disabled={!w.editable} pick={(e) => { w.upd((n) => { const c = n.billing.procedures[at]; return c?.code !== p.code ? n : editProcedure(n, at, [...c.modifiers.filter((m) => !["RT", "LT", "50"].includes(m)), { OD: "RT", OS: "LT", OU: "50" }[e]!]); }); w.flush(); }} />;
 }
 
-function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriting }: Form & { w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
+function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriting, answers }: Form & { w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
   // keys 1, 2, 3 press the first, second, third button of the first open review card (the hint is drawn next to each button)
   useEffect(() => {
     let last = 0;
@@ -301,6 +302,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
       {calm && !speaking.length && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
       {(came.length > 0 || now && note.added!.nothing && w.justAdded) && <p className="came" role="status" data-testid="added">
         {came.length ? <><b>Added to the note:</b> {came.join(" · ")}</> : <>Nothing new in “{note.added!.words}”: the note says it already.</>}</p>}
+      {!answers.asked && (answers.done || answers.say) && <AskedLine a={answers} open={left} />}
       {writing && !rows.some(inCard) && form()}
       {rows.map((r) => {
         const isF = !!r.field && FIELD_RX.test(r.field) && r.category === "finding", cur = r.field ? note.findings[r.field] : undefined, was = r.field ? baseline[r.field] : undefined;
@@ -332,7 +334,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
                   ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
                   : !drop && !rx && !write && !bill && !again && r.code !== PLAN_LINE && side < 0 && !(later && !isF) && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (tests || testsOdd ? toExam({ structure: TESTS, eye: null, words: "" }) : r.field === UNCHANGED || r.field === TAKEN_OVER ? toExam() : glasses ? toExam({ structure: GLASSES, eye: lines[0]?.eye ?? "OD", words: "" }) : r.code === NOT_IN_DRAFT && !isF ? /^findings/.test(r.field ?? "") ? toExam(lines[0], r.field) : focus("plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : lines.length || glasses || r.field === UNCHANGED ? "Write it yourself" : r.field === TAKEN_OVER ? "Edit the exam" : "Edit below"}</button>;   // a dictated finding: "Leave it out" stands last, so that key 1 twice files and then writes, never dismisses
         return (
-          <div key={r.id} className={"rv " + (done ? "done" : "")} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
+          <div key={r.id} className={"rv " + (done ? "done" : answers.asked === r.id ? "asked" : "")} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
             <div className="rvbody"><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span>
               {(() => { // a short title (what), then the reason in grey: "IOP OS" / "dictated 24, technician measured 21"
                 const k = r.message.indexOf(": "), head = k > 0 && k < 60 ? r.message.slice(0, k) : "", body = head ? r.message.slice(k + 2) : r.message;
@@ -379,8 +381,9 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
                 {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
               </>}
             </div>}
+            {!done && answers.asked === r.id && <AskedLine a={answers} open={left} />}
           </div>); })}
-      {[...speaking, ...reqs].filter((b) => b !== needDx && !(rejected && b.group === "server")).map((b, i, all) => <Requirement key={b.id} b={b} w={w} add={add} onCodes={onCodes}
+      {[...speaking, ...reqs].filter((b) => b !== needDx && !(rejected && b.group === "server")).map((b, i, all) => <Requirement key={b.id} b={b} w={w} add={add} onCodes={onCodes} answers={answers}
         recheckShown={!!rejected || all.slice(0, i).some((x) => x.fix === "recheck")} />)}
       <Diagnosis key={note.draft_version} need={needDx} w={w} problems={problems} missingBase={missingBase} />
       {rejected && <div className="rejected" role="alert" data-testid="sign-rejected"><b>The server did not sign this note.</b>
@@ -411,10 +414,10 @@ function Diagnosis({ need, w, problems, missingBase }: { need?: Req; w: E; probl
     </div>);
 }
 
-function Requirement({ b, w, add, onCodes, recheckShown }: { b: Req; w: E; add: Adding; onCodes: (focus?: string) => void; recheckShown: boolean }) {
+function Requirement({ b, w, add, onCodes, recheckShown, answers }: { answers: Answers; b: Req; w: E; add: Adding; onCodes: (focus?: string) => void; recheckShown: boolean }) {
   const ed = w.editable;
   return (
-    <div className="rv req" data-testid="requirement" data-group={b.group} data-fix={b.message === SPEAKING ? "speaking" : b.fix}>
+    <div className={"rv req" + (answers.asked === b.id ? " asked" : "")} data-item={b.id} data-testid="requirement" data-group={b.group} data-fix={b.message === SPEAKING ? "speaking" : b.fix}>
       <div className="rvbody"><span className={"kind " + b.group}>{GROUP_WORDS[b.group]}</span><div className="msg">{b.message}</div>
         {b.fix === "modifier" && b.field?.startsWith("procedure:") && <div className="which"><span className="small">Which eye?</span><SidePick at={+b.field.slice(10)} w={w} /></div>}
         {b.fix === "dictation" && w.addError && <div className="bad small" role="alert" data-testid="add-error">{w.addError}</div>}
@@ -430,6 +433,7 @@ function Requirement({ b, w, add, onCodes, recheckShown }: { b: Req; w: E; add: 
         {b.fix === "modifier" && !b.field?.startsWith("procedure:") && <button disabled={!ed} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
         {b.fix === "recheck" && !recheckShown && <button disabled={!ed} onClick={w.recheckAtSign} data-testid="recheck">Dealt with: check again when I sign</button>}
       </div>
+      {answers.asked === b.id && <AskedLine a={answers} open={w.openCount} />}
     </div>);
 }
 

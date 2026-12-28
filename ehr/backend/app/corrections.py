@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, Field
 
-from . import agreement, auth, coverage, diagnosis_search, directions, order_eye, own_words, returns, scribe, told
+from . import agreement, auth, cds, coverage, diagnosis_search, directions, order_eye, own_words, paper_words, returns, scribe, told
 from . import said_findings as sf
 from . import scribe_review as sr
 from .main import _own_open_encounter, app, chart_lists, conn_for
@@ -764,7 +764,116 @@ def _removals(s: str, note, plan: _Plan, active) -> list[dict]:
     return out
 
 
-def _one(sentence: str, note, active) -> list[dict]:
+# ---------- a note for work or school, an insurer's paper (paper_words.py): they stand in the plan as words, and signing writes them ----------
+_WORK_NOTE = rf"(?:(?:the|her|his|their|that|this|any) )?(?:doctor'?s? (?!letter))?(?:(?P<whom>{paper_words._PLACE}) )?(?:note|excuse|letter|slip)(?: for (?P<whom2>{paper_words._PLACE}))?"
+_INSURER = rf"(?:(?:the|her|his|their|that|this|any) )?{paper_words._AUTH}(?: request| letter| paperwork)?(?: for (?:the )?(?P<drug>[\w .%-]+?))?"
+_LONG = rf"(?:for )?(?:the )?{paper_words._NUM} (?:days?|weeks?|months?)"
+_UNTIL = rf"(?:until|till|through|thru) {paper_words._DATE}"
+_NOTE_LONG = [re.compile(x, I) for x in (
+    rf"(?:make|change) (?:it|{_WORK_NOTE}) (?:to )?(?:last )?(?P<new>{_UNTIL}){_NOW}",
+    rf"(?:make|change) {_WORK_NOTE} (?:to )?(?:last )?(?P<new>{_LONG}){_NOW}",
+    rf"{_WORK_NOTE} (?:is |should be |should say )(?P<new>{_UNTIL}|{_LONG}){_NOW}",
+    rf"{_WORK_NOTE} (?P<new>{_UNTIL}|{_LONG}) instead")]
+
+
+# what else is said of being away, going back or what is not allowed: it stays when the paper goes or changes, so the row says it
+_OF_AWAY = re.compile(rf"\b(?:off|out of|away from|excused?|back to|return to|miss\w*) (?:from )?(?:{paper_words._PLACE})\b|\bstay (?:off|home|out)\b|\b(?:go|going|come|be|is|are) back\b(?! (?:in|for|to see)\b)|\blight duty\b", I)
+_HOW_LONG = re.compile(rf"\b(?:until|till|through|thru)\b|\bfor (?:the next )?{paper_words._NUM} (?:day|week|month)s?\b", I)
+
+
+def _any_note(words: str) -> bool:
+    """"The letter" may be the one to primary care, "the note" today's note."""
+    m = re.fullmatch(_WORK_NOTE, words, I)
+    return bool(m) and not (m["whom"] or m["whom2"]) and not re.search(r"excuse|slip|doctor", words, I)
+
+
+def _names_paper(m, p: dict) -> bool:
+    """Do these words (a match of _WORK_NOTE or _INSURER, or None for "it") mean this paper?"""
+    got = m.groupdict()
+    if p["kind"] == "work":
+        whom = got.get("whom") or got.get("whom2")
+        return "drug" not in got and (not whom or paper_words._whom(whom) == p["whom"])
+    if re.search(r"appeal|necessity", m[0], I) and not re.search(r"appeal|necessity", p["said"], I):
+        return False                                          # "Cancel the appeal.": the plan asks for no appeal
+    return "drug" in got and (not got["drug"] or sr.words(got["drug"]) == sr.words(p["drug"]) or sr.words(got["drug"]) == [*sr.words(p["drug"]), *_EYE_WORD.get(p["eye"], "").split()])
+
+
+def _papers(s: str, note, day) -> list[dict]:
+    from . import papers      # it has routes, so it needs main, which needs this
+    text = note.findings.plan_text or ""
+    there = paper_words.read(text, day)
+    if not there or note.follow_up and paper_words.read(note.follow_up, day) or any(paper_words.read(o.title, day) for o in note.orders):
+        return []                                             # asked for in two places: the physician looks for it by hand
+    t, out = _FROM.sub("", s), []
+    cut = next((m for rx in _CUTS_ORDER[:-3] + _CUTS_ORDER[-1:] if (m := rx.fullmatch(t))), None)
+    if cut:
+        m = re.fullmatch(_INSURER, cut["what"], I) or re.fullmatch(_WORK_NOTE, cut["what"], I)
+        if _any_note(cut["what"]):
+            return []
+        for p in (p for p in there if m and _names_paper(m, p)):
+            z = next(z for a, z in sr.sentences(text) if z > p["spans"][0][0])
+            own, others = [x for x in p["spans"] if x[0] < z], [x for x in p["spans"] if x[0] >= z]
+            if any(not paper_words._LIMITS.fullmatch(text[a:b].strip(" .;!\n")) for a, b in others) or cds.read(re.sub(r"\b(?:failed|because|since|after|inadequate|intoleran\w+|allerg\w+)\b.*", "", " ".join(text[a:b] for a, b in own), flags=I | re.S)).ingredients - cds.read(p["drug"] or "").ingredients:
+                return []                                     # "School note. Five days.", "Prior auth for Eylea right eye, continue Avastin left eye."
+            rest = text                                       # "No driving for one week." in a sentence of its own is told to the patient, too: it stays
+            for a, b in sorted(own, reverse=True):
+                b = a + len(text[a:b].rstrip(" .;!"))
+                rest = re.sub(r"[\s,;]*(?:\b(?:and|also|plus|then)\b)?[\s,;]*$", "", rest[:a], flags=I) + "\0" + re.sub(r"^[\s,;]*(?:\b(?:and|also|plus|then)\b)?[\s,;]*", "", rest[b:], flags=I)
+            out.append(_paper_row("Take out the paper", papers.label(p), None, text, rest, p, day))
+    elif m := next((m for rx in _NOTE_LONG if (m := rx.fullmatch(s))), None):
+        it = re.match(r"(?:make|change) it\b", s, I)
+        if not it and _any_note(re.sub(r"^(?:make|change) | (?:to|last|is|should be|should say)$", "", s[:m.start("new")].strip(), flags=I).removesuffix(" to").removesuffix(" last")):
+            return []
+        named = [p for p in there if _names_paper(m, p)] if not it else [p for p in there if p["kind"] == "work"]
+        for p in named:
+            a, b = p["spans"][0]
+            head = next((h for rx in paper_words._WORK if (h := rx.match(paper_words._plain(text), a))), None)
+            if p["kind"] != "work" or not head or any(paper_words._AT_WORK.match(x) or x == paper_words.BACK_TODAY for x in p["limits"]) or head.groupdict().get("back"):
+                return []                                     # "light duty for one week": whose length is meant?
+            if p["starts"] and p["starts"] != day and day != paper_words.ANY_DAY or re.search(rf"\b(?:from (?!{paper_words._PLACE})|starting|beginning|tomorrow|next)\b", text[a:b], I):
+                return []                                     # "for two days starting tomorrow": the row would lose the first day
+            beside = text[:a] + " " + text[b:] + "\n" + "\n".join(x.sig or "" for x in note.medications)
+            if it and _HOW_LONG.search(beside):
+                return []                                     # "Patch until tomorrow. Work note for today.": which of the two is "it"?
+            new = m["new"] if re.match(r"(?:for|until|till|through|thru)\b", m["new"], I) else f"for {m['new']}"
+            limits = [x.group() for x in paper_words._LIMITS.finditer(text[a:b])]
+            row = _paper_row("Change the paper", papers.label(p), None, text, text[:a] + ", ".join([f"{head[0]} {new}", *limits]) + re.search(r"[\s.;!]*$", text[a:b])[0] + text[b:], p, day, new)
+            out.append(row)
+        if len(named) > 1:
+            return []                                         # two notes, and nobody said which
+    return out if all(out) else []
+
+
+def _paper_row(what: str, was: str, now, text: str, new: str, p: dict, day, long: str | None = None) -> dict | None:
+    """The row, if the plan without or with the changed request reads as exactly that. \0 marks where the words were."""
+    before = [q for q in paper_words.read(text, day) if not paper_words.same(p, q)]
+    parts = []
+    for part in re.split(r"(?<=[.;!?\n])", new):               # nothing left of a sentence but its stop
+        if "\0" in part:
+            kept = re.sub(r"\s*\0\s*", lambda m, part=part: ", " if part[:m.start()].strip(" \0") and re.match(r"\w", part[m.end():]) else "", part)
+            part = kept.strip() if re.search(r"\w", kept) else ""
+            part = part and (" " if parts else "") + part[:1].upper() + part[1:]
+        parts.append(part)
+    plan = _cut_keep("".join(parts)) or None
+    after = paper_words.read(plan, day)
+    mine = [q for q in after if paper_words.same(p, q)]
+    if [q["said"] for q in after if q not in mine] != [q["said"] for q in before] or len(mine) != (1 if long else 0):
+        return None
+    a = [" ".join(text[x:y].split()).rstrip(" .;") for x, y in sr.sentences(text)]
+    b = [" ".join((plan or "")[x:y].split()).rstrip(" .;") for x, y in sr.sentences(plan or "")]
+    old, made = [x for x in a if x not in b], [x for x in b if x not in a]
+    if not old or re.search(r"\d\.\s*(?:\d\.|$)", plan or "") or len(made) > 1 or made and not long and (len(re.findall(r"[a-z]{3,}", made[0], I)) < 2 or not told._topic(made[0], []) and not re.match(r"(?:order|start|continue|refer|call|return|patch|shield|write|do|use|keep|oct|visual field|mri)\b", made[0], I)):
+        return None                                           # what is left must be a sentence of its own, not "1. 2." or "Every two weeks."
+    if long and not mine[0]["days"] and re.search(rf"\d/\d|\b(?:{'|'.join(paper_words._MONTHS)})[a-z]*\.? \d", long, I):
+        return None                                           # "until May 40", or a day that lies more than a hundred days away
+    notes = [] if not long or mine[0]["days"] and mine[0]["sure"] else ["The signing window asks which day is the last one."]
+    still = re.compile(rf"\b(?:excuse|{paper_words._PLACE} (?:note|excuse|letter|slip))\b" if p["kind"] == "work" else rf"\b{paper_words._AUTH}", I)
+    others = [q["said"].rstrip(" .;") for q in before]          # another paper stays, and nobody needs to hear that
+    notes += _still([x for x in b if x not in made and ((not long or _HOW_LONG.search(x)) and still.search(x) or p["kind"] == "work" and (_OF_AWAY.search(x) or paper_words._LIMITS.search(x))) and not any(o in x or x in o for o in others)])
+    return _row(what, was, f"{was} {long}" if long else None, {"findings": {"plan_text": plan}}, plan=(". ".join(old), made[0] if made else None), notes=notes, settles=["plan_text", "plan[tasks]"])
+
+
+def _one(sentence: str, note, active, day) -> list[dict]:
     s = " ".join(sentence.split()).strip()
     if "?" in s or not s:
         return []
@@ -777,10 +886,10 @@ def _one(sentence: str, note, active) -> list[dict]:
         s = s[:m.start()]
     s = re.sub(r"\s*[,;:]\s+|\s+-+\s+", " ", s).strip()
     plan = _Plan(note.findings.plan_text)
-    return (_follow_up(s, note, plan) or _cup(s, note) or _stage(s, note) or _removals(s, note, plan, active) or _sigs(s, note, plan) or _eyes(s, note, plan) or _exam(s, sorry, note))
+    return (_papers(s, note, day) or _follow_up(s, note, plan) or _cup(s, note) or _stage(s, note) or _removals(s, note, plan, active) or _sigs(s, note, plan) or _eyes(s, note, plan) or _exam(s, sorry, note))
 
 
-def look(body: Look, active=()) -> dict:
+def look(body: Look, active=(), day=paper_words.ANY_DAY) -> dict:
     """One entry per sentence with the rows that fit. Any sentence that is no known correction: nothing at all, because it may say something about the others."""
     text = body.words.strip()
     if not text or len(text) > LONG:
@@ -790,7 +899,7 @@ def look(body: Look, active=()) -> dict:
         return {"found": []}
     found = []
     for s in said:
-        rows = _one(s, body.note, active)
+        rows = _one(s, body.note, active, day)
         if not rows:
             return {"found": []}
         found.append({"say": s, "rows": rows})
@@ -801,4 +910,4 @@ def look(body: Look, active=()) -> dict:
 def correct_the_note(encounter_id: UUID, body: Look, user=Depends(auth.require_role("provider")), conn=conn_for):
     """What a press on a correction would change in the note on the screen. Stores nothing."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
-    return look(body, chart_lists(conn, e["patient_id"], active_only=True)["medications"])
+    return look(body, chart_lists(conn, e["patient_id"], active_only=True)["medications"], e["date_of_service"])

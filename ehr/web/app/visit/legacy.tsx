@@ -301,7 +301,7 @@ export default function Visit() {
   useEffect(() => { if (!finishing || dict.pending) return; setFinishing(false); if (dict.status !== "error" && !unclear) void processNote(); }, [finishing, dict.pending, dict.status, transcript]);   // eslint-disable-line react-hooks/exhaustive-deps
   const makeNote = () => {
     const n = note && base.current ? dr.diffContent(dr.contentOf(note as any, []), dr.contentOf(base.current as any, [])).length : 0;
-    if (n && !confirm(`This makes a new draft and replaces your ${n} correction${n > 1 ? "s" : ""}. Go on?`)) return;
+    if (n && mode !== "yes" && !confirm(`This makes a new draft and replaces your ${n} correction${n > 1 ? "s" : ""}. Go on?`)) return;
     if (dict.pending) { tm.current.stopAt = performance.now(); dict.stop(); setFinishing(true); } else void processNote();
   };
   async function processNote() {
@@ -310,17 +310,24 @@ export default function Visit() {
     const t0 = performance.now();
     await words.flush(3000);   // kept as they stand now: should this page end before the answer comes, no older wording comes back beside the note
     try {
+      // What the physician changed in the note stays (backend/app/additions.py, keep): it is saved first, and the new note is made around that very copy
+      const s = note ? await syncNow() : "off", keep = s === "ok" ? rev.current : null, was = note?.draft_version;
+      if (s === "conflict" || s === "failed") { setMsg({ text: `No new note was made: ${s === "conflict" ? "a newer version of this note exists, from another window or from your last press." : "your corrections could not be saved."}`, cls: "bad" }); setBusy(""); return; }
       // The final draft: checked again against the full dictation and stored; only this one can be signed.
-      const n = await api<Note>(`/encounters/${id}/process`, { body: { transcript } });
+      const { kept: mine, ...n } = await api<Note & { kept?: dr.DraftBody }>(`/encounters/${id}/process`, { body: { transcript, ...(keep && { working_revision: keep }) } });
       tm.current.structMs = Math.round(performance.now() - t0);
       const reads = (n as { transcript?: string }).transcript ?? transcript; delete (n as { transcript?: string }).transcript;      // instructions pressed at the visit assistant for the last note (backend/app/told.py)
       if (reads !== transcript) setTranscript((t) => (t.startsWith(transcript) ? reads + t.slice(transcript.length) : carry(t, transcript, reads)));
       base.current = n; setMade(reads);
-      setNote(n); noteRef.current = n; setProv(null); setAck({}); setMsg(null); setConflict(null); setRescued([]);
+      const now = mine?.working ? withWorking(n, mine.working) : n;      // the note as the physician has it, with the new words in it: saved already
+      setNote(now); noteRef.current = now; setProv(null); if (!mine?.working) setAck({}); setMsg(mine && n.draft_version === was ? { text: "Nothing new was said. Your note stays as it is.", cls: "ok" } : null); setConflict(null); setRescued([]);
       // The new draft is saved by the normal autosave against the revision this screen already knows (never a freshly fetched one): if another window saved meanwhile, that is a conflict.
-      pending.current = null; setSrv(null);
+      pending.current = null; setSrv(null); if (mine?.working) rev.current = mine.working.revision;
       openNow.current = true; refreshChart();
-    } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    } catch (x) {
+      const e = dr.toError(x); if (e.code === "revision_conflict") setConflict({ kind: "revision", working: e.working ?? null, current: e.current_revision ?? null });      // saved in another window meanwhile
+      setMsg({ text: errText(x), cls: "bad" });
+    }
     setBusy("");
   }
 
@@ -471,7 +478,8 @@ export default function Visit() {
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
   // The physician looked at the difference and chose to replace the saved version with what is on this screen.
-  const keepMine = () => { if (conflict?.current == null) return; rev.current = conflict.current; setConflict(null); setMsg({ text: "This screen's version is now saved over the other one. Nothing was signed: press Review & Sign when you are ready.", cls: "ok" }); };
+  const keepMine = () => { if (conflict?.current == null) return; rev.current = conflict.current; conflictRef.current = null; setConflict(null); setMsg(null);
+    void syncNow().then((r) => { if (r === "ok") setMsg({ text: "This screen's version is now saved over the other one. Nothing was signed: press Review & Sign when you are ready.", cls: "ok" }); else if (r !== "conflict") setMsg({ text: "Not saved over the other version yet: the server did not take it. It stays on this screen and is saved as soon as that works.", cls: "bad" }); }); };
 
   // Words said or typed after the note was made are in no note yet: signing asks for a decision about them, and leaving the page asks first (like every
   // other unsaved word, an amendment still being typed, a running microphone and a signature on its way).
@@ -533,7 +541,7 @@ export default function Visit() {
         change={(rows) => { chartSeq.current++; setEnc((old: any) => old && { ...old, context: { ...old.context, next_time: rows } }); void refreshChart(); }} /></div>}
       {conflict && (
         <div className="alert warn" role="alert" data-testid="classic-conflict">
-          <b>{conflict.kind === "source" ? "A newer AI draft exists for this visit." : conflict.kind === "older" ? "A saved draft exists for an older AI version of this visit." : "A newer saved version of this visit exists."}</b> Nothing was signed and nothing of yours was overwritten.
+          <b>{conflict.kind === "source" ? "A newer AI draft exists for this visit, made in another window or by your last press." : conflict.kind === "older" ? "A saved draft exists for an older AI version of this visit." : "A newer saved version of this visit exists."}</b> Nothing was signed and nothing of yours was overwritten.
           {mineVsSaved().length > 0 && <ul>{mineVsSaved().map((d) => <li key={d.field}><b>{d.field}</b>: this screen “{d.mine || "empty"}”, saved version “{d.theirs || "empty"}”</li>)}</ul>}
           <div className="row">
             {conflict.kind !== "older" && <button className="primary" onClick={loadSaved}>{conflict.kind === "source" ? "Load the newer AI draft" : "Load the saved version"}</button>}
