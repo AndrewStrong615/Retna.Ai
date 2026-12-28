@@ -1,0 +1,32 @@
+{
+ "chart": {"first_name": "Otto", "last_name": "Miller", "dob": "1951-02-03", "day": "2026-12-28", "doctor": "Demo Provider"},
+ "asked": {
+  "This is Mrs. Garcia, a 45 year old woman with keratoconus, here for her contact lens check.": ["name", "age"],
+  "She is a 6 year old girl with esotropia.": ["age"],
+  "Maria Garcia is here for her contact lens check.": ["name"],
+  "45 year old female, contact lens wearer.": ["age"],
+  "This 32 year old man was hit by a ball.": ["age"],
+  "24 year old woman, first visit, never had eye surgery.": ["age"],
+  "Next patient, Mr. Garcia.": ["name"],
+  "Date of birth May 5th 1981.": ["birthday"],
+  "DOB 5/5/81": ["birthday"],
+  "45F here for cataract": ["age"],
+  "Okay, next patient is Maria Garcia, 45 years old.": ["name", "age"],
+  "this is mrs garcia": ["name"],
+  "Patient is a forty five year old female here for dry eye.": ["age"],
+  "She was born in 1981.": ["birthday"],
+  "This is the wrong patient.": ["said"],
+  "I dictated this in the wrong chart.": ["said"],
+  "I'm in the wrong chart, sorry.": ["said"],
+  "This is not Otto.": ["said"],
+  "Move this note to Maria Garcia.": ["said"]
+ },
+ "silent": [
+  "She is 28 weeks pregnant.", "Her mother says she squints.", "He is phakic in both eyes, no prior eye surgery.", "No diabetes. No medications.",
+  "This is Mr. Miller, 75.", "This is Otto Miller, a 75 year old man with glaucoma.", "This is Mr. Muller.", "Mr. Miler is here for his check.", "He is 75 years old.", "This is a 73 year old man.",
+  "Date of birth February 3rd 1951.", "DOB 2/3/51", "This is Mrs. Garcia, his daughter.", "This is Mrs. Garcia. She is his daughter.", "Mrs. Garcia's son is here.", "His wife Maria is here with him.", "Her 45 year old son came along.",
+  "45 year old son has glaucoma.", "This is Dr. Garcia.", "This is Dr. Provider dictating.", "Referred by Dr. Garcia for cataract.", "This is Fuchs dystrophy.", "This is Horner syndrome.", "He is 6 years out from cataract surgery.",
+  "He was 45 when it began.", "Diabetes for 20 years.", "This is Mrs. Garcia. Sorry, Mr. Miller.", "Patient is a 45 year old, sorry, 75 year old man.", "This is not related to her diabetes.", "This is not glaucoma.",
+  "This is stable.", "Here is the plan.", "The 5 year risk was discussed.", "30 year pack history.", "Lens replaced in 1981.", "Intraocular lens 2 years old.", "Last seen by Dr. Kim in May 1981.", "Try Restasis."
+ ]
+}

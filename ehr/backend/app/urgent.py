@@ -151,10 +151,10 @@ _WORDS = ("SELECT e.encounter_id, e.chief_complaint, EXISTS (SELECT 1 FROM treat
           "AND (EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = e.patient_id AND a.encounter_id = e.encounter_id AND a.appointment_id = c.appointment_id) OR c.taken_at > e.created_at - interval '14 days' "
           "AND (c.taken_at < e.created_at OR EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = e.patient_id AND a.encounter_id = e.encounter_id AND a.created_at > c.taken_at)) "
           "AND NOT EXISTS (SELECT 1 FROM encounters s WHERE s.patient_id = e.patient_id AND s.encounter_id <> e.encounter_id AND s.created_at > c.taken_at AND (s.provider_id = e.provider_id OR s.date_of_service < e.date_of_service) "
-          "AND s.status <> 'cancelled' AND (s.signed_at IS NOT NULL OR EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = s.encounter_id)))) "
+          "AND s.status <> 'cancelled' AND (s.signed_at IS NOT NULL OR EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = s.encounter_id AND n.kind <> 'moved')))) "
           "LEFT JOIN LATERAL (SELECT x.answer, x.answered_at FROM call_answers x WHERE x.call_id = c.call_id ORDER BY x.answer = 'refill', x.answered_at DESC LIMIT 1) w ON true "
           "LEFT JOIN LATERAL (SELECT u.full_name, x.answered_at FROM call_answers x JOIN users u ON u.user_id = x.answered_by WHERE x.call_id = c.call_id AND x.answer = 'today' ORDER BY x.answered_at DESC LIMIT 1) d ON true "
-          "WHERE e.encounter_id = ANY(%(ids)s) AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) ORDER BY own DESC, c.taken_at")
+          "WHERE e.encounter_id = ANY(%(ids)s) AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind <> 'moved') ORDER BY own DESC, c.taken_at")
 
 
 def _strong(text, treated) -> list[str]:

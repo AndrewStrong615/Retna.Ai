@@ -61,6 +61,16 @@ def _erase(conn, encounter_id) -> None:
     conn.execute("UPDATE spoken_words SET words = NULL WHERE encounter_id = %s AND words IS NOT NULL", (encounter_id,))
 
 
+def put(conn, encounter_id, words: str, draft_version: int) -> None:
+    """These words are kept now, "" = none: a new revision in any case, so an older save that is still on its way must not bring its words back."""
+    if not words:
+        conn.execute("INSERT INTO spoken_words (encounter_id) VALUES (%s) ON CONFLICT (encounter_id) DO UPDATE SET words = NULL", (encounter_id,))
+    else:
+        conn.execute("INSERT INTO spoken_words (encounter_id, words, draft_version) VALUES (%(e)s, pgp_sym_encrypt(%(w)s, %(k)s), %(v)s) "
+                     "ON CONFLICT (encounter_id) DO UPDATE SET words = excluded.words, draft_version = excluded.draft_version, saved_at = clock_timestamp()",
+                     {"e": encounter_id, "w": words, "k": _key(), "v": draft_version})
+
+
 def in_a_note(conn, encounter_id, transcript: str) -> None:
     """A note was just made from this dictation (/process, /add-words): what it holds is kept nowhere else."""
     if (kept := stored(conn, encounter_id))["words"] and _in(kept["words"], transcript):
@@ -96,11 +106,7 @@ def save_words(encounter_id: UUID, body: Words, user=Depends(auth.require_role("
     # A save that was on its way while the note was made comes too late: the note holds these words.
     if words and note and (_in(words, note["transcript"]) if body.draft_version < note["version"] else _flat(words) == _flat(note["transcript"])):
         words = ""
-    if not words:       # a new revision in any case: an older save that is still on its way must not bring its words back
-        conn.execute("INSERT INTO spoken_words (encounter_id) VALUES (%s) ON CONFLICT (encounter_id) DO UPDATE SET words = NULL", (encounter_id,))
-    elif words != kept["words"] or body.draft_version != kept["draft_version"]:
-        conn.execute("INSERT INTO spoken_words (encounter_id, words, draft_version) VALUES (%(e)s, pgp_sym_encrypt(%(w)s, %(k)s), %(v)s) "
-                     "ON CONFLICT (encounter_id) DO UPDATE SET words = excluded.words, draft_version = excluded.draft_version, saved_at = clock_timestamp()",
-                     {"e": encounter_id, "w": words, "k": _key(), "v": body.draft_version})
+    if not words or words != kept["words"] or body.draft_version != kept["draft_version"]:
+        put(conn, encounter_id, words, body.draft_version)
     now = conn.execute("SELECT revision, saved_at FROM spoken_words WHERE encounter_id = %s", (encounter_id,)).fetchone()
     return {"revision": now["revision"] if now else 0, "saved_at": now["saved_at"] if now and words else None}

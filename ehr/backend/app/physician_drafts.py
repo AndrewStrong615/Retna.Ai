@@ -82,8 +82,15 @@ def _latest_ai(conn, encounter_id):
 
 
 def _latest_rev(conn, encounter_id):
-    return conn.execute("SELECT * FROM physician_drafts WHERE encounter_id = %s ORDER BY revision DESC LIMIT 1",
+    """The newest working copy. One made of words that belong to another patient's visit (kind 'moved', wrong_chart.py) counts as never made."""
+    return conn.execute("SELECT * FROM physician_drafts d WHERE encounter_id = %s AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = d.encounter_id "
+                        "AND n.version = d.source_draft_version AND n.kind = 'moved') ORDER BY revision DESC LIMIT 1",
                         (encounter_id,)).fetchone()
+
+
+def _next_rev(conn, encounter_id) -> int:
+    """Numbers go on over working copies that count no more, so that a number never means two things."""
+    return conn.execute("SELECT coalesce(max(revision), 0) + 1 AS r FROM physician_drafts WHERE encounter_id = %s", (encounter_id,)).fetchone()["r"]
 
 
 def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_revision: int | None = None) -> dict:
@@ -154,7 +161,10 @@ def put_draft(encounter_id: UUID, body: DraftSave, response: Response, user=Depe
     again = conn.execute("SELECT * FROM physician_drafts WHERE encounter_id = %s AND request_id = %s",
                          (encounter_id, body.request_id)).fetchone()
     if again:
-        if again["revision"] != body.expected_revision + 1 or again["content"] != content:
+        # the revision it was saved on: the one before it that still counts (_latest_rev)
+        before = conn.execute("SELECT coalesce(max(revision), 0) AS r FROM physician_drafts d WHERE encounter_id = %s AND revision < %s AND NOT EXISTS (SELECT 1 FROM notes n "
+                              "WHERE n.encounter_id = d.encounter_id AND n.version = d.source_draft_version AND n.kind = 'moved')", (encounter_id, again["revision"])).fetchone()["r"]
+        if before != body.expected_revision or again["content"] != content:
             raise _err(409, "request_id_reused", "this request id was already used for a different save")
         audit.read(conn, "patients", [e], "patient_id")
         return {**_body(conn, e, ai, again), "replayed": True}
@@ -169,7 +179,8 @@ def put_draft(encounter_id: UUID, body: DraftSave, response: Response, user=Depe
                    working=_public(latest) if latest else None)
     audit.read(conn, "patients", [e], "patient_id")
     decisions = [d.model_dump() for d in body.review_decisions]
-    state = review_state(conn, e, ai, content, decisions, have + 1)
+    new = _next_rev(conn, encounter_id)
+    state = review_state(conn, e, ai, content, decisions, new)
     items = {i["item_id"] for i in state["items"]}
     findings = body.content.findings.model_dump()
     bad = []
@@ -190,7 +201,7 @@ def put_draft(encounter_id: UUID, body: DraftSave, response: Response, user=Depe
     row = conn.execute(
         "INSERT INTO physician_drafts (clinic_id, encounter_id, patient_id, provider_id, revision, source_draft_version, "
         "content, review_decisions, request_id, created_by) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-        "RETURNING *", (encounter_id, e["patient_id"], e["provider_id"], have + 1, ai["version"], Jsonb(content),
+        "RETURNING *", (encounter_id, e["patient_id"], e["provider_id"], new, ai["version"], Jsonb(content),
                         Jsonb(decisions), body.request_id, user["sub"])).fetchone()
     return {**_body(conn, e, ai, row), "replayed": False}
 

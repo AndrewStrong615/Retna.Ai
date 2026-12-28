@@ -562,7 +562,7 @@ def _chart(conn, patient_id, queue_role=None):
             "notes": lambda: audit.read(conn, "notes", q(
                 "SELECT n.note_id, n.encounter_id, n.version, n.kind, n.content, n.model, n.created_at, n.created_by "
                 "FROM notes n JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s "
-                "AND n.kind <> 'ai_draft' ORDER BY n.created_at DESC"), "note_id"),
+                "AND n.kind IN ('signed', 'amendment') ORDER BY n.created_at DESC"), "note_id"),
             "tasks": lambda: audit.read(conn, "tasks", conn.execute(   # non-clinical roles: their own queue's tasks only
                 "SELECT * FROM tasks WHERE patient_id = %s AND (%s::text IS NULL OR role = %s) "
                 "ORDER BY status, due_on NULLS LAST, created_at DESC", (patient_id, queue_role, queue_role)).fetchall(),
@@ -896,7 +896,7 @@ def intake_done(encounter_id: UUID, conn=conn_for):
 
 # The front desk marked the patient as having left, and the doctor has started no note since: nobody waits for them.
 LEFT_UNSEEN = ("(EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left') "
-               "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) ")
+               "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind <> 'moved')) ")
 # Off the lists only if the visit is also empty: measured or photographed, a physician still has to look (and finish or cancel it).
 PATIENT_LEFT = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SELECT 1 FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) "
         "AND NOT EXISTS (SELECT 1 FROM imaging_studies s WHERE s.encounter_id = e.encounter_id) "
@@ -915,7 +915,7 @@ def list_encounters(day: dt.date | None = None, user=Depends(auth.current_user),
     patients who left unseen, are in the chart only. `reminders`: how many the reader's own visits still hold (assistant_kept.py); of others' visits always 0."""
     rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS provider, {LEFT_UNSEEN} AS left_unseen, {REMINDERS}, "
                         "(SELECT f.dilation_time FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) AS dilation_time, "
-                        "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started FROM encounters e "
+                        "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind <> 'moved') AS note_started FROM encounters e "
                         "JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                         "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' "
                         f"AND NOT {PATIENT_LEFT} ORDER BY e.created_at",
@@ -934,7 +934,7 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
     only, so without this a visit left open overnight is on nobody's screen. Visits of a physician who can no longer sign
     (account closed, or another role now) are shown to every physician, with that name (`physician_gone`)."""
     rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, {LEFT_UNSEEN} AS left_unseen, "
-                        "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started, "
+                        "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind <> 'moved') AS note_started, "
                         f"CASE WHEN {GONE} THEN u.full_name END AS physician_gone, {REMINDERS} "
                         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                         f"WHERE (e.provider_id = %s OR {GONE}) AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
@@ -963,7 +963,7 @@ def get_encounter(encounter_id: UUID, user=Depends(auth.current_user), conn=conn
     audit.read(conn, "clinical_findings", [f] if f else [], "encounter_id")
     rx = conn.execute("SELECT * FROM prescriptions WHERE encounter_id = %s ORDER BY created_at", (encounter_id,)).fetchall()
     im = conn.execute("SELECT * FROM imaging_studies WHERE encounter_id = %s ORDER BY created_at", (encounter_id,)).fetchall()
-    notes = conn.execute("SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", (encounter_id,)).fetchall()
+    notes = conn.execute("SELECT * FROM notes WHERE encounter_id = %s AND kind <> 'moved' ORDER BY version", (encounter_id,)).fetchall()
     return {**e, "findings": f, "prescriptions": audit.read(conn, "prescriptions", rx, "rx_id"),
             "imaging": audit.read(conn, "imaging_studies", im, "study_id"),
             "notes": audit.read(conn, "notes", notes, "note_id"), "letters": letters.of_visit(conn, encounter_id), "papers": papers.of_visit(conn, encounter_id),
@@ -1121,6 +1121,7 @@ def urgent_noted(encounter_id: UUID, body: UrgentNoted, user=Depends(auth.curren
 class Dictation(BaseModel):
     transcript: str = Field(min_length=1, max_length=20000)
     told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)     # sentences in it that were pressed at the visit assistant: their rows are filed as they were shown
+    chart_ok: list[str] | None = Field(None, max_length=100)     # what the words say about somebody else and the physician was asked about (wrong_chart.py). None = a screen that cannot ask
     working_revision: int | None = Field(None, ge=1)     # the saved note this one replaces, as the page shows it: its corrections are kept (additions.keep). None = there is none
 
 
@@ -1192,6 +1193,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     original dictation; no clinical field changes until /sign."""
     all_written(body.transcript)
     e = _own_open_encounter(conn, encounter_id, user, lock=False)   # no lock across the (slow) AI call: see below
+    wrong_chart.before_a_note(conn, e, user, body.transcript, body.chart_ok)
     baseline = scribe_input(conn, e)
     said, told = body.transcript, body.told
     if old := physician_drafts._latest_ai(conn, encounter_id):
@@ -1432,8 +1434,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                                                f"{draft['version']}); review the latest draft"]})
     # A saved working draft of THIS AI draft must be named: a client that never saw it (legacy, or an old tab) cannot
     # sign over the physician's saved edits. No working draft (or one made on an older AI draft) -> as before.
-    wd = conn.execute("SELECT revision, source_draft_version, content, review_decisions FROM physician_drafts WHERE encounter_id = %s "
-                      "ORDER BY revision DESC LIMIT 1", (encounter_id,)).fetchone()
+    wd = physician_drafts._latest_rev(conn, encounter_id)
     if wd and wd["source_draft_version"] == draft["version"] and body.working_revision != wd["revision"]:
         raise HTTPException(409, {"code": "working_revision_stale", "message": "this visit has a saved working draft "
                                   "you did not review: reload it, then sign", "current_revision": wd["revision"],
@@ -1723,7 +1724,7 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
     audit.read(conn, "patients", [e], "patient_id")
     has = [r["what"] for r in conn.execute(
         "SELECT 'measurements' AS what WHERE EXISTS (SELECT 1 FROM clinical_findings WHERE encounter_id = %(e)s) "
-        "UNION ALL SELECT 'a draft note' WHERE EXISTS (SELECT 1 FROM notes WHERE encounter_id = %(e)s) "
+        "UNION ALL SELECT 'a draft note' WHERE EXISTS (SELECT 1 FROM notes WHERE encounter_id = %(e)s AND kind <> 'moved') "
         "UNION ALL SELECT 'a glasses or contact lens prescription' WHERE EXISTS (SELECT 1 FROM prescriptions WHERE encounter_id = %(e)s) "
         "UNION ALL SELECT 'an imaging order' WHERE EXISTS (SELECT 1 FROM imaging_studies WHERE encounter_id = %(e)s) "
         "UNION ALL SELECT 'images' WHERE EXISTS (SELECT 1 FROM imaging_instances JOIN imaging_studies USING (study_id) "
@@ -2227,7 +2228,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, user
         f"a.status = 'scheduled' AND EXISTS (SELECT 1 FROM encounters e WHERE {SEEN_WITHOUT_DESK}) AS visit_begun, "
         "el.active AS insurance_active, el.copay, payer_key(p.second_payer_id) AS second_payer, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
-        "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
+        "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id AND n.kind <> 'moved') AS note_started "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN encounters e ON e.encounter_id = a.encounter_id "
         "LEFT JOIN LATERAL (SELECT active, copay FROM eligibility_checks x WHERE x.patient_id = a.patient_id "
@@ -2327,7 +2328,7 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
     if body.status == "left":   # the visit row is locked, as /process and /sign do: no note can start meanwhile
         conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM appointments WHERE "
                      "appointment_id = %s) FOR UPDATE", (appointment_id,))
-        if conn.execute("SELECT 1 FROM notes n JOIN appointments a USING (encounter_id) WHERE a.appointment_id = %s LIMIT 1",
+        if conn.execute("SELECT 1 FROM notes n JOIN appointments a USING (encounter_id) WHERE a.appointment_id = %s AND n.kind <> 'moved' LIMIT 1",
                         (appointment_id,)).fetchone():
             raise HTTPException(409, "the doctor has started this visit's note: it has to be finished and signed")
     conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM appointments WHERE appointment_id = %s) FOR NO KEY UPDATE", (appointment_id,))   # a doctor may be answering "the booking is fine"
@@ -2697,6 +2698,7 @@ from . import bring_over  # noqa: E402,F401   # Patients of an old system, out o
 from . import statements  # noqa: E402,F401   # Bills and receipts on paper (migration 057): /statements, /patients/{id}/statement, /payments/{id}/receipt
 from . import record_copy  # noqa: E402,F401   # A copy of the record for the patient (migration 054): /patients/{id}/record-copies
 from . import spoken_words  # noqa: E402   # Dictated words that are in no note yet (migration 050): GET/PUT .../spoken-words
+from . import wrong_chart  # noqa: E402   # Dictated into the wrong chart (migration 063): POST .../whose, .../move-words, .../move
 from . import assistant_kept  # noqa: E402   # The visit assistant: reminders and lines that were seen (migration 058): GET/PUT .../assistant-kept
 from . import next_time  # noqa: E402   # Notes for the next visit, kept until Done (migration 059): POST .../next-time, /next-time/{id}
 from . import listen  # noqa: E402,F401   # The visit assistant: what was said against this patient's chart: POST .../listen

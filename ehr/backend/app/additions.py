@@ -25,7 +25,7 @@ from fastapi import Depends
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, plan_lines, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, test_results, told as told_mod, treatments, unchanged
+from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, plan_lines, refraction, returns, scribe, scribe_review as sr, signing, spoken_words, test_results, told as told_mod, treatments, unchanged, wrong_chart
 from .ambient import lexicon as L
 from .main import _not_closed, _own_open_encounter, all_written, app, conn_for, draft_out, run_scribe, scribe_input
 
@@ -621,6 +621,7 @@ class AddWords(BaseModel):
     transcript: str = Field(min_length=1, max_length=20000)      # the whole dictation: what the draft was made from, then the new words
     draft_version: int = Field(ge=1)                             # the AI draft and the saved working copy the words are added to
     working_revision: int = Field(ge=1)
+    chart_ok: list[str] | None = Field(None, max_length=100)     # as in /process
 
 
 def _answer(conn, e, ai_row, row) -> dict:
@@ -631,6 +632,7 @@ def _answer(conn, e, ai_row, row) -> dict:
 def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role("provider")), conn=conn_for):
     all_written(body.transcript)
     e = _own_open_encounter(conn, encounter_id, user, lock=False)       # no lock across the (slow) AI call, as in /process
+    wrong_chart.before_a_note(conn, e, user, body.transcript, body.chart_ok)
     masked = lambda t: deid.mask(t, e["first_name"], e["last_name"], e["dob"])      # noqa: E731
     baseline = scribe_input(conn, e)
     now = pd._latest_ai(conn, encounter_id)
@@ -688,13 +690,14 @@ def _file(conn, e, user, baseline: dict, latest, added: str, changed: list[tuple
     saved = mine.model_dump(mode="json")
     # Which earlier answers still stand: the new note judged as if it were the old draft, so only a changed value, chart value or message makes a difference.
     then = pd.review_state(conn, e, {**new_row, "version": ai_row["version"]}, saved, row["review_decisions"], row["revision"])
-    prints = {i["item_id"]: i["fingerprint"] for i in pd.review_state(conn, e, new_row, saved, [], row["revision"] + 1)["items"]}
+    number = pd._next_rev(conn, encounter_id)
+    prints = {i["item_id"]: i["fingerprint"] for i in pd.review_state(conn, e, new_row, saved, [], number)["items"]}
     decisions = [{"item_id": d["item_id"], "decision": d["decision"], "fingerprint": prints.get(d["item_id"], d["fingerprint"]), "source_draft_version": version} for d in then["decisions"]
                  if d["status"] == "resolved" and (d["decision"] != "remove" or not saved["findings"].get(d["item_id"].split(":")[1]))]
     new_rev = conn.execute(
         "INSERT INTO physician_drafts (clinic_id, encounter_id, patient_id, provider_id, revision, source_draft_version, content, review_decisions, request_id, created_by) "
         "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, gen_random_uuid(), %s) RETURNING *",
-        (encounter_id, e["patient_id"], e["provider_id"], row["revision"] + 1, version, Jsonb(saved), Jsonb(decisions), user["sub"])).fetchone()
+        (encounter_id, e["patient_id"], e["provider_id"], number, version, Jsonb(saved), Jsonb(decisions), user["sub"])).fetchone()
     return _answer(conn, e, new_row, new_rev)
 
 

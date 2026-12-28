@@ -44,7 +44,7 @@ export const putDraft = (id: string, body: { source_draft_version: number; expec
 
 // Words said after the note was made ADD to it (backend/app/additions.py). An answer that got lost is asked for again: the server adds the same words once.
 export const unknown = (x: any) => (!x?.status || x.status >= 500) && !x?.detail?.scribe_error;
-export async function addWords(id: string, body: { transcript: string; draft_version: number; working_revision: number }): Promise<DraftBody & { draft: Note }> {
+export async function addWords(id: string, body: { transcript: string; draft_version: number; working_revision: number; chart_ok?: string[] }): Promise<DraftBody & { draft: Note }> {
   for (let n = 0, lost = false; ; n++) {
     try { return await api(`/encounters/${id}/add-words`, { body, own: 60000 }); } catch (x: any) {
       lost ||= unknown(x);

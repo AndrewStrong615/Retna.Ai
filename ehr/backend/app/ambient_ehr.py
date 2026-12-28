@@ -38,7 +38,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, charges, config, deid, drug_check, scribe, treatments
+from . import audit, auth, charges, config, deid, drug_check, physician_drafts, scribe, treatments
 from .ambient import extractors
 from .ambient.contracts import INPUT_SCHEMA_VERSIONS, Actor, EncounterContext, IdentityResolution, Segment
 from .ambient.privacy import AmbientError, ConsentError
@@ -180,8 +180,7 @@ def _latest_ai(conn, encounter_id):
 
 
 def _latest_working(conn, encounter_id):
-    return conn.execute("SELECT revision, source_draft_version, content FROM physician_drafts WHERE encounter_id = %s "
-                        "ORDER BY revision DESC LIMIT 1", (encounter_id,)).fetchone()
+    return physician_drafts._latest_rev(conn, encounter_id)
 
 
 def _load(conn, row, e) -> AmbientSession:

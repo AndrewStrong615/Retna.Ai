@@ -39,7 +39,7 @@ export function MicButton({ w, dict, phase, onStop, onStart, secs, first, plain 
 }
 
 /** `panel`: it is a part of the assistant (one microphone, one place): no button and no heading of its own, and what the chart says otherwise stands below the assistant's line. */
-export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, recSecs, helper, panel }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; onSkip?: () => void; recSecs: number; helper: Helper; panel?: boolean }) {
+export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, recSecs, helper, panel, chart }: { /** the question whether these words belong to this patient (WrongChart.tsx) */ chart: React.ReactNode; w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; onSkip?: () => void; recSecs: number; helper: Helper; panel?: boolean }) {
   const [confirm, setConfirm] = useState(false);
   const busy = phase === "processing", signing = w.sign.status === "submitting";   // what is said or typed during a signature would be in no note
   const listening = dict.status === "listening", loading = dict.status === "loading", live = listening || loading;   // the microphone is on while the model loads
@@ -59,7 +59,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
   const lost = !!w.gen.unknown;
   const words = w.transcript.trim() ? w.transcript.trim().split(/\s+/).length : 0;
   const state = <span className={"rec-state" + (TELL.includes(phase) ? "" : " sr")} role="status" aria-live="polite"><span className={"dot" + (phase === "recording" ? " live" : "")} /> <span data-testid="phase">{PHASE_TEXT[phase]}</span>{phase === "recording" && !panel && ` ${mmss(recSecs)}`}</span>;
-  const make = !w.fromRecording && anew && (words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || !!onSkip || unclear} title={unclear ? "First answer the questions under the text" : undefined} data-testid="structure">
+  const make = !w.fromRecording && anew && (words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || !!onSkip || unclear || w.whose.holds} title={w.whose.holds ? "First: is this the right chart?" : unclear ? "First answer the questions under the text" : undefined} data-testid="structure">
     {busy ? "Making the note…" : w.note ? "Make the note again" : "Make the note"}</button>;
   return (
     <section className={"dict" + (compact ? " compact" : "") + (panel ? " joined" : "") + (at === w.made ? " went" : "") + (panel && !live && !words && !dict.pending ? " slim" : "")} aria-label="Dictation" data-testid="dictation" data-phase={phase}>
@@ -67,6 +67,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
         <h2>{compact ? "Dictated" : "Dictate"}{compact && <span className="muted"> · {words} words</span>}</h2>{state}
       </div>
       <div className="dctl"><MicButton w={w} dict={dict} phase={phase} onStop={onStop} onStart={onStart} />{make}</div></>}
+      {chart}
       {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.corrections} correction{w.corrections > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
         <button className="primary" onClick={run} disabled={unclear && !dict.pending} data-testid="confirm-restructure">Replace draft</button><button onClick={() => setConfirm(false)}>Keep my draft</button></div>}
       {w.gen.status === "failed" && <div className="banner2 bad" role="alert" data-testid="gen-failed"><span><b>{lost ? "The note has not come back." : "The draft could not be made."}</b> {w.gen.error} Your dictation is kept{lost ? "" : "; nothing was saved"}.</span>
@@ -76,7 +77,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
       {!panel && <SpeechLoading dict={dict} />}
       <label htmlFor="tx" className="sr">Dictation text</label>
-      <div className={panel ? "wordrow" : undefined}><textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy} disabled={signing} onFocus={went} onChange={(e) => { went(); w.setText(e.target.value); }}
+      <div className={panel ? "wordrow" : undefined}><textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording || busy || !!w.whose.busy || w.whose.unsure} disabled={signing} onFocus={went} onChange={(e) => { went(); w.setText(e.target.value); }}
         placeholder={panel ? !live ? "Your words appear here, or type." : helper.mode === "off" ? "What you say is written here." : "What you say is written here. A question like “What was her last pressure?” is answered instead." : "Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months."} />
         {panel && <div className="wside">{state}{make}</div>}</div>
       {panel && <SpeechLoading dict={dict} />}

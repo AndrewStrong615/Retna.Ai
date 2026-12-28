@@ -14,6 +14,7 @@ import { fromNote, ofNote, todayHolds } from '../lib/assistant/note.ts';
 import { answered } from '../lib/encounter/answered.ts';
 import { reminder } from '../lib/assistant/remind.ts';
 import { alsoFiles, beside, fact, facts } from '../lib/assistant/facts.ts';
+import { wrongChart } from '../lib/assistant/wrongChart.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
 let n = 0, bad = 0; const eq = (a, b, msg) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.error(`FAILED ${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); } };
 
@@ -785,5 +786,13 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   for (const s of ['he needs a letter for the DMV', 'she needs a note for work']) eq(told(s)[0], [], 'an instruction: ' + s);
   // no wording that is answered from the record is taken for a statement
   for (const f of ['kinds', 'since', 'story', 'exam_beside']) { const all = []; const walk = (x) => typeof x === 'string' ? all.push(x) : x && typeof x === 'object' && Object.values(x).forEach(walk); walk(JSON.parse(readFileSync(new URL(`../../backend/tests/${f}_wordings.json`, import.meta.url)))); for (const s of all) eq(fact(s), null, `asked (${f}): ${s}`); }
+}
+{ // the wrong chart: whole known wordings only; the name that was said is kept, everything else stays what it was
+  for (const x of ['wrong chart', 'Wrong patient.', 'This is the wrong patient', 'I dictated this in the wrong chart', 'I dictated this into the wrong chart, sorry', 'this belongs to another patient', "I'm in the wrong chart", "This isn't the right patient",
+    'oops wrong patient', 'This is not the right chart.', 'move this to the next patient', 'I was dictating in the wrong chart', 'this was meant for another patient', 'all of this was for the other patient', 'Move this note']) eq(wrongChart(x), '', x);
+  for (const [x, who] of [['move this note to Maria Garcia', 'Maria Garcia'], ["Move this to Mrs. Garcia's chart", 'Mrs. Garcia'], ["move the words to Maria Garcia's visit", 'Maria Garcia'], ['This belongs to Maria Garcia', 'Maria Garcia'],
+    ["Move this note to Sean O'Brien.", "Sean O'Brien"], ['this note belongs in mrs. garcia’s chart', 'mrs. garcia']]) eq(wrongChart(x), who, x);
+  for (const x of ['send this to the front desk', 'put this in the plan', 'move this to the plan', 'copy this to PCP', 'Send the note to Dr. Kim', 'who is the next patient', 'wrong eye', 'the wrong patient was called', 'did I pick the wrong patient last time',
+    'this is Maria Garcia', 'Wrong chart scanned last week, please file it again', 'Move the lid to check for a foreign body', '', 'Lens clear.']) eq(wrongChart(x), null, x);
 }
 console.log(bad ? `${bad} of ${n} FAILED` : `ok: ${n} checks of the assistant's questions, answers and voice`); process.exit(bad ? 1 : 0);
