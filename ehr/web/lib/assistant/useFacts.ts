@@ -7,16 +7,21 @@ import { api, errText } from "@/lib/api";
 import { factOf, type FactRow } from "@/lib/encounter/adapter";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { unsure } from "./answer";
-import { alsoFiles, toFile, type Fact } from "./facts";
-import { VALUE } from "./press";
+import { alsoFiles, type Fact } from "./facts";
 
 type Entry = { row: FactRow; /** how it is taken off again */ path: string; body: object };
 export type Told = { id: number; visit: string; say: string; /** what the drug checks look for because of it */ reads: string[]; /** not on the lists yet */ rows: FactRow[]; /** a question or a fact ("Latex allergy"): it counts only once it is pressed */ loose: boolean;
   /** put there by the assistant, so it can take it back */ mine: boolean; /** dictated: its words in the text are the doctor's */ dictated: boolean; /** what the press entered */ entered: Entry[]; busy?: boolean; err?: string };
 const MISTAKE = "Entered by mistake at the visit assistant";
 export const listOf = (rows: FactRow[]) => (new Set(rows.map((r) => r.list)).size > 1 ? "allergy and problem lists" : rows[0]?.list === "problems" ? "problem list" : "allergy list");
-/** Where the statement stands in a text as sentences of its own, whatever case, spaces or full stop it has there. */
-const place = (text: string, say: string) => { const m = new RegExp(`(^|[.?!;:\\n]\\s*)(${say.trim().replace(/[.!]+$/, "").split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")})(?:[.!]+(?=\\s|$)|(?=\\n|$))`, "i").exec(text); return m && { at: m.index + m[1].length, end: m.index + m[0].length }; };
+/** Where the statement stands in a text as sentences of its own, whatever case, spaces or full stop it has there. Behind words that were dictated without a full stop a sentence is known by its capital letter. */
+const place = (text: string, say: string) => {
+  const it = say.trim().replace(/[.!]+$/, "").split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), end = "(?:[.!]+(?=\\s|$)|(?=\\n|$))";
+  const m = new RegExp(`(^|[.?!;:\\n]\\s*)${it}${end}`, "i").exec(text) ?? (/^[A-Z]/.test(say.trim()) ? new RegExp(`(\\s)${it}${end}`).exec(text) : null);
+  return m && { at: m.index + m[1].length, end: m.index + m[0].length };
+};
+/** All of its sentences stand there, together or not: an instruction said between them is taken to a line of its own. */
+const stands = (text: string, say: string) => !!place(text, say) || (say.match(/[^.!?]+[.!?]*/g) ?? []).every((x) => !x.trim() || !!place(text, x));
 
 export function useFacts(w: ReturnType<typeof useEncounter>, on: boolean, page: { tell: (s: string) => void; ready: (say: string, tip?: string) => void; refuse: (say: string) => void }) {
   const [all, setAll] = useState<Told[]>([]), [looking, setLooking] = useState<{ id: number; visit: string; say: string }[]>([]), ids = useRef(0);
@@ -27,7 +32,7 @@ export function useFacts(w: ReturnType<typeof useEncounter>, on: boolean, page: 
   const box = useRef({ seen: "", text: "" }), words = () => (now.current.w.transcript === box.current.seen ? box.current.text : now.current.w.transcript);
   if (w.transcript !== box.current.seen) box.current = { seen: w.transcript, text: w.transcript };
   const write = (text: string) => { const { w } = now.current; box.current = { seen: w.transcript, text }; w.setText(text); };
-  const spot = (say: string) => { const { w } = now.current; return { box: !!place(words(), say), made: !!place(w.made, say), note: !!w.note?.told?.includes(say) }; };
+  const spot = (say: string) => { const { w } = now.current; return { box: stands(words(), say), made: stands(w.made, say), note: !!w.note?.told?.includes(say) }; };
   const cut = (say: string) => { const t = words(), at = place(t, say); if (at) write((t.slice(0, at.at).trimEnd() + " " + t.slice(at.end).trimStart()).trim()); };
   /** Where every drug check reads it. False: not possible right now. */
   const put = (say: string): boolean => {
@@ -43,14 +48,14 @@ export function useFacts(w: ReturnType<typeof useEncounter>, on: boolean, page: 
       const id = ++ids.current; setLooking((a) => [...a, { id, visit, say: f.say }]);
       factOf(visit, f.say).then((l) => {
         const { w, page } = now.current; if (w.enc?.encounter_id !== visit) return;
-        const doubt = !!unsure(w.enc), rows = doubt ? [] : l.rows, there = doubt ? [] : l.there, line = { id, visit, say: f.say, reads: l.reads, rows, entered: [] };      // whose list? Its words count all the same
+        const doubt = !!unsure(w.enc) || !!f.loose, rows = doubt ? [] : l.rows, there = doubt ? [] : l.there, line = { id, visit, say: f.say, reads: l.reads, rows, entered: [] };      // whose list? Its words count all the same
         if (f.kind === "maybe") { if (rows.length) setAll((a) => [...a, { ...line, loose: true, mine: false, dictated: false }]); else if (l.counts && !there.length && !written) page.ready(f.say, "Is this new? Today’s drug checks look for it once it is added."); return; }
         if (!rows.length && there.length) return page.tell(`${there.join(". ")}. Nothing was added.`);
         if (!l.counts) return written ? undefined : f.kind === "list" ? page.refuse(f.say) : page.ready(f.say);
         const at = spot(f.say); if (written && !at.box && !at.made && !at.note) return;      // taken out of the text or corrected there in the meantime
         const had = at.made || (!w.note && (written || at.box)); if (!had && !put(f.say)) return page.ready(f.say);
         // told in the same breath, but a finding or an instruction: among the told sentences nobody files it
-        if (w.note && !had && !written) { f.also?.filter((x) => VALUE(x) || toFile(x)).forEach((x) => page.ready(x)); if (!f.also?.length && !l.rows.length && !l.there.length && alsoFiles(f.say)) page.ready(f.say, "More is said here than an allergy or a disease. This adds the words to the note."); }
+        if (w.note && !had && !written) { if (f.also?.length) page.ready(f.also.join(" "), "Said beside the fact. This adds the words to the note."); if (!f.also?.length && !l.rows.length && !l.there.length && alsoFiles(f.say)) page.ready(f.say, "More is said here than an allergy or a disease. This adds the words to the note."); }
         setAll((a) => [...a, { ...line, loose: false, mine: !had, dictated: written || at.box }]); if (there.length) page.tell(`${there.join(". ")}.`);
       }).catch(() => { const { w, page } = now.current; if (w.enc?.encounter_id !== visit || f.kind === "maybe") return; if (written) page.tell(`Not looked up, no connection: “${f.say}” It stands in your text.`); else page.ready(f.say, "Not looked up, no connection. Today’s drug checks do not know it before it is added."); }).finally(() => setLooking((a) => a.filter((x) => x.id !== id)));
     }

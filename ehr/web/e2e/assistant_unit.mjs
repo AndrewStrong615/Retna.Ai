@@ -13,7 +13,7 @@ import { scansFor } from '../lib/assistant/records.ts';
 import { fromNote, ofNote, todayHolds } from '../lib/assistant/note.ts';
 import { answered } from '../lib/encounter/answered.ts';
 import { reminder } from '../lib/assistant/remind.ts';
-import { alsoFiles, beside, fact, facts, toFile } from '../lib/assistant/facts.ts';
+import { alsoFiles, beside, fact, facts } from '../lib/assistant/facts.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
 let n = 0, bad = 0; const eq = (a, b, msg) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.error(`FAILED ${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); } };
 
@@ -771,9 +771,15 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   // while dictating nothing but questions may be left out of the text
   for (const f of ['Vision 20/40 right eye.', 'Do not dilate.', 'Macula flat.', 'Avoid timolol.']) for (const t of [`Target 18. ${f}`, `${f} Target 15 right eye.`]) eq(facts(t, alone, (s) => !!cannot(s)).plain, true, 'stands in the text: ' + t);
   for (const t of ['He is allergic to phenylephrine. Do not dilate.', 'She has asthma. Avoid timolol.']) eq(told(t), [[t], ''], 'belongs to it: ' + t);
-  eq([beside('She is allergic to penicillin. Return in 4 weeks.'), beside('Order an OCT. Return in 4 weeks.'), beside('She has asthma.')].map((x) => x && [x.told.say, x.rest]), [['She is allergic to penicillin.', 'Return in 4 weeks.'], null, null], 'counts at once beside an instruction');
-  eq(['He is allergic to sulfa, order an OCT of the macula both eyes.', 'She has asthma, switch timolol to brimonidine.', 'He is allergic to sulfa, hives.', 'She is allergic to sulfa and penicillin.'].map(alsoFiles), [true, true, false, false], 'an order in the same sentence');
-  eq(['Avoid timolol.', 'Cataract is worse left eye.', 'His wife is in the room.'].map(toFile), [true, true, false], 'somebody has to file it');
+  const order = (s) => !!instructions(s).does.length, by = (t) => { const x = beside(t, order); return x && [x.told.say, x.rest, !!x.told.loose]; };
+  eq(['She is allergic to penicillin. Return in 4 weeks.', 'Order an OCT. Return in 4 weeks.', 'She has asthma.', 'He is allergic to sulfa. Sorry, penicillin. Refill timolol.', 'He is allergic to sulfa. Hives. Return in 4 weeks.', 'His brother came along. Has asthma. Return in 4 weeks.', 'Refer to retina. His sister called. She has asthma.', 'He is allergic to sulfa. Order an OCT. Actually, cancel that.', 'Remember she is allergic to sulfa.', 'Return in 4 weeks. Cornea clear. He has asthma. No edema.'].map(by),
+    [['She is allergic to penicillin.', 'Return in 4 weeks.', false], null, ['She has asthma.', '', false], ['He is allergic to sulfa. Sorry, penicillin.', 'Refill timolol.', false], ['He is allergic to sulfa. Hives.', 'Return in 4 weeks.', false], ['His brother came along. Has asthma.', 'Return in 4 weeks.', false], ['She has asthma.', 'Refer to retina. His sister called.', true],
+      ['He is allergic to sulfa.', 'Order an OCT. Actually, cancel that.', true], ['Remember she is allergic to sulfa.', 'Remember she is allergic to sulfa.', false], ['He has asthma. No edema.', 'Return in 4 weeks. Cornea clear.', true]], 'counts at once beside an instruction, with all that may take it back');
+  eq(['He is allergic to sulfa, order an OCT of the macula both eyes.', 'She has asthma, switch timolol to brimonidine.', 'She has asthma, get an MRI', 'He has asthma so use Azopt', 'He is allergic to sulfa, hives.', 'She is allergic to sulfa and penicillin.', 'He is allergic to sulfa, since childhood.'].map(alsoFiles), [true, true, true, true, false, false, false], 'more is said in the same sentence');
+  eq(['Biopsy the lid lesion.', 'He has a corneal ulcer.', 'She should come back Friday.', 'Hypopyon.', 'SPK inferiorly.', 'No edema.', 'Hives.', 'Okay.', 'Thank you.'].map((x) => facts(`He is allergic to sulfa. ${x}`, alone).told[0].also.length), [1, 1, 1, 1, 1, 1, 0, 0, 0], 'whatever is said beside it is offered for the note');
+  eq(['Open globe left eye.', 'Open angles both eyes.', 'Check the pressure in a week.', 'Read 20/40 with glasses.', 'Tell his wife.', 'What was her last pressure?', 'When did she stop timolol'].map((x) => !!facts(`He is allergic to sulfa. ${x}`, alone).plain), [true, true, true, true, true, false, false], 'only a question may leave a dictation');
+  for (const x of ['Is Nora allergic to sulfa', 'Is Diamox ok with sulfa allergy', 'Has asthma been ruled out', 'Is asthma on the problem list', 'Is Nora on dialysis', 'Did brimonidine give her hives', 'Can timolol be used with asthma']) eq(fact(x), null, 'asked: ' + x);
+  for (const x of ['Is allergic to sulfa', 'Has asthma', 'Is on dialysis', "Can't take sulfa", 'Cannot take penicillin', 'Has a latex allergy', 'Did not tolerate brimonidine', 'Has asthma and COPD', 'Had anaphylaxis to penicillin']) eq(fact(x)?.kind, 'says', 'told: ' + x);
   eq(told('By the way, he is allergic to sulfa')[0], ['By the way, he is allergic to sulfa.'], 'word for word: its line finds it in the text again');
   for (const s of ['he needs a letter for the DMV', 'she needs a note for work']) eq(told(s)[0], [], 'an instruction: ' + s);
   // no wording that is answered from the record is taken for a statement

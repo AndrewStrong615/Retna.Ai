@@ -125,6 +125,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   // A fact about the patient is told, not asked (facts.ts)
   const statements = useFacts(w, can && mode !== "off", { tell: (s) => tell(s), ready: (say, tip) => setReady((all) => (all.some((x) => x.visit === now.current.w.enc?.encounter_id && same(x.say, say)) ? all : [...all, { say, eye: "none", id: ++ids.current, visit: now.current.w.enc.encounter_id, typed: true, ...((tip || ofAllergy(say)) && { tip: tip ?? "The drug checks read no allergy in these words, and no list is changed." }) }])),
     refuse: (say) => setAsked((a) => [...a, { id: ++ids.current, words: say, what: "free", lines: ["Not understood as one entry. Please add it at the list itself."], pressed: true }]) });
+  const orders = (s: string) => !!instructions(bare(s)).does.length;
   const tells = (text: string) => factsIn(text, (s) => !!instructions(bare(s)).does.length || heard(s, false).asks.some((q) => q.what !== "free") || !!clinicAsk(bare(s)), (s) => !!cannot(s));
   /** Takes the facts of these words. A wording that may be a question ("Latex allergy") is looked up as well. */
   const place = (told: Fact[], live: boolean) => {
@@ -313,7 +314,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     let t = words.trim(); if (!t || !now.current.can) return;
     setLeft((l) => (l?.why === "hand" ? l : null)); if (!muted.current) setNote("");      // what was said about the question before does not belong under this one; its words are in the text
     const others = ownPlans(bare(t)); if (others !== null) { if (!others) return; t = others; }
-    const by = now.current.w.enc.encounter_id && instructions(bare(t)).does.length ? beside(bare(t)) : null; if (by) { place([by.told], false); t = by.rest; }      // it counts now, the instruction waits for its press
+    const by = now.current.w.enc.encounter_id && instructions(bare(t)).does.length ? beside(bare(t), orders) : null; if (by) { place([by.told], false); t = by.rest; }      // it counts now, the instruction waits for its press
     const { does, rest, off, aside } = instructions(bare(t)); const undone = aside ? `Nothing was done with this: “${aside}”. Please tell it by itself.` : ""; if (off && !does.length) { tell([NOT_KEPT, undone].filter(Boolean).join(" ")); if (!rest) { drop(); setSheet(null); return; } }
     // on the chart or beside a phone call there is no note it could go into, and nobody must think that it was ordered
     if (does.length && !now.current.w.enc.encounter_id) { drop(); setSheet(null); setAsked((a) => [...a, { id: ++ids.current, words: does.map((d) => d.say).join(" "), what: "free", lines: [ELSEWHERE], pressed: true }]); if (!rest) return; }
@@ -336,7 +337,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const spokenAlone = (text: string, live: boolean, part: boolean): string => {
     const on = now.current.can && now.current.mode !== "off";
     const others = on ? ownPlans(text, { live }) : null; if (others !== null) { setSaid(text.trim()); if (!others) return ""; text = others; }
-    const by = on && now.current.w.enc.encounter_id && instructions(text).does.length ? beside(text) : null; if (by) { place([by.told], live); if (!live) text = by.rest; }
+    const by = on && now.current.w.enc.encounter_id && instructions(text).does.length ? beside(text, orders) : null; if (by) { place([by.told], live); if (!live) text = by.rest; }
     const { does, rest, off, aside } = on ? instructions(text) : { does: [], rest: text, off: undefined, aside: undefined };
     if (off && !aside && !does.length && !rest) { setLeft(null); setSaid(text); tell(NOT_KEPT); return ""; }
     const notes = on ? asDictated(text, live) : null; if (notes) { setLeft(null); prepare(notes, false); tell(`All of this is in your text.${notes.length ? "" : " Nothing is kept for the next visit."}`); return text; }

@@ -5,7 +5,7 @@ import { questions } from "./ask.ts";
 import { sentences } from "./press.ts";
 
 export type Kind = /** a statement */ "says" | /** "Put sulfa on the allergy list." */ "list" | /** "Latex allergy": a question or a fact, so it is looked up AND offered */ "maybe" | /** "Target 18" */ "target";
-export type Fact = { kind: Kind; say: string; /** what stands in the same words and is no fact itself: it may be a finding */ also?: string[]; eye?: "OD" | "OS" };
+export type Fact = { kind: Kind; say: string; /** what stands in the same words and is no allergy or disease: somebody may have to file it */ also?: string[]; /** it counts, but which entry it is, is not sure */ loose?: boolean; eye?: "OD" | "OS" };
 
 const P = "(?:he|she|they|(?:the |this |my |our )?(?:patient|pt)|(?:mr|mrs|ms|miss)\\.? [\\w-]+)", KIN = "(?:mother|mom|father|dad|parents?|brother|sister|son|daughter|wife|husband|spouse|partner|aunt|uncle|cousin|grandmother|grandfather|child|children|family|caregiver)";
 const VERB = "(?:is|are|was|were|isn't|aren't|wasn't|has|had|have|hasn't|hadn't|takes?|took|uses?|used|stop(?:s|ped)?|start(?:s|ed)?|gets?|got|cannot|can(?:'t| not)|could(?:n't| not)|does(?:n't| not)|did(?:n't| not)|do(?:n't| not)|won't|may|might|react(?:s|ed)|smokes?|drinks?|drives?|lives?|works?|moved|quit|ran|wants?|wanted|says?|said|told|tells|feels?|felt|den(?:y|ies|ied)|reports?|reported|complain(?:s|ed)|notic(?:es|ed)|sees?|saw|wears?|wore|forgets?|forgot|miss(?:es|ed)|needs?|prefers?|preferred|lost|fell|went|tried|tolerates?|tolerated|makes?|made|gives?|gave|causes?|caused|hurts?|burns?|burned|stings?|stung|itches|helps?|helped|died|keeps?|kept|never|only|also|still|now|no longer)";
@@ -19,7 +19,7 @@ const SAYS = [
   re("^(?!(?:any|other|no|food|drug|what|which|all|is|not)\\b)[\\w-]+(?: (?:and )?[\\w-]+)? allergic$"), re("^(?:nkd?a\\b|no known (?:drug )?allerg(?:y|ies)\\b|no (?:drug )?allergies\\b)"), re("^(?:pmh|past medical history)(?: of| is|:|,)? \\S"),
   re("^(?!(?:any|other|what|which|his|her|their|the|eye|seasonal)\\b)(?:[\\w-]+ ){1,3}allerg(?:y|ies)(?: per |[,;:(]|:| -) ?\\S"), re("^(?!(?:any|other|what|which|his|her|their|the|no|eye|drug|food|seasonal)\\b)[\\w-]+(?:, [\\w-]+)* and [\\w-]+ allergies$"), re("^no (?:[\\w-]+ ){1,4}allergy$"),
   re("^(?:(?:his|her|the) )?(?:only |drug )?allerg(?:y|ies)(?: list:| is| are| includes?) \\S"), re("^[\\w-]+ (?:is |was |became )?(?:also )?allergic to \\S"), re("^[\\w-]+(?: (?:- |\\()|: )(?:anaphylaxis|hives|rash|swelling)\\)?$"),
-  re("^(?:unable to|could(?: not|n't)|can(?:not| not|'t)|does(?: not|n't)|did(?: not|n't)) tolerate \\S"), re("^(?:(?:newly |just )?diagnosed with|new diagnosis of|started (?:on )?dialysis|on dialysis|never had|outgrew) ?\\S"), re("^(?:(?:lids?|eyes?|face|throat|lips?) )(?:swelled|swelling|swollen|closed) (?:up |shut )?(?:with|from|after) \\S"),
+  re("^(?:unable to|could(?: not|n't)|can(?:not| not|'t)|does(?: not|n't)|did(?: not|n't)) (?:tolerate|take) \\S"), re("^(?:(?:newly |just )?diagnosed with|new diagnosis of|started (?:on )?dialysis|on dialysis|never had|outgrew) ?\\S"), re("^(?:(?:lids?|eyes?|face|throat|lips?) )(?:swelled|swelling|swollen|closed) (?:up |shut )?(?:with|from|after) \\S"),
   re("^(?:denies|denied|no longer|not (?:taking|using|on|allergic)|only (?:uses|takes|using|taking)) \\S"),
   re("^[\\w-]+(?: [\\w-]+)? (?:makes|made|gives|gave|causes|caused|breaks|burns|burned|stings|stung|bothers|bothered|irritates|irritated|upsets) (?:him|her|his|them|their|an?|redness|itching|hives)\\b"),
 ];
@@ -32,18 +32,25 @@ const TARGET = [re(`^(?:please )?(?:(?:set|make|change|lower|raise|put|new) )?(?
   re(`^(?:please )?(?:(?:the|his|her|their|new) )*(?:target|goal)(?: (?:eye )?pressures?| iop)?(?: (?:is|to|of|at|are)|:|,)* ?${N}${EYES},?(?: and)? ${N}${EYES}$`),
   re(`^(?:please )?(?:set|change|lower|raise) (?:(?:the|his|her|their|a|new) )*target(?: (?:eye )?pressure| iop)?${EYES}?$`)];
 // asked, whatever follows: also without its question mark ("has she had a laser", "he is allergic to sulfa, right"), and a thing that is only named ("the drop he was allergic to")
-const ASKED = [/\?\s*$/, /^(?:and |so |ok(?:ay)? )?(?:(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n't)? (?:he|she|they|it|there|the|this|that|my|our|his|her|their|patient|pt|any\w*|we|i|you|mrs?|ms|dr)|should|would|will|may|any|what|whats|which|when|where|who|whom|whos|whose|why|how|if|whether|show|list(?!.* as an? )|open|close|find|look|search|check|compare|tell|give|pull|bring|summarize|catch|read|repeat|i (?:want|need)|we (?:want|need))\b/i,
+// "Is Nora allergic to sulfa" is asked, "Has asthma" and "Is on dialysis" are told: the same rule as _TOLD in backend/app/told_facts.py
+const ILL = "(?:asthma|copd|emphysema|chf|ckd|esrd|heart (?:block|failure)|(?:kidney|renal|liver) (?:failure|disease)|bradycardia|myasthenia(?: gravis)?|cirrhosis|chronic bronchitis|allerg(?:y|ies)|reactions?|anaphylaxis|hives|rash)";
+const TOLD = `(?:is|are|was) (?:(?:also|now|still|very|really|severely|badly|highly) )*(?:not |no longer )?(?:allergic|intolerant|sensitive|on (?:hemo|peritoneal )?dialysis)\\b|(?:has|had) (?:not|never|no) |(?:has|had) (?!(?:he|she|they|it|there|the|this|patient|pt|any\\w*|\\w+ (?:had|got|been))\\b)(?:[\\w-]+ ){0,4}${ILL}(?: stage \\d)?(?=\\s*(?:$|[.,;:(]|(?:and|to|since|from|with|after|on|when|now|too|as)\\b))|(?:does|did|do|could|can|is|has)(?: not|n't) (?:tolerate|take|use|have|had|react|allergic|on)\\b|(?:cannot|can'?t) |could (?:be|have)\\b`;
+const ASKED = [/\?\s*$/, re(`^(?:and |so |ok(?:ay)? )?(?!${TOLD}|do(?: not|n't) )(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n't| not)? \\w`), /^(?:and |so |ok(?:ay)? )?(?:should|would|will|may|any|what|whats|which|when|where|who|whom|whos|whose|why|how|if|whether|show|list(?!.* as an? )|open|close|find|look|search|check|compare|tell|give|pull|bring|summarize|catch|read|repeat|i (?:want|need)|we (?:want|need))\b/i,
   /\b(?:which(?! (?:gave|gives?|caused?|causes|made|makes)\b)|what|whats|whose|whom|how (?:many|much|often|long|old))\b/i, /\b(?:when|why|where|who|how|last)\W*$/i, /\b(?:or not|yes or no|(?:is|does|has|do|have|are|did|was)n'?t (?:he|she|they|it)|correct|huh)\W*$/i, /,\s*right\W*$|allerg.*\bright\W*$/i,
   /^(?:the |a |that |his |her )?(?:eye )?(?:drops?|drugs?|medicines?|medications?|pills?|antibiotics?) (?:that|which|he|she|they|we)\b/i];
 // Words an allergy or one of the diseases that count is told with. A sentence that holds one, in whatever wording, is looked up by the server too, so that it never ends as a mere search.
-const HINT = /al+erg|react(?:s|ed|ion)|hives|rash|anaphyl|tolerat|swell|swollen|broke out|throat|asthma|copd|emphysema|bronchitis|airway|\bheart|bradycard|sinus|\bchf|kidney|renal|dialysis|\bckd|\besrd|liver|cirrhosis|myasthenia|addison|adrenal/i;
-const OF_THEM = /^(?!(?:last|first|the|notes?|visits?|any|all|every)\b).*\b(?:he|she|hes|shes|(?:the |this |our )?(?:patient|pt))(?:'s)? \w|^(?:his|her) (?:throat|face|lips?|tongue) \w+|^(?:has|is|did(?: not|n't)|does(?: not|n't)|could(?: not|n't)|can(?: not|not|'t)|unable|reports?|states|mark|put|add|list|record) \w/i;
+const HINT = /al+erg|can(?:not| not|'?t) take|react(?:s|ed|ion)|hives|rash|anaphyl|tolerat|swell|swollen|broke out|throat|asthma|copd|emphysema|bronchitis|airway|\bheart|bradycard|sinus|\bchf|kidney|renal|dialysis|\bckd|\besrd|liver|cirrhosis|myasthenia|addison|adrenal/i;
+const OF_THEM = /^(?!(?:last|first|the|notes?|visits?|any|all|every)\b).*\b(?:he|she|hes|shes|(?:the |this |our )?(?:patient|pt))(?:'s)? \w|^(?:his|her) (?:throat|face|lips?|tongue) \w+|^(?:has|had|is|did(?: not|n't)|does(?: not|n't)|could(?: not|n't)|can(?: not|not|'t)|unable|reports?|states|mark|put|add|list|record) \w/i;
 // never a question without its mark: "That was the patient before.", "If he has asthma we cannot use timolol."
 const SAID = /^(?:(?:oh|no|wait|sorry|actually),? )*(?:(?:that|this|it|those|these|they)(?:'s| was| is| were| are)|(?:if|unless|when(?:ever)?|once|until) (?:he|she|they|it|the|his|her|we)|not sure|unsure)\b[^?]*$/i;
 const asks = (s: string) => !SAID.test(s) && ASKED.some((r) => r.test(s));
 
 const flat = (s: string) => s.replace(/\u2019/g, "'").replace(/\s+/g, " ").trim(), core = (s: string) => flat(s).replace(/^(?:(?:oh|ok(?:ay)?|by the way|also|and|fyi|so|well|(?:it )?(?:turns out|looks like|seems)(?: that)?|(?:please )?(?:document|make a note|note down|write down|don't forget|be aware)(?: that)?|careful|remember|heads up|just so you know|keep in mind(?: that)?|note that|please note(?: that)?)[,:]? )+/i, "").replace(/[\s.!]+$/, "").replace(/,? please$/i, "");
 const line = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}.`, whole = (s: string) => line(flat(s).replace(/[\s.!]+$/, ""));      // word for word, also "By the way": the line finds its sentence in the text again
+/** Surely a question to the record, and no order or finding that begins like one ("Open globe left eye.", "Check the pressure in a week."). */
+const QUESTION = /\?\s*$|^(?:and |so |ok(?:ay)? )?(?:is|are|was|were|does|do|did|has|have|had|can|could|any|what|whats|which|when|where|who|whom|whos|whose|why|how)\b/i;
+/** Beside a fact, but only to go on talking or about the fact itself: nobody has to file it. */
+const TALK = /^\W*(?:(?:ok(?:ay)?|yes|yeah|yep|no|right|good|all right|alright|thanks?|thank you|sorry|wait|never ?mind|not sure|(?:(?:bad|severe|mild|itchy|skin) )?(?:hives|rash|swelling|anaphylaxis))\W*)+$/i;
 /** One sentence. null: not surely told. */
 export function fact(sentence: string): Fact | null {
   const s = core(sentence); if (!s || /[\ue000-\uf8ff]/.test(s) || asks(flat(sentence))) return null;
@@ -68,17 +75,20 @@ export function facts(text: string, alone: (s: string) => boolean, refused: (s: 
   if ((sure || targets.length) && BACK.test(parts.at(-1)!.raw)) return { told: [], rest: words(parts.filter((p) => p.out)), said: words(parts.filter((p) => !p.out)), off: true };
   if (!sure) return { told: [...targets, ...parts.flatMap((p) => (p.known?.kind === "maybe" ? [p.known] : []))], rest: words(parts.filter((p) => p.known?.kind !== "target")), said: words(parts.filter((p) => p.known?.kind === "target")), plain: parts.some((p) => !p.out && p.known?.kind !== "target") };
   const one = parts.filter((p) => !p.out && p.known?.kind !== "target"), say = one.map((p, i) => (p.known && (i === 0 || one.length === 1) ? p.known.say : /[.!]$/.test(p.raw) ? p.raw : `${p.raw}.`)).join(" ");
-  return { told: [{ kind: one.every((p) => p.known?.kind === "list") ? "list" : "says", say, also: one.filter((p) => !p.known).map((p) => p.raw) }, ...targets], rest: words(parts.filter((p) => p.out)), said: words(parts.filter((p) => !p.out)) };
+  return { told: [{ kind: one.every((p) => p.known?.kind === "list") ? "list" : "says", say, also: one.filter((p) => !HINT.test(p.raw) && !TALK.test(p.raw)).map((p) => p.raw) }, ...targets], rest: words(parts.filter((p) => p.out)), said: words(parts.filter((p) => !p.out)), plain: parts.some((p) => p.out && !QUESTION.test(flat(p.raw)) && !(alone(p.raw) && /\s/.test(p.raw))) };
 }
-/** An allergy or a disease told beside an instruction ("She is allergic to penicillin. Return in 4 weeks."): it does not wait for the press of the instruction. Null: none, or nothing else is said. */
-export function beside(text: string): { told: Fact; rest: string } | null {
-  const parts = text.split("\n").flatMap(sentences).map((p) => ({ raw: p.raw.trim(), known: fact(p.raw) })).filter((p) => p.raw), mine = parts.filter((p) => (p.known?.kind === "says" || p.known?.kind === "list") && HINT.test(p.raw));
-  return mine.length && mine.length < parts.length ? { told: { kind: "says", say: mine.map((p) => p.known!.say).join(" ") }, rest: parts.filter((p) => !mine.includes(p)).map((p) => p.raw).join(" ") } : null;
+/** An allergy or a disease told beside an instruction ("She is allergic to penicillin. Return in 4 weeks."): it does not wait for the press of the instruction. Whatever stands around the fact and is no
+ *  instruction (`order`) goes with it, because it may take the fact back ("Sorry, penicillin."). `loose`: words said around the instruction may do so too, so nothing is offered for the list.
+ *  "Remember she is allergic to sulfa." is told, and kept for the next visit as well. Null: no fact. */
+export function beside(text: string, order: (s: string) => boolean): { told: Fact; rest: string } | null {
+  const parts = text.split("\n").flatMap(sentences).map((p) => p.raw.trim()).filter(Boolean).map((raw) => { const k = fact(raw), is = (k?.kind === "says" || k?.kind === "list") && HINT.test(raw), kept = is && REMEMBER.test(raw); return { raw, is, kept, asked: asks(flat(raw)), order: order(raw) && !kept, mine: false }; });
+  if (!parts.some((p) => p.is && !p.order)) return null;
+  for (let i = 0, begun = true; i < parts.length; i++) { const p = parts[i]; if (p.order) { begun = false; continue; } if (p.is) begun = true; p.mine = begun && !p.asked; }
+  const mine = parts.filter((p) => p.mine), dot = (s: string) => (/[.!]$/.test(s) ? s : `${s}.`);
+  return { told: { kind: "says", say: mine.map((p, i) => (i ? dot(p.raw) : whole(p.raw))).join(" "), also: mine.filter((p) => !p.is && !TALK.test(p.raw)).map((p) => p.raw), loose: parts.some((p) => !p.mine && !p.order && !p.asked) }, rest: parts.filter((p) => !p.mine || p.kept).map((p) => p.raw).join(" ") };
 }
-/** Words beside a fact that somebody has to file: an instruction, or something about an eye. */
-const FILE = /\b(?:order|refer|start|stop|switch|change|refill|return|recheck|schedule|book|continue|give|avoid|hold|prescribe|repeat|increase|decrease|call|letter|dilate|both eyes|(?:right|left) (?:eye|lids?|cornea|lens|cataract|macula|disc)|o[dsu])\b/i;
-export const toFile = (s: string) => FILE.test(s);
-/** The same in one sentence: "He is allergic to sulfa, order an OCT both eyes." */
-export const alsoFiles = (say: string) => sentences(say).some((p) => { const m = /(?:,|;| and| so| please)\s+(.*)$/i.exec(p.raw); return !!m && FILE.test(m[1]); });
+const REMEMBER = /^(?:please )?(?:remember|don't forget|keep in mind)\b/i;
+/** More than the fact stands in the same sentence: "He is allergic to sulfa, order an OCT both eyes." */
+export const alsoFiles = (say: string) => sentences(say).some((p) => { const m = /(?:,|;| and| so| please)\s+(?!(?:since|for|about|last|it|which|that|as|when|he gets|she gets|with|years?|or)\b)(\S+ \S.*)$/i.exec(p.raw); return !!m && !HINT.test(m[1]) && !TALK.test(m[1]); });
 /** Is this statement about an allergy? Then the page says that the drug checks read none in it. */
 export const ofAllergy = (s: string) => /al+erg|intoleran|anaphyl|tolerate|react(?:s|ed|ion)/i.test(s);

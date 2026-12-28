@@ -371,6 +371,78 @@
    [
     "Lidocaine"
    ]
+  ],
+  [
+   "New allergy, Tobramycin.",
+   [
+    "Tobramycin"
+   ]
+  ],
+  [
+   "New allergy, Simbrinza.",
+   [
+    "Simbrinza"
+   ]
+  ],
+  [
+   "New allergy, Iopidine.",
+   [
+    "Iopidine"
+   ]
+  ],
+  [
+   "New allergy, Atropine.",
+   [
+    "Atropine"
+   ]
+  ],
+  [
+   "New allergy, Vigamox.",
+   [
+    "Vigamox"
+   ]
+  ],
+  [
+   "New allergy, Polytrim.",
+   [
+    "Polytrim"
+   ]
+  ],
+  [
+   "New allergy, Phenylephrine.",
+   [
+    "Phenylephrine"
+   ]
+  ],
+  [
+   "New allergy, Ibuprofen.",
+   [
+    "Ibuprofen"
+   ]
+  ],
+  [
+   "Allergy: tobramycin",
+   [
+    "Tobramycin"
+   ]
+  ],
+  [
+   "Add an allergy: atropine",
+   [
+    "Atropine"
+   ]
+  ],
+  [
+   "Has asthma",
+   [
+    "Asthma"
+   ]
+  ],
+  [
+   "Is allergic to sulfa",
+   [
+    "Sulfa"
+   ]
   ]
  ],
  "no_rows": [
@@ -429,7 +501,21 @@
   "allergy: Pazeo",
   "He has a new allergy, Zyrtec",
   "He reports she is allergic to latex",
-  "Allergic to sulfa and penicillin, hives"
+  "Allergic to sulfa and penicillin, hives",
+  "Is Nora allergic to sulfa",
+  "Is timolol safe with asthma",
+  "Has asthma been ruled out",
+  "Is asthma on the problem list",
+  "Is Nora on dialysis",
+  "Allergies: penicillin, sulfa (both rash)",
+  "His brother came along. Has asthma.",
+  "She has asthma. As a child only.",
+  "New allergy, Lotemax.",
+  "New allergy, ketotifen.",
+  "New allergy, Restasis.",
+  "New allergy, prednisolone.",
+  "Can't take sulfa",
+  "Discussed possible reactions to brimonidine."
  ],
  "counts": [
   "she broke out in hives after Keflex",
@@ -443,7 +529,12 @@
   "He had reactions to sulfa before",
   "He is allergic to sulfa, order an OCT of the macula both eyes",
   "Allergic to sulfa, hives",
-  "Reports asthma"
+  "Reports asthma",
+  "Can't take sulfa",
+  "Has asthma since childhood",
+  "Had anaphylaxis to penicillin",
+  "New allergy, gentamicin.",
+  "He had reactions to timolol."
  ],
  "reads": [
   [
@@ -486,6 +577,81 @@
   ],
   [
    "Allergies: none. Sulfa.",
+   []
+  ],
+  [
+   "Allergies: sulfa; brimonidine",
+   [
+    "sulfa",
+    "brimonidine"
+   ]
+  ],
+  [
+   "Allergies: sulfa; Alphagan; latex",
+   [
+    "sulfa",
+    "alphagan",
+    "latex"
+   ]
+  ],
+  [
+   "Allergies: Sulfa (hives). Brimonidine (red eyes).",
+   [
+    "sulfa",
+    "brimonidine"
+   ]
+  ],
+  [
+   "Allergic to penicillin. Doxycycline. Recheck in one week.",
+   [
+    "penicillin"
+   ]
+  ],
+  [
+   "Allergic to latex. Betadine. Eylea right eye.",
+   [
+    "latex"
+   ]
+  ],
+  [
+   "Allergic to nothing. Aspirin.",
+   []
+  ],
+  [
+   "Not allergic to sulfa. Penicillin, anaphylaxis.",
+   [
+    "penicillin"
+   ]
+  ],
+  [
+   "She is allergic to sulfa as well as latex.",
+   [
+    "sulfa",
+    "latex"
+   ]
+  ],
+  [
+   "Counseled on reactions to latanoprost.",
+   []
+  ],
+  [
+   "Her face swelled on prednisone.",
+   []
+  ],
+  [
+   "Her face swelled after Keflex was stopped.",
+   []
+  ],
+  [
+   "Is Diamox ok with sulfa allergy",
+   []
+  ],
+  [
+   "Is Nora on dialysis",
+   []
+  ],
+  [
+   "Has asthma been ruled out",
    []
   ]
  ]

@@ -64,8 +64,11 @@ _PROBLEM = [re.compile(p, I) for p in (
 _DIALYSIS = re.compile(rf"{_IS}{_MORE}on (?:hemo|peritoneal )?dialysis", I)
 
 
-_HIM = r"(?:he|she|they|it|there|the|this|that|my|our|his|her|their|patient|pt|any\w*|mr|mrs|ms)"
-_ASKS = re.compile(rf"\W*(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n'?t)? {_HIM}\b|\W*(?:should|would|will|any|what|which|when|where|who|whose|why|how|if|whether)\b|.*\?\s*$"
+# "Is Nora allergic to sulfa" is asked, "Has asthma" and "Is on dialysis" are told: behind the verb stands what the patient has, and nothing goes on behind it. The same rule: facts.ts, TOLD.
+_ILL = r"(?:asthma|copd|emphysema|chf|ckd|esrd|heart (?:block|failure)|(?:kidney|renal|liver) (?:failure|disease)|bradycardia|myasthenia(?: gravis)?|cirrhosis|chronic bronchitis|allerg(?:y|ies)|reactions?|anaphylaxis|hives|rash)"
+_TOLD = (rf"(?:is|are|was) {_MORE}(?:not |no longer )?(?:allergic|intolerant|sensitive|on (?:hemo|peritoneal )?dialysis)\b|(?:has|had) (?:not|never|no) |(?:has|had) (?!(?:he|she|they|it|there|the|this|patient|pt|any\w*|\w+ (?:had|got|been))\b)(?:[\w-]+ ){{0,4}}{_ILL}(?: stage \d)?(?=\s*(?:$|[.,;:(]|(?:and|to|since|from|with|after|on|when|now|too|as)\b))"
+         r"|(?:does|did|do|could|can|is|has)(?: not|n'?t) (?:tolerate|take|use|have|had|react|allergic|on)\b|(?:cannot|can'?t) |could (?:be|have)\b")
+_ASKS = re.compile(rf"\W*(?!{_TOLD}|do(?: not|n'?t) )(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n'?t| not)? \w|\W*(?:should|would|will|any|what|which|when|where|who|whose|why|how|if|whether)\b|.*\?\s*$"
                    r"|.*\b(?:or not|yes or no|(?:is|does|has|do|have|are)n'?t (?:he|she|they|it)|correct|huh|right)\W*$", I | re.S)      # "..., isn't he"
 _SENTENCES = re.compile(r"(?<=[.!;])\s+|\n+")
 
@@ -99,6 +102,8 @@ def _substances(what: str) -> list[str] | None:
 
 def _reaction(words: str, bad: bool) -> str | None:
     """What it did, in the words said: "it gave him red eyes" = "red eyes". None: a word nobody knows, or it may be what is wrong today ("allergic to sulfa, he has red eyes")."""
+    if re.match(r"\W*(?:both|all|each)\b(?! (?:eyes|lids|eyelids))", words, I):      # "penicillin, sulfa (both rash)"
+        return None
     did = bad or _DID.match(words)
     w = re.sub(r"[,;:()\-\u2013](?!johnson)", " ", words.lower()).split()
     if not w or any(x not in _SIGNS and x not in _REST and x not in _LEAD for x in w) or not any(x in (_SIGNS if did else _BODY) for x in w) and not (did and {"upset", "stomach"} <= set(w)) or not did and any(x in _OF_THE_EYE for x in w):
@@ -189,7 +194,7 @@ def _is_there(r: dict, chart: dict) -> bool:
     same = lambda a, b: re.search(rf"(?<![\w-]){re.escape((a or '').lower())}(?![\w-])", (b or "").lower())      # noqa: E731
     if r["list"] == "problems":
         said = "He is on dialysis." if r["description"] == "On dialysis" else f"He has {r['description']}."
-        return any(p.get("status", "active") == "active" and same(r["description"], p["description"]) and not re.search(r"\b(?:no|not|without|den\w+|family|mother|father|rule[ds]?|r/o|possible|suspected|risk|resolved|childhood)\b", p["description"], I)
+        return any(p.get("status", "active") == "active" and same(r["description"], p["description"]) and not re.search(rf"\b(?:no|not|without|den\w+|family|mother|father|risk)\b[^,;]*{re.escape(r['description'])}|\b(?:ruled? out|r/o|possible|suspected|resolved|childhood|unlikely|not (?:confirmed|present|found))\b|: ?(?:no|none|denied)\b", p["description"], I)
                    and not risks.not_on_chart({"allergies": [], "problems": [p], "next_time": []}, said)[1] for p in chart["problems"])
     return any((r["substance"].lower() == a["substance"].strip().lower() or [r["substance"]] == _substances(a["substance"]))
                and (not r["reaction"] or same(r["reaction"], a.get("reaction")) and not re.search(r"\b(?:no|not|never|without|den\w+)\b", a["reaction"], I)) for a in chart["allergies"])

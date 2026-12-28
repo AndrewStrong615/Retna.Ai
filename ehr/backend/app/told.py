@@ -665,7 +665,8 @@ def again(text: str, told: list[str], transcript: str, drafted: dict, working: d
     said since then still comes after them, and may change them. A new draft replaces what was corrected by hand, as it does for dictated words; only a sentence
     of which nothing stands any more stays out: it was taken out. A row of the doctor's own plan comes back only as it was filed: one that was changed or taken out does not."""
     c = working or drafted
-    spoken = lambda s, words: f" {' '.join(sr.words(s))} " in f" {' '.join(sr.words(words or ''))} "      # noqa: E731
+    parts = lambda t: [sr.words(x) for x in re.split(r"(?<=[.!?;])\s+|\n+", t or "") if x.strip()]      # noqa: E731
+    spoken = lambda s, words: all(x in parts(words) for x in parts(s))      # noqa: E731  whole sentences: "Her sister has asthma." does not hold "Has asthma."
     orders, meds = [scribe.Order(**o) for o in c.get("orders") or []], [scribe.MedDraft(**m) for m in c.get("medications") or []]
     def stands(s: str) -> bool:
         if not (found := _rows(s)):

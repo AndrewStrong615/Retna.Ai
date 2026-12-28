@@ -5,7 +5,7 @@ import pathlib
 
 import pytest
 
-from app import main, told as told_mod, told_facts  # noqa: F401   (main first: it imports the rest in the right order)
+from app import main, said_risks, told as told_mod, told_facts  # noqa: F401   (main first: it imports the rest in the right order)
 from tests.review_util import sign_confirming
 from tests.test_integrity import h, owner_rows, sign  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
@@ -56,12 +56,30 @@ def test_an_entry_that_does_not_say_it_of_this_patient_is_not_there_already(entr
     assert labels("He is allergic to sulfa, hives.", {**EMPTY, "allergies": [{"substance": "sulfa", "reaction": "rash, no hives"}]}) == ["Sulfa (hives)"]
 
 
+@pytest.mark.parametrize("entry", ["Asthma, not well controlled", "Mild persistent asthma without exacerbation", "Asthma"])
+def test_an_entry_with_more_words_is_there_already(entry):
+    got = told_facts.look("He has asthma.", {**EMPTY, "problems": [{"description": entry, "code": None, "eye": "NA", "status": "active", "problem_id": 1}]})
+    assert not got["rows"] and got["there"]
+
+
+def test_only_what_treats_an_allergy_is_no_culprit():
+    """New allergy, X: every drug we know is the culprit, except those given for an allergy. A new name of such a drug belongs into said_risks._TREATS."""
+    from app import cds
+    gone = said_risks.KNOWN - said_risks.CULPRITS
+    assert {"prednisolone", "lotemax", "pataday", "ketotifen", "restasis", "lumify", "benadryl", "zyrtec", "steroid"} <= gone
+    assert not gone & {"sulfa", "penicillin", "latex", "brimonidine", "timolol", "dorzolamide", "tobramycin", "neomycin", "atropine", "aspirin", "ibuprofen", "povidone", "fluorescein"}
+    steroids = {n for n, found in cds.NAMES.items() if any("corticosteroid" in cds.DRUGS[x].families for x in ([found] if isinstance(found, str) else found))}
+    assert len(steroids) > 30 and not steroids & said_risks.CULPRITS
+
+
 def test_a_note_made_anew_follows_the_text_it_was_made_from():
     fact, base, new = "He is allergic to sulfa.", "Cornea clear both eyes. Plan: observe.", {"orders": [], "medications": [], "findings": {}}
     text, told = told_mod.again(base, [], base, {**new, "told": []}, {**new, "told": [fact]})
     assert fact in text and told == [fact]                                                                  # it was told behind the note: it is put back
     for now in (base, text.replace("allergic", "not allergic"), text.replace("sulfa", "penicillin")):      # taken out or corrected in the text since: it is over
         assert told_mod.again(now, [], text, {**new, "told": [fact]}, {**new, "told": [fact]}) == (now, [])
+    hers = base + " Her sister has asthma."                                                                # a relative's sentence does not hold it
+    assert told_mod.again(hers, [], hers, {**new, "told": []}, {**new, "told": ["Has asthma."]})[1] == ["Has asthma."]
 
 
 def body(note, **more):
