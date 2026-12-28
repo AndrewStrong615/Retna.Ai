@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
+from app import additions, ask_all, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -465,6 +465,19 @@ def _alerts(conn, visit, body, user):
     return {"alerts": found + drug_check.on_the_list(v, v["encounter"]["dob"], v["encounter"]["date_of_service"]), "rules_version": cds.RULES_VERSION}
 
 
+def _ask_all(conn, asked, u) -> dict:
+    rows, day = conn.v["all"], dt.date.fromisoformat
+    for name in ("iops", "seen", "visits", "ahead", "boxes", "billed"):
+        rows[name] = [{**x, "on": day(x["on"])} for x in rows[name]]
+    rows["iops"] = [{**x, "at": dt.datetime.fromisoformat(x["at"])} for x in rows["iops"]]
+    rows["tasks"] = [{**x, "made": day(x["made"])} for x in rows["tasks"]]
+    blank = {"kind": "boxes", "dilated": False, "boxes": None}
+    rows["tests"] = [{**blank, "patient_id": x["patient_id"], "on": x["on"], "dilated": bool(x["findings"].get("dilation_time")), "boxes": [x["findings"].get(f"{b}_{s}") for b in ask_all.watching.BEHIND for s in ("od", "os")]} for x in rows.pop("boxes")]
+    rows["tests"] += [{**blank, "patient_id": x["patient_id"], "on": x["on"], "kind": ask_all.watching.CODES[c[:5]]} for x in rows.pop("billed") for c in x["codes"] if c[:5] in ask_all.watching.CODES]
+    out = ask_all.answer(asked, lambda name, **_: rows[name], u["sub"], db.today(conn))
+    return {**out, "rows": [{k: v for k, v in r.items() if k != "read"} for r in out["rows"]]}
+
+
 CALLS = {
     "process": (main.Dictation, lambda conn, e, b, u: main.process(e, b, False, u, conn)),
     "preview": (main.Dictation, lambda conn, e, b, u: main.process(e, b, True, u, conn)),
@@ -485,6 +498,7 @@ CALLS = {
     "rename-plan": (dict, lambda conn, e, b, u: own_plans.rename_plan(b["plan_id"], own_plans.Name(name=b["name"]), u, conn)),
     "remove-plan": (dict, lambda conn, e, b, u: own_plans.remove_plan(b["plan_id"], u, conn)),
     "recap": (dict, lambda conn, e, b, u: recap.recap(e, u, conn)),
+    "ask-all": (ask_all.Ask, lambda conn, e, b, u: _ask_all(conn, b, u)),      # a question about all patients: the demo's rows instead of the database's
     "look-up": (look_up.Ask, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"]}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
     "over-time": (dict, lambda conn, e, b, u: over_time.build(conn.v["chart"], db.today(conn))),
     "stop-med": (dict, _stop),

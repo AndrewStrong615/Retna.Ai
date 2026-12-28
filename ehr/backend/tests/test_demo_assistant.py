@@ -21,6 +21,9 @@ SAYS = ["", "Glaucoma follow-up. No known allergies. Last pressure was 22 right 
 
 ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", "how many injections left eye", "glaucoma", "pressure on timolol", "when is her next appointment", "did she miss an appointment", "what happened last year", "side effects", "does she smoke", "visual feild in the right eye", "what is she taking for glaucoma", "right pressure last 3 visits", "how many injections in the last year", "is she booked in January", "is she on timolol for her glaucoma", "what was the pressure before the last injection", "vision since the first injection", "was the pressure ever above 20", "can she take Diamox?", "is timolol ok for her left eye?", "can she have Iluvien?", "which pressure drops are left?", "how far apart were the injections", "highest pressure since the laser", "catch me up", "what is still open?", "how old is she?", "who saw her last?", "is she insured?", "does she need an interpreter?", "what changed since the last visit?", "what happened since the last injection", "what changed since I last saw her", "what happened last year?", "summarize the last three visits", "everything about the left eye", "when is she due for a visual field?", "did she call?", "did we order anything last time?", "what drops has she failed?", "can I dilate her?", "when was her last dilated exam?", "has she ever had an OCT?", "what is her glasses prescription?", "what is her phone number?", "how long since the surgery?", "what did she complain about last time?", "when was the last refill?", "what did we bill last time?", "did the letter go out?", "did we do what I planned?", "is she phakic?", "did the cup change?", "does she miss appointments?"]
 
+ASK_ALL = ["problem=glaucoma", "problem=glaucoma&target=true", "problem=diabetes&untested=dilated&when=1 year", "untested=field&when=this year", "drug=latanoprost", "drug=beta blocker&unbooked=true", "drug=eylea", "allergy=sulfa", "above=20", "above=20&when=1 year", "given=injection&when=1 year",
+           "given=injection&when=this year&count=true", "given=laser&when=3 years", "seen=true&when=last month&count=true", "seen=true&when=this year", "away=true&when=8 weeks", "away=true&unbooked=true", "unbooked=true", "referrals=true", "planned=cataract", "planned=surgery"]
+
 
 class Charts:
     """Rows as the demo keeps them, put into the demo's store and into Postgres."""
@@ -48,6 +51,7 @@ class Charts:
         for p in db["patients"]:      # the server's own demo clinic has an Ada Synthetic as well: a second chart of one person says less
             p["last_name"] = "Q" + "".join(chr(97 + int(c, 16)) for c in uuid.uuid4().hex[:12])
         ok(self.demo("store", "PUT", "", db))
+        self.ids = {p["patient_id"] for p in db["patients"]}
         with psycopg.connect(self.env["owner"]) as conn:
             conn.execute("SET session_replication_role = replica")
             for p in db["patients"]:
@@ -76,6 +80,15 @@ class Charts:
         found = differences(*(plain(json.loads(json.dumps(x).replace("Dr. Demo Provider", "Demo Provider"))) for x in (real, demo)))      # the made-up doctor has a title in the demo
         assert not found, "\n".join([name, path, *found])
         return real[1]
+
+
+    def same_people(self, name, q):
+        """A question about all patients: each side has others as well, so the patients both have are compared, and how it was counted."""
+        real, demo = (ok(a("provider", "GET", f"/ask-all?{q}")) for a in (self.real, self.demo))
+        real, demo = ({"how": x["how"], "rows": [r for r in x["rows"] if r["patient_id"] in self.ids]} for x in (real, demo))
+        found = differences(*(plain(json.loads(json.dumps(x).replace("Dr. Demo Provider", "Demo Provider"))) for x in (real, demo)))
+        assert not found, "\n".join([name, q, *found])
+        return real["rows"]
 
 
 @pytest.fixture(scope="module")
@@ -116,6 +129,9 @@ def test_the_demos_own_patients(charts):
             story = found["catch me up"]["story"]
             assert any("timolol" in e["text"] and "burning" in e["text"] for e in story["eyes"][0]["events"]) and any("missed" in x for x in story["visits"]) and story["eyes"][0]["measured"], story
         told[who] = [x["text"] for x in lines], [[f["about"] for f in x] for x in facts]
+    # a question about all patients: the whole clinic of the demo, row by row
+    named = {q: len(charts.same_people("all", q)) for q in ASK_ALL}
+    assert named["problem=glaucoma"] > 1 and named["drug=latanoprost"] > 1 and named["seen=true&when=this year"] + named["away=true&when=8 weeks"] > 1, named
     lines, facts = told["Nora"]      # the patient made for it: what a visitor is told to try has to work
     assert lines[0].startswith("Pressure 28, was 16 on ") and "prednisolone acetate 1% (steroid) added to the list" in lines[0] and lines[1].startswith("Appointment missed")
     assert any("hydroxychloroquine 200 mg on the medication list at least since" in x and "no OCT of the macula or visual field" in x for x in lines), lines
@@ -289,6 +305,8 @@ def test_random_charts(charts, first):
         for say in SAYS:
             kinds |= {f["about"].split(",")[-1] for f in charts.same(f"{name}: {say[:30]}", "POST", f"/encounters/{e}/listen", {"transcript": say})["facts"]}
         charts.same(f"{name}: over time", "GET", f"/encounters/{e}/over-time")
+        for q in ASK_ALL:
+            charts.same_people(name, q)
         for q in ASKS:
             charts.same(f"{name}: {q}", "POST", f"/encounters/{e}/look-up", {"question": q})
         # once there is a note, it is what counts (both have one, the same)

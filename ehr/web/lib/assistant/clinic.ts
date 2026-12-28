@@ -1,15 +1,17 @@
 // "Who is next?", "Which patients missed their injection?": a question about the doctor's own day, answered from the lists the EHR already has (Today, Tasks, the schedule, the calls),
-// never from the record of the patient on the screen. Pure: no page, no server of its own (`get` is api() on the page and a made-up clinic in e2e/ask_clinic_unit.mjs).
+// never from the record of the patient on the screen. Pure: no page (`get` is api() on the page and a made-up clinic in e2e/ask_clinic_unit.mjs).
+//   A question about ALL patients ("who is above target?") is read by allPatients.ts and counted by the server; the rest stands on lists the page has anyway.
 //   clinicAsk(words)  = which list is meant. Whole known wordings only; null = this is about one patient, and is answered as before.
 //   askClinic(ask, …) = the answer: `line` counts and names nobody, because the patient in the chair can see the screen; the names stand in `rows`, which the page shows after a press.
 // It counts and lists rows. It never says who is worst, what a doctor should do first, or that something is due by a rule of its own.
+import { allAsk, type AllAsk } from "./allPatients.ts";
 import { closedDay, GONE, notFilled, places, plusDays, taken, visitMinutes, type Hours } from "../hours.ts";
 import { byPatient } from "../late.ts";
 import { clock, dateWords, span } from "../time.ts";
 import { nextUrgent, say, waitsFirst } from "../urgent.ts";
 
-export type Kind = "next" | "waiting" | "dilated" | "today" | "urgent" | "unsigned" | "calls" | "unread" | "overdue" | "returns" | "injections" | "missed" | "tasks" | "free" | "day" | "seen" | "page" | "none";
-export type ClinicAsk = { kind: Kind; day?: string; edge?: "first" | "last"; part?: "morning" | "afternoon"; go?: boolean; page?: string };
+export type Kind = "next" | "waiting" | "dilated" | "today" | "urgent" | "unsigned" | "calls" | "unread" | "overdue" | "returns" | "injections" | "missed" | "tasks" | "free" | "day" | "seen" | "page" | "all" | "none";
+export type ClinicAsk = { kind: Kind; day?: string; edge?: "first" | "last"; part?: "morning" | "afternoon"; go?: boolean; page?: string; all?: AllAsk };
 export type Row = { key: string; when?: string; name?: string; text: string; tag?: string; href: string; urgent?: boolean };
 /** go: where "next patient" leads; by: a typed "next patient" goes there at once (never to another doctor's patient). to: the page this list stands on. other: about another day than today. */
 export type Clinic = { kind: Kind; line: string; notes: string[]; rows: Row[]; at: number; go?: string; by?: boolean; to?: [string, string]; other?: boolean };
@@ -80,6 +82,9 @@ const HERS = [/^(?:what|which|how many) (?:open )?tasks are (?:open|left|there)$
 // Said of the clinic or of more than one patient, but no list of ours: said so in one line, because one patient's record would give an answer about the wrong thing.
 const ONE = /\b(?:she|he|her|him|his|hers|they|their|them|family|mother|father|mom|dad|brother|sister|daughter|son|wife|husband|relatives?|parents?|aunt|uncle|grand\w+|next of kin|(?:left|right) handed|contact|(?:this|the) patient(?!s? (?:who|with|that|i|from|before|after)\b))\b/;
 const MANY = [
+  // conditions that nobody asks about one person: "who is on two drops?", "patients with a cup over 0.8", "who needs a laser?"
+  /^(?:my |the |all |list |other |any )*(?:patients|people) (?:with|without|who|whose|that|on|not|above|below|over|under|allergic|taking|using|in|from|i)\b/, /^(?:my |the )?(?:oldest|youngest|sickest|worst) patients?$/, /^who are (?:all )?my\b/, /^whose (?:last )?(?:pressures?|iops?|vision) (?:is|are|was|were|went)\b/,
+  /^(?:who|any(?:body|one)|(?:is|are|has|have|does) any(?:body|one))(?: all| else)? (?:(?:is|are|was|were|has|have|had|been|does|do|still|not|currently|now) )*(?:on|off|taking|takes?|using|uses?|allergic|above|below|over|under|due|overdue|scheduled|booked|pregnant|diabetic|lost|stopped|owes?|got|gets?|received|dilated|(?:back|seen|come(?: back)?|here) (?:since|in|for)|should (?:come|be|have|get)|(?:an? |no |any |their |high |low )*(?:injections?|shots?|lasers?|surger(?:y|ies)|operations?|visual fields?|octs?|dilat\w+|pressures?|iops?|vision|appointments?|insurance|medicare|medicaid|allerg(?:y|ies)|referrals?|reports?)|needs? (?:an? |another |to (?:be|come|have|get) )?(?:injections?|shots?|lasers?|surger(?:y|ies)|operations?|visual fields?|octs?|dilat\w+|exams?|appointments?|follow ups?|seen|back|booked|called|refills?))\b/,
   /\b(?:which|what|how many|any|all|all of|of|my|other|more|todays|those|many) (?:my |the |of |other |of my )?patients\b(?! (?:chart|record|name|age|chief|plan|exam|history|eyes?|vision|pressure|last|next|allerg\w+|med\w+|drops?|scans?|octs?|problems?|treatments?|visits?|pressures?|records?)\b)/, /^(?:who|which) (?:was|is|were|had) (?:the|that|my) (?:\w+ )?patient\b/, /^(?:who|which|what) (?:was|is) (?:the|that) (?:one|lady|man|woman|guy|person) (?:with|who|from|that)\b/, /\b(?:the|that|a|another) patient (?:who|with|that|from|i saw|before|after|last week|yesterday)\b/,
   /\b(?:my|todays|tomorrows) (?:list|schedule|clinic|calendar|worklist|waiting room|patients|inbox|tasks|day)\b/, /\bin the waiting room\b/, /^(?:who|any(?:body|one)|(?:which|how many|what|any) (?:patients|people)|every(?:body|one))\b.*\bin the clinic\b/, /^(?:how many|which|what|all(?: of)? my|my|list my|any) (?!(?:other|more|is|are|was|were|do|does|did|has|have|can|the|this|my) )\w+(?: (?!the |this )\w+)? patients\b/, /^which (?:patient|one of my patients)\b(?! (?:is|was) (?:this|that|it|she|he)\b)/, /^who (?:is|else is) (?:the )?(?:next|waiting|dilated|here|urgent|ready|first|left|late|overdue|due|booked|scheduled|sick|sickest|coming|last)(?: (?:today|tomorrow|now|yet|already|left|here|in|up|first|next|for (?:me|today|surgery|laser|injections?)|this (?:morning|afternoon|week)|next week|in the (?:clinic|waiting room)))*$/, /^who (?:called|cancelled|no showed|missed)\b.*\b(?:today|yesterday|this (?:morning|afternoon|week)|last week)$/, /^who (?:has|have|had|needs|gets|is|was) (?:the |my )?(?:highest|lowest|worst|most|best|sickest|oldest|youngest)\b/, /^who (?:needs?|has|have|gets?|comes|came|will|is coming|did not|do i|did i|am i|have i)\b.*\b(?:today|tomorrow|yesterday|this (?:morning|afternoon|week)|(?:last|next) week)$/, /^who (?:am i|do i|did i|have i|should i) (?:see|seen|seeing|call|inject|operate on)$/,
   /\b(?:any(?:body|one)|some(?:body|one)|every(?:body|one)) (?:else )?(?:is |has |have )?(?:waiting|urgent|dilated|next|ready|late|overdue|booked|(?:call(?:ed)?|cancel(?:led)?|no show(?:ed)?)(?: in| me| us)?)(?: today| now| yet| this (?:morning|afternoon))?$/, /^(?:how many|which|what) (?:(?:injections?|lasers?|surger(?:y|ies)|operations?|visits?|procedures?|appointments?) (?:do i have|have i|did i|am i|do we have|did we (?:do|have))|(?:patients?|people) (?:do i have|have i|did i|am i|do we have|did we (?:do|have)|are there|are booked|are scheduled))\b.*\b(?:today|tomorrow|yesterday|(?:this|last|next) week)$/,
@@ -104,7 +109,9 @@ export function clinicAsk(words: string, alone = false): ClinicAsk | null {
     if (is.kind === "page") return { ...is, ...(!/^(?:show|the) /.test(t) && { go: true }) };      // "show" and "the schedule" may mean something of the patient's: shown with its button, never gone to
     return { ...is, ...(is.page === "last" && { page: undefined }), ...(day && { day }), ...(edge && { edge }), ...(part && { part }) };
   }
-  return !ONE.test(s) && MANY.some((x) => x.test(s)) ? { kind: "none" } : null;
+  const every = allAsk(s, alone) ?? allAsk(whole, alone); if (every) return { kind: "all", all: every };
+  // "their" are the patients that are spoken of, not somebody's family
+  return (!ONE.test(s) || (/\b(?:patients|people)\b/.test(s) && !ONE.test(s.replace(/\b(?:they|their|them)\b/g, "")))) && MANY.some((x) => x.test(s)) ? { kind: "none" } : null;
 }
 
 // ---------- the answer ----------
@@ -127,7 +134,7 @@ export function daysOf(said: string, today: string): string[] {
   return [];
 }
 
-export const CAN = "who is next, waiting or dilated, how many are left, what is not signed, not read or overdue, who called, missed injections, free times, or the list of another day";
+export const CAN = "who is next, waiting or dilated, how many are left, what is not signed, not read or overdue, who called, missed injections, free times, the list of another day, or about all your patients: who is above target, on a drug, not booked, not seen or tested for a year";
 const NAME = (x: any) => `${x.last_name}, ${x.first_name}`;
 const signed = (e: any) => e.status === "signed" || e.status === "billed", open = (e: any) => !signed(e) && !e.left_unseen;
 /** Next as the page beside it says: on Today by how long they are ready, everywhere else by check-in, as the sidebar and the button after signing do. */
@@ -156,7 +163,7 @@ type Get = (path: string) => Promise<any>;
 export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise<Clinic> {
   const now = where.now ?? Date.now(), me = where.me, at = now, kind = ask.kind;
   // "today" is the clinic's day, not this computer's; the lists that need no day do not wait for it
-  const hours: Hours | null = ["none", "page", "next", "waiting", "dilated", "tasks"].includes(kind) ? null : await get("/clinic/hours"), ymd = (d: Date) => dayIn(d, hours?.time_zone), today = ymd(new Date(now));
+  const hours: Hours | null = ["none", "page", "all", "next", "waiting", "dilated", "tasks"].includes(kind) ? null : await get("/clinic/hours"), ymd = (d: Date) => dayIn(d, hours?.time_zone), today = ymd(new Date(now));
   const mins = (s?: string | null) => (s ? Math.max(0, Math.round((now - new Date(s).getTime()) / 6e4)) : 0), mine = (x: any) => x.provider_id === me;
   const out = (line: string, rows: Row[] = [], notes: (string | false | null | undefined | 0)[] = [], more: Partial<Clinic> = {}): Clinic => ({ kind, line, rows, other: kind === "free" || (kind === "day" && (ask.day ?? "today") !== "today"), notes: notes.filter((x): x is string => !!x), at, ...more });
   const whose = (x: any) => (mine(x) ? undefined : x.provider ?? "another doctor");
@@ -172,6 +179,10 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
   const NOT_HERE = "The patient on the screen is not counted.";
 
   if (kind === "none") return out(`I found no list of the clinic for this question. Ask ${CAN}.`);
+  if (kind === "all") {      // counted by the server over every chart (backend/app/ask_all.py): the page adds nothing of its own
+    const a: { line: string; how: string[]; notes: string[]; rows: { patient_id: string; name: string; text: string; tag: string | null }[] } = await get(`/ask-all?${new URLSearchParams(Object.entries(ask.all!).map(([k, v]) => [k, String(v)]))}`);
+    return out(a.line, a.rows.map((r): Row => ({ key: r.patient_id, name: r.name, text: r.text, tag: r.tag ?? undefined, href: `/patient?id=${r.patient_id}` })), [`Counted: ${a.how.join("; and ")}.`, ...a.notes, ask.all!.count ? null : "Yours are patients with a visit that you have signed."], { other: true });
+  }
   if (kind === "page") return out(`${{ "/schedule": "The schedule", "/tasks": "Your tasks", "/worklist": "Today’s list", "/patients": "The patient search" }[ask.page!]} is a page of its own.`, [], [], { go: ask.page, by: true });
 
   if (kind === "next" || kind === "waiting") {

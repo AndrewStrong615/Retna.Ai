@@ -17,7 +17,7 @@ from fastapi import Depends, Query
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import audit, auth, cds, db, join_charts, main, treatments, watching
+from . import audit, auth, cds, db, join_charts, look_up_names, main, treatments, watching
 from .main import app, conn_for
 
 CAP = 200                       # names in one answer; the count is always complete
@@ -135,13 +135,23 @@ def _dotted(code: str) -> str:
 
 
 def holds(asked: str, line: str) -> bool:
-    """Is the asked drug (any brand of it, or any drug of a named family) in this line? A name nobody knows is looked for as a word."""
+    """Is the asked drug (any brand of it, or any drug of a named family) in this line? A medicine of the body goes by its two or three names (look_up_names); any other name is looked for as a word."""
     a, b = cds.read(asked), cds.read(line)
     if a.ingredients:
         return a.ingredients <= b.ingredients
     if a.families:
         return bool(a.families & cds._families(b))
-    return bool(re.search(rf"\b{re.escape(asked.strip())}\b", line, re.I))
+    return bool(re.search(_other_names(asked) or rf"\b{re.escape(asked.strip())}\b", line, re.I))
+
+
+def _other_names(asked: str) -> str | None:
+    """Flomax = tamsulosin."""
+    return next((rf"\b(?:{a})(?!\w)" for a in look_up_names.ALIKE if re.search(rf"^(?:{a})$", asked.strip(), re.I)), None)
+
+
+def _by_word(asked: str) -> str | None:
+    r = cds.read(asked)
+    return None if r.ingredients or r.families or _other_names(asked) else f"“{asked.strip()}” was looked for as a word: another name of the same thing is not found."
 
 
 def _called(asked: str) -> str:
@@ -202,7 +212,7 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
                 if t["done_on"] and year <= t["done_on"] <= today and t["drug"] and holds(a.drug, t["drug"]) and not any(x[1] == "treatments" for x in found.get(t["patient_id"], [])):
                     found.setdefault(t["patient_id"], []).append((_treated(t), "treatments", t["treatment_id"], None, None))
         keep(found, f"{_called(a.drug)} on the medication list" + (f" or given here since {_on(year)}" if injected else ""), over)
-        notes.append("The medication list says what was ordered or reported, not what the patient takes.")
+        notes += ["The medication list says what was ordered or reported, not what the patient takes.", _by_word(a.drug)]
     if a.allergy:
         def allergic(x):
             bad = cds._as_typed(x["substance"])[0]
@@ -211,6 +221,7 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
         rows = get("allergies")
         found = by([x for x in rows if allergic(x)], lambda x: (f"Allergy: {x['substance']}" + (f" ({x['reaction']})" if x["reaction"] else ""), "allergies", x["allergy_id"], None, None))
         keep(found, f"an allergy to {_called(a.allergy)} on file")
+        notes.append(_by_word(a.allergy))
     if a.target or a.above and not a.when:
         # the newest signed number of each eye, whichever visit that was
         last: dict = {}
@@ -245,6 +256,8 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
             if high:
                 found.setdefault(v["patient_id"], []).append((f"{', '.join(high)} ({_on(v['on'])}{', note corrected later' if v['corrected'] else ''})", "encounters", v["encounter_id"], v["on"], None))
         keep(found, f"a signed pressure above {a.above} {_during(since, until, today)}")
+        if until == today:
+            notes.append("Visits that are not signed yet are not counted.")
     if a.given:
         since = since or span("1 year", today)[0]
         one, more, fits, _ = GIVEN[a.given]
@@ -388,7 +401,7 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
     rows += [row(p, apart[p], "two people may share this chart" if p in mixed else "not counted, please look") for p in sorted(apart, key=lambda p: (name(p).casefold(), str(p)))[:CAP - len(rows)]]
     if len(rows) < len(ids):
         notes.append(f"Names: the first {len(rows)} of {len(ids)}.")
-    return {"line": line, "how": how, "notes": notes, "rows": rows}
+    return {"line": line, "how": how, "notes": [n for n in notes if n], "rows": rows}
 
 
 # ---------- the rows on the server ----------

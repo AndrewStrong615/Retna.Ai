@@ -1,5 +1,7 @@
 """Questions about all patients (app/ask_all.py): 400 random clinics in the real database against a second count made here from the same facts, whose truth is written beside each word.
 CLINICS=n and SEED=n run others."""
+import json
+import pathlib
 import datetime as dt
 import os
 import random
@@ -297,6 +299,21 @@ def test_a_joined_chart_counts_once_and_a_shared_one_not_at_all(env, h):
     assert [r["patient_id"] for r in asked()] == [kept] and asked()[0]["tag"] == "no signed visit here"
     assert separate(env, h, j).status_code == 200
     assert {r["tag"] for r in asked()} == {"two people may share this chart"}
+
+
+def test_every_wording_of_the_page_asks_something_the_server_can_count():
+    asked = json.loads((pathlib.Path(__file__).parent / "ask_all_wordings.json").read_text())["asked"]
+    for q, a in asked.items():
+        assert A(**a), q
+
+
+def test_a_medicine_goes_by_its_other_name():
+    """Flomax before cataract surgery: the list may say tamsulosin."""
+    rows = {"meds": [{"med_id": i, "patient_id": i, "name": n, "eye": None, "sig": None} for i, n in enumerate(["Tamsulosin 0.4 mg", "Flomax", "Timolol 0.5%", "Systane"])],
+            "people": [{"patient_id": i, "first_name": "Ann", "last_name": f"Gray{i}", "dob": None} for i in range(4)]}
+    ask = lambda drug: ask_all.answer(A(drug=drug), lambda name, **_: rows.get(name, []), "me", dt.date(2026, 12, 28))      # noqa: E731
+    assert [r["patient_id"] for r in ask("flomax")["rows"]] == ["0", "1"] and not any("as a word" in n for n in ask("flomax")["notes"])
+    assert [r["patient_id"] for r in ask("systane")["rows"]] == ["3"] and any("as a word" in n for n in ask("systane")["notes"])
 
 
 def test_an_order_for_both_eyes_is_open_until_both_were_done():

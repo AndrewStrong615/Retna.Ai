@@ -63,7 +63,7 @@ export function ClinicBox() {
   const close = () => { a.close(); if (!matchMedia("(pointer: coarse)").matches) box.current?.focus(); };
   return <div className="ws askchart" data-testid="clinic-box">
     <form className="askbox" onSubmit={(e) => { e.preventDefault(); ask(q); }}><Svg d={SPARK} />
-      <input ref={box} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && a.x) { e.preventDefault(); close(); } }} maxLength={300} autoComplete="off" aria-label="Ask about your day" placeholder="Ask about your day: who is waiting, what is not signed, missed injections…" data-testid="clinic-ask" />
+      <input ref={box} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && a.x) { e.preventDefault(); close(); } }} maxLength={300} autoComplete="off" aria-label="Ask about your day or your patients" placeholder="Ask about your day or all your patients: who is waiting, who is above target…" data-testid="clinic-ask" />
       {q.trim() && <button className="primary round" aria-label="Ask" title="Ask" data-testid="clinic-ask-go"><Svg d={SEND} /></button>}</form>
     <ClinicAnswer a={a} close={close} />
     {a.x?.ask.kind === "none" && <p className="small muted">For a question about one patient, open the patient first and ask there.</p>}

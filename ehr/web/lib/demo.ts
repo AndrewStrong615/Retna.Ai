@@ -284,6 +284,26 @@ function chartOf(db: Db, e: Row, asked: Row) {
     eligibility: db.eligibility.filter((x) => x.patient_id === e.patient_id).map((x) => ({ ...x, checked_day: ymd(new Date(x.checked_at)) })), doctors: Object.fromEntries(USERS.map((u) => [u.user_id, u.full_name])) };
 }
 
+/** Every patient's rows, flat, as backend/app/ask_all.py reads them out of the database (its SQL says which). `came`: is this visit still on a list? */
+function allRows(db: Db, came: (e: Row) => boolean, left: (e: Row) => boolean) {
+  const signed = (e?: Row) => !!e && ["signed", "billed"].includes(e.status), at = (x: string) => localIso(x), day = (x: string) => ymd(new Date(x)), old = (l: Row[] | undefined) => [...(l ?? [])].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at)), visit = (id: string) => db.encounters.find((e) => e.encounter_id === id);
+  const begun = (a: Row) => db.encounters.some((e) => e.patient_id === a.patient_id && e.provider_id === a.provider_id && e.date_of_service === day(a.starts_at) && e.status !== "cancelled" && (!e.signed_at || e.signed_at > a.created_at) && !db.appointments.some((x) => x.encounter_id === e.encounter_id));
+  const real = db.encounters.filter(came);
+  return {
+    problems: old(db.problems.filter((x) => x.status === "active")).map((x) => ({ problem_id: x.problem_id, patient_id: x.patient_id, code: x.code ?? null, description: x.description })), allergies: old(db.allergies).map((x) => ({ allergy_id: x.allergy_id, patient_id: x.patient_id, substance: x.substance, reaction: x.reaction ?? null })),
+    meds: old(db.medications.filter((x) => x.status === "active")).map((x) => ({ med_id: x.med_id, patient_id: x.patient_id, name: x.name, eye: x.eye ?? null, sig: x.sig ?? null })),
+    iops: db.encounters.filter((e) => signed(e) && db.findings[e.encounter_id]).map((e) => ({ patient_id: e.patient_id, encounter_id: e.encounter_id, on: e.date_of_service, at: at(e.created_at), od: db.findings[e.encounter_id].iop_od ?? null, os: db.findings[e.encounter_id].iop_os ?? null, corrected: db.notes.some((n) => n.encounter_id === e.encounter_id && n.kind === "amendment" && !n.content?.glasses) })), targets: [],
+    treatments: (db.treatments ?? []).filter((t) => !t.removed_at).map((t) => ({ treatment_id: t.treatment_id, patient_id: t.patient_id, code: t.code ?? null, name: t.name, eye: t.eye, drug: t.drug ?? null, done_on: t.done_on, doctor: (t.encounter_id && visit(t.encounter_id)?.provider_id) || null })),
+    seen: real.map((e) => ({ encounter_id: e.encounter_id, patient_id: e.patient_id, on: e.date_of_service, doctor: e.provider_id, signed: signed(e) })), visits: real.map((e) => ({ patient_id: e.patient_id, provider_id: e.provider_id, signed: signed(e), on: e.date_of_service })),
+    boxes: db.encounters.filter((e) => e.status !== "cancelled" && db.findings[e.encounter_id]).map((e) => ({ patient_id: e.patient_id, on: e.date_of_service, findings: db.findings[e.encounter_id] })), billed: db.claims.filter((c) => !c.superseded_at && c.frequency_code !== "8").map((c) => ({ patient_id: visit(c.encounter_id)!.patient_id, on: c.date_of_service ?? visit(c.encounter_id)!.date_of_service, codes: (c.cpt_codes ?? []).map((x: Row) => x.code) })),
+    tasks: db.tasks.filter((t) => ["order", "referral"].includes(t.kind)).map((t) => ({ task_id: t.task_id, patient_id: t.patient_id, kind: t.kind, title: t.title, eye: t.eye ?? null, status: t.status, made: day(t.created_at), resolution: t.resolution ?? null })),
+    ahead: [...db.appointments.filter((a) => a.status === "scheduled" && day(a.starts_at) >= today() && !begun(a)).map((a) => ({ patient_id: a.patient_id, on: day(a.starts_at), here: false, table: "appointments", id: a.appointment_id })),
+      ...db.encounters.filter((e) => e.date_of_service === today() && ["queued", "in-progress"].includes(e.status) && !left(e)).map((e) => ({ patient_id: e.patient_id, on: today(), here: true, table: "encounters", id: e.encounter_id }))].sort((a, b) => a.on.localeCompare(b.on) || Number(b.here) - Number(a.here) || a.id.localeCompare(b.id)),
+    returns: db.recalls.filter((x) => x.status === "due").map((x) => ({ recall_id: x.recall_id, patient_id: x.patient_id, due_on: x.due_on })).sort((a, b) => a.due_on.localeCompare(b.due_on) || a.recall_id.localeCompare(b.recall_id)),
+    doctors: USERS.map((u) => ({ user_id: u.user_id, full_name: u.full_name })), people: db.patients.map((x) => ({ patient_id: x.patient_id, first_name: x.first_name, last_name: x.last_name, dob: x.dob })), mixed: [],
+  };
+}
+
 // ---- workflow helpers ----
 const NO_INSURER = "no insurance on file: add it to the patient's chart, or bill the patient";
 const rules = (db: Db): Row => db.meta?.rules ?? { writeoff_limit: "50.00", self_pay_discount: 0 };
@@ -648,6 +668,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id] && !db.words?.[e.encounter_id]?.words && !held(e.encounter_id, "reminder").length;   // as the API: measured, a physician still has to look
   if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === (q.get("day") ?? today()) && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), dilation_time: db.findings[e.encounter_id]?.dilation_time ?? null, note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (path === "/diagnosis-codes") return ask("diagnosis-codes", body);
+  if (p[0] === "ask-all") { need(role, "provider"); return ask("ask-all", Object.fromEntries(q), undefined, { all: allRows(db, (e) => e.status !== "cancelled" && !(gone(e) && !e.signed_at), leftUnseen) }); }      // a question about all patients (the visit assistant)
   if (path === "/billing-codes") return ask("billing-codes", {});
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
     && !gone(e))
