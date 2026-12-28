@@ -2703,6 +2703,7 @@ from . import listen  # noqa: E402,F401   # The visit assistant: what was said a
 from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant: a question in the doctor's own words, answered with this patient's own entries: POST .../look-up
 from . import over_time  # noqa: E402,F401   # The visit assistant: one eye over the years, with its drops and treatments: GET .../over-time
 from . import ask_chart  # noqa: E402,F401   # The visit assistant where no visit is open: GET /patients/{id}/ask, POST .../look-up, GET .../over-time
+from . import ask_all as ask_all_mod  # noqa: E402,F401   # The visit assistant asked about all patients: GET /ask-all
 from . import recap  # noqa: E402,F401   # The visit assistant: what is different since the last visit: GET .../recap
 from . import own_plan_routes  # noqa: E402,F401   # A doctor's own saved plans (migration 060): /own-plans, POST .../keep-plan, .../use-plan
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
