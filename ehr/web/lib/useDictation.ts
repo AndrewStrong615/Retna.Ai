@@ -79,7 +79,7 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
 
   const see = (t: string) => { shown.current = t; setPartial(t); };
   // One finished piece goes into the dictation: its form tidied, names from this patient's chart and misheard eye words written, passages without words marked.
-  const write = ({ audio: sound, text, lost, said: began, own, question }: Piece) => {
+  const write = ({ audio: sound, text, lost, said: began, own, question, limit }: Piece) => {
     if (question && (question === "alone" || text?.trim() || !lost.length)) {      // what is left of it was said behind the question: dictated, and what was not heard there is marked like everywhere else
       const whole = text ?? "", at = lost.map((l) => Math.min(l.at, whole.length)), marks = lost; let put = "", o = 0; at.forEach((a, k) => { put += whole.slice(o, a) + ` ${gap(k)} `; o = a; });
       const rest = answered(put + whole.slice(o), question, lost.length > 0); text = ""; lost = [];
@@ -98,7 +98,7 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
     out = (out + words.slice(from)).replace(/ +/g, " ").replace(/ ,/g, ",").trim();
     // who asks waits for the answer: when somebody has gone on speaking, it was dictated. Aloud only if it ended just now.
     const since = due.current.size ? Infinity : spoken(loud.current, faintLevel(room.current));
-    if (out && helper.current?.on() && mine) out = helper.current!.take(out, since < 0.2, !!audio.current && since < 0.06 && Date.now() - began - (sound.length / RATE) * 1000 < 6000, began);
+    if (out && helper.current?.on() && mine) out = helper.current!.take(out, since < 0.2, !!audio.current && since < 0.06 && Date.now() - began - (sound.length / RATE) * 1000 < 6000, began + (Math.max(0, levels(sound).findIndex((x) => x > limit)) / FPS) * 1000);      // when the first word was said: a piece begins with up to two seconds of silence
     if (!out) return;
     const named = fill(tidy(out, unfinished.current), chart.current, leave.current);
     unfinished.current = !/[.;?!]$/.test(out);
@@ -249,8 +249,9 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
     if (press.current) { const lv = loud.current; if (press.current.cut) { const end = ended(lv, faintLevel(room.current)); send(end, end && lv.length >= LONGEST * FPS ? quietest(lv, lv.length - 3 * FPS, lv.length) : undefined); } return; }      // it is read at the first short pause already, and answered when nothing follows
     if (talking()) return after();
     const lv = loud.current, limit = speechLevel(room.current), faint = faintLevel(room.current), l = look.current;
-    // a question, and then silence: answered now, not at the next pause of a second
-    if (l?.text && helper.current?.on() && spoken(lv, faint, l.end) < 0.06 && pauseAt(lv, faint, l.end) >= 0.6 && endsAsking(l.text)) { send(true, l.end); if (l.doubt) helper.current.early(l.text); return; }   // the words are heard again, the doctor does not wait for that
+    // a question, or an answer to one of the note's, and then silence: taken now, not at the next pause of a second
+    const calm = l?.text && helper.current?.on() && spoken(lv, faint, l.end) < 0.06 ? pauseAt(lv, faint, l.end) : 0;
+    if (l?.text && ((calm >= 0.6 && endsAsking(l.text)) || (calm >= 0.9 && helper.current?.awaits(l.text)))) { send(true, l.end); if (l.doubt) helper.current?.early(l.text); return; }   // the words are heard again, the doctor does not wait for that
     if (lv.length > 2 * FPS && nobody(lv, limit, faint, 0.25)) {   // nobody has spoken yet: keep only the last second
       const all = flatten(), keep = all.slice((lv.length - FPS) * FRAME); segment.current = [keep]; loud.current = levels(keep); look.current = null;
       const last = room.current.slice(-5 * FPS).sort((a, b) => a - b); still.current += lv.length / FPS - 1; const loudRoom = last[last.length >> 1] > 0.012; setNoisy(still.current > 8 && loudRoom); setSilent(still.current > 8 && !loudRoom && !voice.current); return;

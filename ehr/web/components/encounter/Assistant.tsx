@@ -63,7 +63,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, ready, 
   // an instruction became a line below the words: nothing lies over it
   const lines = a.prepared.length + (a.own.card?.n ?? 0) + a.fixing; useEffect(() => { if (lines && !a.sheet) setShut(true); setIdeas(false); }, [lines]);   // eslint-disable-line react-hooks/exhaustive-deps
   // a new note is what the doctor waits for: an old answer does not stay in front of it
-  useEffect(() => { setShut(true); }, [made]);
+  useEffect(() => { setShut(true); }, [made, a.answers.at, a.answers.say]);
   const clear = useRef(() => {}); clear.current = () => { if (a.sheet) a.close(); setShut(true); };
   // it ends above the bar with Stop and Sign, wherever the words above it end
   useEffect(() => {
@@ -97,8 +97,8 @@ export function Assistant({ a, enc, live, off, mic, beside, made, words, ready, 
     <div className="askmore">{earlier(a.asked.filter((x) => !x.pressed).reverse())}{ready}<Differs a={a} /></div></div>;
   // the pressed question goes away: with the cursor nowhere the next letter would be a shortcut of the page (K = the next patient). Not on a tablet, where the box would bring up its keyboard over the answer
   const toBox = () => { if (!matchMedia("(pointer: coarse)").matches) box.current?.focus(); };
-  const quick = (text: string, words: string, id: string) => <button onClick={() => { a.type(words); toBox(); }} data-testid={id}>{text}</button>;
-  const quicks = <>{quick("Catch me up", "catch me up", "story-open-button")}{quick("What changed?", "what changed since the last visit", "since-button")}{quick("Still open?", "what is still open", "still-open-button")}
+  const quick = (text: string, words: string, id: string, own = false) => <button onClick={() => { a.type(words, own); toBox(); }} data-testid={id}>{text}</button>;
+  const quicks = <>{quick("Catch me up", "catch me up", "story-open-button")}{quick("What changed?", "what changed since the last visit", "since-button")}{quick("Still open?", "what is still open", "still-open-button", true)}
     {a.years && quick("Over time", "pressure history", "over-open")}{a.injected && <button onClick={() => { a.open("before"); toBox(); }} data-testid="injection-check">Injection check</button>}</>;
   return (
     <div className="helper" data-testid="assistant" data-mode={a.mode} data-asking={mic.asking} data-asked={a.asked.length} ref={root}>
