@@ -943,7 +943,10 @@
   "Does Diamox contain sulfa",
   "Is that right",
   "Had she reacted to latex",
-  "Is he allergic, or not"
+  "Is he allergic, or not",
+  "Everyone allergic to brimonidine.",
+  "Patients allergic to penicillin.",
+  "My patients with asthma."
  ],
  "tells": [
   "Was ruled out last year.",
@@ -969,6 +972,7 @@
   "There is a retinal tear.",
   "Has DR in both eyes.",
   "Is Allergic to sulfa.",
-  "Has MS and asthma."
+  "Has MS and asthma.",
+  "Patients husband says she has asthma."
  ]
 }

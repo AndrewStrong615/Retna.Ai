@@ -75,7 +75,7 @@ _OPENS = [re.compile(p, I) for p in (
     rf"(?:has|have|had) {_NO_SUBJECT}(?:(?!(?:and|but|that|which|who|or)\b)[\w'-]+ ){{1,3}}(?:been|ever|on (?:(?:the|her|his) (?:\w+ )?(?:list|chart)))\b",
     rf"(?:is|was) {_NO_SUBJECT}[\w'-]+ (?:allergic|intolerant|asthmatic|diabetic|pregnant|taking|using)\b", rf"(?:can|could) {_NO_SUBJECT}[\w'-]+ (?:cause|be|trigger|make|hurt|worsen|give|have|take|use|get)\b",
     r"(?-i:[Ii]s|[Aa]re|[Cc]an|[Cc]ould) (?!(?:allergic|asthmatic|diabetic|on|not|now|also|known)\b)(?-i:[A-Z][a-z]+) \w", r"(?-i:[Hh]as|[Hh]ad|[Ww]as) (?-i:[A-Z][a-z]+) (?:been|had|ever|got|any|taken|used|tried|asthma|copd|glaucoma|diabetes|allergic|seen|diagnosed)\b")]
-_ELSE_ASKS = re.compile(r"\W*(?:should|would|will|any|what(?! am i)|which|when|where|who(?! knows)|whose|why|how|if|whether)\b|.*\?\s*$"
+_ELSE_ASKS = re.compile(r"\W*(?:(?:all|any|my|our|the|of|other|every) )*(?:everyone|everybody|anyone|anybody|patients (?:allergic|with|without|on|who|that|taking|in|over|under|above|below|not|still|due|having|seen|whose))\b|\W*(?:should|would|will|any|what(?! am i)|which|when|where|who(?! knows)|whose|why|how|if|whether)\b|.*\?\s*$"
                         r"|.*\b(?:or not|yes or no|(?:is|does|has|do|have|are)n'?t (?:he|she|they|it)|correct|huh)\W*$|.*(?:,\s*|allerg.*\b)right\W*$", I | re.S)      # "..., isn't he"
 
 
