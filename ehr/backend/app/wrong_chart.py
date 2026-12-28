@@ -592,22 +592,29 @@ def _whose_note(transcript: str, text: str, start: int) -> dict:
     stays = {"at": start, "note": "stays", "only": "", "both": ""}
     if not said or not gone.strip() or _stands(transcript, rest):
         return stays
-    if box[:len(said)] == said:
+    normal = set(_tokens(transcript)) <= _NORMAL           # everybody's normal exam: nothing in it says whose it is
+    if box[:len(said)] == said and (len(said) == len(box) or not normal):
         return {**stays, "note": "goes" if len(said) > len(_written(rest)) else "stays"}
     lines = [transcript[a:b].strip() for a, b in _sentences(transcript)]
     here, there = set(_plain_sentences(rest)), set(_plain_sentences(gone))
     both = [x for x in lines if _flat(x) in there and _flat(x) not in here]
     more = [x for x in both if not set(_tokens(x)) <= _NORMAL]
-    if not (more or both and not rest.strip() or _in_a_row(transcript, gone, rest)):
+    only, order = " ".join(x for x in lines if _flat(x) not in here | there), iter(_plain_sentences(text))
+    if more and not only and all(any(y == _flat(x) for y in order) for x in lines):      # something was only put in front of its words, or between them
+        return {**stays, "note": "goes"}
+    if not (both or _findings(transcript) & _findings(gone) - _findings(rest)):
         return stays
-    return {**stays, "note": "ask", "only": " ".join(x for x in lines if _flat(x) not in here | there), "both": " ".join(more or both)}
+    return {**stays, "note": "ask", "only": only, "both": " ".join(more or both)}
 
 
-def _in_a_row(transcript: str, gone: str, rest: str) -> bool:
-    """Do five words in a row of its findings stand among what goes, and not among what stays? (A long sentence that was changed at one place.)"""
-    said = _own_words(transcript)
-    stay = _covered(said, _tokens(rest), 3)
-    return any(_covered([f"\0{i}" if k else w for i, (w, k) in enumerate(zip(said, stay, strict=True))], _tokens(gone), 5))
+_SMALL = frozenset("""a an about after again all also am and any are as at be been before but by come day days did do does every few follow followup for from had has have he her here him his i if in is it its last later mild month
+    months more much my new next night no not now of old on one or other our out over patient per plan assessment impression pm return returns same see seen severe she since so some still that the their them then there these they this those three
+    time times to today tomorrow twice two up us use using vision acuity pressure pressures iop va was we week weeks well were when which will with wrong chart year years yes you your eye eyes once daily start continue stop""".split())
+
+
+def _findings(text: str) -> set[str]:
+    """What may tell whose words these are: every word that is no small one, no number and no part of a normal exam, by its beginning ("tears", "tear")."""
+    return {w[:5] if len(w) > 5 else w.rstrip("s") for w in _tokens(text) if len(w) > 2 and w.isalpha() and w not in _SMALL and w not in _NORMAL}
 
 
 def _written(text: str) -> list[str]:
@@ -698,7 +705,7 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
     for m in marks(words, _names(to), to["dob"], to["date_of_service"]):
         if m["kind"] == "said" and m["at"] >= len(words) - len(new):
             conn.execute("INSERT INTO assistant_kept (encounter_id, item, kind) VALUES (%s, %s, 'seen') ON CONFLICT DO NOTHING", (body.to, m["id"]))
-    return {"to": body.to, "words": rest, "revision": revision, "note_gone": bool(theirs), "draft_version": left}
+    return {"to": body.to, "words": rest, "revision": revision, "note_gone": goes, "draft_version": left}
 
 
 def _without(words: str, gone: str) -> str:

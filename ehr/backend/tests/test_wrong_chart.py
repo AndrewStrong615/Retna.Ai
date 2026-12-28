@@ -603,6 +603,17 @@ def test_two_patients_with_the_same_disease(env, h):
     assert not go(c, h, a, b, "Corneal ulcer right eye. Start moxifloxacin hourly.").json()["note_gone"] and draft(c, h, a) == HIS
 
 
+@pytest.mark.parametrize("made, text, start, says", [
+    ("Corneal ulcer right eye. Start moxifloxacin hourly.", "Corneal ulcer in the right eye. Start moxifloxacin every hour. Return tomorrow.", 0, "ask"),      # every sentence reworded
+    ("Assessment: dry eye. Plan: artificial tears.", "Assessment: dry eyes. Plan: artificial tear four times a day.", 0, "ask"),
+    (f"Vision 20/20 both eyes. {NORMAL}", f"Assessment: cataract left eye. This is Maria. Vision 20/25 both eyes. {NORMAL}", 31, "ask"),                         # only her normal exam, and his words stay
+    (GLAUCOMA, f"Wrong patient. {GLAUCOMA}", 0, "goes"), (GLAUCOMA, GLAUCOMA.replace("Plan:", "Lids normal. Plan:"), 0, "goes"), (GLAUCOMA, GLAUCOMA + " Refer to retina.", 0, "goes"),
+    (GLAUCOMA, GLAUCOMA.replace("0.8", "0.9"), 0, "ask"), (OTTO, f"{OTTO} Next patient. {GLAUCOMA}", len(OTTO) + 1, "stays"), (f"{OTTO} {GLAUCOMA}", f"{OTTO} {GLAUCOMA}", len(OTTO) + 1, "goes"),
+    (HIS, "Corneal ulcer right eye. Start moxifloxacin hourly. Return in one week.", 0, "stays")])
+def test_when_it_is_asked(made, text, start, says):
+    assert wrong_chart._whose_note(made, text, start)["note"] == says
+
+
 def test_the_page_says_whether_the_note_goes_along(env, h):
     c = env["client"]
     a, b = pair(c, h)
@@ -675,7 +686,10 @@ def test_a_note_of_a_normal_exam(env, h):
     normal = "Lids normal both eyes. Cornea clear both eyes. Lens clear both eyes. Macula flat both eyes. Periphery attached both eyes."
     a, b = pair(c, h)
     note(c, h, a, normal, [])
-    assert go(c, h, a, b, normal + " Assessment: dry eye.").json()["note_gone"] and draft(c, h, a) == ""
+    assert go(c, h, a, b, normal).json()["note_gone"] and draft(c, h, a) == ""
+    a, b = pair(c, h)
+    note(c, h, a, normal, [])                                    # her dictation begins with the same normal exam as his note
+    assert of_note(c, h, a, normal + " Assessment: dry eye.")["note"] == "ask"
     for now in (f"Vision 20/20 both eyes. {normal} Assessment: dry eye.", f"Vision 20/20. {normal.replace('Lids normal', 'Lids mild blepharitis')} Assessment: dry eye."):
         a, b = pair(c, h)
         note(c, h, a, normal, [])
