@@ -856,21 +856,23 @@ VISITS = json.loads((Path(__file__).parent / "whole_visits.json").read_text())
 EXAMS = [s for v in VISITS for s in re.split(r"(?<=[.!?])\s+", re.split(r"(?i)assessment:", v["say"])[0]) if s.strip()]
 
 
-@pytest.mark.parametrize("request_, most", [("Work note for two days.", 5), ("Prior auth for Eylea right eye.", 16)])
+@pytest.mark.parametrize("request_, most", [("Work note for two days.", 9), ("Prior auth for Eylea right eye.", 39)])
 def test_an_exam_sentence_behind_a_paper_leaves_it_as_it_is(request_, most):
-    """Before, 87 and 118 of these 257 sentences opened it again. Those that still do speak of days, of the drug or of the other eye."""
+    """Before, 87 and 118 of these 257 sentences opened it again. Those that still do hold "because", a time, a treatment or a finding of the other eye:
+    a first version opened only 5 and 16, and a reviewer got "The abrasion is large, so four." and "The fluid is in the left macula." past it. Asking once too often costs a press."""
     opened = [s for s in EXAMS if not (p := papers.read(f"{request_} {s}", DAY)) or p[0].get("doubt")]
     assert len(EXAMS) == 257 and len(opened) <= most, opened
 
 
 @pytest.mark.parametrize("said", ["Sorry, three days.", "Three days.", "Make it four days.", "He can go back tomorrow.", "Actually no.", "Until Friday.", "She works nights.", "He drives a truck.", "Not for school.",
-                                  "Cornea clear, back Monday."])
+                                  "Cornea clear, back Monday.", "The abrasion is large, so four.", "Pain is severe, three.", "Only today because of the pain.", "Hyphema, so one week."])
 def test_what_may_change_a_work_note_still_opens_it(said):
     p = papers.read(f"Work note for two days. {said}", DAY)
     assert not p or p[0]["doubt"] or not p[0]["days"] or not p[0]["sure"], (said, p)
 
 
-@pytest.mark.parametrize("said", ["Fluid is in the left eye.", "Actually the left eye.", "Wet AMD is in the left eye.", "The left has the fluid.", "Eylea left eye.", "Avastin instead.", "Assessment: wet macular degeneration left eye.", "Left eye.", "Both eyes."])
+@pytest.mark.parametrize("said", ["Fluid is in the left eye.", "Actually the left eye.", "Wet AMD is in the left eye.", "The left has the fluid.", "Eylea left eye.", "Avastin instead.", "Assessment: wet macular degeneration left eye.", "Left eye.", "Both eyes.",
+                                  "The fluid is in the left macula.", "Left macula only.", "Macula left eye.", "No fluid right eye, fluid left eye.", "Right eye retina normal, left retina wet.", "Injected left eye today.", "She is allergic to it."])
 def test_what_may_change_an_insurers_paper_still_opens_it(said):
     p = papers.read(f"Prior auth for Eylea right eye. {said}", DAY)
     assert not p or p[0]["doubt"] or not p[0]["sure"], (said, p)

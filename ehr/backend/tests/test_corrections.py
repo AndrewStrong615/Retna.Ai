@@ -369,3 +369,32 @@ def test_a_last_day_that_is_not_clear_is_said_in_the_row():
 
 def test_a_length_that_belongs_to_light_duty_is_not_touched():
     assert rows("Make it until Friday.", note({"plan_text": "Work note for today, light duty for one week. Return in 4 weeks."})) == []
+
+
+@pytest.mark.parametrize("plan, words", [
+    ("Work note for two days starting tomorrow. Return in 4 weeks.", "Make it until Friday."),               # the first day would be lost
+    ("Work note from Thursday to Friday. Return in 4 weeks.", "Make the work note one week."),
+    ("Patch the right eye until tomorrow. Work note for today.", "Make it until Friday."),                  # which of the two is "it"?
+    ("Work note for two days. No contact lenses until Monday.", "Make it until Friday."),
+    ("Work note for two days. Letter to her primary care doctor.", "The letter is until Friday."),
+    ("Work note for two days. Letter to her primary care doctor.", "Cancel the doctor's letter."),
+    ("Prior auth for Eylea right eye, continue Avastin left eye. Return in 4 weeks.", "Cancel the prior auth."),
+    ("Prior auth for Humira 40 mg every two weeks. Return in 4 weeks.", "Cancel the prior auth."),          # "Every two weeks." is no sentence
+    ("Prior auth for Eylea right eye. Return in 4 weeks.", "Cancel the appeal."),
+    ("Excuse her from work and school for two days. Return in 4 weeks.", "Cancel the school note."),         # one paper for two places
+    ("1. Work note for two days\n2. Return in 4 weeks", "Cancel the work note."),
+])
+def test_a_reviewer_got_a_wrong_change_of_a_paper_with_these(plan, words):
+    assert not [r for r in rows(words, note({"plan_text": plan}, follow_up="Return in 4 weeks", orders=[], medications=[])) if "paper" in r["what"]]
+
+
+@pytest.mark.parametrize("words", ["Cancel the work note.", "Make the work note three days."])
+@pytest.mark.parametrize("beside", ["No driving for one week", "She should stay off work until Friday", "He can go back Friday"])
+def test_what_else_is_said_of_being_away_stays_and_is_named(words, beside):
+    r = only(words, note({"plan_text": f"Work note for two days. {beside}. Return in 4 weeks."}))
+    assert beside in r["set"]["findings"]["plan_text"] and any(beside in x for x in r["notes"])
+
+
+def test_what_stood_around_a_paper_keeps_its_comma():
+    n = note({"plan_text": "OCT macula both eyes, work note for two days, visual field both eyes. Return in 4 weeks."})
+    assert only("Cancel the work note.", n)["set"]["findings"]["plan_text"] == "OCT macula both eyes, visual field both eyes. Return in 4 weeks."

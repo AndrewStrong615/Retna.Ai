@@ -178,6 +178,53 @@ _COMES_FOR = told._VISIT_WORDS | frozenset("visual and another results result go
 _HOW_OFTEN = re.compile(rf"\W*(?:(?:and|then) )*(?:once|twice|{paper_words._NUM} times) (?:a day|daily)(?: for (?:the next )?{paper_words._NUM} (?:day|week|month)s?)?(?:,? (?:and )?then stop)?\W*", re.I)
 
 
+# Words that make a remark of it that may be about the paper ("The abrasion is large, so four.", "Only today because of the pain.", "Also the left macula now.").
+_MAY_CHANGE = re.compile(r"\b(?:so|because|due to|since (?!surgery|the surgery|injection|the injection|last|yesterday)|only|also|(?<!about the )same|instead|one more|two more|\w+ is the \w+ one|not)\b", re.I)
+_OF_A_NOTE = re.compile(r"\bfrom\b|^\W*(?:to|since)\b|\bcontact\b(?! lens)|\blight\b(?! (?:flash\w*|rays?|halos?|perception|sensitiv\w+))(?<!to light)|\b(?:morning|evening|today|tomorrow|now)\W*$|\bfull\b(?! (?:to|fields?|motility|range|thickness|ou|od|os|both|eoms?|scatter))(?<!fields full)(?<!field full)(?<!motility full)", re.I)
+_DONE_TODAY = re.compile(r"\b(?:done|performed|given|injected|removed|completed|normal|clear|taken|better|worse|improved|same|reviewed|flat|quiet|stable|dry)(?: (?:in|on|of|the|right|left|both|eyes?|od|os|ou))* (?:today|now)\W*$|\b(?:is|are|was|were) \w+(?: \w+)? (?:today|now)\W*$", re.I)
+# a number that is surely a measurement: "2+", "20/40", "0.4", "35 %", "3 mm", "3 plus", or behind what is measured ("Pressure is 24 on the right and 16 on the left.")
+_MEASURED = re.compile(r"\b(?:20|6)/\d+\b|\d+(?:\.\d+)?\s*(?:\+|%)|\b\d*\.\d+\b|\b(?:\d+|one|two|three|four|trace) (?:to (?:\d+|two|three|four) )?(?:plus\b|mm\b|millimeters?\b|microns?\b|cells?\b|seconds?\b|degrees?\b|shots?\b|small\b|o'?clock\b|over \w+\b|percent\b|hours? (?:later|after)\b|(?:\w+ )?(?:holes?|tears?|hemorrhages?|drusen|scars?|infiltrates?|spots?|floaters?|sutures?|kps?|microaneurysms?)\b)|\b(?:at|to) (?:\d+|\w+) o'?clock\b", re.I)
+_MEASURES = re.compile(r"\b(?:pressures?(?:'s)?|iops?|thickness|pachymetry|cups?|disc|a ?1 ?c|ratio|vision|va|acuity|schirmer|sugars?|gonioscopy|grade|stage|breakup|size|oct)\b", re.I)
+
+
+def _plain_numbers(s: str) -> bool:
+    """Every number is a measurement. "Pain is severe, three." and "To 1/9" are none."""
+    s = _MEASURED.sub(" ", s)
+    first = next((m for m in re.finditer(rf"\b(?:\d[\d/.]*|{paper_words._NUM})\b", s, re.I) if m[0].lower() not in ("a", "an", "the")), None)
+    if not first:
+        return True
+    m = _MEASURES.search(s)
+    return bool(m) and m.start() < first.start() and not re.search(r"\d/\d", s) and not re.search(r"[,;]\s*(?:\d+|\w+)\W*$", s[first.start() - 2:] if first.start() > 2 else s)
+
+
+# what is normal in the other eye, and what is found there where the paper's drug or treatment does nothing, change no paper about this one
+_FINE = frozenset("normal clear quiet flat dry healthy white deep round reactive intact stable unchanged pink sharp good fine open full patent attached".split())
+_ITS_PLACE = [(_RETINA, None, r"macula\w*|retina\w*|fluid|edema|drusen|hemorrhages?|cystic|oct|amd|wet|neovascular\w*|exudates?|occlusion|thickness|vision|va|acuity|diabetic|retinopathy|microaneurysms|membrane"),
+              (_PRESSURE, "slt|trabeculectomy", r"pressures?(?:'s)?|iops?|angles?|nerves?|discs?|disk|cups?|cupping|fields?|glaucoma|gonioscopy|oct|thickness"),
+              (_DRY, None, r"corneas?|tears?|conjunctiva|conj|lids?|dry|staining|breakup|schirmer|vision|redness|burning"),
+              (frozenset(), "cataract", r"lens\w*|cataracts?|vision|va|acuity|glare|cortical|nuclear|sclerosis|dense"), (frozenset(), "bleph|ptosis|botox", r"lids?|lash\w*|fields?|vision|spasm\w*"),
+              (frozenset(), "yag", r"capsules?|lens\w*|implant|iol|opacity|vision|va|acuity|glare"), (frozenset(), "vitrectomy", r"vitre\w+|retina\w*|macula\w*|membrane|hemorrhages?|detach\w+|holes?|tears?|vision|va|oct|fluid|floaters"),
+              (frozenset(), "cross|link", r"corneas?|keratoconus|topography|thickness|vision|va|acuity|pachymetry")]
+
+
+def _other_eye_is_fine(p: dict, sentence: str) -> bool:
+    """Said of another eye than the paper's: is it surely no reason to have the paper for that eye? Normal findings and bare numbers of a measurement are none, nor is a finding elsewhere in the eye."""
+    s = sentence
+    if re.search(r"\b(?:no longer|\w+ one|new|now|too)\b", s, re.I) or not said_findings.STRUCTURE.search(s) and not _MEASURES.search(s):
+        return False
+    s = re.sub(r"\b(?:no|without) (?:(?:sub|intra|epi)?(?:retinal|macular|corneal|active|vitreous) )*(?!longer|change|so)\w+(?:,? (?:or|no) (?:(?:sub|intra|epi)?(?:retinal|macular|corneal|active|vitreous) )*\w+)*", " ", s, flags=re.I)      # "no edema", "no fluid or hemorrhage"
+    words = [w for w in re.findall(r"[a-z']+", re.sub(r"\b(?:right|left|both) eyes?\b|\b(?:right|left|both|od|os|ou)\b", " ", s.lower()))]
+    said = s != sentence or any(w in _FINE or _NUMBER.fullmatch(w) or w in _NUMBERS for w in re.findall(r"[\w+/-]+", s.lower()))      # "Macula left eye." says nothing of it
+    if said and all(w in _FINE or w in ("is", "are", "the", "and", "in", "on", "of", "to", "at", "she", "he", "has", "eye", "eyes", "was", "as", "with", "today", "done", "nerve", "fiber", "layer", "plus", "over", "none", "by", "confrontation", "light", "for", "equal", "distance", "near", "correction", "mm", "microns", "about") or said_findings.STRUCTURE.fullmatch(w) or _MEASURES.fullmatch(w) or w in _NUMBERS for w in words):
+        return True
+    mine = cds.read(p["drug"] or "").ingredients
+    place = next((rx for drugs, name, rx in _ITS_PLACE if mine & drugs or name and re.search(name, p["drug"] or "", re.I)), None)
+    return bool(place) and not re.search(rf"\b(?:{place})\b", s, re.I)
+
+
+_NUMBERS = frozenset("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty hundred".split())
+
+
 def _comes_back(p: dict, sentence: str) -> bool:
     m = _COMES_BACK.fullmatch(sentence.replace("\u2019", "'"))
     more = m and f"{m['what'] or ''} {m['more'] or ''}".split()
@@ -188,14 +235,18 @@ def _only_an_exam(p: dict, sentence: str) -> bool:
     """"Macula OS normal.", "Pressure is 24 on the right and 16 on the left.", "SLT performed left eye today, no complications." behind a paper. An insurer's paper is about one drug and one eye: the disease
     of the other eye ("Wet AMD left eye."), an eye by itself ("Left eye.") and a treatment given to it still leave it open."""
     if _WENT_WELL.fullmatch(sentence):
-        return True
+        return p["kind"] == "work" or not re.search("steroid", sentence, re.I)
+    if _MAY_CHANGE.search(sentence) or p["kind"] == "work" and (_OF_A_NOTE.search(_DONE_TODAY.sub("", sentence)) or not _plain_numbers(sentence)):
+        return False
+    if p["kind"] == "insurer" and re.search(r"\b(?:inject\w*|treat\w*|steroids?|allerg\w+|implants?)\b", sentence, re.I):
+        return False
     s = _EARLIER.sub(" ", sentence)
     mine = cds.read(p["drug"] or "").ingredients
     related = mine | next((m for _, m in PURPOSES if mine & m), frozenset())
     drug = False
     if p["kind"] == "work" or not cds.read(s).ingredients & related:
         t = " ".join(w for w in _without_drugs(s).split() if w.lower().strip(".,;") not in cds.NAMES)      # "Avastin injected in the right eye today."
-        s, drug = t, re.findall(r"\w+", t) != re.findall(r"\w+", s)
+        s, drug = t, p["kind"] == "work" and re.findall(r"\w+", t) != re.findall(r"\w+", s)
     words = [w.strip("-'") for w in re.findall(r"[\w'./+%-]+", re.sub(r"\b(\d+)(?:st|nd|rd|th)\b", r"\1", s.lower().replace("\u2019", "'").replace("o'clock", "oclock"))) if w.strip("-'.")]
     words = [w.strip(".") for w in words]
     if not (drug or any(w in _AN_EXAM for w in words)) or not all(w in _BESIDE_EXAM or w == "oclock" or _NUMBER.fullmatch(w) for x in words for w in x.split("-") if w):
@@ -204,10 +255,7 @@ def _only_an_exam(p: dict, sentence: str) -> bool:
         return False
     if p["kind"] == "work" or not sr.sides(sentence) - {p["eye"]}:
         return True
-    if re.search(rf"\binject|\b{re.escape((p['drug'] or '').split(' ')[0])}\b|\b(?:assessment|impression)\b", s, re.I):
-        return False
-    # "Fluid is in the left eye." may say which eye the paper is for; "Macula OS fluid." and "Pressure 16 left." are the exam
-    return bool(said_findings.STRUCTURE.search(s) or re.search(r"^\W*no\b|\b(?:pressures?|iop|vision|va|acuity|oct|slt|yag|lpi|prp|laser)\b", s, re.I))
+    return not re.search(r"\b(?:assessment|impression)\b", s, re.I) and _other_eye_is_fine(p, s)
 
 
 def _calm(p: dict, sentence: str) -> bool | None:
@@ -218,7 +266,7 @@ def _calm(p: dict, sentence: str) -> bool | None:
     if _ITSELF.search(sentence):
         return False
     sentence = re.sub(r"(?<=\d) percent\b", "%", sentence)
-    if _SAID_ALSO.fullmatch(sentence.strip()) or _HOW_OFTEN.fullmatch(sentence) or _comes_back(p, sentence) or _only_an_exam(p, sentence):
+    if _SAID_ALSO.fullmatch(sentence.strip()) or p["kind"] == "work" and _HOW_OFTEN.fullmatch(sentence) or _comes_back(p, sentence) or _only_an_exam(p, sentence):
         return True
     if re.search(r"\b(?:only|but) (?:if|when|once|after)\b", sentence, re.I):
         return False
@@ -228,6 +276,8 @@ def _calm(p: dict, sentence: str) -> bool | None:
         for x in re.split(r"[,;]|\b(?:and|then)\b", sentence):
             known.append(_calm_part(p, x, drug))
             drug = drug or bool(own_words.drugs_said(x))
+    if not all(known) and p["kind"] == "insurer" and p["eye"] in ("OD", "OS") and sr.sides(sentence) - {p["eye"]} and re.search(r"\b(?:fluid|edema|swollen|wet|leak\w*|bleed\w*|worse|retina\w*|macula\w*)\b", sentence, re.I):
+        return False                                             # "Right eye retina normal, left retina wet."
     return True if all(known) else None
 
 

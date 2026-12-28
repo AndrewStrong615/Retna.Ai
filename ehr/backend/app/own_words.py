@@ -629,17 +629,20 @@ def by_name(n: str):
 _ELSEWHERE = re.compile(rf"\W*(?:the )?(?:\w+ ){{1,3}}(?:is |are )?(?:up |high )?(?:in |of )?(?:the )?(?P<eye>{_EYE})\W*", I)
 
 
+_SPEAKS_OF_DRUGS = re.compile(r"\b(?:because|since|as (?:he|she|they|the)|due to|fail\w*|switch\w*|chang\w+|continu\w+|instead|can(?:no|')t|can not|allerg\w+|react\w+|denied|until (?:approved|it)|once (?:approved|it)|if|unless|when|drops?|stop\w*|start\w*|hold|off (?:of )?(?!work|school|sports|gym)[a-z]+|(?:once|twice|\w+ times?) (?:a|per|each) day|daily|nightly|hourly|every \w+|bedtime|bid|tid|qid|qhs|q ?\d+ ?h?)\b|\d(?:\.\d+)? ?(?:%|mg|percent)", I)
+
+
 def _without_papers(said: list[str], rx, eye: str) -> list[str]:
     """The same sentences without a work note or an insurer's paper that is asked for: "Work note for two days." says nothing about the drug beside it (as with a letter). Only what paper_words
-    understood goes; a paper about this very drug for another eye stays, and so does whatever else is said."""
+    understood goes, and only from the sentence that asks: "School note. Five days." may be the drug's. A paper that names a reason, a schedule, a strength or this very drug for another eye stays whole."""
     from . import paper_words
     text = "\n".join(said)
     if not text:
         return []
     for p in paper_words.read(text, dt.date(2026, 1, 5)):        # which day it is matters only for the length of the note
-        if not (p["drug"] and rx.search(p["said"]) and p["eye"] not in (None, eye)):
-            for a, b in p["spans"]:
-                text = text[:a] + " " * (b - a) + text[b:]
+        a, b = p["spans"][0]
+        if not (p["drug"] and rx.search(p["said"]) and p["eye"] not in (None, eye)) and not (rx.search(text[a:b]) and not rx.search(p["drug"] or "")) and not _SPEAKS_OF_DRUGS.search(text[a:b]):
+            text = text[:a] + " " * (b - a) + text[b:]
     return [new for old, new in zip(said, text.split("\n"), strict=True) if new == old or re.search(r"\w", new)]
 
 

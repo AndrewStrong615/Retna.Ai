@@ -313,7 +313,7 @@ def _one_work(raw: str, s: str, at: int, stop: int, day: dt.date) -> dict | None
         if how == "clear" and b["span"] and _FIX_BEHIND.match(s, b["end"]):
             how, more = "open", 0                                # "for two days, actually three days"
         behind, more_limits = b["end"] + len(first), []
-        while how == "open" and first and (i := _BETWEEN.match(s, behind).end()) > behind and (x := _LIMITS.match(s, i)):
+        while how == "open" and first and (i := _BETWEEN.match(s, behind).end()) > behind and (x := _LIMITS.match(s, i)) and re.match(r"\s*(?:$|[,;.]|and\b)", s[x.end():stop]):
             more_limits.append(x.span())                         # "until Friday, no lifting": the day is asked for, the limit was said
             behind = x.end()
         b["limits"] += more_limits

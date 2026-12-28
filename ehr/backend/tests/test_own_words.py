@@ -457,3 +457,14 @@ def test_a_paper_for_this_very_drug_and_the_other_eye_is_no_help():
     line = "Plan: Start brimonidine twice a day left eye."
     assert own_words.prescription("brimonidine", line, f"Assessment: glaucoma both eyes. {line} Return in 4 months.")
     assert own_words.prescription("brimonidine", line, f"Assessment: glaucoma both eyes. {line} Prior auth for brimonidine right eye. Return in 4 months.") is None
+
+
+@pytest.mark.parametrize("line, paper", [
+    ("Start timolol twice a day both eyes.", "Prior auth for Rocklatan both eyes because timolol gave her asthma."),
+    ("Start ketorolac four times a day right eye.", "Work note for two days because he is allergic to ketorolac."),
+    ("Start Durezol four times a day right eye.", "Work note for two days because she uses the drops every hour for two days."),
+    ("Start moxifloxacin four times a day right eye.", "School note. Five days."),
+])
+def test_what_a_paper_says_of_the_drug_still_counts(line, paper):
+    name = line.split()[1]
+    assert own_words.prescription(name, f"Plan: {line}", f"Assessment: dry eye both eyes. Plan: {line} {paper} Return in 4 months.") is None
