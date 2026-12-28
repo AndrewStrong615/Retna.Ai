@@ -38,7 +38,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, charges, config, deid, drug_check, scribe, treatments
+from . import audit, auth, charges, config, deid, drug_check, physician_drafts, scribe, treatments
 from .ambient import extractors
 from .ambient.contracts import INPUT_SCHEMA_VERSIONS, Actor, EncounterContext, IdentityResolution, Segment
 from .ambient.privacy import AmbientError, ConsentError
@@ -180,8 +180,7 @@ def _latest_ai(conn, encounter_id):
 
 
 def _latest_working(conn, encounter_id):
-    return conn.execute("SELECT revision, source_draft_version, content FROM physician_drafts WHERE encounter_id = %s "
-                        "ORDER BY revision DESC LIMIT 1", (encounter_id,)).fetchone()
+    return physician_drafts._latest_rev(conn, encounter_id)
 
 
 def _load(conn, row, e) -> AmbientSession:
@@ -573,7 +572,8 @@ def finalize(session_id: UUID, body: FinalizeBody, response: Response, user=Depe
            "ambient": {"session_id": str(session_id), "transcript_revision": s.store.revision,
                        "identity_version": s.identity_version, "transcript_digest": d.processing.transcript_digest,
                        "review_items": _review_items(d), "draft": d.model_dump(mode="json")}}
-    version = have + 1
+    version = conn.execute("SELECT max(version) AS v FROM notes WHERE encounter_id = %s", (e["encounter_id"],)).fetchone()["v"] or 0      # also above a note that was moved to another visit
+    version += 1
     conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
                  "VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s)",
                  (e["encounter_id"], version, _render(s), Jsonb(jsonable_encoder(out)), s.extractor.model, user["sub"]))

@@ -650,6 +650,8 @@ def _route(name: str, key: frozenset, eye: str = "", said: str = "") -> str:
             return way
     if _MOUTH_BRANDS.search(words):
         return "mouth"
+    if re.search(r"\bsteroids? for (?:(?:his|her|the|an?|acute|right|left) )*(?:iritis|anterior uveitis)\b", said, I) and not re.search(r"\b(?:oral|systemic|iv|po|pills?|tablets?|by mouth)\b", said, I):      # that is treated with drops: the listed prednisolone is meant
+        return "eye"
     return "eye" if eye in EYES or key & _EYE_ONLY or key == {"artificial tears"} else ""
 
 
@@ -870,7 +872,8 @@ def compare(found, active: list[dict], plan: str | None = None, prescribed=(), s
             def others(same, key=key, eye=eye_said, name=med[0]):      # "He stopped timolol" beside a listed Combigan: which bottle?
                 return [r for r in fits if r not in same and (key < one_name(r["name"]) or one_name(r["name"]) == key and _other_product(name, r["name"])) and not (eye and r.get("eye") in ("OD", "OS") and eye != r["eye"])]
 
-            if kind and kin and f.kind == "takes" and not same:      # "He takes a blood thinner": Eliquis stands there
+            if kind and kin and not same and (f.kind == "takes" or f.tail == "wide" and way == "eye" and any(_sides(f.said) in ("", r["eye"]) for r in kin)
+                                              and not _DIFFERENT.search(re.sub(r"\b(?:in|of) (?:the|his|her) (?:right|left) eye\b", "", f.said, flags=I))):      # "He takes a blood thinner": Eliquis stands there
                 continue
             lines = "; ".join(line_label(r) for r in same or kin)
             if f.kind == "named":

@@ -234,3 +234,14 @@ def test_a_misspelled_name_is_quoted_and_never_a_button(said, rows, counted):
     lines = told_meds.compare(told_meds.read(said), listed, "")
     assert [(r["kind"], r["label"], r["said"]) for r in lines] == [("named", x, said.rstrip(".")) for x in rows]
     assert [t["name"] for t in told_meds.taken(said, listed)] == counted
+
+
+def test_steroids_for_an_iritis_are_the_listed_drops():
+    """Clinic day 2026-12-28, "steroid responder": the technician was asked about "steroids" although his prednisolone drops stood on the list."""
+    drops = [{"med_id": "1", "name": "prednisolone acetate 1%", "eye": "OD", "sig": "four times a day", "status": "active"}]
+    rows = lambda text, lines: told_meds.compare(told_meds.read(text), lines)      # noqa: E731
+    assert rows("Two weeks on steroids for iritis in the right eye.", drops) == []
+    assert [r["label"] for r in rows("Two weeks on steroids for iritis in the right eye.", [])] == ["Steroids"]
+    assert [r["label"] for r in rows("Two weeks on steroids for iritis in the left eye.", drops)] == ["Steroids"]
+    for text in ("He is on oral steroids for iritis.", "He is on steroids for asthma.", "He is on steroids for his lungs."):
+        assert [r["label"] for r in rows(text, drops)] == ["Steroids"], text
