@@ -109,6 +109,12 @@ def mixed_up(conn, pid, role: str) -> str | None:
     return "\n".join(t["detail"].split("\n")[0] if role in DESK_ONLY else t["detail"] for t in rows) or None
 
 
+def shared(conn) -> list[dict]:
+    """Every chart that `mixed_up` speaks of, for a question about all patients (ask_all.py)."""
+    return conn.execute("SELECT DISTINCT t.patient_id FROM tasks t WHERE t.title = %(t)s AND (t.status = 'open' OR t.status = 'cancelled' AND EXISTS (SELECT 1 FROM tasks n WHERE n.patient_id = t.patient_id "
+                        "AND n.title = %(n)s AND n.status = 'open' AND n.created_at >= t.done_at))", {"t": MIXED, "n": NOT_GONE}).fetchall()
+
+
 @app.get("/chart-doubles", dependencies=[Depends(auth.require_role(*DESK))])
 def doubles(conn=conn_for):
     """Pairs of charts that look like one person each, for a quiet moment at the front desk. At most 50."""
