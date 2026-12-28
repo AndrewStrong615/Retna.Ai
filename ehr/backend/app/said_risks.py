@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from . import cds
+from . import cds, drug_labels as labels
 from . import diseases as dx
 from . import scribe_review as sr
 from . import spelling
@@ -18,10 +18,10 @@ from . import spelling
 I = re.I
 SAME = {"pcn": "penicillin", "sulpha": "sulfa", "sulfur": "sulfa", "sulfer": "sulfa", "sulfas": "sulfa", "sulfonamide": "sulfa", "sulfonamides": "sulfa", "sulphonamide": "sulfa", "sulphonamides": "sulfa", "steroids": "steroid", "sulfites": "sulfite", "bak": "benzalkonium", "penicillins": "penicillin", "nsaids": "nsaid",
         "quinolone": "fluoroquinolone", "quinolones": "fluoroquinolone", "fluoroquinolones": "fluoroquinolone", "cephalosporins": "cephalosporin", "blockers": "blocker",
-        "macrolides": "macrolide", "aminoglycosides": "aminoglycoside", "tetracyclines": "tetracycline"}
+        "macrolides": "macrolide", "aminoglycosides": "aminoglycoside", "tetracyclines": "tetracycline", "pcns": "penicillin", "prostaglandins": "prostaglandin", "e-mycin": "erythromycin", "blokers": "blocker", "bloker": "blocker", **spelling.RIGHT}
 _DRUGS = {*cds.NAMES, *cds.BRANDS} - {"clear eyes"}                      # "clear eyes" is also what an exam finds
 FAMILIES = {"sulfa", "penicillin", "cephalosporin", "fluoroquinolone", "macrolide", "aminoglycoside", "tetracycline", "nsaid", "beta blocker", "steroid"}
-KNOWN = {*_DRUGS, *FAMILIES, *(
+KNOWN = {*_DRUGS, *FAMILIES, "prostaglandin", "e-mycin", "beta lactam", "beta lactams", *(n for names in labels.RELATED.values() for n in names), *(
     "iodine betadine povidone fluorescein latex aspirin codeine morphine neomycin neosporin tetracycline doxycycline minocycline erythromycin azithromycin zithromax "
     "clindamycin vancomycin bacitracin tobramycin gentamicin prednisone prednisolone atropine cyclopentolate tropicamide phenylephrine lidocaine proparacaine "
     "tetracaine benzalkonium preservative preservatives olopatadine pataday ketotifen pilocarpine tylenol acetaminophen thimerosal adhesive sulfite gabapentin lisinopril").split()}
@@ -29,7 +29,7 @@ TWO = {k for k in KNOWN if " " in k}
 
 _TOKEN = re.compile(r"[a-z][a-z'\u2019-]*|\d+|[,:;()/.?]", I)
 _FILL = set("""to of from after with the any some a an her his my your both oral topical eye medicine medicines medication medications meds med drug drugs drop drops antibiotic
-    antibiotics tape dye products product generic iv and or also like such as , : / ( ) include includes including due list namely especially are is reaction reactions hives rash anaphylaxis swelling itching severe mild
+    antibiotics tape dye products product generic iv and or also like such as , : / ( ) include includes including due list namely especially called named benzyl are is reaction reactions hives rash anaphylaxis swelling itching severe mild
     bad just only which cause causes gives certain other all kinds pills shots gloves""".split())
 _YES = set("think maybe yes yeah yep yup yah correct right mm-hmm uh-huh sure definitely i am do she he is does have has it's that's um uh well , . oh just only to".split())
 _BETWEEN = {",", "and", "/", "(", ";"}
@@ -72,7 +72,7 @@ _BY_ITS_ENDING = re.compile(r"[a-z]+(?:cillin|floxacin|thromycin|cycline)|cef[a-
 
 def _names(tokens: list[str], i: int) -> tuple[str, int]:
     """(the substance that starts at token i, how many tokens it takes) or ("", 0)."""
-    w = tokens[i].lower().rstrip("'")
+    w = re.sub(r"['\u2019]s?$", "", tokens[i].lower())                         # "PCN's"
     w = SAME.get(w, w)
     pair = f"{w} {SAME.get(tokens[i + 1].lower(), tokens[i + 1].lower())}" if i + 1 < len(tokens) else ""
     pair = pair.replace("beta-blocker", "beta blocker")
@@ -90,7 +90,8 @@ _NEXT_LINE = re.compile(r"(?:diabet|hypert|glauc|catar|asthma|pain|blur|vision|i
 def _walk(text: str, extra: set = frozenset(), skip: bool = False) -> list[str]:
     """The substances of a list that starts here: "to sulfa, penicillin (hives) and codeine". Ends at the first word that is not part of a list."""
     tokens, out, i = [], [], 0
-    text = re.sub(r"^(\W*(?:to )?[a-z-]+) \d+(?:\.\d+)? ?%(?=(?: drops?)?\s*(?:$|[.,;]))", r"\1", text, flags=I)      # "allergic to timolol 0.5%"
+    text = re.sub(r"^(\W*(?:to )?[a-z-]+) \d+(?:\.\d+)? ?(?:%|mg|mcg)(?=(?: (?:drops?|tablets?))?\s*(?:$|[.,;]))", r"\1", text, flags=I)      # "allergic to timolol 0.5%"
+    text = re.sub(r"^(\W*(?:to )?(?:an? |the |her |his )?)(?:glaucoma|(?:high|low)[ -]dose) ", r"\1", text, flags=I)                                       # "to the glaucoma drop brimonidine"; further on "glaucoma drops" is the treatment
     for t in _TOKEN.findall(text[:600]):                                      # "TMP-SMX", "amoxicillin-clavulanate"
         whole = t.lower() in KNOWN or t.lower() in _FILL or t.lower() == "beta-blocker" or "-" not in t
         tokens += [t] if whole else [x for x in t.split("-") if x]
@@ -290,10 +291,21 @@ _ON_THE_LIST = re.compile(r"^\W*(?:please )?(?:put|add|enter) ((?:[\w-]+,? ){1,6
 _ALLERGY_NEAR = re.compile(rf"{ALLERGY.pattern}|{CANNOT.pattern}|allerg|\b(?:{'|'.join(sorted(_REACT - {'breathing', 'breathe'}))}|breaks?|broke|react\w*)\b", I)
 
 
+_HEADING = re.compile(r"\ballerg(?:ies|y|ic)(?:(?: (?:are|is|to|include))?(?: as follows| the following(?: (?:drugs|medications|medicines))?)| (?:per|from|on) (?:the |her |his )?(?:old )?(?:chart|patient|records?)) ?:", I)
+_BULLET = r"(?:[-*\u2022\u2013]|\d{1,2}[.)])"
+_BULLETS = re.compile(rf"\b(allergies)(?: ?:|(?= ?\n))((?:\s*{_BULLET}[^\S\n]*(?!\d)[^\n]{{1,160}}(?=\n|$))+)", I)
+
+
+def _in_a_row(text: str) -> str:
+    """"Allergies:", then one below the other or numbered: the same list as "Allergies: sulfa, penicillin"."""
+    text = _HEADING.sub("Allergies:", text)
+    return _BULLETS.sub(lambda m: m[1] + ":" + re.sub(rf"\.?(?:^|\s+){_BULLET}[^\S\n]*(?!\d)", ", ", m[2])[1:], text)
+
+
 def allergies(text: str) -> list[dict]:
     """[{substance, quote}], each substance once, in the order said. A misspelled name counts as what it may mean (spelling.py), with `written` = the word as it stands there and
     `unsure` = somebody has to say what is meant; of two drugs that fit both count."""
-    text = spelling.allergic(text)
+    text = _in_a_row(spelling.allergic(text))
     out = _allergies(text)
     if not _ALLERGY_NEAR.search(text):
         return out
@@ -326,8 +338,8 @@ def _allergies(text: str) -> list[dict]:
             if m[0].lower().endswith("reactions") and _IN_GENERAL.search(sent) and not re.search(r"(?:\b(?:he|she|patient|pt)\b[^.;]*|^\W*)\b(?:has|had|have|having|reports?|reported|describes?|remembers|gets?|got) (?:\w+ ){0,3}reactions$", sent[:m.end()], I):      # "Reactions to latanoprost are rare."
                 continue
             if m[0].lower() == "nkda" or _denied(before, after, m[0]):
-                exc = re.search(r"\b(?:except|other than|besides|apart from)\b(?: for| to)?", after, I)
-                if exc:                                                               # "no known allergies except sulfa"
+                exc = re.search(r"\b(?:except|other than|besides|apart from)\b(?: for| to)?|\bbut(?: (?:s?he|they) (?:is|are))?(?: allergic)?(?= to\b)", after, I)
+                if exc:                                                               # "no known allergies except sulfa", "not allergic to sulfa but to codeine"
                     heard(_walk(after[exc.end():]), sent[max(0, m.start() - 40):])
                 continue
             told = sent[max(0, m.start() - 60):]
@@ -663,7 +675,7 @@ _STAND_INS = ("penicillin", "codeine", "vancomycin", "cephalexin", "erythromycin
 def unread(text: str) -> list[str]:
     """The words of an allergy that nobody here can read, as they were said: a word that is none we know, or "some antibiotic". Not what is no medicine (cats, latex), nor another real one (Demerol).
     A strange word is one when a known drug in its very place would be read as an allergy: so every wording that counts for a drug counts here too."""
-    text, out = spelling.allergic(text), []
+    text, out = _in_a_row(spelling.allergic(text)), []
     if not (near := [*_ALLERGY_NEAR.finditer(text)]):
         return out
     for sent, _, ctx in _statements(text):
@@ -673,7 +685,7 @@ def unread(text: str) -> list[str]:
             words = _TOKEN.findall(x.replace("-", " "))
             if _VAGUE.fullmatch(x) and not any(_names(words, i)[0] or spelling.strange(words[i]) for i in range(len(words))) and not (stop and (stop[0] in ":?" or stop[0].lower() in (",", "from") and allergies(sent))) and not (_denied(before, sent[m.end():], m[0]) or re.search(r"\b(?:any|who|who's|is (?:he|she|the patient)) $|^who\b", before, I) or _IN_GENERAL.search(before + m[0]) or _relative(sent, m.start(), ctx)):
                 out.append(x.strip())
-    held, odd = {a["substance"] for a in _allergies(text)}, list(dict.fromkeys(w.lower() for w in spelling.unreadable(" ".join(text[max(0, m.start() - 80):m.end() + 250] for m in near))))
+    held, odd = {a["substance"] for a in _allergies(text)}, list(dict.fromkeys(w.lower() for w in spelling.unreadable(" ".join(text[max(0, m.start() - 80):m.end() + 250] for m in near)) if not _BY_ITS_ENDING.fullmatch(w.lower())))
     stand = [x for x in _STAND_INS if x not in held and x not in text.lower()]
     for k in range(0, len(odd) if stand else 0, len(stand) or 1):
         as_drug = dict(zip(odd[k:], stand))
@@ -753,10 +765,15 @@ def recorded(title: str, lists: dict) -> bool:
     return any(title == DISEASE_TASK + name and any(_holds(p, group, None) or group == "kidney" and _holds(p, "kidney, unstaged", None) for p in lists["problems"]) for group, (name, _) in SPOKEN.items())
 
 
+def as_read(a: dict) -> str:
+    """"brimonidine (written brimonadine)"; the page takes it apart again (facts.ts readAs)."""
+    return a["substance"] + (f" (written {a['written']}{', please check' if a.get('unsure') else ''})" if a.get("written") else "")
+
+
 def names(lists: dict, text: str) -> dict:
     """What was said today and is not on the chart, for the page: {"allergies", "problems", "unread"}. The drug checks look for the first two; relatives' are left out."""
     al, pr = ([x for x in found if not x.get("kin")] for found in not_on_chart({**lists, "next_time": []}, text))
-    return {"allergies": [a["substance"] + (f" (written {a['written']})" if a.get("written") else "") for a in al], "problems": list(dict.fromkeys(p["description"] for p in pr)), "unread": list(dict.fromkeys(unread(text)))}
+    return {"allergies": [as_read(a) for a in al], "problems": list(dict.fromkeys(p["description"] for p in pr)), "unread": list(dict.fromkeys(unread(text)))}
 
 
 def alerts(lists: dict, text: str, meds: list[dict]) -> list[dict]:

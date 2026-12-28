@@ -253,5 +253,5 @@ def look(words: str, lists: dict) -> dict:
         rows = []
     rows += [r | {"substance": x, "label": x[0].upper() + x[1:] + (f" ({r['reaction']})" if r["reaction"] else "")} for r in rows if r.get("ask") for w in [r["written"]] for x in spelling.others(w)]
     there = [r for r in rows if _is_there(r, chart)]
-    return {"counts": bool(al or ill), "reads": [*(a["substance"] + (f" (written {a['written']})" if a.get("written") else "") for a in al), *(p["description"] for p in ill)], "rows": [r for r in rows if r not in there],
+    return {"counts": bool(al or ill), "reads": [*(risks.as_read(a) for a in al), *(p["description"] for p in ill)], "rows": [r for r in rows if r not in there],
             "there": [f"{x['label']} is on the {'allergy' if x['list'] == 'allergies' else 'problem'} list already" for x in there], "unread": risks.unread(words)}

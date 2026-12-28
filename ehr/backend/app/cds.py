@@ -69,7 +69,7 @@ DRUGS, NAMES = _table()
 NOT_COMPARED = {x.strip() for x in labels.NOT_COMPARED.split(",")}
 OTHER = {" ".join(_words(x)) for x in labels.OTHER.split(",")}
 _LONGEST = max(len(n.split()) for n in {*NAMES, *OTHER})
-_FAMILY = {f: re.compile(rf"\b(?:{words})\b") for f, (_, words) in labels.FAMILIES.items()}
+_FAMILY = {f: re.compile(rf"\b(?:{'|'.join([words, *labels.RELATED.get(f, ())])})\b") for f, (_, words) in labels.FAMILIES.items()}
 _BOTTLE = {b: re.compile(rf"\b(?:{words})\b") for b, (_, words) in labels.IN_THE_BOTTLE.items()}
 # in many names, so sharing one of them says nothing
 _COMMON = set("""drop drops eye eyes ophthalmic ointment solution suspension emulsion tablet tablets capsule capsules oral topical cream sodium acetate phosphate sulfate maleate
@@ -199,7 +199,8 @@ def _allergy_match(drug: str, substance: str, reaction: str | None = None, sever
     said = str(reaction or "") or (typed and (typed[1] or typed[2])) or ""
     mild = bool(_NO_ALLERGY.fullmatch(said.strip())) and (severity or "").lower() != "severe"
     if s.families & ours:
-        return "info" if mild else "stop", ""
+        alone = all(labels.FAMILIES[f][0] == "info" and set(_words(substance)) & set(labels.RELATED.get(f, ())) for f in s.families & ours)      # Bystolic counts as metoprolol does, "beta blockers" more
+        return "info" if mild or alone else "stop", ""
     if not re.search(labels.NO_BAK, " ".join(_words(drug))):
         for b, r in _BOTTLE.items():
             if r.search(" ".join(_words(substance))) and any(b in DRUGS[x].bottle for x in d.ingredients):

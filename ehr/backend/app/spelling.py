@@ -26,6 +26,7 @@ THINGS = set("""latex tape adhesive bandage bandaid bandaids nickel cobalt chrom
     beets benzoin bermuda blackberries bloating blueberries bluegrass bradycardic broccoli bruising buckwheat bumblebees calamari candles cantaloupe cashmere catgut celery cement cetaphil chamomile cherries chickpeas chlorine chromium
     chrysanthemums cilantro clams clorox coban cockroaches cologne constipation cottonwood cranberries crawfish cucumbers cumin cypress daisies delirium diaphoresis dove drooling drowsiness duoderm dustmites dysgeusia dysphagia dystonia
     eczema edamame eggplant elastic electrodes epistaxis exanthem eyelash eyeliner eyeshadow fatigue ferrets fescue figs flax fleas gerbils gerd ginger goldenrod goose grapefruit grapes hairspray hamsters hayfever heartburn hematuria
+    cardamom clariti denim diamond diamonds eucerin licorice lumina nickle polen prolene shiners sterilid stevia topcon visian wasabi medpor boston
     hepatitis hepatotoxicity hickory hoarseness honeydew hummus hyperkalemia hypoglycemia hyponatremia hypotensive incense insomnia ivory jasmine jaundice jellyfish jitteriness jittery johnson kentucky ketchup kiwifruit koban lamb laryngeal
     laryngospasm lavender lentils lethargy lettuce lightheaded lilac lilies lima limes lipodystrophy lychee lycra lysol maculopapular maple mastisol mayonnaise medipore mesquite micropore mildew morbilliform mugwort mushrooms mussels
     myalgia myalgias nauseated nectarines neoprene neutrogena neutropenia nylon octopus olive opti oregano ototoxicity oysters palpitation palpitations pancreatitis papaya paprika parsley parsnip pears peas peeling peppermint pfizer
@@ -61,13 +62,15 @@ def allergic(text: str) -> str:
 # The diseases that matter most to the drug checks, as they come out of a quick hand. A closed list: "heart blockage" and "asthenia" are other diseases.
 _ILL = [(right, re.compile(rf"\b(?<!Dr )(?<!Dr\. )(?<!Mr )(?<!Mr\. )(?<!Ms )(?<!Ms\. )(?<!Mrs )(?<!Mrs\. )(?:{wrong})\b", re.I)) for right, wrong in (
     ("asthma", "asthema|asthama|astma|athsma|athma|asma|asthmna|ashtma|azthma|asthmah|asmtha|astham|assthma|asthsma|ashma|asthm|athema|asmatha|astmha|ashthma|azma|asthmaa|assma|athsama|asthnma|asthnama"), ("asthmatic", "asthamatic|astmatic|athsmatic|asmatic|ashtmatic"),
-    ("emphysema", "emphys[ie]?ma|emph[aeiy]s[ei]ma|emph[aeiy]z[ei]ma|emphysemia|emphisimia|empysema|emfysema|enphysema|emphsema"), ("bronchitis", "bronchitus|bronkitis|bronchitits|bronchities"),
+    ("emphysema", "emphys[ie]?ma|emph[aeiy]s[ei]ma|emph[aeiy]z[ei]ma|emphysemia|emphisimia|empysema|emfysema|enphysema|emphsema|enph[ay]sema"), ("bronchitis", "bronchitus|bronkitis|bronchitits|bronchities|brochitis|bronchitus"),
     ("AV block", "A-?V bl(?:ok|oc|occ|cok)"), ("heart block", "(?:heart|(?-i:hart)) bl(?:ok|occ|oc|cok)|(?-i:hart) block|heartblok"), ("bradycardia", "brad[iya]card[iey]a|bradycardea"),
     ("dialysis", "dial[iy]s[iye]s|dyal[iy]s[iye]s|dialasis|dialasys|dialisys|dialysys|diaylsis|dialyisis|dyalisis|dialysus|dialsis|dialsys|dialyis"), ("hemodialysis", "ha?emodial[iy]s[ie]s|ha?emodyal[iy]s[ie]s"),
     ("myasthenia", "myasth?[eai]?nia|m[iy]asth?enia|myesthenia|myasthena|m[iy]sthenia|myasthinia|myasthemia|myastheina|mysathenia|myasteni[ac]"), ("myasthenia gravis", "myasthenia (?:graves|gravice|gravus|gravies)"),
+    ("COPD", r"(?-i:C\.O\.P\.D)\.?(?!\w)|(?-i:C\.O\.P\.D)"), ("endophthalmitis", "endophtalmitis|endopthalmitis|endopthalmitus|endophthalmitus|endophalmitis"), ("iritis", "iritus|irititis"), ("pregnant", "pregnat|pregant|pregnent|preganant|pregnnant"),
+    ("herpes simplex", "herpis simplex|herpies simplex|herpes simplix"), ("dendritic ulcer", "dendritic ulser|dendridic ulcer"), ("corneal ulcer", "corneal ulser|corneal ulcar"), *((f"{x} disease", f"(?:{y}) (?:desease|diseas|disese|diesease|disase|deseas)|(?:{y2}) disease") for x, y, y2 in (("kidney", "kidne?y|kindey|kidny", "kindey|kidny|kideny"), ("renal", "renal", "reanal"), ("liver", "liver", "livver"))),
     ("narrow angle", "narow angle|narrow angel|narow angel|narrow angl"), ("narrow angles", "narow angles|narrow angels|narow angels|narrow angels"), ("angle closure", "angel closure|angle clousure|angle closher|angle closer glaucoma|closed angel(?= glaucoma)"), ("insufficiency", "insuf+ic+i?ency|insuffic+ancy"),
-    ("cirrhosis", "cirhosis|cirrosis|sirosis|cirrhossis|sirrhosis"),
-    *((f"{x} failure", f"{y} (?:falure|faliure|failiure|failier|faillure|failer|failur)|(?:{y2}) failure") for x, y, y2 in (("kidney", "kidne?y", "kidny|kideny|kidnee"), ("renal", "renal", "reanal|renel"), ("heart", "heart", "haert|(?-i:hart)"), ("liver", "liver", "livre|livver"))))]
+    ("cirrhosis", "cirhosis|cirhossis|cirrosis|sirosis|cirrhossis|sirrhosis"),
+    *((f"{x} failure", f"{y} (?:falure|faliure|failiure|failier|faillure|failer|failur)|(?:{y2}) failure") for x, y, y2 in (("kidney", "kidne?y", "kidny|kideny|kidnee|kindey"), ("renal", "renal", "reanal|renel"), ("heart", "heart", "haert|(?-i:hart)"), ("liver", "liver", "livre|livver"))))]
 _ANY_ILL = re.compile("|".join(rx.pattern for _, rx in _ILL), re.I)
 
 
@@ -88,7 +91,7 @@ def _vocabulary() -> dict[str, frozenset]:
 
 
 # misspellings that the drug table knows as names: a word may be near them, but the name that is shown is the right one
-_RIGHT = {w: right for right, wrong in (("penicillin", "pencilin penicilin pencillin"), ("vabysmo", "vabismo vabysimo"), ("avastin", "avastan avasten avastine avistan"), ("eylea", "eilea elyea eyela eyelea eylia eylya"), ("gentamicin", "gentamycin"),
+RIGHT = {w: right for right, wrong in (("penicillin", "pencilin penicilin pencillin"), ("vabysmo", "vabismo vabysimo"), ("avastin", "avastan avasten avastine avistan"), ("eylea", "eilea elyea eyela eyelea eylia eylya"), ("gentamicin", "gentamycin"),
                                          ("ibuprofen", "ibuprophen"), ("beovu", "beouvu beovue"), ("betadine", "betadene betadyne"), ("iodine", "iodone")) for w in wrong.split()}
 
 
@@ -164,7 +167,7 @@ def meant(word: str) -> tuple[tuple[str, ...], bool]:
         return tuple(begun.values()), False
     if best < 2:                                                                # "prednisole" is one letter from prednisone and two from prednisolone: both are asked about
         near[best] = near.get(best, {}) | {k: x for k, x in near.get(best + 1, {}).items() if x[:3] == heard[:3] and k not in near.get(best, {})}
-    names = tuple(dict.fromkeys(_RIGHT.get(n, n) for n in near[best].values())) if near[best] else ()
+    names = tuple(dict.fromkeys(RIGHT.get(n, n) for n in near[best].values())) if near[best] else ()
     sure = best < 2 and len(names) == 1 and not any(abs(len(x) - len(w)) < 2 and _off(w, x, 1) < 2 for x in _real() if x not in _vocabulary())      # "penicilamin": a medicine that is not compared may be meant as well
     return (names, sure) if len(names) < 4 else ((), False)
 

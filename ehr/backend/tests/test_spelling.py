@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from app import main, look_up, said_risks, spelling, told_facts  # noqa: F401   (main first: it imports the rest in the right order)
+from app import main, cds, look_up, said_risks, spelling, told_facts  # noqa: F401   (main first: it imports the rest in the right order)
 from tests.test_integrity import h, owner_rows  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
 from tests.test_told import make
@@ -145,3 +145,45 @@ def test_the_visit_hands_in_its_words_and_the_chart_alone_has_none(env, h):  # n
     assert out.status_code == 422 or not out.json()["may"].get("said")
     said = c.post(f"/encounters/{eid}/listen", json={"transcript": "", "told": ["He has asthma."]}, headers=me).json()["said"]
     assert said["problems"] == ["asthma or COPD"]
+
+
+# ---------- the second reviewer (2026-12-28): real medicines, ordinary things, and the ways a list is written ----------
+@pytest.mark.parametrize("text, want", [
+    ("Allergies: sulfa. penicilin. codiene.", ["sulfa", "penicillin", "codeine"]), ("Allergies: demerol. penicilin.", ["penicillin"]),
+    ("He is allergic to PCN's.", ["penicillin"]), ("He is allergic to NSAID's.", ["nsaid"]), ("He is allergic to E-mycin.", ["erythromycin"]), ("He is allergic to beta-lactams.", ["beta lactams"]),
+    ("He is allergic to benzyl penicillin.", ["penicillin"]), ("He is allergic to beta blokers.", ["beta blocker"]),
+    ("Allergies:\n- sulfa\n- penicillin", ["sulfa", "penicillin"]), ("Allergies:\n1) Sulfa.\n2) Penicillin.\nPlan:\n1) timolol", ["sulfa", "penicillin"]), ("Allergies: 1. sulfa 2. penicillin", ["sulfa", "penicillin"]),
+    ("Allergies are as follows: sulfa, penicillin.", ["sulfa", "penicillin"]), ("Allergic to the following: sulfa, penicillin", ["sulfa", "penicillin"]), ("Allergies per chart: sulfa.", ["sulfa"]),
+    ("He is allergic to a drug called brimonadine.", ["brimonidine"]), ("Allergic to the glaucoma drop brimonidine.", ["brimonidine"]), ("Allergic to high dose prednizone.", ["prednisone"]),
+    ("He is not allergic to sulfa but to codeine.", ["codeine"]), ("He is allergic to brufen.", ["brufen"]),
+    # and what is no allergy stays none
+    ("Not allergic to the following: sulfa, penicillin.", []), ("Allergies: none\n- timolol", []), ("Allergies:\n- none\nMeds:\n- timolol", []), ("Allergies:\n- timolol 0.5% twice a day", []), ("Allergies: seasonal.\nPlan:\n1. Start timolol", []),
+])
+def test_an_allergy_list_however_it_is_written(text, want):
+    assert [a["substance"] for a in said_risks.allergies(text)] == want
+
+
+@pytest.mark.parametrize("word", "Panadol Visken Omnipen Cortaid Vistide Moban Vastarel Forteo Platinol prilocaine diamond prolene Clariti Topcon Lumina eucerin cardamom wasabi nickle polen".split())
+def test_a_real_name_is_no_misspelling_of_another(word):
+    assert spelling.meant(word) == ((), False) and not spelling.unreadable(word)
+
+
+def test_what_is_held_is_never_called_unreadable():
+    for x in ("flucloxacillin", "roxithromycin", "pefloxacin", "cefditoren"):
+        assert said_risks.allergies(f"He is allergic to {x}.") and not said_risks.unread(f"He is allergic to {x}."), x
+    assert said_risks.unread("Allergic to Flubbox 5 mg.") == ["Flubbox"]
+
+
+@pytest.mark.parametrize("drug, listed, level", [("doxycycline", "oxytetracycline", "stop"), ("ketorolac", "Brufen", "stop"), ("ketorolac", "etodolac", "stop"), ("timolol", "Bystolic", "info"), ("timolol", "metoprolol", "info"), ("timolol", "beta blockers", "stop"),
+                                                 ("prednisolone acetate", "Cortaid", "stop"), ("cephalexin", "Claforan", "stop"), ("amoxicillin", "beta-lactams", "stop"), ("latanoprost", "etodolac", "")])
+def test_another_one_of_the_family_counts(drug, listed, level):
+    assert cds.allergy_match(drug, listed)[0] == level
+
+
+@pytest.mark.parametrize("text, group", [("He has kidney desease.", "kidney, unstaged"), ("He has kindey failure.", "kidney"), ("She has C.O.P.D.", "lung"), ("He has cirhossis.", "liver"), ("She is pregnat.", "pregnancy"), ("He has enphasema.", "lung"), ("Endophtalmitis in the right eye.", "infected eye"), ("Iritus left eye.", "inflamed eye")])
+def test_more_misspelled_diseases(text, group):
+    assert group in said_risks.diseases(text)
+
+
+def test_an_unsure_reading_says_so():
+    assert said_risks.names(EMPTY, "He is allergic to clomide.")["allergies"] == ["alomide (written clomide, please check)"]
