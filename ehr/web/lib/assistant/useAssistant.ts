@@ -15,7 +15,7 @@ import { aboutNext, plain } from "./next";
 import { asDictated, instructions, spokenTo, stillAsks, withEye, cannot, type Doing, type Side } from "./doing";
 import { answer, heardSoFar, shortClips, type Answer, type Clip, unsure } from "./answer";
 import { allPassed, asksIn, bare, eyeAlone, freely, hangs, other, plainly, plainPassed, questions, replied, unclear, valueFirst, without, type Ask, type Found } from "./ask";
-import { facts as factsIn, ofAllergy, type Fact } from "./facts";
+import { beside, facts as factsIn, ofAllergy, type Fact } from "./facts";
 import { besideLine, notCompared } from "@/lib/encounter/examBeside";
 import { fromNote, ofNote, todayHolds, type Today } from "./note";
 import { findingIn, heard, joined, otherEye } from "./press";
@@ -123,9 +123,9 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     return old.map((d) => d.say);
   };
   // A fact about the patient is told, not asked (facts.ts)
-  const statements = useFacts(w, can && mode !== "off", { tell: (s) => tell(s), ready: (say) => setReady((all) => (all.some((x) => x.visit === now.current.w.enc?.encounter_id && same(x.say, say)) ? all : [...all, { say, eye: "none", id: ++ids.current, visit: now.current.w.enc.encounter_id, typed: true, ...(ofAllergy(say) && { tip: "The drug checks read no allergy in these words, and no list is changed." }) }])),
+  const statements = useFacts(w, can && mode !== "off", { tell: (s) => tell(s), ready: (say, tip) => setReady((all) => (all.some((x) => x.visit === now.current.w.enc?.encounter_id && same(x.say, say)) ? all : [...all, { say, eye: "none", id: ++ids.current, visit: now.current.w.enc.encounter_id, typed: true, ...((tip || ofAllergy(say)) && { tip: tip ?? "The drug checks read no allergy in these words, and no list is changed." }) }])),
     refuse: (say) => setAsked((a) => [...a, { id: ++ids.current, words: say, what: "free", lines: ["Not understood as one entry. Please add it at the list itself."], pressed: true }]) });
-  const tells = (text: string) => factsIn(text, (s) => !!instructions(bare(s)).does.length || !!cannot(s) || heard(s, false).asks.some((q) => q.what !== "free") || !!clinicAsk(bare(s)));
+  const tells = (text: string) => factsIn(text, (s) => !!instructions(bare(s)).does.length || heard(s, false).asks.some((q) => q.what !== "free") || !!clinicAsk(bare(s)), (s) => !!cannot(s));
   /** Takes the facts of these words. A wording that may be a question ("Latex allergy") is looked up as well. */
   const place = (told: Fact[], live: boolean) => {
     if (now.current.w.enc.encounter_id) return statements.take(told, live);
@@ -313,6 +313,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     let t = words.trim(); if (!t || !now.current.can) return;
     setLeft((l) => (l?.why === "hand" ? l : null)); if (!muted.current) setNote("");      // what was said about the question before does not belong under this one; its words are in the text
     const others = ownPlans(bare(t)); if (others !== null) { if (!others) return; t = others; }
+    const by = now.current.w.enc.encounter_id && instructions(bare(t)).does.length ? beside(bare(t)) : null; if (by) { place([by.told], false); t = by.rest; }      // it counts now, the instruction waits for its press
     const { does, rest, off, aside } = instructions(bare(t)); const undone = aside ? `Nothing was done with this: “${aside}”. Please tell it by itself.` : ""; if (off && !does.length) { tell([NOT_KEPT, undone].filter(Boolean).join(" ")); if (!rest) { drop(); setSheet(null); return; } }
     // on the chart or beside a phone call there is no note it could go into, and nobody must think that it was ordered
     if (does.length && !now.current.w.enc.encounter_id) { drop(); setSheet(null); setAsked((a) => [...a, { id: ++ids.current, words: does.map((d) => d.say).join(" "), what: "free", lines: [ELSEWHERE], pressed: true }]); if (!rest) return; }
@@ -335,18 +336,19 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const spokenAlone = (text: string, live: boolean, part: boolean): string => {
     const on = now.current.can && now.current.mode !== "off";
     const others = on ? ownPlans(text, { live }) : null; if (others !== null) { setSaid(text.trim()); if (!others) return ""; text = others; }
+    const by = on && now.current.w.enc.encounter_id && instructions(text).does.length ? beside(text) : null; if (by) { place([by.told], live); if (!live) text = by.rest; }
     const { does, rest, off, aside } = on ? instructions(text) : { does: [], rest: text, off: undefined, aside: undefined };
     if (off && !aside && !does.length && !rest) { setLeft(null); setSaid(text); tell(NOT_KEPT); return ""; }
     const notes = on ? asDictated(text, live) : null; if (notes) { setLeft(null); prepare(notes, false); tell(`All of this is in your text.${notes.length ? "" : " Nothing is kept for the next visit."}`); return text; }
     if (live && does.length && /[\ue000-\uf8ff]/.test(text)) { setLeft(null); tell("Some of the words were not heard. All of it is in your text."); return text; }
     // a fact about the patient: while dictating it is written down like every other sentence, else it goes where it counts
     if (on && !does.length && !/[\ue000-\uf8ff]/.test(text)) {
-      const { told, rest: more, said: says, off } = tells(text), sure = told.some((f) => f.kind !== "maybe");
+      const { told, rest: more, said: says, off, plain } = tells(text), sure = told.some((f) => f.kind !== "maybe");
       if (told.length) place(told, live);
       if (sure || off) {
         const out = more ? questioned(more, live, part) : ""; if (!more) { setLeft(null); setSaid(text.trim()); drop(); setSheet(null); tell(""); }
         if (!live) { if (off) tell(TAKEN); return out; }
-        tell(`This is in your text: “${says}”`); return !more || out.trim() ? text : says;      // a question gave words back: then all of it stands, twice is seen and lost is not
+        tell(`This is in your text: “${says}”`); return !more || plain || out.trim() ? text : says;      // more than questions, or a question gave words back: then all of it stands, twice is seen and lost is not
       }
     }
     if (!does.length) return !live && !part && now.current.can && now.current.mode !== "off" && refused(text) ? "" : questioned(text, live, part);

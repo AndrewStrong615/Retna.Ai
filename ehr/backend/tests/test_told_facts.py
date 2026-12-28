@@ -5,7 +5,7 @@ import pathlib
 
 import pytest
 
-from app import main, told_facts  # noqa: F401   (main first: it imports the rest in the right order)
+from app import main, told as told_mod, told_facts  # noqa: F401   (main first: it imports the rest in the right order)
 from tests.review_util import sign_confirming
 from tests.test_integrity import h, owner_rows, sign  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
@@ -37,6 +37,31 @@ def test_nothing_is_offered_for_a_list_when_it_is_not_plainly_said(words):
 @pytest.mark.parametrize("words", ["Is he allergic to sulfa?", "is he allergic to sulfa", "His mother is allergic to penicillin.", "Her brother has asthma.", "He is not allergic to sulfa.", "No known drug allergies.", "She has no asthma."])
 def test_questions_relatives_and_denials_do_not_count(words):
     assert not told_facts.look(words, EMPTY)["counts"]
+
+
+@pytest.mark.parametrize("words", W["counts"])
+def test_a_plain_statement_counts_however_it_is_said(words):
+    assert told_facts.look(words, EMPTY)["counts"]
+
+
+@pytest.mark.parametrize("words, reads", W["reads"])
+def test_a_list_is_read_to_its_end(words, reads):
+    assert told_facts.look(words, EMPTY)["reads"] == reads
+
+
+@pytest.mark.parametrize("entry", ["Family history of asthma", "No asthma", "Rule out asthma", "Asthma ruled out", "Asthma, childhood, resolved", "Asthma in mother"])
+def test_an_entry_that_does_not_say_it_of_this_patient_is_not_there_already(entry):
+    got = told_facts.look("He has asthma.", {**EMPTY, "problems": [{"description": entry, "code": None, "eye": "NA", "status": "active", "problem_id": 1}]})
+    assert [r["label"] for r in got["rows"]] == ["Asthma"] and not got["there"]
+    assert labels("He is allergic to sulfa, hives.", {**EMPTY, "allergies": [{"substance": "sulfa", "reaction": "rash, no hives"}]}) == ["Sulfa (hives)"]
+
+
+def test_a_note_made_anew_follows_the_text_it_was_made_from():
+    fact, base, new = "He is allergic to sulfa.", "Cornea clear both eyes. Plan: observe.", {"orders": [], "medications": [], "findings": {}}
+    text, told = told_mod.again(base, [], base, {**new, "told": []}, {**new, "told": [fact]})
+    assert fact in text and told == [fact]                                                                  # it was told behind the note: it is put back
+    for now in (base, text.replace("allergic", "not allergic"), text.replace("sulfa", "penicillin")):      # taken out or corrected in the text since: it is over
+        assert told_mod.again(now, [], text, {**new, "told": [fact]}, {**new, "told": [fact]}) == (now, [])
 
 
 def body(note, **more):

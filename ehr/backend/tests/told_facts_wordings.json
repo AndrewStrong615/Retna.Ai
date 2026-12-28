@@ -297,6 +297,80 @@
    [
     "Brimonidine (red itchy eyes)"
    ]
+  ],
+  [
+   "Allergies: latex, penicillin (anaphylaxis)",
+   [
+    "Latex",
+    "Penicillin (anaphylaxis)"
+   ]
+  ],
+  [
+   "Allergies: penicillin, sulfa (rash)",
+   [
+    "Penicillin",
+    "Sulfa (rash)"
+   ]
+  ],
+  [
+   "He is allergic to penicillin which gives him hives",
+   [
+    "Penicillin (hives)"
+   ]
+  ],
+  [
+   "Has a latex allergy",
+   [
+    "Latex"
+   ]
+  ],
+  [
+   "Has asthma.",
+   [
+    "Asthma"
+   ]
+  ],
+  [
+   "Did not tolerate brimonidine",
+   [
+    "Brimonidine"
+   ]
+  ],
+  [
+   "Can't tolerate Lumigan",
+   [
+    "Lumigan"
+   ]
+  ],
+  [
+   "Is on dialysis",
+   [
+    "On dialysis"
+   ]
+  ],
+  [
+   "Mark her as allergic to sulfa",
+   [
+    "Sulfa"
+   ]
+  ],
+  [
+   "By the way he is allergic to sulfa",
+   [
+    "Sulfa"
+   ]
+  ],
+  [
+   "hes got copd",
+   [
+    "COPD"
+   ]
+  ],
+  [
+   "please note an allergy to lidocaine",
+   [
+    "Lidocaine"
+   ]
   ]
  ],
  "no_rows": [
@@ -347,6 +421,72 @@
   "Add his mother's penicillin allergy.",
   "Allergies: none.",
   "He is allergic to sulfa. Sorry, penicillin.",
-  "He is allergic to sulfa. No, that was his brother."
+  "He is allergic to sulfa. No, that was his brother.",
+  "allergic to sulfa and penicillin gave him hives",
+  "He is allergic to penicillin, wheezing now",
+  "He is allergic to sulfa, eyes red now",
+  "New allergy, Lotemax",
+  "allergy: Pazeo",
+  "He has a new allergy, Zyrtec",
+  "He reports she is allergic to latex",
+  "Allergic to sulfa and penicillin, hives"
+ ],
+ "counts": [
+  "she broke out in hives after Keflex",
+  "Hx of asthma",
+  "States she is allergic to codeine",
+  "I found out he is allergic to sulfa",
+  "Do not use timolol, he has asthma",
+  "Her throat closed up with penicillin",
+  "anaphylactic shock after penicillin",
+  "Penicillin, anaphylaxis",
+  "He had reactions to sulfa before",
+  "He is allergic to sulfa, order an OCT of the macula both eyes",
+  "Allergic to sulfa, hives",
+  "Reports asthma"
+ ],
+ "reads": [
+  [
+   "Allergies: PCN; sulfa",
+   [
+    "penicillin",
+    "sulfa"
+   ]
+  ],
+  [
+   "Allergies: PCN. Sulfa.",
+   [
+    "penicillin",
+    "sulfa"
+   ]
+  ],
+  [
+   "Allergic to sulfa, rash; penicillin, hives",
+   [
+    "sulfa",
+    "penicillin"
+   ]
+  ],
+  [
+   "He is allergic to sulfa. No, penicillin.",
+   [
+    "sulfa",
+    "penicillin"
+   ]
+  ],
+  [
+   "Allergic to sulfa. Timolol. Latanoprost.",
+   [
+    "sulfa"
+   ]
+  ],
+  [
+   "New allergy, Lotemax",
+   []
+  ],
+  [
+   "Allergies: none. Sulfa.",
+   []
+  ]
  ]
 }

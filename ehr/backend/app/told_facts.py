@@ -19,7 +19,7 @@ from . import said_risks as risks, told
 
 I = re.I
 _WHO = r"(?:(?:the |this |my |our )?(?:patient|pt)|he|she)"      # not "they": it may be the family
-_IS, _HAS = rf"(?:{_WHO}(?:'s| is| are) )", rf"(?:{_WHO}(?:'s| has| have)(?: got)? )"
+_IS, _HAS = rf"(?:{_WHO}(?:'s| is| are) |is )", rf"(?:(?:{_WHO}(?:'s| has| have)|has)(?: got)? )"
 _MORE = r"(?:(?:also|now|still|very|really|severely|badly|highly) )*"
 _LIST = r"(?P<what>.+?)"
 _ON = r" (?:to|on|onto|in) (?:the |her |his |their )?"
@@ -30,12 +30,13 @@ _ALLERGY = [re.compile(p, I) for p in (          # `sep` = how the substance is 
     rf"(?:please )?(?:note|record|write down|put down|add|enter|document) (?:an? |the |her |his |their )?(?:new )?(?:drug )?allergy(?P<sep> to|,|:| for) (?P<rest>.+)",
     rf"(?:please )?(?:note|record|write down|put down|add|enter|document) (?:an? |the |her |his )?(?:new )?(?:drug )?{_LIST} allergy",
     rf"(?:please )?(?:note|record|mark|list|enter|add) {_LIST} as an? (?:new |drug )?allergy",
+    rf"(?:please )?(?:mark|list|record) (?:him|her|the patient) as allergic to (?P<rest>.+)",
     rf"(?:please )?(?:put|add|enter) {_LIST}{_ON}(?:allergy list|allergies|list of allergies)",
     rf"(?:{_HAS}{_MORE})?(?:an? )?(?:new |known |severe |bad )*(?:drug )?allergy(?P<sep> to|,|:)? (?P<rest>.+)",
     rf"(?:{_HAS}{_MORE}(?:an? )?)?(?:new |known |severe |bad )*{_LIST} allergy",
     rf"{_WHO} (?:had|has|have|gets|got) (?:an? )?(?:bad |severe |allergic |skin )*reactions? to (?P<bad>.+)",
     rf"{_WHO} (?:reacts|reacted) (?:badly )?to (?P<bad>.+)",
-    rf"{_WHO} (?:(?:can|could|does|did|do)(?: not|n'?t)|cannot|cant) tolerate (?P<bad>.+)",
+    rf"(?:{_WHO} )?(?:(?:can|could|does|did|do)(?: not|n'?t)|cannot|can'?t) tolerate (?P<bad>.+)",
 )]
 # What a reaction may be told with. Every word must be here; those of _LEAD are left off its beginning.
 _BODY = frozenset("""hives rash rashes anaphylaxis anaphylactic shock swelling swollen swelled nausea nauseous vomiting vomited blisters blistering stevens-johnson sjs peeling wheezing trouble breathing breath diarrhea""".split())
@@ -63,7 +64,8 @@ _PROBLEM = [re.compile(p, I) for p in (
 _DIALYSIS = re.compile(rf"{_IS}{_MORE}on (?:hemo|peritoneal )?dialysis", I)
 
 
-_ASKS = re.compile(r"\W*(?:is|are|was|were|does|do|did|has|have|had|can|could|should|would|will|any|what|which|when|where|who|whose|why|how|if|whether)\b|.*\?\s*$"
+_HIM = r"(?:he|she|they|it|there|the|this|that|my|our|his|her|their|patient|pt|any\w*|mr|mrs|ms)"
+_ASKS = re.compile(rf"\W*(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n'?t)? {_HIM}\b|\W*(?:should|would|will|any|what|which|when|where|who|whose|why|how|if|whether)\b|.*\?\s*$"
                    r"|.*\b(?:or not|yes or no|(?:is|does|has|do|have|are)n'?t (?:he|she|they|it)|correct|huh|right)\W*$", I | re.S)      # "..., isn't he"
 _SENTENCES = re.compile(r"(?<=[.!;])\s+|\n+")
 
@@ -72,8 +74,13 @@ class Said(BaseModel):
     words: told.Sentence
 
 
+# "By the way, ...", "Turns out ...": says nothing about the fact itself
+_LEAD_IN = re.compile(r"^(?:(?:oh|ok(?:ay)?|by the way|also|and|fyi|so|well|(?:it )?turns out(?: that)?|(?:i )?(?:just )?found out(?: that)?|(?:patient |pt )?(?:reports|states)(?: that)?|careful|remember|heads up|just so you know|keep in mind(?: that)?|note that|please note that|(?:make a )?note(?: down)? that)[,:]? )+(?=\S)", I)
+
+
 def _flat(s: str) -> str:
-    return " ".join(s.replace("\u2019", "'").split()).strip(" .!").removesuffix(" please").rstrip(" ,")
+    s = re.sub(r"\b(he|she)s\b", r"\1's", " ".join(s.replace("\u2019", "'").split()), flags=I)
+    return _LEAD_IN.sub("", s.strip(" .!")).removesuffix(" please").rstrip(" ,")
 
 
 def _substances(what: str) -> list[str] | None:
@@ -101,7 +108,30 @@ def _reaction(words: str, bad: bool) -> str | None:
     return " ".join(w)
 
 
-def _allergy(s: str) -> tuple[list[str], str | None] | None:
+def _items(what: str) -> list[tuple[str, str | None]] | None:
+    """The substances of a list, each with the reaction that stands in brackets behind it: "sulfa (rash) and penicillin"."""
+    out: dict[str, str | None] = {}
+    parts = re.split(r"\(([^()]*)\)", what)
+    for i in range(0, len(parts), 2):
+        words = re.sub(r"^\s*(?:,\s*and\b|,|/|&|and\b)|(?:,\s*and|,|/|&|\band)\s*$", "", parts[i], flags=I)
+        if not words.strip():
+            if i == 0 or i < len(parts) - 1:
+                return None
+            continue
+        if not (found := _substances(words)):
+            return None
+        for n in found:
+            out.setdefault(n, None)
+        if i + 1 < len(parts):
+            if not (did := _reaction(parts[i + 1], False)):
+                return None
+            out[found[-1]] = did
+    return list(out.items()) or None
+
+
+def _allergy(s: str) -> list[tuple[str, str | None]] | None:
+    """[(substance, what it did)]. A reaction behind a list of several belongs to nobody can say which: no entry then."""
+    late = re.search(r"\bnow$", s, I)               # "allergic to sulfa, wheezing now" is today's trouble
     s = _NOW.sub("", s)
     for form in _ALLERGY:
         if not (m := form.fullmatch(s)):
@@ -109,16 +139,16 @@ def _allergy(s: str) -> tuple[list[str], str | None] | None:
         g = m.groupdict()
         if g.get("what"):
             if found := _substances(g["what"]):
-                return found, None
+                return [(n, None) for n in found]
             continue
         bad, sep = bool(g.get("bad")), g.get("sep", " to")
         rest = _WHEN.sub("", g["bad"]) if bad else g["rest"]
-        fits = lambda found: found and not (bad and any(map(_STEROID.search, found)) or sep != " to" and any(map(risks.TREATS_ALLERGY.search, found)))      # noqa: E731
-        if fits(found := _substances(rest)):
-            return found, None
+        fits = lambda found: found and not (bad and any(map(_STEROID.search, found)) or sep != " to" and set(found) - risks.CULPRITS)      # noqa: E731
+        if (found := _items(rest)) and fits([n for n, _ in found]):
+            return None if late and any(did for _, did in found) else found
         for cut in re.finditer(r"\s*[,;:(]\s*|\s+-\s+|\s+(?=(?:with|which|that|it|he|she|they|causes?|caused|causing|gave|gives|gets)\b)", rest):      # the list ends where the reaction begins
             if fits(found := _substances(rest[:cut.start()])) and (did := _reaction(rest[cut.end():].rstrip(")"), bad)):
-                return found, did
+                return [(found[0], did)] if len(found) == 1 and not late else None
     return None
 
 
@@ -139,10 +169,10 @@ def _entries(text: str) -> list[dict]:
     out, who = [], set()
     for s in filter(None, map(_flat, _SENTENCES.split(text.strip()))):
         who |= {w.lower() for w in re.findall(r"\b(?:he|she)\b", s, I)}
-        if out and out[-1]["list"] == "allergies" and not out[-1]["reaction"] and not set(re.findall(r"[\w-]+", s.lower())) - _BODY - {"severe", "bad", "a"} and (did := _reaction(s, False)):      # "He is allergic to sulfa. Hives."
+        if out and out[-1]["list"] == "allergies" and not out[-1]["reaction"] and sum(r["list"] == "allergies" for r in out) == 1 and not set(re.findall(r"[\w-]+", s.lower())) - _BODY - {"severe", "bad", "a"} and (did := _reaction(s, False)):      # "He is allergic to sulfa. Hives."
             out[-1]["reaction"] = did
         elif found := _allergy(s):
-            out += [{"list": "allergies", "substance": n, "reaction": found[1]} for n in found[0]]
+            out += [{"list": "allergies", "substance": n, "reaction": did} for n, did in found]
         elif ill := _problems(s):
             out += [{"list": "problems", "description": n[0].upper() + n[1:]} for n in ill]
         else:
@@ -155,11 +185,14 @@ def _entries(text: str) -> list[dict]:
 
 
 def _is_there(r: dict, chart: dict) -> bool:
-    """The chart holds it in the same words."""
+    """The chart holds it in the same words, and that entry says it of this patient today: "Family history of asthma", "Asthma ruled out" and the reaction "no hives" do not."""
     same = lambda a, b: re.search(rf"(?<![\w-]){re.escape((a or '').lower())}(?![\w-])", (b or "").lower())      # noqa: E731
     if r["list"] == "problems":
-        return any(p.get("status", "active") == "active" and same(r["description"], p["description"]) for p in chart["problems"])
-    return any((r["substance"].lower() == a["substance"].strip().lower() or [r["substance"]] == _substances(a["substance"])) and (not r["reaction"] or same(r["reaction"], a.get("reaction"))) for a in chart["allergies"])
+        said = "He is on dialysis." if r["description"] == "On dialysis" else f"He has {r['description']}."
+        return any(p.get("status", "active") == "active" and same(r["description"], p["description"]) and not re.search(r"\b(?:no|not|without|den\w+|family|mother|father|rule[ds]?|r/o|possible|suspected|risk|resolved|childhood)\b", p["description"], I)
+                   and not risks.not_on_chart({"allergies": [], "problems": [p], "next_time": []}, said)[1] for p in chart["problems"])
+    return any((r["substance"].lower() == a["substance"].strip().lower() or [r["substance"]] == _substances(a["substance"]))
+               and (not r["reaction"] or same(r["reaction"], a.get("reaction")) and not re.search(r"\b(?:no|not|never|without|den\w+)\b", a["reaction"], I)) for a in chart["allergies"])
 
 
 def look(words: str, lists: dict) -> dict:

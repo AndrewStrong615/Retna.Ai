@@ -7,7 +7,7 @@ import { api, errText } from "@/lib/api";
 import { factOf, type FactRow } from "@/lib/encounter/adapter";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { unsure } from "./answer";
-import type { Fact } from "./facts";
+import { alsoFiles, toFile, type Fact } from "./facts";
 import { VALUE } from "./press";
 
 type Entry = { row: FactRow; /** how it is taken off again */ path: string; body: object };
@@ -18,9 +18,9 @@ export const listOf = (rows: FactRow[]) => (new Set(rows.map((r) => r.list)).siz
 /** Where the statement stands in a text as sentences of its own, whatever case, spaces or full stop it has there. */
 const place = (text: string, say: string) => { const m = new RegExp(`(^|[.?!;:\\n]\\s*)(${say.trim().replace(/[.!]+$/, "").split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")})(?:[.!]+(?=\\s|$)|(?=\\n|$))`, "i").exec(text); return m && { at: m.index + m[1].length, end: m.index + m[0].length }; };
 
-export function useFacts(w: ReturnType<typeof useEncounter>, on: boolean, page: { tell: (s: string) => void; ready: (say: string) => void; refuse: (say: string) => void }) {
+export function useFacts(w: ReturnType<typeof useEncounter>, on: boolean, page: { tell: (s: string) => void; ready: (say: string, tip?: string) => void; refuse: (say: string) => void }) {
   const [all, setAll] = useState<Told[]>([]), [looking, setLooking] = useState<{ id: number; visit: string; say: string }[]>([]), ids = useRef(0);
-  const now = useRef({ w, all, page }); now.current = { w, all, page };
+  const now = useRef({ w, all, looking, page }); now.current = { w, all, looking, page };
   const visit: string | undefined = w.enc?.encounter_id;
   const patch = (id: number, x: Partial<Told>) => setAll((a) => a.map((t) => (t.id === id ? { ...t, ...x } : t))), close = (id: number) => setAll((a) => a.filter((t) => t.id !== id));
   // the text as it is with what was put into it a moment ago: two answers of the server may come before the page is drawn again
@@ -39,18 +39,20 @@ export function useFacts(w: ReturnType<typeof useEncounter>, on: boolean, page: 
     const { w } = now.current, visit = w.enc.encounter_id;
     for (const f of told) {
       if (f.kind === "target") { w.enc.context?.pressure ? dispatchEvent(new CustomEvent("aetheris:target", { detail: f.eye })) : written ? 0 : page.ready(f.say); page.tell(w.enc.context?.pressure ? "Please type the target yourself, in its box. No number is filled in." : "There is a box for the target pressure only when glaucoma is on file."); continue; }
-      if (now.current.all.some((t) => t.visit === visit && t.say === f.say)) continue;
+      if ([...now.current.all, ...now.current.looking].some((t) => t.visit === visit && t.say.toLowerCase() === f.say.toLowerCase())) continue;
       const id = ++ids.current; setLooking((a) => [...a, { id, visit, say: f.say }]);
       factOf(visit, f.say).then((l) => {
         const { w, page } = now.current; if (w.enc?.encounter_id !== visit) return;
         const doubt = !!unsure(w.enc), rows = doubt ? [] : l.rows, there = doubt ? [] : l.there, line = { id, visit, say: f.say, reads: l.reads, rows, entered: [] };      // whose list? Its words count all the same
-        if (f.kind === "maybe") { if (rows.length) setAll((a) => [...a, { ...line, loose: true, mine: false, dictated: false }]); return; }
+        if (f.kind === "maybe") { if (rows.length) setAll((a) => [...a, { ...line, loose: true, mine: false, dictated: false }]); else if (l.counts && !there.length && !written) page.ready(f.say, "Is this new? Today’s drug checks look for it once it is added."); return; }
         if (!rows.length && there.length) return page.tell(`${there.join(". ")}. Nothing was added.`);
         if (!l.counts) return written ? undefined : f.kind === "list" ? page.refuse(f.say) : page.ready(f.say);
-        const at = spot(f.say), had = at.made || (!w.note && (written || at.box)); if (!had && !put(f.say)) return page.ready(f.say);
-        if (w.note && !had && !written) f.also?.filter(VALUE).forEach(page.ready);      // told in the same breath, but a finding: among the told sentences nobody files it
+        const at = spot(f.say); if (written && !at.box && !at.made && !at.note) return;      // taken out of the text or corrected there in the meantime
+        const had = at.made || (!w.note && (written || at.box)); if (!had && !put(f.say)) return page.ready(f.say);
+        // told in the same breath, but a finding or an instruction: among the told sentences nobody files it
+        if (w.note && !had && !written) { f.also?.filter((x) => VALUE(x) || toFile(x)).forEach((x) => page.ready(x)); if (!f.also?.length && !l.rows.length && !l.there.length && alsoFiles(f.say)) page.ready(f.say, "More is said here than an allergy or a disease. This adds the words to the note."); }
         setAll((a) => [...a, { ...line, loose: false, mine: !had, dictated: written || at.box }]); if (there.length) page.tell(`${there.join(". ")}.`);
-      }).catch(() => { const { w, page } = now.current; if (w.enc?.encounter_id !== visit || f.kind === "maybe") return; if (written) page.tell(`Not looked up, no connection: “${f.say}” It stands in your text.`); else page.ready(f.say); }).finally(() => setLooking((a) => a.filter((x) => x.id !== id)));
+      }).catch(() => { const { w, page } = now.current; if (w.enc?.encounter_id !== visit || f.kind === "maybe") return; if (written) page.tell(`Not looked up, no connection: “${f.say}” It stands in your text.`); else page.ready(f.say, "Not looked up, no connection. Today’s drug checks do not know it before it is added."); }).finally(() => setLooking((a) => a.filter((x) => x.id !== id)));
     }
   };
   // It counts as long as its line says so: a note made from other words, or anew, gets it back. Taken out of the text by the doctor it is over.

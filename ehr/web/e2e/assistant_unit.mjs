@@ -13,7 +13,7 @@ import { scansFor } from '../lib/assistant/records.ts';
 import { fromNote, ofNote, todayHolds } from '../lib/assistant/note.ts';
 import { answered } from '../lib/encounter/answered.ts';
 import { reminder } from '../lib/assistant/remind.ts';
-import { fact, facts } from '../lib/assistant/facts.ts';
+import { alsoFiles, beside, fact, facts, toFile } from '../lib/assistant/facts.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
 let n = 0, bad = 0; const eq = (a, b, msg) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.error(`FAILED ${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); } };
 
@@ -756,7 +756,7 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   for (const kind of ['says', 'list', 'maybe', 'target']) for (const s of W[kind]) eq(fact(s)?.kind, kind, s);
   for (const s of W.asked) eq(fact(s), null, 'asked: ' + s);
   eq(['target 18', 'Target 15 left eye', 'set the target to 18 OS', 'target 18 both eyes'].map((s) => fact(s).eye), ['OD', 'OS', 'OS', 'OD'], 'whose box');
-  const alone = (s) => !!instructions(s).does.length || !!cannot(s) || heard(s, false).asks.some((q) => q.what !== 'free'), told = (t) => { const x = facts(t, alone); return [x.told.map((f) => f.say), x.rest]; };
+  const alone = (s) => !!instructions(s).does.length || heard(s, false).asks.some((q) => q.what !== 'free'), told = (t) => { const x = facts(t, alone, (s) => !!cannot(s)); return [x.told.map((f) => f.say), x.rest]; };
   eq(told('he is allergic to sulfa. sorry, penicillin'), [['He is allergic to sulfa. sorry, penicillin.'], ''], 'a correction belongs to it');
   eq(told('He is allergic to sulfa. Hives. Last pressure?'), [['He is allergic to sulfa. Hives.'], 'Last pressure?'], 'a question behind it does not');
   eq(told('he has asthma. she stopped timolol 0.5% herself.'), [['He has asthma. she stopped timolol 0.5% herself.'], ''], 'all that is told in one go is one statement, a full stop inside a number');
@@ -767,6 +767,14 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   for (const s of ['He is allergic to sulfa. Never mind.', 'Target 18. Cancel that.', 'She has asthma. No, scratch that.', 'He is allergic to sulfa. Stop.']) eq([facts(s, alone).off, told(s)], [true, [[], '']], 'taken back: ' + s);
   eq(told('What was the last pressure? He has asthma.'), [['He has asthma.'], 'What was the last pressure?'], 'a question first');
   for (const s of [...W.says, ...W.list]) eq(told(s)[0].length, 1, 'neither an order nor something it cannot do: ' + s);
+  for (const s of [...W.counts, ...W.rows.map(([s]) => s)]) eq(!!told(s)[0].length, true, 'never only a search: ' + s);
+  // while dictating nothing but questions may be left out of the text
+  for (const f of ['Vision 20/40 right eye.', 'Do not dilate.', 'Macula flat.', 'Avoid timolol.']) for (const t of [`Target 18. ${f}`, `${f} Target 15 right eye.`]) eq(facts(t, alone, (s) => !!cannot(s)).plain, true, 'stands in the text: ' + t);
+  for (const t of ['He is allergic to phenylephrine. Do not dilate.', 'She has asthma. Avoid timolol.']) eq(told(t), [[t], ''], 'belongs to it: ' + t);
+  eq([beside('She is allergic to penicillin. Return in 4 weeks.'), beside('Order an OCT. Return in 4 weeks.'), beside('She has asthma.')].map((x) => x && [x.told.say, x.rest]), [['She is allergic to penicillin.', 'Return in 4 weeks.'], null, null], 'counts at once beside an instruction');
+  eq(['He is allergic to sulfa, order an OCT of the macula both eyes.', 'She has asthma, switch timolol to brimonidine.', 'He is allergic to sulfa, hives.', 'She is allergic to sulfa and penicillin.'].map(alsoFiles), [true, true, false, false], 'an order in the same sentence');
+  eq(['Avoid timolol.', 'Cataract is worse left eye.', 'His wife is in the room.'].map(toFile), [true, true, false], 'somebody has to file it');
+  eq(told('By the way, he is allergic to sulfa')[0], ['By the way, he is allergic to sulfa.'], 'word for word: its line finds it in the text again');
   for (const s of ['he needs a letter for the DMV', 'she needs a note for work']) eq(told(s)[0], [], 'an instruction: ' + s);
   // no wording that is answered from the record is taken for a statement
   for (const f of ['kinds', 'since', 'story', 'exam_beside']) { const all = []; const walk = (x) => typeof x === 'string' ? all.push(x) : x && typeof x === 'object' && Object.values(x).forEach(walk); walk(JSON.parse(readFileSync(new URL(`../../backend/tests/${f}_wordings.json`, import.meta.url)))); for (const s of all) eq(fact(s), null, `asked (${f}): ${s}`); }
