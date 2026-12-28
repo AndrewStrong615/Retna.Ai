@@ -1,8 +1,0 @@
-/* The insurer's sheet: rows with their days. The sheet itself, and what is printed, are the letter's (letter.css). */
-.letter table { width: 100%; border-collapse: collapse; margin: 2px 0 10px; font-size: 13px; }
-.letter th, .letter td { text-align: left; vertical-align: top; padding: 3px 10px 3px 0; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; color: inherit; background: none; }
-.letter th { color: #444; font-weight: 600; } .letter td:first-child { white-space: nowrap; }
-.letter h1 { font-size: 17px; margin: 0 0 12px; } .letter h1 + p { margin-bottom: 14px; } .letter .eyehead { font-size: 15px; color: #111; border-top: 2px solid #111; padding-top: 6px; margin-top: 20px; }
-.letter .signline { margin-top: 44px; border-top: 1px solid #111; width: 280px; padding-top: 4px; }
-.paperpick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; } .paperpick input { width: auto; }
-@media print { .letter tr { break-inside: avoid; } .letter table { font-size: 10pt; } }
