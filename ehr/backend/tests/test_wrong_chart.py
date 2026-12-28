@@ -101,10 +101,10 @@ def draft(c, h, eid):
     return next((n["transcript"] for n in reversed(notes) if n["kind"] == "ai_draft"), "")
 
 
-def go(c, h, a, b, text, start=0, rev=None, known=None, **headers):
+def go(c, h, a, b, text, start=0, rev=None, known=None, leave_out=False, **headers):
     """rev: what that window knows of the kept words; known: how old its text is (a window that was opened just now: neither is old)."""
     rev = kept(c, h, a)["revision"] if rev is None else rev
-    return c.post(f"/encounters/{a}/move", headers=h["provider"] | headers, json={"text": text, "start": start, "to": b, "expected_revision": rev, "known": rev if known is None else known})
+    return c.post(f"/encounters/{a}/move", headers=h["provider"] | headers, json={"text": text, "start": start, "to": b, "expected_revision": rev, "known": rev if known is None else known, "leave_out": leave_out})
 
 
 def test_no_note_while_it_is_asked(env, h, monkeypatch):
@@ -562,7 +562,9 @@ def test_his_own_note_stays_or_its_words_do(env, h):
     assert r["note_gone"] and "horseshoe tear" in kept(c, h, a)["words"] and "dry eye" not in kept(c, h, a)["words"] and kept(c, h, b)["words"] == her
     a, b = pair(c, h)                                           # a corrected value does not stand beside its old one
     note(c, h, a, her, [])
-    r = go(c, h, a, b, her.replace("20/20", "20/25")).json()
+    now = her.replace("20/20", "20/25")                         # his old value or hers? nobody can know: it is named before the press, and stays unless it is left out
+    assert where(c, h, a, now)["note_only"] == "Vision 20/20 both eyes."
+    r = go(c, h, a, b, now, leave_out=True).json()
     assert r["note_gone"] and r["words"] == ""
 
 
@@ -615,6 +617,79 @@ def test_when_a_part_comes_back_the_rest_is_still_hers(env, h):
     assert kept(c, h, a)["words"] == "Lens OS 2+ nuclear sclerosis." and kept(c, h, b)["words"] == GLAUCOMA
     assert whose(c, h, a, "Lens OS 2+ nuclear sclerosis.", rev) == []
     assert put(c, h, a, text, known=rev).json()["detail"]["code"] == "moved_away"
+
+
+# --- what the third reviewer found
+
+def test_words_cleared_and_put_back_with_undo_are_asked_about(env, h):
+    """The page says how old it is, whatever it has saved since: an old window that emptied its box may bring everything back with Ctrl+Z."""
+    c = env["client"]
+    a, b = pair(c, h)
+    keep(c, h, a, GLAUCOMA)
+    old = c.get(f"/encounters/{a}", headers=h["provider"]).json()["words_revision"]
+    assert old == kept(c, h, a)["revision"] and go(c, h, a, b, GLAUCOMA).status_code == 200
+    assert put(c, h, a, "", known=old).status_code == 200
+    assert put(c, h, a, GLAUCOMA, known=old).status_code == 409 and note(c, h, a, GLAUCOMA, [], known=old).status_code == 409 and whose(c, h, a, GLAUCOMA, old)[0]["kind"] == "moved"
+    new = c.get(f"/encounters/{a}", headers=h["provider"]).json()["words_revision"]
+    assert put(c, h, a, GLAUCOMA, known=new).status_code == 200               # said anew, on a page that was opened since
+
+
+def test_a_note_of_a_normal_exam_goes_with_its_words(env, h):
+    c = env["client"]
+    normal = "Lids normal both eyes. Cornea clear both eyes. Lens clear both eyes. Macula flat both eyes. Periphery attached both eyes."
+    for now in (f"Vision 20/20 both eyes. {normal} Assessment: dry eye.", f"Vision 20/20. {normal.replace('Lids normal', 'Lids mild blepharitis')} Assessment: dry eye."):
+        a, b = pair(c, h)
+        note(c, h, a, normal, [])
+        assert where(c, h, a, now)["note_goes"] and go(c, h, a, b, now).json()["note_gone"] and draft(c, h, a) == ""
+
+
+@pytest.mark.parametrize("before, said", [("No evidence of macular edema right eye.", "Macular edema right eye."), ("Last visit: glaucoma both eyes, worse.", "Glaucoma both eyes."),
+                                          ("Refraction right eye +2.00.", "Refraction right eye -2.00."), ("Cell 1-2 right eye.", "Cell 12 right eye.")])
+def test_words_that_only_look_as_if_they_stood_there_are_added(env, h, before, said):
+    c = env["client"]
+    a, b = pair(c, h)
+    keep(c, h, b, before)
+    assert go(c, h, a, b, said).status_code == 200 and kept(c, h, b)["words"] == f"{before}\n{said}"
+
+
+@pytest.mark.parametrize("own", ["Allergic to sulfa.", "IOP 31 right eye.", "No drops today.", "Otto had a horseshoe tear in the left eye treated with laser two weeks ago."])
+@pytest.mark.parametrize("at", range(6))
+def test_a_sentence_only_the_note_holds_is_never_lost(env, h, own, at):
+    c = env["client"]
+    a, b = pair(c, h)
+    parts = ["Vision 20/50 right eye.", "Lens clear both eyes.", "Discs OU cup to disc 0.8.", "Assessment: glaucoma both eyes.", "Plan: latanoprost at bedtime both eyes."]
+    note(c, h, a, " ".join([*parts[:at], own, *parts[at:]]), [])
+    her = " ".join(parts)
+    assert where(c, h, a, her)["note_only"] == own
+    r = go(c, h, a, b, her).json()
+    assert r["note_gone"] and r["words"] == own == kept(c, h, a)["words"] and kept(c, h, b)["words"] == her
+
+
+def test_the_quote_is_what_stands_in_the_text(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    old = keep(c, h, a, GLAUCOMA)
+    go(c, h, a, b, GLAUCOMA)
+    text = "Pupils round. " + " ".join(GLAUCOMA.split()[2:8]) + " and nothing else."
+    m, = whose(c, h, a, text, old)
+    assert text[m["at"]:].startswith(m["quote"]) and len(m["quote"].split()) == 6
+
+
+def test_many_moves_later_the_first_one_still_counts(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    old = keep(c, h, a, GLAUCOMA)
+    go(c, h, a, b, GLAUCOMA)
+    for n in range(7):
+        assert go(c, h, a, b, f"Finding number {n} was moved as well.").status_code == 200
+    assert note(c, h, a, GLAUCOMA, [], known=old).status_code == 409
+
+
+@pytest.mark.parametrize("text", ["OU OD. " * 2900, "eye " * 5000, "Lids normal both eyes. Cornea clear both eyes. " * 430, "no no. " * 14000])
+def test_an_engine_that_repeats_itself_does_not_hold_the_visit(text):
+    t0 = time.perf_counter()
+    wrong_chart._made_of(text, text + " Next.", ""), wrong_chart._only_there(text, text[: len(text) // 2]), wrong_chart._without(text, text[7:]), wrong_chart._not_there(text, "Lids. " + text, [text[:9000]])
+    assert time.perf_counter() - t0 < 1.5
 
 
 class Window:

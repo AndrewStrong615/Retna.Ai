@@ -244,7 +244,7 @@ export default function Visit() {
   openNow.current = !!open && !busy;
   // no assistant here, but what the doctor asked it to remember in the new screen is not forgotten, and signing ends it here too
   const kept = useKept(id, ASSISTANT_ENABLED && !!open && me === "provider" && enc.provider_id === claim("sub"));
-  const words = useSpokenWords({ id, on: shown && !!open && me === "provider" && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(note), notes: enc?.notes, setText: setTranscript });
+  const words = useSpokenWords({ id, on: shown && !!open && me === "provider" && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(note), notes: enc?.notes, loaded: enc?.words_revision, setText: setTranscript });
 
   const onCommit = useCallback((t: string) => {
     const c = tm.current;

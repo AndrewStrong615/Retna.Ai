@@ -13,6 +13,7 @@ import datetime as dt
 import difflib
 import functools
 import hashlib
+import itertools
 import re
 from uuid import UUID
 
@@ -384,6 +385,7 @@ class Move(BaseModel):
     expected_revision: int = Field(0, ge=0)      # of the words kept for this visit, as in spoken_words.py
     draft_version: int | None = Field(None, ge=0)      # the note that stood on that screen, 0 = none: one that was made in another window since is not moved unseen
     known: int | None = Field(None, ge=0)         # spoken_words.Words.known: how old the text on that screen is
+    leave_out: bool = False                      # what only the note holds (`note_only` of the list) does not stay here as words: the physician saw it and does not want it
 
 
 def _names(e) -> list[tuple[str, str]]:
@@ -410,18 +412,28 @@ def _spans(text: str) -> list[tuple[int, int]]:
     return [m.span() for m in re.finditer(r"\S+", text) if patients.plain(m[0])]
 
 
-def _blocks(a: list[str], b: list[str], least: int = 4) -> list:
-    """Rows of at least `least` words that stand in both."""
-    return [m for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks() if m.size and m.size >= least]
+def _covered(a: list[str], b: list[str], least: int = 4) -> list[bool]:
+    """Which words of a stand in a row of at least `least` words that b holds, too. (Not difflib: a text of one word said a thousand times took it many seconds.)"""
+    rows, out = {tuple(b[i:i + least]) for i in range(len(b) - least + 1)}, [False] * len(a)
+    for i in range(len(a) - least + 1):
+        if tuple(a[i:i + least]) in rows:
+            out[i:i + least] = [True] * least
+    return out
 
 
-def _row(words: list[str], there: list[str]) -> int:
-    """Where these words stand there, all of them in a row; -1 = nowhere."""
-    return next((i for i in range(len(there) - len(words) + 1) if there[i:i + len(words)] == words), -1) if words else -1
+def _plain_sentences(text: str) -> list[str]:
+    """Its sentences without capitals, spaces and stops; signs and points inside stay ("-2.00")."""
+    return [" ".join(w.strip(".,;:!?") for w in text[a:b].casefold().split()) for a, b in _sentences(text)]
 
 
-def brought_back(conn, encounter_id, text: str, since: int | None) -> list[tuple[dict, int]]:
-    """What was moved from here to another patient's visit and stands in this text again, whole or a part of it: [(entry, where it begins)].
+def _stands(words: str, there: str) -> tuple[int, int] | None:
+    """Where these words stand there as whole sentences, all of them in a row: (from, to) counted in sentences. "Macular edema right eye." does not stand in "No macular edema right eye."."""
+    a, b = _plain_sentences(words), _plain_sentences(there)
+    return next(((i, i + len(a)) for i in range(len(b) - len(a) + 1) if b[i] == a[0] and b[i:i + len(a)] == a), None) if a else None
+
+
+def brought_back(conn, encounter_id, text: str, since: int | None) -> list[tuple[dict, int, int]]:
+    """What was moved from here to another patient's visit and stands in this text again, whole or a part of it: [(entry, from, to)], the first place.
     Only a text that is OLDER than the move is looked at: that of a second window, or of a note that was being made meanwhile. since = the revision of the kept words which that text
     is known to hold (the window says it, None = it does not know). What is dictated after the move is new, however much two patients' normal exams sound alike, and is never asked about."""
     old = [w for w in spoken_words.away(conn, encounter_id) if w["n"] > (since or 0)]
@@ -433,11 +445,12 @@ def brought_back(conn, encounter_id, text: str, since: int | None) -> list[tuple
         went = _tokens(w["words"])
         if _moved_id(w) in seen or not went:
             continue
-        at = [spans[m.a][0] for m in _blocks(here, went, min(4, len(went)))]
+        row = _covered(here, went, min(4, len(went)))
+        at = [(spans[i][0], spans[(row.index(False, i) if False in row[i:] else len(row)) - 1][1])] if (i := row.index(True) if True in row else -1) >= 0 else []
         theirs = {" ".join(t) for a, b in _sentences(w["words"]) if not set(t := _tokens(w["words"][a:b])) <= _NORMAL}
-        at += [a for a, b in _sentences(text) if " ".join(_tokens(text[a:b])) in theirs]          # "Assessment: glaucoma OU."
+        at += [(a, b) for a, b in _sentences(text) if " ".join(_tokens(text[a:b])) in theirs]          # "Assessment: glaucoma OU."
         if at:
-            out.append((w, min(at)))
+            out.append((w, *min(at)))
     return out
 
 
@@ -447,7 +460,7 @@ def _moved_id(w: dict) -> str:
 
 def moved_away(conn, encounter_id, text: str, since: int | None) -> list[dict]:
     """The marks for them. "Yes, they belong here" is remembered, for exactly that move."""
-    return [{"id": _moved_id(w), "kind": "moved", "quote": " ".join(w["words"].split()[:8]), "at": at, "value": w["to"], "name": None} for w, at in brought_back(conn, encounter_id, text, since)]
+    return [{"id": _moved_id(w), "kind": "moved", "quote": " ".join(text[a:b].split()[:8]), "at": a, "value": w["to"], "name": None} for w, a, b in brought_back(conn, encounter_id, text, since)]
 
 
 def before_a_note(conn, e, user, text: str, asked: list[str] | None, since: int | None, again: bool = False) -> None:
@@ -457,7 +470,7 @@ def before_a_note(conn, e, user, text: str, asked: list[str] | None, since: int 
     marks_ = moved_away(conn, e["encounter_id"], text, since) if again or asked is None else _against(conn, e, user, text, since)
     if left := [m for m in marks_ if m["id"] not in (asked or ())]:
         why = "these words were moved to another patient's visit" if all(m["kind"] == "moved" for m in left) else "the dictation speaks of somebody else"
-        why += ". Open the visit again to see what stands here now" if asked is None else ""
+        why += ". Take them out of the text, or open the visit again to see what stands here now" if asked is None else ""
         raise pd._err(409, "wrong_chart", f"Is this the right chart? No note was made: {why}.", marks=[_out(m) for m in left])
 
 
@@ -511,7 +524,7 @@ def where_to(encounter_id: UUID, body: Where, user=Depends(auth.require_role("pr
     recorded, note = conn.execute("SELECT 1 FROM ambient_sessions WHERE encounter_id = %s", (encounter_id,)).fetchone(), pd._latest_ai(conn, encounter_id)
     who = body.named.strip() if asked else next((m["quote"] if m["kind"] == "name" else m["name"] for m in found if m["kind"] == "name" or m["name"]), None)
     return {"visits": out, "missing": None if any(v["named"] for v in out) else who, "marks": [_out(m) for m in found], "note": bool(note), "note_goes": bool(note) and _made_of(note["transcript"] or "", body.text, ""), "recorded": bool(recorded), "entered": _entered(conn, e, user),
-            "pressed": _pressed(conn, encounter_id, body.text)}
+            "pressed": _pressed(conn, encounter_id, body.text), "note_only": _only_there(note["transcript"] or "", body.text) if note else ""}
 
 
 def _entered(conn, e, user) -> list[dict]:
@@ -557,24 +570,34 @@ def _made_of(transcript: str, moved: str, rest: str) -> bool:
         if said[-n:] == goes[:n] and (n > 3 or said[:-n] == stays):
             return True
     said, goes = _own_words(transcript), _own_words(moved)
-    left = [True] * len(said)
-    for m in _blocks(said, stays, 3):
-        left[m.a:m.a + m.size] = [False] * m.size
+    if set(said) <= _NORMAL:                               # a note of a normal exam alone
+        goes = _tokens(moved)
+    left = [not x for x in _covered(said, stays, 3)]
+    if not any(left):
+        return False
     alone = [w if k else f"\0{i}" for i, (w, k) in enumerate(zip(said, left, strict=True))]      # the words of it that stay are no evidence, however alike two eyes' exams sound
-    in_moved = [m.size for m in _blocks(alone, goes, min(4, max(1, sum(left))))]
-    return bool(in_moved) and (max(in_moved) >= 12 or sum(in_moved) * 2 >= sum(left))
+    in_moved = _covered(alone, goes, min(4, sum(left)))
+    longest = max(len(list(g)) if k else 0 for k, g in itertools.groupby(in_moved))
+    return sum(in_moved) > 0 and (longest >= 12 or sum(in_moved) * 2 >= sum(left))
 
 
 def _only_there(transcript: str, box: str) -> str:
-    """The note goes. What stood at its beginning or its end and not in the box any more is nowhere else: the physician may have cut this patient's own words out so that only the others are moved."""
-    said, now = [transcript[a:b].strip() for a, b in _sentences(transcript)], [_tokens(box[a:b]) for a, b in _sentences(box)]
-    ops = [o for o in difflib.SequenceMatcher(None, [" ".join(_tokens(x)) for x in said], [" ".join(t) for t in now], autojunk=False).get_opcodes()]
-    out = []
-    for op, i, j, k, n in ops:
-        if op in ("delete", "replace") and (i == 0 or j == len(said)):
-            lost = [x for x in said[i:j] if not any(sum(m.size for m in _blocks(_tokens(x), t, 1)) * 2 >= len(_tokens(x)) for t in now[k:n])]      # a sentence that was corrected stands there in its new form
-            out += lost if sum(len(_tokens(x)) for x in lost) > 4 else []
-    return " ".join(out)
+    """The note goes. The sentences of its dictation that do not stand in the box any more are nowhere else then: the physician may have cut this patient's own words out so that only the others are
+    moved. Not one that was merely corrected: the same numbers, and nearly the same words, in a sentence of the box that the note does not have."""
+    said, now = [transcript[a:b].strip() for a, b in _sentences(transcript)], _plain_sentences(box)
+    had, new = set(map(_flat, said)), set(now)
+    longer = " ".join(f"\n{x}" for x in now if x not in had)      # "Cataract right eye" goes on now: "Cataract right eye and a macular hole."
+    changed = [set(x.split()) for x in now if x not in had][:200]
+    numbers = lambda words: {w for w in words if re.search(r"\d", w)}  # noqa: E731
+
+    def corrected(x: str) -> bool:
+        a = set(_flat(x).split())
+        return any(numbers(a) == numbers(b) and len(a & b) * 3 >= max(len(a), len(b)) * 2 for b in changed)
+    return " ".join(x for x in said if _flat(x) not in new and f"\n{_flat(x)} " not in longer and not corrected(x))
+
+
+def _flat(sentence: str) -> str:
+    return " ".join(_plain_sentences(sentence))
 
 
 def _pressed(conn, encounter_id, text: str, versions: list[int] | None = None) -> list[str]:
@@ -604,12 +627,12 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
     rest, gone = body.text[:body.start].strip(), body.text[body.start:].strip()
     there, note = spoken_words.stored(conn, body.to), pd._latest_ai(conn, body.to)
     before, version = (there["words"], there["draft_version"]) if there["words"] else (note["transcript"], note["version"]) if note else ("", 0)
-    earlier = [w for w, _ in brought_back(conn, encounter_id, gone, body.known)]
-    if lost := [w for w in earlier if w["to"] != str(body.to) or _row(_tokens(w["words"]), _tokens(before)) < 0] + [w for w, _ in brought_back(conn, encounter_id, rest, body.known)]:
+    earlier = [w for w, *_ in brought_back(conn, encounter_id, gone, body.known)]
+    if lost := [w for w in earlier if w["to"] != str(body.to) or not _stands(w["words"], before)] + [w for w, *_ in brought_back(conn, encounter_id, rest, body.known)]:
         whose_ = conn.execute("SELECT p.patient_id, p.first_name, p.last_name FROM encounters e JOIN patients p USING (patient_id, clinic_id) WHERE e.encounter_id = %s", (lost[0]["to"],)).fetchall()
         audit.read(conn, "patients", whose_, "patient_id")
         raise pd._err(409, "already_moved", "Nothing was moved: words that stand here were moved to " + (f"{whose_[0]['first_name']} {whose_[0]['last_name']}’s visit" if whose_ else "another patient’s visit")
-                      + " before, from another window. Open this visit again to see what is here now.")
+                      + " before, from another window. Take those words out of the text here first; what else stands here stays.")
     if kept["revision"] != body.expected_revision and kept["words"] and spoken_words._flat(kept["words"]) not in spoken_words._flat(body.text):
         raise pd._err(409, "newer_words", "Other words were dictated for this visit in another window. Nothing was moved.", kept=kept)
     if not gone:
@@ -620,12 +643,12 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
     theirs = [d["version"] for d in drafts if _made_of(d["transcript"] or "", gone, rest)]
     last, back = drafts[-1] if drafts else None, []
     if last and last["version"] in theirs:                 # the note on the screen goes
-        back = [_only_there(last["transcript"] or "", body.text)]
+        back = [] if body.leave_out else [_only_there(last["transcript"] or "", body.text)]
         own = next((d for d in reversed(drafts) if d["version"] not in theirs), None)
         if own and not spoken_words._in(own["transcript"], rest):
             # An older note never comes back as the note: it had been replaced. Were its words not corrected into the later one but simply gone from the box, they stand in the box again: nobody but the physician knows whose they are.
             was, by = _own_words(own["transcript"]), _own_words(last["transcript"] or "")
-            back = [own["transcript"], *back] if sum(m.size for m in _blocks(was, by, 1)) * 2 < len(was) else back
+            back = [own["transcript"], *back] if sum(_covered(was, by, 1)) * 2 < len(was) else back
             theirs = [d["version"] for d in drafts]
     left = max((d["version"] for d in drafts if d["version"] not in theirs), default=0)
     pressed = _pressed(conn, encounter_id, body.text, theirs)
@@ -645,7 +668,7 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
     held = left and any(d["version"] == left and spoken_words._flat(d["transcript"]) == spoken_words._flat(rest) for d in drafts)
     spoken_words.put(conn, encounter_id, "" if held else rest, left)
     revision = spoken_words.stored(conn, encounter_id)["revision"]
-    spoken_words.put_away(conn, encounter_id, [*spoken_words.away(conn, encounter_id), {"words": gone, "to": str(body.to), "n": revision}][-5:])
+    spoken_words.put_away(conn, encounter_id, [*spoken_words.away(conn, encounter_id), {"words": gone, "to": str(body.to), "n": revision}][-20:])
     if was := spoken_words.away(conn, body.to):            # moved back to where they came from: they belong here after all, and only they
         spoken_words.put_away(conn, body.to, [{**w, "words": x} for w in was if _tokens(x := _without(w["words"], gone))])
     # "Wrong chart." is over once the words are where they belong. A name or an age that does not fit there either is asked about there again
@@ -657,20 +680,21 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
 
 def _without(words: str, gone: str) -> str:
     """These words without the rows of them that stand in `gone`."""
-    a, spans, out, at = _tokens(words), _spans(words), [], 0
-    for m in _blocks(a, g := _tokens(gone), min(4, len(a), len(g))):
-        out.append(words[at:spans[m.a][0]])
-        at = spans[m.a + m.size - 1][1]
-    return "\n".join(x.strip() for x in (*out, words[at:]) if x.strip())
+    a, g, spans = _tokens(words), _tokens(gone), _spans(words)
+    out, at = [], 0
+    for (i, j), there in zip(spans, _covered(a, g, max(1, min(4, len(a), len(g)))), strict=True):
+        if there:
+            out.append(words[at:i])
+            at = j
+    return " ".join(x.strip() for x in (*out, words[at:]) if x.strip())
 
 
 def _not_there(gone: str, before: str, earlier: list[str]) -> str:
-    """What of these words does not stand at that visit yet: a second window that still showed them moves nothing twice."""
-    there = _tokens(before)
-    if _row(_tokens(gone), there) >= 0:
+    """What of these words does not stand at that visit yet: a second window that still showed them moves nothing twice. When unsure they are said twice, never lost."""
+    if _stands(gone, before):
         return ""
-    for w in sorted(map(_tokens, earlier), key=len, reverse=True):
-        if (i := _row(w, _tokens(gone))) >= 0 and _row(w, there) >= 0:
-            spans = _spans(gone)
-            gone = "\n".join(x.strip() for x in (gone[:spans[i][0]], gone[spans[i + len(w) - 1][1]:]) if x.strip())
+    for w in sorted(earlier, key=len, reverse=True):
+        if (at := _stands(w, gone)) and _stands(w, before):
+            all_ = _sentences(gone)
+            gone = "\n".join(x for x in (gone[:all_[at[0]][0]].strip(), gone[all_[at[1] - 1][1]:].strip()) if x)
     return gone

@@ -129,6 +129,11 @@ async function apiLogin(seeded) {
   check((await t('chart-note').count()) === 0 && (await flat(t('chart-other-note'))).includes('so it stays'), 'a note made of other words stays, and the list says so'); await shot('8_other_note');
   await t('chart-note-words').click(); await t('chart-note').waitFor(); check((await box.inputValue()).startsWith('Lens OU 2+') && (await box.inputValue()).endsWith('Pupils round.'), 'one press: the words of the note stand in the box, in front of the others');
   await row(nora).click(); await at(nora); check((await kept(nora)).words.includes('Pupils round.') && notes(gina) === 'moved', 'and all of them go together, with the note');
+  // 8. this patient's own sentence was cut out of the box and stands in the note alone: it is named before the press and stays here
+  const hugo = await visit('Hugo', 'Iser' + tag, '1959-05-05'), HERS = 'Discs OU cup to disc 0.8. Assessment: glaucoma both eyes.'; await open(hugo); await box.fill('Allergic to sulfa. ' + HERS); const u = made(); await t('structure').click(); check((await u).status() === 200, 'a note of both people');
+  await page.waitForTimeout(500); await box.fill(HERS + ' This is the wrong patient.'); await card.waitFor(); await t('chart-move').click(); await t('chart-note-only').waitFor(); check((await flat(t('chart-note-only'))).includes('Allergic to sulfa.'), 'what only the note holds is named'); await shot('9_only_in_the_note');
+  if (await t('chart-all').count()) await t('chart-all').click();
+  await row(nora).click(); await at(nora); check((await kept(hugo)).words === 'Allergic to sulfa.' && (await kept(nora)).words.includes(HERS), 'it stays here as words, the others went');
   check(errs.length === 0, `no script errors ${errs.join(' | ')}`);
   await browser.close(); console.log('wrong_chart_real: all passed');
 })().catch((e) => { console.error(e); process.exit(1); });

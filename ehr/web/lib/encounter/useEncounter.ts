@@ -262,7 +262,7 @@ export function useEncounter(id: string) {
   const open = !!enc && !signedHere && ["queued", "in-progress"].includes(enc.status);
   openRef.current = open;
   const provider = me === "provider";
-  const words = useSpokenWords({ id, on: shown && open && provider && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(base), notes: enc?.notes, setText: setTranscript });
+  const words = useSpokenWords({ id, on: shown && open && provider && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(base), notes: enc?.notes, loaded: enc?.words_revision, setText: setTranscript });
   // the words speak of somebody else than the patient on the screen: asked before a note is made of them
   const whose = useWrongChart({ id, on: !!open && !!provider && enc?.provider_id === claim("sub") && !recordingOf(base) && sign.status !== "submitting", text: transcript, words, version: note?.draft_version ?? 0, chart: () => refreshChart() }), whoseRef = useRef(whose); whoseRef.current = whose;
 

@@ -947,7 +947,8 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
 
 @app.get("/encounters/{encounter_id}", dependencies=[Depends(auth.require_role(*CLINICAL))])
 def get_encounter(encounter_id: UUID, user=Depends(auth.current_user), conn=conn_for):
-    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS cancelled_by_name FROM encounters e "
+    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS cancelled_by_name, "
+                     "coalesce((SELECT w.revision FROM spoken_words w WHERE w.encounter_id = e.encounter_id), 0) AS words_revision FROM encounters e "      # how old the text on this screen is (wrong_chart.py)
                      "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN users u ON u.user_id = e.cancelled_by "
                      "WHERE encounter_id = %s",
                      (encounter_id,)).fetchone()

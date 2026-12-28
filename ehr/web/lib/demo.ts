@@ -718,7 +718,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const e = enc(p[1]);
     if (role === "provider" && ["queued", "in-progress"].includes(e.status)) warm();
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: contextOf(e) };
+      words_revision: db.words?.[p[1]]?.revision ?? 0, context: contextOf(e) };
   }
   if (p[2] === "cancel") {
     openEnc(p[1]);
