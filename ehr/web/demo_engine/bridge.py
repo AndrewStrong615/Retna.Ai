@@ -500,7 +500,7 @@ CALLS = {
     "remove-plan": (dict, lambda conn, e, b, u: own_plans.remove_plan(b["plan_id"], u, conn)),
     "recap": (dict, lambda conn, e, b, u: recap.recap(e, u, conn)),
     "ask-all": (ask_all.Ask, lambda conn, e, b, u: _ask_all(conn, b, u)),      # a question about all patients: the demo's rows instead of the database's
-    "look-up": (look_up.Ask, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"]}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
+    "look-up": (look_up.AskHere, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"], "said": main.said_today(conn, {**conn.v["patient"], **conn.v["encounter"]}, b.transcript, b.told)}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
     "over-time": (dict, lambda conn, e, b, u: over_time.build(conn.v["chart"], db.today(conn))),
     "stop-med": (dict, _stop),
     "refill-closed": (dict, _refill_closed),

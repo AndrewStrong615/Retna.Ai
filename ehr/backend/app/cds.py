@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from . import diseases
 from . import drug_labels as labels
+from . import spelling
 
 RULES_VERSION = "aetheris-demo-cds 2026-12-24a"
 
@@ -68,7 +69,7 @@ DRUGS, NAMES = _table()
 NOT_COMPARED = {x.strip() for x in labels.NOT_COMPARED.split(",")}
 OTHER = {" ".join(_words(x)) for x in labels.OTHER.split(",")}
 _LONGEST = max(len(n.split()) for n in {*NAMES, *OTHER})
-_FAMILY = {f: re.compile(rf"\b(?:{words})\b") for f, (_, words) in labels.FAMILIES.items()}
+_FAMILY = {f: re.compile(rf"\b(?:{'|'.join([words, *labels.RELATED.get(f, ())])})\b") for f, (_, words) in labels.FAMILIES.items()}
 _BOTTLE = {b: re.compile(rf"\b(?:{words})\b") for b, (_, words) in labels.IN_THE_BOTTLE.items()}
 # in many names, so sharing one of them says nothing
 _COMMON = set("""drop drops eye eyes ophthalmic ointment solution suspension emulsion tablet tablets capsule capsules oral topical cream sodium acetate phosphate sulfate maleate
@@ -162,7 +163,27 @@ def _families(r: Read) -> set:
 
 @lru_cache(maxsize=8192)
 def allergy_match(drug: str, substance: str, reaction: str | None = None, severity: str | None = None) -> tuple[str, str]:
-    """("stop" | "info" | "", what the two have in common when the names do not show it)."""
+    """("stop" | "info" | "", what the two have in common when the names do not show it). A misspelled allergy counts as what it may mean, and the line says so (spelling.py)."""
+    level, why = found = _allergy_match(drug, substance, reaction, severity)
+    for text, swaps in spelling.variants(substance):
+        mine = [(name, *how) for name, how in swaps.items() if _allergy_match(drug, name)[0]]      # not a misspelled reaction beside it
+        more, other = _allergy_match(drug, text, reaction, severity) if mine else ("", "")
+        if more == "stop" and level != "stop" or more and (level, why) == found:
+            level, why = more, "; ".join([*([other] if other else []), *(f"\u201c{w}\u201d is read as {name}" if sure else f"\u201c{w}\u201d may mean {name}, please check" for name, w, sure in mine)])
+    return level, why
+
+
+@lru_cache(maxsize=8192)
+def unread(substance: str) -> bool:
+    """An entry of the allergy list in which a part compares with nothing because one of its words is none we know: "flubbox", "flubbox; penicillin"."""
+    parts = [x for x in re.split(r"[;,/&+\n]|\band\b", re.sub(r"\([^)]*\)?|[-\u2013:] .*", " ", substance or "", flags=re.S)) if x.strip()]
+    return any(not ((r := _as_typed(x)[0]).ingredients or r.families or spelling.variants(x)) and spelling.unreadable(x) for x in parts)
+
+
+_RELATED = {w for names in labels.RELATED.values() for w in names}
+
+
+def _allergy_match(drug: str, substance: str, reaction: str | None = None, severity: str | None = None) -> tuple[str, str]:
     d, (s, fine) = read(drug or ""), _as_typed(substance)
     ours, theirs = _families(d), _families(s)
     same = d.ingredients & s.ingredients
@@ -181,7 +202,12 @@ def allergy_match(drug: str, substance: str, reaction: str | None = None, severi
     said = str(reaction or "") or (typed and (typed[1] or typed[2])) or ""
     mild = bool(_NO_ALLERGY.fullmatch(said.strip())) and (severity or "").lower() != "severe"
     if s.families & ours:
-        return "info" if mild else "stop", ""
+        one, other = ({labels.GENERIC.get(w, w) for w in _words(x)} for x in (drug, substance))
+        if one & other & _RELATED:                                             # the very drug, or its other name
+            return "stop", ""
+        # Bystolic counts as metoprolol does, "beta blockers", also with a name behind it, more
+        alone = all(labels.FAMILIES[f][0] == "info" and not re.search(rf"\b(?:{labels.FAMILIES[f][1]})\b", " ".join(_words(substance))) for f in s.families & ours)
+        return "info" if mild or alone else "stop", ""
     if not re.search(labels.NO_BAK, " ".join(_words(drug))):
         for b, r in _BOTTLE.items():
             if r.search(" ".join(_words(substance))) and any(b in DRUGS[x].bottle for x in d.ingredients):
@@ -243,6 +269,10 @@ _said_by = lambda r: "note for the next visit" if r.get("in_note") else "today's
 _WHOSE = "; probably a relative's"        # said_risks._relative
 
 
+def _meant(a: dict) -> str:
+    return a["substance"] + (f" (written \u201c{a['written']}\u201d{', please check what is meant' if a.get('unsure') else ''})" if a.get("written") else "")
+
+
 def _from_old(row) -> str:
     return "from the old system, " if row.get("source") == "old system" else ""      # brought along by bring_over.py: nobody here has asked the patient yet
 
@@ -293,7 +323,7 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
             out.append({"id": f"cds:allergy:{key}#{n}:{_rid(a, 'allergy_id', a['substance'])}", "severity": level,
                         "bound": {"med": m, "record": {k: a.get(k) for k in ("substance", "reaction", "severity")},
                                   "rules": RULES_VERSION},
-                        "message": (f"{shown}: allergy to {a['substance']} said {_said_in(a)}, not on the chart (\u201c{a['said']}\u201d{_WHOSE if a.get('kin') else ''})" if a.get("said") else
+                        "message": (f"{shown}: allergy to {_meant(a)} said {_said_in(a)}, not on the chart (\u201c{a['said']}\u201d{_WHOSE if a.get('kin') else ''})" if a.get("said") else
                                     f"{shown}: documented allergy to {a['substance']}" + (f" ({a['reaction']})" if a.get("reaction") else "")) + (f"; {why}" if why else ""),
                         "source": f"{_said_by(a)}; {RULES_VERSION}" if a.get("said") else f"problem list; {RULES_VERSION}" if a.get("listed") else f"allergy list, {_from_old(a)}recorded {str(a.get('recorded_at'))[:10]}; {RULES_VERSION}"})
         for p in problems:

@@ -37,18 +37,28 @@ SEVERITY = {"trace", "mild", "moderate", "severe", "dense", "mature", "advanced"
 
 
 def words(text: str) -> list[str]:
+    return list(_words(text))
+
+
+@lru_cache(2048)      # _words, _numbers, _sides, _clauses: every check asks them about the same few clauses, again after every edit
+def _words(text: str) -> tuple[str, ...]:
     """Lower-case tokens; keeps 0.5, 20/40 and 2+ together. Spoken numbers become digits."""
     t = re.findall(r"[a-z0-9]+(?:[./][a-z0-9]+)*\+?|\+", text.lower())
-    return [WORDNUM.get(w, w) if w in WORDNUM and w not in ("once", "twice", "half") else w for w in t]
+    return tuple(WORDNUM.get(w, w) if w in WORDNUM and w not in ("once", "twice", "half") else w for w in t)
 
 
 def numbers(text: str) -> set[float]:
+    return set(_numbers(text))
+
+
+@lru_cache(2048)
+def _numbers(text: str) -> frozenset[float]:
     out = set()
     for w in words(text):
         w = w.rstrip("+")
         if re.fullmatch(r"\d+(?:\.\d+)?|\.\d+", w):
             out.add(float(w))
-    return out
+    return frozenset(out)
 
 
 def content(text: str) -> list[str]:
@@ -74,6 +84,11 @@ SIDE = re.compile(r"\b(od|os|ou|(?:(?<=the )|(?<=on )|(?<=in )|(?<=of ))right|ri
 
 
 def sides(text: str) -> set[str]:
+    return set(_sides(text))
+
+
+@lru_cache(2048)
+def _sides(text: str) -> frozenset[str]:
     out = set()
     for m in SIDE.finditer(text):
         w = m.group(1).lower()
@@ -83,19 +98,24 @@ def sides(text: str) -> set[str]:
             out.add("OS")
         elif w != "ocular":
             out |= {"OD", "OS"}
-    return out
+    return frozenset(out)
 
 
 CLAUSE_SPLIT = re.compile(r"[,;]|\.(?=\s|$)|\b(?:but|while|whereas|however|except)\b|\band\b(?=[^,;.]*\b(?:od|os|ou|right|left|both)\b)", re.I)
 
 
 def clauses(text: str) -> list[tuple[int, int]]:
+    return list(_clauses(text))
+
+
+@lru_cache(2048)
+def _clauses(text: str) -> tuple[tuple[int, int], ...]:
     out, start = [], 0
     for m in CLAUSE_SPLIT.finditer(text):
         out.append((start, m.start()))
         start = m.end()
     out.append((start, len(text)))
-    return [(s, e) for s, e in out if text[s:e].strip()]
+    return tuple((s, e) for s, e in out if text[s:e].strip())
 
 
 def locate(text: str, quote: str) -> tuple[int, int] | None:

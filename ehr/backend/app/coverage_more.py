@@ -316,6 +316,7 @@ def another(words: str) -> bool:
     return bool(cov._later(words) or _NEXT.search(words)) and not sr.NOW.search(words)
 
 
+@lru_cache(4096)
 def past(clause: str) -> bool:
     """coverage.PAST, except that "the injection was given today" is today."""
     return bool(cov.PAST.search(re.sub(r"\bwas given\b", "given", clause, flags=I) if re.search(r"\b(?:today|now|just)\b", clause, I) else clause))
