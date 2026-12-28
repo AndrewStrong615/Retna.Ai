@@ -244,6 +244,15 @@ vitamin e
 zinc
 naphazoline and pheniramine: visine a, naphcon a, opcon a
 visine: clear eyes, redness drops
+amphetamine: adderall, vyvanse, lisdexamfetamine
+azelaic acid: azelex, finacea
+evolocumab: repatha
+ipratropium: atrovent, ipratropium nebulizer
+lecanemab: leqembi
+saw palmetto:
+teprotumumab: tepezza
+varenicline: chantix
+mirvaso:
 = classes: the medicine itself was not named
 MAO inhibitor: maoi, maois, mao inhibitors, mao b inhibitor, mao b inhibitors, monoamine oxidase inhibitor
 blood thinner: blood thinners, anticoagulant, anticoagulants, anticoagulation

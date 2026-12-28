@@ -175,7 +175,7 @@ async function apiLogin(seeded) {
     console.log('    heard: ' + (await found.innerText()).split('\n')[0]); await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500);
     check(!(await page.getByTestId('not-understood').count()), 'a question that was answered is not called "not answered"');
     check(!/chart|timolol|stop/i.test(await page.locator('#tx').inputValue()), 'the spoken question is answered and not in the text: ' + await page.locator('#tx').inputValue());
-    check(!writes.some((x) => !/look-up$|listen$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
+    check(!writes.some((x) => !/look-up$|listen$|said-meds$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
     check(!urls.some((u) => /timolol|smoke|penicillin/i.test(u)), 'and no question stands in an address');
     check(!errs.length, 'no page errors ' + errs.join('; ')); console.log('ALL PASSED');
   } catch (e) { await shot('look_up_failed'); throw e; } finally { await browser.close(); }

@@ -205,7 +205,7 @@ def test_what_contradicts_itself_is_one_line_in_the_order_it_was_said():
 
 
 def test_the_reviewers_sentences_read_as_they_were_accepted():
-    """About 1,700 sentences and visits of two separate reviewers. A changed answer is read by eye before told_meds_reviewed.json is changed: a wrong button is worse than a missed one, silence is worse than a quote."""
+    """About 2,700 sentences and visits of four separate reviewers. A changed answer is read by eye before told_meds_reviewed.json is changed: a wrong button is worse than a missed one, silence is worse than a quote."""
     file, changed = json.loads((Path(__file__).parent / "told_meds_reviewed.json").read_text()), []
     for name, sex, dictated, pressed, plan, lines, counted in file["cases"]:
         active, text = file["lists"][name], told.said(dictated, pressed)

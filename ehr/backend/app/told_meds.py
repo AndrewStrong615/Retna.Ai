@@ -57,7 +57,7 @@ _NOT_ALONE = {"pred", "gent", "mino", "bleph", "clear eyes", "iodine", "contrast
 _TEARS = set("artificial tear, artificial tears, tears, lubricant, refresh, systane, soothe, theratears, genteal, blink, optive, retaine, ivizia, hylo, carboxymethylcellulose, tears naturale, celluvisc".split(", "))
 # two medicines in one bottle or one capsule, by the names of both
 _TWO = {"jalyn": "dutasteride tamsulosin", "alphagan p": "brimonidine", "dorzolamide timolol": "dorzolamide timolol", "timolol dorzolamide": "dorzolamide timolol", "brimonidine timolol": "brimonidine timolol", "timolol brimonidine": "brimonidine timolol",
-        "brinzolamide brimonidine": "brinzolamide brimonidine", "netarsudil latanoprost": "netarsudil latanoprost", "dutasteride tamsulosin": "dutasteride tamsulosin"}
+        "brinzolamide brimonidine": "brinzolamide brimonidine", "netarsudil latanoprost": "netarsudil latanoprost", "dutasteride tamsulosin": "dutasteride tamsulosin", "hyzaar": "losartan hydrochlorothiazide", "losartan hydrochlorothiazide": "losartan hydrochlorothiazide", "losartan hctz": "losartan hydrochlorothiazide"}
 NAMES = _table()
 # what the clinic gives itself: treatments (treatments.py), never a line of what somebody takes at home
 CLINIC = frozenset(NAMES.get(n, n) for n in """eylea eylea_hd avastin vabysmo lucentis beovu syfovre izervay susvimo ozurdex iluvien yutiq xipere dexycu triesence kenalog botox tropicamide phenylephrine cyclopentolate_and_phenylephrine fluorescein proparacaine
@@ -79,15 +79,16 @@ _ABOUT = r"(?:about |around |almost |nearly |over |more than |at least |the (?:l
 _WHEN = rf"(?:(?:early |late |mid[- ]?)?{_MONTH}(?: \d{{4}})?|\d{{4}}|(?:last|this) (?:week|month|year|spring|summer|fall|autumn|winter|{_MONTH})|(?:his|her|the) last visit|the (?:spring|summer|fall|winter)|childhood|\[DATE\])"
 _AGO = rf"{_ABOUT}{_NUM} {_UNIT} ago"
 _OFTEN = (r"(?:(?:once|twice|(?:one|two|three|four|five|six|1|2|3|4|5|6) times?)(?:,? (?:a|per|each|every) (?:day|night|week)| daily| weekly)|(?:a|per|each) (?:day|night|week)|daily|weekly|nightly|every (?:other )?(?:day|night|morning|evening|week)|"
-          r"every (?:\d+|one|two|three|four|six|eight|twelve) (?:hours|weeks)|(?:both )?mornings? and nights?|before bed|(?:only )?in the mornings? and (?:at night|at bedtime|in the evenings?|evenings?)|mornings? and (?:nights?|evenings?)|(?:only )?at (?:night|bedtime)|(?:only )?in the (?:morning|evening)s?(?: only)?|b\.?i\.?d\.?|bd|q12h|t\.?i\.?d\.?|q\.?i\.?d\.?|qd|qhs|qam|qpm|prn|as needed|when needed|a day)")
+          r"every (?:\d+|one|two|three|four|six|eight|twelve) (?:hours|weeks)|(?:both )?mornings? and nights?|before bed|(?:only )?in the mornings? and (?:at night|at bedtime|in the evenings?|evenings?)|mornings? and (?:nights?|evenings?)|(?:only )?at (?:night|bedtime)|(?:only )?in the (?:morning|evening)s?(?: only)?|b\.?i\.?d\.?|bd|q12h|t\.?i\.?d\.?|q\.?i\.?d\.?|qd|qhs|qam|qpm|prn|as needed|when needed|a day|with (?:breakfast|lunch|dinner|supper|meals)(?: and (?:breakfast|lunch|dinner|supper))?)")
+_OFTEN = rf"(?:(?:p\.?o\.?|by mouth),? )?{_OFTEN}"
 _EYE = r"(?:(?:only |just )?(?:in |to |for )?(?:(?:the|his|her) )?(?:(?:right|left) eye|both eyes|od|os|ou|each eye)(?: only)?|(?:only )?(?:in|on) the (?:right|left)(?: side)?(?: only)?(?! \w))"
 _DOC = r"(?:(?:the|his|her|a|an|another|some|outside|other) )*(?:(?:eye |heart |family |primary(?: care)? |outside |other |regular )*(?:doctor|physician|provider|surgeon|np|pa)|pcp|gp|primary(?: care)?|internist|\w+ologist|psychiatrist|pediatrician|urologist|optometrist|cardiology|urology|neurology|urgent care|emergency room|er|hospital|nursing home|facility|dr\.? \w+)"
-_KIN = (r"(?:wife|husband|spouse|partner|(?:step)?(?:mother|father|mom|mum|dad|brother|sister|son|daughter)|parents?|siblings?|twins?|boss|student|co-?worker|colleague|teacher|landlord|kids?|child(?:ren)?|grand\w+|aunt|uncle|cousin|niece|nephew|friend|neighbou?r|roommate|relatives?|family|in-laws?|girlfriend|boyfriend|"
+_KIN = (r"(?:wife|husband|spouse|partner|(?:step)?(?:mother|father|mom|mum|dad|brother|sister|son|daughter)|parents?|siblings?|twins?|boss|student|co-?worker|colleague|teacher|landlord|kids?|child(?:ren)?|grand\w+|aunt|uncle|cousin|niece|nephew|friend|neighbou?r|roommate|relatives?|family|in-laws?|girlfriend|boyfriend|fianc\w+|"
         r"caregiver|(?<=his )(?:dog|cat)|(?<=her )(?:dog|cat))")
 _HIS_KIN = re.compile(rf"\b{_KIN}(?:['\u2019]?s)?\b(?!\s+(?:doctor|physician|medicine|practice|history of))", I)
 _FEMALE = {"wife", "mother", "mom", "mum", "sister", "daughter", "stepmother", "stepmom", "stepsister", "stepdaughter", "aunt", "niece", "grandmother", "granddaughter", "girlfriend"}
 _MALE = {"husband", "father", "dad", "brother", "son", "stepfather", "stepdad", "stepbrother", "stepson", "uncle", "nephew", "grandfather", "grandson", "boyfriend"}
-_THEN = r"(?:now|currently|also|too|as well|at the moment|right now|at home|by mouth|these days|regularly|over the counter|otc)"
+_THEN = r"(?:p\.?o\.?|without fail|faithfully|religiously|as (?:prescribed|directed)|(?:to (?:help (?:him |her )?)?|for )sleep|now|currently|also|too|as well|at the moment|right now|at home|by mouth|these days|regularly|over the counter|otc)"
 _SELF = r"(?:(?:by )?(?:himself|herself)|on (?:his|her) own)"
 # "for his prostate": a few words that say what for. None of these may be among them
 _NOT_FOR = (r"(?!(?:no|not|now|if|but|or|then|until|unless|today|tonight|tomorrow|next|first|surgery|dilation|procedure|mri|scan|test|exam|angiogram|injections?|appointment|flight|trip|dentist|wrong|reason|every|days?|weeks?|months?|years?|hours?|while|when|because|"
@@ -113,9 +114,10 @@ _ON = r"(?:on|taking|using)"
 TAKES = [re.compile(p, I) for p in (
     rf"(?:{_WHO} )?{_ADV}(?:takes|uses|taking|using) (?P<meds>{_MEDS})(?P<tail>{_tails()})",
     rf"(?:{_WHO}|(?:patient|pt))(?:(?:'s| is)(?: \w+ing)?? {_ADV}{_ON}|(?:'s| has) {_ADV}been {_ADV}{_ON}| {_ADV}{_ON}) (?P<meds>{_MEDS})(?P<tail>{_tails()})",
+    rf"(?:has )?{_ADV}been {_ADV}{_ON} (?P<meds>{_MEDS})(?P<tail>{_tails()})",
     rf"{_WHO} {_ADV}(?:(?:has|was|is|has been|had been) )?{_ADV}(?:(?:been )?(?:started|put|placed)(?: back)?(?: on| taking| using)?|began(?: taking| using)?|begun(?: taking| using)?) (?P<meds>{_MEDS})(?P<tail>{_tails()})",
     rf"{_DOC} (?:has )?{_ADV}(?:(?:put|started|placed) (?:him|her|the patient) on|has (?:him|her|the patient) on|started|added|prescribed(?: (?:him|her))?) (?P<meds>{_MEDS})(?P<tail>{_tails()})",
-    rf"(?:(?:current|his|her|the|other|systemic|home|general|active|outside|ocular|eye|oral|new|rx) )*(?:meds?|medications?|medicines?|drops?|medication list)(?: (?:are|include|is)|\s*:)? (?P<meds>{_MEDS})(?P<tail>{_tails()})",
+    rf"(?:(?:current|outpatient|his|her|the|other|systemic|home|general|active|outside|ocular|eye|oral|new|rx) )*(?:meds?|medications?|medicines?|drops?|medication list|rx|otc)(?: (?:are|include|is)|\s*:)? (?P<meds>{_MEDS})(?P<tail>{_tails()})",
     rf"on (?P<meds>{_MEDS})(?P<tail>{_tails()})",
 )]
 _AGAIN = [re.compile(p, I) for p in (
@@ -132,13 +134,13 @@ _WHY = (rf"(?:,?\s+(?P<why>(?:because(?: of)?|since(?= (?:it|they|he|she)\b)|due
         r"(?:it (?:is|was) |it's )?too (?:expensive|costly)|(?:it|they) (?:burned|burns|stung|stings|hurts?|itched|made (?:his|her) eyes? (?:red|burn|itch|sting|hurt))))")
 OFF = [re.compile(p, I) for p in (
     rf"{_WHO} denies (?:taking|using|being on) (?P<meds>{_MEDS_OR})(?P<tail>{_OVER}{{0,3}}){_WHY}?",
-    rf"{_WHO} {_ADV}(?:has |is )?{_ADV}(?:(?:finished|completed)(?: (?:the|his|her|a) (?:course|bottle) of)?|(?:finished|done) with) (?P<meds>{_MEDS})(?P<tail>{_OVER}{{0,3}}){_WHY}?|(?!)(?P<how>)",
+    rf"(?:{_WHO} )?{_ADV}(?:has |is )?{_ADV}(?:(?:finished|completed)(?: (?:the|his|her|a) (?:course|bottle) of)?|(?:finished|done) with) (?P<meds>{_MEDS})(?P<tail>{_OVER}{{0,3}}){_WHY}?|(?!)(?P<how>)",
     rf"(?P<meds>{_MEDS}) (?:is|are) (?:finished|done|completed)(?P<tail>{_OVER}{{0,3}}){_WHY}?",
     rf"(?:{_WHO} {_ADV}(?:has |had |has been |)|(?=.*(?:\bago\b|{_SELF}))){_ADV}(?P<how>stopped|quit|discontinued|ran out of|run out of|came off(?: of)?|gave up)(?: taking| using)? (?P<meds>{_MEDS_OR})(?P<tail>{_OVER}{{0,3}}){_WHY}?(?P<late>(?:,? {_SELF}|,? {_AGO})?)",
     rf"{_WHO}(?:'s| is) {_ADV}(?P<how>out of) (?P<meds>{_MEDS_OR})(?P<tail>{_OVER}{{0,3}}){_WHY}?",
     rf"(?:{_WHO}(?:'s| is)|{_WHO} isn['\u2019]?t|{_WHO}) {_ADV}(?:(?:not|no longer) {_ADV})?(?<!\bis )(?<!'s )(?:taking|using|on) (?P<meds>{_MEDS_OR})(?P<tail>{_OVER}{{0,3}}){_WHY}?",
     rf"{_WHO} (?:has(?:n['\u2019]?t| not)|never) (?:been )?(?:used|taken|using|taking|on|filled|started|picked up|gotten|tried) (?P<meds>{_MEDS_OR})(?P<tail>(?:{_OVER}|,?\s+for {_ABOUT}{_NUM} {_UNIT}(?: now)?|,?\s+in {_ABOUT}{_NUM} {_UNIT}){{0,3}}){_WHY}?",
-    rf"{_WHO} (?:does(?:n['\u2019]?t| not)|did(?:n['\u2019]?t| not)|no longer|never) {_ADV}(?:takes?|uses?|used|took|fill(?:ed)?|start(?:ed)?|pick(?:ed)? up|got|get) (?P<meds>{_MEDS_OR})(?P<tail>{_OVER}{{0,3}}){_WHY}?",
+    rf"{_WHO} {_ADV}(?:does(?:n['\u2019]?t| not)|did(?:n['\u2019]?t| not)|no longer|never) {_ADV}(?:takes?|uses?|used|took|fill(?:ed)?|start(?:ed)?|pick(?:ed)? up|got|get) (?P<meds>{_MEDS_OR})(?P<tail>{_OVER}{{0,3}}){_WHY}?",
     rf"(?:{_DOC}|they) (?:has |have )?{_ADV}(?:(?P<how>stopped|discontinued)|(?:took|taken) (?:him|her|the patient) off(?: of)?|(?:told (?:him|her|the patient) to|had (?:him|her)|made (?:him|her)) stop(?: taking| using)?) (?P<meds>{_MEDS_OR})(?P<tail>{_OVER}{{0,3}}){_WHY}?",
     rf"(?P<meds>{_MEDS}) (?:was|were|has been) (?P<how>stopped|discontinued)(?P<tail>(?: by {_DOC}|{_OVER}){{0,3}}){_WHY}?",
     rf"{_WHO}(?:'s| is|(?:'s| has) been) {_ADV}off(?: of)? (?P<meds>{_MEDS_OR})(?P<tail>(?:{_OVER}|,?\s+for {_ABOUT}{_NUM} {_UNIT}(?: now)?){{0,3}}){_WHY}?",
@@ -186,14 +188,14 @@ _IT = re.compile(r"\b(?:it|them|that one|this one|both|the (?:drops?|pills?|medi
 _TREATS = re.compile(r"\b(?:tak(?:es?|en|ing)|took|us(?:es?|ed|ing)|puts?|gets?|gives?|is on|back|again|start\w*|restart\w*|resum\w*|stopp?\w*|quit|never|not|no longer|switch\w*|still|finished|over|off)\b", I)
 # The sentence behind a statement must surely be about something else, or there is no button: every list of ways to take a sentence back was walked past ("Hmm, no.", "Left eye only.", "Then his wife got him to go on with it.").
 _PART = (r"(?:corneas?|conjunctivae?|scleras?|lids?|lashes|eyelids?|lens(?:es)?|iris|pupils?|anterior chambers?|chambers?|angles?|vitreous|maculas?|macs?|discs?|disks?|cups?|cup[- ]to[- ]disc|c/d|optic (?:nerves?|discs?)|nerves?|vessels|periphery|retinas?|fundus|"
-         r"slit lamp|dilated exam|dfe|sle|exam|external|motility|eom|confrontation|visual fields?|fields?|oct|hvf|photos?|gonioscopy|gonio|pachymetry|tear film|tbut|schirmer|meibomian|papillae|cataracts?|iol|pciol)")
-_VALUE = r"(?:visions?|visual acuity|acuity|va|iops?|pressures?|t(?:onometry|app|a)|refraction|mrx|k(?:'s|s)|blood pressure|bp|pulse)"
+         r"slit lamp|dilated exam|dfe|sle|exam|external|motility|eom|confrontation|visual fields?|fields?|oct|hvf|photos?|gonioscopy|gonio|pachymetry|b[- ]scan|tear (?:film|breakup time|break-up time)|tbut|schirmer|meibomian|papillae|cataracts?|iol|pciol)")
+_VALUE = r"(?:visions?|visual acuity|acuity|b?cva|ucva|va|esr|crp|iops?|pressures?|t(?:onometry|app|a)|refraction|mrx|k(?:'s|s)|blood pressure|bp|pulse)"
 _SIDE = r"(?:(?:the )?(?:right|left) eye|both eyes|od|os|ou|right|left)"
 _NOTHING = re.compile(r"\W*(?:no|denies(?: any)?|without|he denies(?: any)?|she denies(?: any)?|(?:he|she) has no|there (?:is|are) no) (?:(?:new|other|current|recent|visual|ocular|eye|known|drug|significant|vision|further) )*(?:pain|floaters|flashes|complaints?|allergies|trauma|surger(?:y|ies)|changes? in vision|"
                     r"vision changes?|redness|discharge|itching|headaches?|diplopia|double vision|photophobia|symptoms|concerns|issues|loss of vision|vision loss)\b", I)
 # "No retinopathy.", "Actually doing well today.", "Sorry for the delay.": they begin like a correction and are none
 _NO_SIGN = re.compile(r"\W*(?:no|denies(?: any)?) (?:(?:new|known|other|active|recent|current|obvious|signs? of|evidence of|personal|significant|relative|sulfa|drug) )*(?:retinopathy|apd|rapd|asthma|copd|glare|h(?:a)?emorrhages?|drusen|falls?|fevers?|jaw (?:pain|claudication)|nausea|vomiting|(?:sulfa |drug )?allerg(?:y|ies)|"
-                      r"family history(?: of [\w ]+)?|smoking|smoker|tobacco|alcohol|diabetes|hypertension|cataracts?|edema|cells?|flare|holes?|tears? or \w+|breaks?|neovascularization|nvi|nvd|nve|rubeosis|guttae?|scar(?:ring)?|staining|ulcers?|infiltrates?|heart (?:disease|problems|block|failure)|kidney (?:stones?|disease|problems)|"
+                      r"family history(?: of [\w ]+)?|smoking|smoker|tobacco|alcohol|diabetes|hypertension|cataracts?|edema|cells?|flare|holes?|tears?(?: or \w+)?(?: on [\w ]+)?|breaks?|neovascularization|nvi|nvd|nve|rubeosis|guttae?|scar(?:ring)?|staining|ulcers?|infiltrates?|heart (?:disease|problems|block|failure)|kidney (?:stones?|disease|problems)|"
                       r"sleep apnea|migraines?|strokes?|seizures?|cancer|arthritis|lupus|rash|itching|burning|dryness|swelling|cough|wheezing|shortness of breath|dizziness|chest pain|weight loss|fatigue|numbness|weakness|trouble (?:reading|driving|seeing)|parkinson['\u2019]?s?(?: disease)?|afib|atrial fibrillation|"
                       r"glaucoma|maculopathy|keratitis|uveitis|iritis|detachment|traction|exudates?|injection)(?:,? (?:or|and|no) [\w ]+)?\W*|\W*(?:actually|sorry for the|wait time|sorry (?:about|for) the (?:delay|wait)) ?(?:is )?(?:doing (?:well|fine|great|ok(?:ay)?)|(?:the )?(?:delay|wait)|was long|feels (?:well|fine|good))(?: today)?\W*", I)
 _TOPIC = re.compile(rf"\W*(?:(?:the|his|her|on|new|mild|early|dense|trace|\d\+?(?: plus)?) )*(?:{_SIDE}[:,]? )?(?:{_PART}|{_VALUE})\b|\W*{_SIDE}[:,]? 20/\d|\W*20/\d|"
@@ -201,7 +203,7 @@ _TOPIC = re.compile(rf"\W*(?:(?:the|his|her|on|new|mild|early|dense|trace|\d\+?(
                     r"\W*(?:he|she|the patient|patient|pt) (?:(?:also|now|still|has been) )?(?:complains? of|sees|reports? (?:no )?(?:blurr\w*|floaters|flashes|pain|glare)|has (?:(?:type (?:1|2|one|two)|high|a history of|bad|mild|severe) )*(?:diabetes|hypertension|blood pressure|asthma|copd|glaucoma|cataracts?|"
                     r"dry eyes?|arthritis|lupus|cholesterol|heart failure|atrial fibrillation|afib|kidney|sleep apnea|migraines?|cancer|trouble (?:reading|driving|seeing)|glare|blurr\w*)|is (?:here|allergic|diabetic|pregnant|doing well|happy|retired|a )|wears|smokes|drives|works|lives|had (?:cataract|laser|lasik|retina|eye) ?\w*|"
                     r"failed|noticed|notices|was seen|was last seen|returns|presents|comes in)\b|"
-                    r"\W*(?:here (?:for|today)|follow[- ]?up|glaucoma|dry eyes?|return|rtc|follow|blood pressure is|blurry|vision is|this is (?:his|her) (?:\w+ )?(?:visit|injection)|last (?:visit|injection|exam|a1c)|a1c|blood sugar|sugars?)\b", I)
+                    r"\W*(?:here (?:for|today)|follow[- ]?up|glaucoma|dry eyes?|return|rtc|follow|blood pressure is|blurry|vision is|this is (?:his|her) (?:\w+ )?(?:visit|injection)|last (?:visit|injection|exam|a1c)|a1c|blood sugar|sugars?|quiet eyes?|eyes? (?:are |is )?quiet)\b", I)
 # a finding or a complaint, whatever stands around it, as long as no word looks back at the sentence before
 _SIGNS = re.compile(rf"\b(?:{_PART}|{_VALUE}|\w*(?:edema|itis|opathy|plasia|scopy|metry|ectasia|algia|osis)|h(?:a)?emorrhages?|headaches?|cataracts?|swollen|loss of|guttae?|drusen|cells?|flare|injection|glaucoma|floaters|flashes|glare|tears|staining|pterygium|scar|pain|stroke|numbness|weakness|colou?r vision|lupus|diabetes)\b", I)
 _TURNS = re.compile(rf"\b(?:it|its|that|this|them|they|those|he|she|him|his|her|hers|patient|pt|one|only|just|since|until|till|now|again|or|mean\w*|meant|rather|instead|make|was|were|not|n['\u2019]t|drops?|gtts?|medic\w*|meds|pills?|tablets?|bottles?|dose\w*|evenings?|mornings?|nights?|nightly|"
@@ -215,8 +217,15 @@ _USE = (r"(?:on|off|out of|takes?|taking|took|uses?|using|used|puts?|putting|get
         r"smokes|bought|buys|admits|non-?\s?complian\w*|non-?\s?adheren\w*|complian\w*|burn\w*)")
 _SPOKEN = re.compile(rf"\W*(?:(?:\w+ ){{0,2}}(?:{_WHO}|{_DOC}|they|insurance)\b(?!\s*:).*?\b{_USE}\b|(?:self[- ]?)?(?:off|out of|not (?:on|taking|using)|on|taking|using|stopp?\w*|quit|d/c'?d|discontinued|non-?\s?complian\w*|non-?\s?adheren\w*|poor(?:ly)? (?:complian\w*|adheren\w*))\b.*<\d+>|"
                      rf"<\d+> (?:was|were|has been|got) (?:stopped|discontinued|too|started|added|lost)\b|.*\b(?:he|she|patient|pt)(?:['\u2019]s)?\b.*\b{_USE}\b|.*,? (?:is |now |currently )?on <\d+>(?: {_AMOUNT})?(?:$|,| since| for )|(?:medication changes|new)\b.*\b(?:stopped|started)\b)", I)
-_NOT_TOLD = re.compile(r"^\W*(?:who|which|what|is|are|does|do|did|has|have|show|list|patients|people|everyone|every|avoid|cannot|can't|doctor|remind)\b|\b(?:avoid|do not|don['\u2019]?t|cannot|toxicity|by mistake|allergies|intoleran\w*|reacted|until|before the)\b", I)
-_ORDERS = re.compile(r"\W*(?:continue|start|restart|resume|refill|renew|stop|increase|decrease|switch|change|add|use|take|try|prescribe|give|hold|discontinue|keep|order|send|call|check|rx|sent|recommend\w*|advised|instructed|discussed|return|see|consider)\b", I)
+_SPOKEN_TOO = re.compile(r"\W*(?:.*\b(?:does take|endorses|has taken|wears|injects|gets|getting|gives (?:him|her)|helps|(?:recently |was )?added|increased|doubled|raised|lowered|reduced|decreased|dropped|down to|sealed|unopened|ran out|puts|putting)\b.*|<\d+>:? yes|(?:chronic |\+ ?)?<\d+> (?:use|usage)|.*<\d+>(?:,? \S+){0,4} since .*|"
+                         r".*\bonly (?:medicines?|medications?|meds?|drops?|pills?) (?:is|are)\b.*|no (?:other )?(?:medicines|medications|meds|drops) (?:except|but|other than) .*|(?:new|recent) (?:medicines?|medications?|meds?)\b.*|changes? in (?:his |her )?(?:medicines|medications|meds)\b.*|<\d+>(?:,| is)? only .*|"
+                         r".*<\d+>(?: \w+){0,3},? (?:and )?(?:he|she) (?:takes|uses) (?:it|that).*|every (?:day|night|morning|evening) (?:he|she) (?:takes|uses)\b.*)", I)
+# "He was on warfarin, now on Eliquis.": one medicine in the place of another
+_IN_PLACE = re.compile(r"\b(?:was on|were on|used to (?:take|use)|previously|formerly|switch\w*|changed|went from|gone from|traded|swapped|replaced|replaces|instead of|in place of)\b", I)
+_NOT_YET = re.compile(r"\?|\b(?:if|whether|should|could|would|may|might|consider\w*|will|plans?|recommend\w*|discuss\w*|we|let'?s|tomorrow|today|when)\b", I)
+_OF_IT = re.compile(rf"{_WHO} {_ADV}(?:has )?(?:never (?:really |even )?(?:used|opened|started|filled|took)|stopped(?: (?:using|taking))?|quit|no longer (?:uses|takes)|ran out of|does(?:n['\u2019]?t| not) (?:use|take)) (?:it|them|that)\b.{{0,60}}", I)
+_NOT_TOLD = re.compile(r"^\W*(?:who|which|what|is|are|does(?! take)|do|did|has(?! (?:prostate|been|taken|\w+ trouble))|have|show|list|patients|people|everyone|every (?!day|night|morning|evening)|avoid|cannot|can't|doctor|remind)\b|\b(?:avoid|do not|don['\u2019]?t|cannot|toxicity|(?<!eye )by mistake|allergies|intoleran\w*|reacted|until|before the)\b", I)
+_ORDERS = re.compile(r"\W*(?!changes? in )(?:continue|start|restart|resume|refill|renew|stop|increase|decrease|switch|change|add|use|take|try|prescribe|give|hold|discontinue|keep|order|send|call|check|rx|sent|recommend\w*|advised|instructed|discussed|return|see|consider)\b", I)
 _LEAD = re.compile(rf"^(?:(?:and|so|well|also|by the way|oh|ok(?:ay)?|now|today|of note|note(?: that)?|fyi|addend(?:um|a)|turns out(?: that)?|history|hpi|interval history|subjective|(?:per|according to) (?:the |his |her )?(?:patient|pt|(?:wife|husband|spouse|partner|son|daughter|mother|father|mom|dad|brother|sister|caregiver|family))|"
                    rf"(?:the )?(?:patient|pt) (?:says|states|reports|tells (?:me|us)|told (?:me|us)|said|mentions|mentioned|admits)(?: that)?|(?:he|she) (?:says|states|reports|tells (?:me|us)|told (?:me|us)|said|mentions|mentioned|admits)(?: that)?)[,:]?\s+)+(?=\S)", I)
 _SAYS_TAKING = re.compile(rf"^({_WHO}) (?:says|states|reports|mentions|admits(?: to)?) (?=(?:currently |also |still )?(?:taking|using|being on)\b)(?:being )?", I)
@@ -226,7 +235,7 @@ _SPLIT = re.compile(r"(?:\s*[,;]\s*(?:and |but )?|\s+(?:and|but) )(?=(?:(?:he|sh
 
 
 # "Medications:" and what stands behind it, on its line (with semicolons) or on the lines below
-_LISTED = re.compile(r"(?<![^\n.;])[ \t]*((?:(?:current|home|systemic|ocular|eye|oral|other|active|outside|his|her|the) ){0,2}(?:meds?|medications?|medicines?|medication list))(?:[ \t]*:[ \t]*|[ \t]+-[ \t]+|[ \t]*(?=\n))((?:[^\n]*;[^\n.]*\.?)|\n(?:[^\n]*(?:\n|$)){1,25}|(?<=- )[^\n.]*\.?)", I)
+_LISTED = re.compile(r"(?<![^\n.;])[ \t]*((?:(?:current|home|systemic|ocular|eye|oral|other|active|outside|outpatient|his|her|the) ){0,2}(?:meds?|medications?|medicines?|medication list|rx|otc))(?:[ \t]*\([^()\n]{1,30}\)(?=[ \t]*[:\n]))?(?:[ \t]*:[ \t]*|[ \t]+-[ \t]+|[ \t]*(?=\n))((?:[^\n]*[;|][^\n.]*\.?)|\n(?:[^\n]*(?:\n|$)){1,25}|(?<=- )[^\n.]*\.?)", I)
 _HAS = re.compile(rf"{_WHO} {_ADV}(?:takes|uses|is (?:on|taking|using))\b", I)
 
 # "She stopped the drops herself.", "He is not taking it any more.": the grammar of what is so already, no instruction wherever it stands
@@ -236,6 +245,31 @@ _DID = re.compile(rf"{_DOC} (?:has |had )?{_ADV}(?:stopped|discontinued|started|
 
 _HOLDS_IT = re.compile(rf"(?<!keep )(?<!start )(?<!stop )(?<!continue )(?<!begin )(?<!avoid )(?<!resume )\b(?:takes|taking|uses|using|(?:is|now|currently|been|patient|pt) on)\s+(?:(?!(?:no|not|neither|without|zero)\b)\w+\s+)?(?P<meds>{_MEDS})", I)
 _NOT_NOW_TAKEN = re.compile(r"\b(?:neither|nor|was taking|were taking|was on|used to|last year|in the past|years? ago|formerly|previously)\b", I)
+
+
+# Read from left to right: the last of these words before a medicine says whether he takes it now ("His PCP stopped lisinopril and started losartan.")
+_TURN = re.compile(r"<(?P<m>\d+)>|(?P<no>\b(?:no|not|never|none|nor|neither|without|stopp?\w*|quit|off|denie[sd]|denying|refuses|was on|were on|was taking|used to|previously|formerly|instead of|rather than|from|replac\w+|traded|swapped|d/c'?d|dc'd|discontinued|finished|completed|ran out|out of|allerg\w*|\w+n['\u2019]t|"
+                   r"gave up|came off|switch\w*|changed)\b)|(?P<yes>\b(?:takes?|taking|taken|uses|using|on|now|started|starts|began|added|gets?|getting|given|gave|gives|injects?|wears|prescribed|treated with|new (?:meds?|medicines?|medications?)|only|endorses|except|chronic|recently|increased|doubled|raised)\b)|(?P<then>\b(?:to|for|by|with)\b)", I)
+_TURNED = re.compile(r"\b(?:switch\w*|chang\w*|went|gone|traded|swapped|replaced)\b|^\W*<\d+>\s*$", I)
+_NOT_JUST_NOW = re.compile(r"(?:\b(?:not|no longer|never|denies|denied|stopped|quit|avoids?|refuses)|n['\u2019]t)\b(?:(?!\b(?:but|because|since|except|and|now)\b)[^,;<])*$", I)
+_STILL = re.compile(r"<\d+>(?:[,:]? (?:since|for (?:years|many|\d+|a few|several|two|three|four|five|ten)|yes|use|usage|was (?:started|added)|replaced|helps?)\b)|<\d+>(?:(?! (?:not|never|no longer) )[^<])*\b(?:he|she|and) (?:takes|uses) (?:it|that|them)\b", I)
+_AND_OVER = re.compile(r"\band (?:then )?(?:stopped|quit|finished)\b|,? (?:finished|stopped|ended) (?:it )?(?:last|in|a)\b|\b(?:told to|is to take|pregnancy)\b|\b(?:gave|given|gets|prescribed|starts)\b.*\b(?:today|tonight|in the office)\b|\bnever (?:took|used|filled|started)\b|\b(?:gave|given|prescribed)\b.* in (?:19|20)\d\d\b", I)
+
+
+def _counts(t: str, no: bool = False) -> set[int]:
+    """The numbers of the medicines he takes now, in a sentence with <n> in place of each. no: instead those that every mention denies."""
+    now, out, denied = None, set(), set()
+    for m in _TURN.finditer(t):
+        if m["m"]:
+            if now or now is None and _STILL.match(t, m.start()):
+                out.add(int(m["m"]))
+            elif now is False:
+                denied.add(int(m["m"]))
+        elif m["no"]:
+            now = False
+        elif not _NOT_JUST_NOW.search(t[:m.start()]) and (m["yes"] or _TURNED.search(t[:m.start()])):
+            now = True
+    return denied - out if no else out
 
 
 class Statement(NamedTuple):
@@ -252,7 +286,8 @@ class Statement(NamedTuple):
 
 
 def _one_name(n: str) -> str:
-    return NAMES[" ".join(n.lower().replace("\u2019", "'").replace("-", " ").split())] if " ".join(n.lower().replace("\u2019", "'").replace("-", " ").split()) in NAMES else NAMES.get(" ".join(n.lower().split()), n.lower())
+    n = " ".join(n.lower().replace("\u2019", "'").split())
+    return next((NAMES[x] for x in (" ".join(n.replace("-", " ").split()), n, " ".join(re.sub(r"[/-]", " ", n).split())) if x in NAMES), n)
 
 
 def _sides(words: str) -> str:
@@ -343,18 +378,25 @@ def _patient(before: list[str], s: str, sex: str | None) -> bool | None:
 
 def _plain(text: str) -> str:
     text = re.sub(r"(?:\b(?:mrs?|ms|miss)\b\.? )?\[PATIENT\]", "The patient", text, flags=I)
+    if ";" in text:      # "She takes metoprolol 25 mg twice a day; warfarin 5 mg daily; and calcium."
+        text = re.sub(rf"(\b(?:takes|taking|on|uses|using)\b[^.\n]{{1,400}})", lambda m: re.sub(rf";(?=\s*(?:and\s+)?{MED.pattern.replace('?P<name>', '?:').replace('?P<n>', '?:')})", ",", m[1], flags=I), text, flags=I)
     return _LISTED.sub(_as_one, text) if _LISTED.search(text) else text
 
 
+_NUMBER = re.compile(r"^[ \t]*(?:\d{1,2}[.)]|[-*\u2022])[ \t]+")
+
+
 def _as_one(m) -> str:
-    """"Medications:" and one medicine on each line, or behind semicolons, is one sentence."""
-    items, rest = [], m[2]
-    for x in re.split(r"[;\n]", m[2]):
+    """"Medications:" and one medicine on each line, or behind semicolons, is one sentence. A line with a remark ("lisinopril (stopped in May)") is one of its own."""
+    items, alone, rest = [], [], m[2]
+    for x in re.split(r"[;|\n]", m[2]):
         if x.strip(" -*\u2022.\t") and not MED.search(x):
             break
-        items, rest = [*items, x.strip(" -*\u2022\t")], rest[len(x) + 1:]
-    items = [x for x in items if x]
-    return f"{m[1]}: {', '.join(x.rstrip(' .,') for x in items)}.\n{rest}" if items else m[0]
+        rest = rest[len(x) + 1:]
+        x = re.sub(r"\s*\((?:[^()]*\b(?:filled|refilled|since|for|as needed|prn|per)\b[^()]*)\)\s*$", "", _NUMBER.sub("", x)).strip(" -*\u2022\t.,")
+        (alone if re.search(r"\(.*[a-z]{3}.*\)\s*$", x) and _NOT_SO.search(x) else items).append(x)
+    items, alone = [x for x in items if x], [x for x in alone if x]
+    return f"{m[1]}: {', '.join(items)}.\n" * bool(items) + "".join(f"{x}.\n" for x in alone) + rest if items or alone else m[0]
 
 
 def read(text: str, sex: str | None = None) -> tuple[Statement, ...]:
@@ -446,6 +488,13 @@ def _sentence(out: list, i: int, raw: str, said: list[str], sex, plan: bool) -> 
             found = [Statement("named", tuple(meds), s)]
         elif any(m[1] != "artificial tears" for m in meds) and not plan and _SPOKEN.search(t) and not _ODD_NAMED.search(t) and not _HIS_KIN.search(t) and not _ORDERS.match(t) and not _NOT_TOLD.search(t):      # any other sentence about a medicine: quoted, if it says more than the list
             found = [Statement("named", tuple(meds), s, tail="wide")]
+        elif len({m[1] for m in meds}) > 1 and not plan and _IN_PLACE.search(t) and not _NOT_YET.search(t) and not _HIS_KIN.search(t) and not _ORDERS.match(t) and not re.search(r"\ballerg", t, I):
+            found = [Statement("named", tuple(meds), s, tail="wide")]
+        elif any(m[1] != "artificial tears" for m in meds) and not plan and _SPOKEN_TOO.fullmatch(t) and not _ODD_NAMED.search(t) and (not _HIS_KIN.search(t) or re.match(rf"\W*(?:his|her) {_KIN} gives (?:him|her) ", t, I)) and not _ORDERS.match(t) and not _NOT_TOLD.search(t):
+            found = [Statement("named", tuple(meds), s, tail="wide")]
+        elif not plan and not meds and said[:i] and _OF_IT.fullmatch(t) and not _NOT_YET.search(t) and not any(k == i - 1 and f.tail != "wide" for k, f in out) and len(it := _tokens(said[i - 1])[1]) == 1 and not _HIS_KIN.search(said[i - 1]):      # "Latanoprost was started last visit. She never used it."
+            out[:] = [(k, f) for k, f in out if k != i - 1]
+            found = [Statement("named", tuple(it), f"{said[i - 1].rstrip(' .')}. {s}", tail="wide")]
         elif not plan and meds and (held := _held(t, meds)):
             found = [Statement("named", held, s, tail="wide")]
     if plan:      # behind the plan a sentence with directions is an instruction: only what plainly tells of a medicine he has anyway is quoted
@@ -459,8 +508,19 @@ def _sentence(out: list, i: int, raw: str, said: list[str], sex, plan: bool) -> 
 
 # said further on, and it may still be about the medicine: how it is used, a side alone, a correction. _ELSE: what is used, stopped or started and is no medicine
 _FAR = re.compile(rf"\b(?:start\w*|restart\w*|again|resum\w*|back on|back to|stopp?\w*|quit|tak(?:es?|en|ing)|took|us(?:es?|ed|ing)|instead|switch\w*|still|though|only|just|complian\w*|adheren\w*|drops?|gtts?|bottles?|doses?|pills?|tablets?|medic\w*|meds|mean|meant|wrong)\b|^\W*(?:in |on )?(?:the )?(?:left|right|both|od|os|ou)(?: eyes?)?\W*$|{_CANCEL.pattern}", I)
+# "Pressure 14, compliance good since July.": a finding, and he uses his drops again. "IOP 24 off drops" is not
+_BACK_ON = re.compile(r"\b(?:return\w* to|back (?:on|to)|got back|resum\w*|refill\w*|(?<!non-)(?<!non)(?<!poor )(?<!poorly )(?:complian\w*|adheren\w*|reliabl\w*)|taking everything|as prescribed|(?<!off )(?<!without )(?<!stopped )(?<!off all )(?<!off his )(?<!off her )(?:on|with|all|both|present|current|his|her|tolerated) (?:\w+ ){0,2}(?:treatment|therapy|medications?|meds|drops|gtts|bottles?|regimen|routine)|a fill on)\b", I)
 _ELSE = re.compile(r"\b(?:(?:still |only |just )?(?:us\w+|takes?|took|taking|start\w*|stopp?\w*|quit|tak\w+)) (?:(?:to |a|an|the|his|her|some|warm|daily|reading|over[- ]the[- ]counter|artificial) )*(?:smok\w*|drink\w*|driving|work\w*|cpap|compress\w*|contacts?|contact lens\w*|glasses|readers|computers?|screens?|walker|cane|wheelchair|tears|"
                    r"vitamins?|alcohol|tobacco|cigarettes|vap\w+|insulin|magnifier|lid scrubs?|notes?|care)\b|\bused to (?:smoke|work|drive|play|be a)\b|\b(?:took|takes) (?:a )?(?:fall|photos?|bus|nap)\b|\bstill (?:has|sees|works|drives|reads|smokes|plays|lives|wears|working|driving|smoking)\b", I)
+
+
+_MEANT = re.compile(r"\b(?:it|it['\u2019]s|that|this|the one|above|(?:should|to) (?:say|read|be)|these days|for the record|rather|instead|changed to|switched to|replaced (?:by|with)|in favor of)\b", I)
+_SOME_ORDER = re.compile(r"\W*(?:letter|work note|order|refer|referral|schedule|return in|see (?:him|her) (?:back|in)|tell the|remind me|book)\b(?!.*\b(?:drops?|meds|medic\w*|treatment)\b)", I)
+
+
+def _elsewhere(x: str) -> bool:
+    """Surely about something else than the medicine named two or more sentences before it."""
+    return not re.search(r"\w", x) or bool(_NOTHING.match(x) or _NO_SIGN.fullmatch(x) or _TOPIC.match(x) or _REASONS.fullmatch(x) or _ELSE.search(x) or _SOME_ORDER.match(x) or not _TURNS.search(x) and _SIGNS.search(x))
 
 
 def _calm(i: int, found, said: list[str], names: list[frozenset], mine: frozenset) -> bool:
@@ -505,6 +565,15 @@ def _settled(found: list[tuple[int, Statement]], said: list[str], talk: list[int
                         break
                     continue
                 if names[j] & mine and not any(g.kind == f.kind and g.eye == f.eye and g.often == f.often for g in at.get(j, ())):
+                    doubt = said[j]
+                    break
+                if j > i and i in talk and j in talk and f.kind == "off" and _BACK_ON.search(said[j]) and not re.search(r"\b(?:off|without|stopp\w*|not|never|no|fields?)\b", said[j], I):
+                    doubt = said[j]
+                    break
+                if j > i and names[j] and not names[j] & mine and _MEANT.search(said[j]) and not re.match(rf"\W*{_WHO} ", said[j], I) and not _ORDERS.match(said[j]):      # "Per his wife it was timolol."
+                    doubt = said[j]
+                    break
+                if j > i + 1 and i in talk and j in talk and not (names[j] or _elsewhere(said[j]) or at.get(j)):
                     doubt = said[j]
                     break
                 # "Vision 20/40. He stopped it last week.", "Sorry, that is terazosin.": far behind it, but about it
@@ -553,7 +622,7 @@ _EYE_BRANDS = re.compile(r"\b(?:restasis|cequa|vevye|verkazia|klarity|timoptic|i
 _MOUTH_BRANDS = re.compile(r"\b(?:sandimmune|neoral|gengraf|cipro|medrol|decadron|zovirax|zithromax|z-?pak)\b", I)
 _MANY_WAYS = frozenset("cyclosporine dexamethasone ketorolac ciprofloxacin tobramycin gentamicin erythromycin azithromycin diclofenac acyclovir ganciclovir hydrocortisone ofloxacin levofloxacin tacrolimus sulfacetamide polymyxin neomycin cromolyn azelastine epinephrine".split())
 # brands that share a substance and are still another product. The first ones are never the generic either
-_NEVER, _EACH = ("lumify", "latisse", "mirvaso"), ("systane", "refresh", "soothe", "theratears", "genteal", "blink", "optive", "retaine", "ivizia", "hylo", "lantus", "humalog", "novolog", "basaglar", "tresiba", "levemir", "toujeo")
+_NEVER, _EACH = ("lumify", "latisse", "mirvaso"), ("systane", "refresh", "soothe", "theratears", "genteal", "blink", "optive", "retaine", "ivizia", "hylo", "lantus", "humalog", "novolog", "basaglar", "tresiba", "levemir", "toujeo", "restasis", "cequa", "vevye", "verkazia")
 
 
 def _route(name: str, key: frozenset, eye: str = "", said: str = "") -> str:
@@ -581,7 +650,7 @@ def _eyeable(med, said: str) -> bool:
 
 
 def _other_product(a: str, b: str) -> bool:
-    a, b = a.lower(), b.lower()
+    a, b = (x.lower().replace("insulin glargine", "lantus").replace("insulin lispro", "humalog") for x in (a, b))
     x, y = ({w for w in (*_NEVER, *_EACH) if w in n} for n in (a, b))
     return x != y and (bool((x | y) & {*_NEVER}) or bool(x and y))
 
@@ -655,7 +724,7 @@ def _goes_on_again(r: dict, plan: str) -> str:
 _ELSEWHERE = re.compile(rf"\W*(?:(?:plan|and|will|we will|also|today|assessment)\W+)*(?:observe|observation|monitor|return\w*|rtc|follow[- ]?up|f/?u|recheck|see (?:him|her|back|in)|refer\w*|schedule|order|obtain|repeat|get|check|send|call|letter|work note|consult|discuss\w* (?:surgery|risks|cataract|options for surgery|slt|laser|diet|sugar)|"
                         r"cataract|surgery|slt|lpi|laser|yag|injection|eylea|avastin|oct|visual fields?|hvf|photos?|gonio\w*|labs?|blood|mri|ct|new glasses|glasses|update glasses|refraction|warm compress\w*|artificial tears|lid hygiene|lid scrubs?|omega|amsler|areds|sunglasses|precautions|"
                         rf"(?:stop|hold|discontinue|increase|decrease) {MED.pattern}|" r"start|add|begin|switch to|change to|prescribe|glaucoma|(?:dry eyes?|cataracts?|poag|ocular hypertension|diabet\w*|macular?)\b)", I)
-_SPEAKS = re.compile(r"\b(?:drops?|gtts?|meds|medications?|medicines?|regimen|treatment|therapy|same|as before|carry on|course|as prescribed|prescribed|version|bottles?|preservative|use|usage|compliance|complian\w*|adheren\w*|keep\w*|maintain\w*|remain\w*|stay|unchanged|no changes?|again|resum\w*|reinstat\w*|restart\w*|it|them|both(?! eyes)|all)\b", I)
+_SPEAKS = re.compile(r"\b(?:eye ?drops?|scripts?|left off|nightly|dosing|doses?|supply|adheran\w*|pharmacy|authorization|brand|generic|instill\w*|help (?:him|her)|mail order|calendar|assistance|previous|prior regimen|once more|try|drops?|gtts?|meds|medications?|medicines?|regimen|treatment|therapy|same|as before|carry on|course|as prescribed|prescribed|version|bottles?|preservative|use|usage|compliance|complian\w*|adheren\w*|keep\w*|maintain\w*|remain\w*|stay|unchanged|no changes?|again|resum\w*|reinstat\w*|restart\w*|it|them|both(?! eyes)|all)\b", I)
 
 
 def _surely_elsewhere(plan: str) -> bool:
@@ -677,6 +746,8 @@ def _strengths(name: str) -> set[float]:
 def _freq(words: str) -> set[str]:
     if rare := re.search(r"\bevery other (?:day|night)\b|\bqod\b|(\b\w+) times? (?:a|per|each|every) week\b|\bonce (?:a|per|each|every) week\b|\bweekly\b|\bevery (?:\w+ )?weeks?\b", words, I):
         return {" ".join(rare[0].lower().split())}
+    if many := re.search(r"\b(five|six|seven|eight|ten|twelve|5|6|7|8|10|12) times (?:a|per|each) day\b", words, I):
+        return {f"f{many[1].lower()}"}
     words = re.sub(r"\bevery (?:12|twelve) hours\b|\bq12h\b|\bbd\b", "twice a day", re.sub(r"\bevery (?:8|eight) hours\b", "three times a day", re.sub(r"\bevery (?:6|six) hours\b", "four times a day", words, flags=I), flags=I), flags=I)
     words = re.sub(r"\bbefore bed\b", "at bedtime", words, flags=I)
     w = re.sub(r"\b(?:every|each|at|in the) (?:night|evening)s?\b|\ba night\b", "at bedtime", words.lower())
@@ -719,7 +790,7 @@ def _directions(f: Statement, med, day: str) -> tuple[str, str | None]:
 
 
 # more than "he takes what is listed"
-_DIFFERENT = re.compile(r"\b(?:dis\w+|d/?c\W?d|stopp?\w*|quit|off|out|not|never|no|only|just|once|twice|less|more|half|every|miss\w*|skip\w*|forg\w*|lost|threw|away|afford|expensive|cost\w*|switch\w*|chang\w*|ran|run|instead|cut|down|up|left|right|sometimes|when|without|aside|burn\w*|sting\w*|hates?|refus\w*|poor\w*|non\w*|\w+n['\u2019]t)\b", I)
+_DIFFERENT = re.compile(r"\b(?:double\w*|increas\w*|decreas\w*|reduc\w*|rais\w*|lower\w*|dropped|sealed|unopened|dis\w+|d/?c\W?d|stopp?\w*|quit|off|out|not|never|no|only|just|once|twice|less|more|half|every|miss\w*|skip\w*|forg\w*|lost|threw|away|afford|expensive|cost\w*|switch\w*|chang\w*|ran|run|instead|cut|down|up|left|right|sometimes|when|without|aside|burn\w*|sting\w*|hates?|refus\w*|poor\w*|non\w*|\w+n['\u2019]t)\b", I)
 
 
 def _years_ago(f: Statement, day: str) -> bool:
@@ -736,7 +807,7 @@ def _od(f: Statement, med) -> str:
 def compare(found, active: list[dict], plan: str | None = None, prescribed=(), sure: bool = True, day: str = "") -> list[dict]:
     """One dict per line of the box. sure = False: two people may share this chart, so nothing gets a button.
     kind: add | off | use | again | named; id: stays the same while the same words stand there; said: the words; label, why: what the line says; med_id: the line it is about."""
-    plan, out = plan or "", []
+    plan, out, agreed = plan or "", [], []
     drafted = frozenset(x for n in prescribed for x in one_name(n))
 
     def row(kind, about, f, **more):
@@ -751,12 +822,15 @@ def compare(found, active: list[dict], plan: str | None = None, prescribed=(), s
             row("named", "", f, task=f.tail != "how well")
             continue
         if f.was and f.was[0] != "named" and not compare((f.was,), active):
+            agreed.append(f)
             continue
-        if f.tail == "wide" and not _DIFFERENT.search(f.said) and all(_holds(m) <= {*CLINIC} or any(_holds(m) & one_name(r["name"]) and _same_often(f.said, r.get("sig") or "") for r in active) for m in f.meds):
+        if f.tail == "wide" and not _DIFFERENT.search(f.said) and all(_holds(m) <= {*CLINIC} or any(_holds(m) & one_name(r["name"]) and _same_often(f.said, r.get("sig") or "") and not ((e := _sides(f.said)) and r.get("eye") in EYES and e != r["eye"]) for r in active) for m in f.meds):
             continue                            # "He does well on timolol": the list says so
         several, own = len(f.meds) > 1, any(m[2] or m[3] for m in f.meds) or bool(f.meds and re.search(_AMOUNT, f.meds[-1][0], I))
-        for med in f.meds:
+        for n, med in enumerate(f.meds):
             key, eye_said, often = _holds(med), med[2] or f.eye, med[3] or f.often
+            if any(_holds(x) == key and not _other_product(x[0], med[0]) for x in f.meds[n + 1:]):      # "generic Flomax, tamsulosin"
+                continue
             if several and own and med is not f.meds[-1]:
                 eye_said, often = med[2:]
             if key <= CLINIC:                       # given here, or on the day of an exam
@@ -828,6 +902,15 @@ def compare(found, active: list[dict], plan: str | None = None, prescribed=(), s
                     row("named", med[0], f, why=f"On the list: {lines}.")
                 else:
                     row("off", line_label(r), f, med_id=str(r["med_id"]), why="On the list.", take_off=sure and not f.ran_out and _surely_elsewhere(plan) and not _GOES_ON.search(f"{plan} {f.rest}") and not _in_plan(key, f"{plan} {f.rest}"))
+    # "He takes timolol. IOP 20. He stopped timolol last week.": the first half is on the list, but the other half is no news to nobody
+    for f in agreed:
+        more = " ".join(f.said.replace(f.was[2].rstrip(" ."), "", 1).split()).strip(" .")
+        more = re.sub(rf"^{_WHO} (?:says|states|reports|tells (?:me|us)|mentions)(?: that)? ", "", more, flags=I)
+        meds = [m for m in f.meds if any(_holds(m) & _holds((n["n"], _one_name(n["n"]))) for n in MED.finditer(more))] or f.meds
+        if _DIFFERENT.search(more) and (_TREATS.search(more) or re.search(r"\b(?:ran|out of)\b", more, I)) and not any(more.lower() in r["said"].lower() or r["said"].lower().rstrip(" .") in more.lower() for r in out):
+            for m in meds:
+                if not _holds(m) <= drafted | CLINIC:
+                    row("named", m[0], f, why=f"On the list: {'; '.join(line_label(r) for r in active if one_name(r['name']) & _holds(m)) or 'no'}.")
     # he had stopped it, and today's plan goes on with it: the words on the line are over, or the plan is an oversight
     for r in active:
         if r.get("use_kind") == "not using" and not one_name(r["name"]) <= drafted and not any(x["med_id"] == str(r["med_id"]) for x in out) and (goes := _goes_on_again(r, plan)):
@@ -841,15 +924,25 @@ def compare(found, active: list[dict], plan: str | None = None, prescribed=(), s
 
 def taken(text: str, active: list[dict], sex: str | None = None) -> list[dict]:
     """Medicines he takes that are not on the list: they count beside the listed ones in this visit's drug check."""
-    have, out = [one_name(r["name"]) for r in active], {}
+    have, out = [(one_name(r["name"]), _route(r["name"], one_name(r["name"]), r.get("eye") or "")) for r in active], {}
     for f in read(text, sex):
         if f.tail in ("cancel", "whose") or f.kind not in ("takes", "again", "named"):
             continue
-        if f.kind == "named" and f.tail not in ("plan", "doubt") and not (_held(*_tokens(f.said)) and len(f.meds) == 1) and (not re.search(r"\b(?:takes|uses|taking|using|on)\b(?!.*\bnot\b)", f.said, I) or _NOT_SO.search(f.said) or _NOT_NOW_TAKEN.search(f.said)):
-            continue
-        for name, one, eye, often in f.meds:
+        meds = f.meds
+        if f.kind == "named" and f.tail not in ("plan", "doubt"):
+            t, every = _tokens(f.said)
+            now = set() if _NOT_NOW_TAKEN.search(t) and not re.search(r"\bnow\b|\bis on\b|\b(?:takes|uses)\b", t, I) else {every[n][1] for n in _counts(t)}
+        elif f.tail == "doubt":      # "He is not on Eliquis. Takes no blood thinners."
+            t, every = _tokens(f.said)
+            yes, no = {every[n][1] for n in set(range(len(every))) - _counts(t, True)}, {every[n][1] for n in _counts(t, True)}
+            meds = [m for m in f.meds if m[1] not in no - yes]
+            t = ""
+        if f.kind == "named" and f.tail not in ("plan", "doubt"):
+            meds = [m for m in f.meds if (m[1] in now or f.tail == "unknown") and not (_AND_OVER.search(t) and len(f.meds) == 1) and not (_COURSE.search(f"{m[0]} {m[1]}") and re.search(rf"\b(?:last|ago)\b|\bfor {_NUM} days\b", t, I) and not re.search(r"\bbeen (?:using|taking|on)\b", t, I))]
+        for name, one, eye, often in meds:
             key = _holds((name, one))
-            if not key <= CLINIC and not any(key <= h or CLASSES.get(one, frozenset()) & h for h in have):
+            way = _route(name, key, eye or f.eye, f.said)
+            if not key <= CLINIC and not any((key <= h or CLASSES.get(one, frozenset()) & h) and not (way and w and way != w) for h, w in have):
                 out.setdefault(key, {"name": _up(name), "eye": eye or f.eye or "NA", "sig": often or f.often or "", "said": f.said})
     return list(out.values())
 
