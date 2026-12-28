@@ -91,6 +91,7 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/process"): {"provider"},
     ("POST", "/encounters/{encounter_id}/add-words"): {"provider"},        # tested in test_additions
     ("POST", "/encounters/{encounter_id}/check-meds"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/fact"): {"provider"},             # tested in test_told_facts
     ("POST", "/encounters/{encounter_id}/told"): {"provider"},             # tested in test_told
     ("GET", "/own-plans"): {"provider"},                                    # these six: tested in test_own_plans
     ("POST", "/own-plans"): {"provider"},
@@ -363,6 +364,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("PUT", "/encounters/{encounter_id}/assistant-kept"): {"kind": "seen", "item": "0123456789abcdef"},
         ("POST", "/patients/{patient_id}/look-up"): {"question": "timolol?"},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
+        ("POST", "/encounters/{encounter_id}/fact"): {"words": "He is allergic to sulfa."},
         ("POST", "/encounters/{encounter_id}/told"): {"words": "Refer to retina."},
         ("POST", "/encounters/{encounter_id}/keep-plan"): {"plan_text": "Lid scrubs."},
         ("POST", "/encounters/{encounter_id}/use-plan"): {"plan_id": str(uuid.uuid4())},

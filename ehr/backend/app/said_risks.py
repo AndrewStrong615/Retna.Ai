@@ -28,18 +28,18 @@ TWO = {k for k in KNOWN if " " in k}
 
 _TOKEN = re.compile(r"[a-z][a-z'\u2019-]*|\d+|[,:;()/.?]", I)
 _FILL = set("""to of from after with the any some a an her his my your both oral topical eye medicine medicines medication medications meds med drug drugs drop drops antibiotic
-    antibiotics tape dye products product and or also like such as , : / ( ) include includes including due list namely especially are is reaction reactions hives rash anaphylaxis swelling itching severe mild
-    bad just only which cause causes gives certain other all kinds pills shots""".split())
+    antibiotics tape dye products product generic iv and or also like such as , : / ( ) include includes including due list namely especially are is reaction reactions hives rash anaphylaxis swelling itching severe mild
+    bad just only which cause causes gives certain other all kinds pills shots gloves""".split())
 _YES = set("think maybe yes yeah yep yup yah correct right mm-hmm uh-huh sure definitely i am do she he is does have has it's that's um uh well , . oh just only to".split())
 _BETWEEN = {",", "and", "/", "(", ";"}
 _REACT = {"hives", "rash", "anaphylaxis", "anaphylactic", "swelling", "swell", "swells", "breathing", "breathe", "throat", "welts", "swelled", "swollen", "blister", "blisters", "stevens-johnson", "sjs"}
 PERSON = r"(?:she|he|i|they|patient|pt|who|you)"
 
-ALLERGY = re.compile(r"\b(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|(?<!corneal )(?<!contrast )(?<!light )sensitivity|anaphylactic|nkda)\b|(?<!good )(?<!great )(?<!excellent )(?<!normal )\breaction(?= to\b)|\breact(?:s|ed) (?:badly |severely )?(?=to\b)|\b(?:sjs|stevens[- ]johnson(?: syndrome)?)(?= (?:to|from|with|after)\b)"
+ALLERGY = re.compile(r"\b(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|(?<!corneal )(?<!contrast )(?<!light )sensitivity|anaphylactic(?: (?:shock|reaction))?(?= (?:to|from|with|after)\b)|anaphylactic|nkda)\b|(?<!good )(?<!great )(?<!excellent )(?<!normal )(?:\breaction|\b(?:has|had|have|having|gets|got|prior|previous|past|history of|known|multiple|several|reports?|reported|lists?|remembers|recalls|describes?|described) (?:(?!no |any |good |great |normal |excellent |zero |possible |potential )[a-z]+ )?reactions|(?:^|(?<=[.;\n] ))reactions)(?= to\b)|(?:\breact(?:s|ed)|\b(?:did|does) react) (?:badly |severely )?(?=to\b)|\b(?:sjs|stevens[- ]johnson(?: syndrome)?)(?= (?:to|from|with|after)\b)"
                      rf"|\b{PERSON}(?:'s|'m| is| am| are)? (?:very |really )?sensitive(?= to\b)"
                      r"|\b(?:(?:bad|severe|adverse|terrible|awful|skin|serious|follicular|had a|has a|have a|having a) reactions?|hives|rash|anaphylaxis|broke out|breaks? out)(?= (?:in hives )?(?:to|from|with|after|when|due to)\b)", I)
 _NAMED_REACTION = re.compile(r"\b([a-z][a-z-]{2,30}) ?(?::|\(|-) ?(?:anaphyla\w+|hives|rash|swelling|throat swelling|sjs|stevens)\b", I)
-CANNOT = re.compile(r"\b(?:can'?t|cannot|can not) (?:take|tolerate)\b", I)
+CANNOT = re.compile(r"\b(?:(?:can'?t|cannot|can not) (?:take|tolerate)|(?:does|did|could)(?: not|n'?t) tolerate|unable to tolerate)\b", I)
 # who or what it is about starts anew here: "do not use timolol as he has asthma", "no surgery, allergic to sulfa"
 ANEW = re.compile(rf"\b(?:but|except|because|since|however|though|given (?:his|her|the|their))\b|(?<!if )(?<!when )(?<!unless )\b{PERSON}(?:'s|'m)? (?:also )?(?:has|is|had|have|am|are|gets?|uses|does have)\b(?! not?\b)|\b{PERSON}(?:'s|'m) "
                   r"|\b(?:daughter|son|wife|husband|mother|mom|father|dad|sister|brother) (?:\w+ )?(?:says?|said|reports?|reported|told|thinks|states|mentions)\b", I)
@@ -85,13 +85,17 @@ _NEXT_LINE = re.compile(r"(?:diabet|hypert|glauc|catar|asthma|pain|blur|vision|i
 def _walk(text: str, extra: set = frozenset(), skip: bool = False) -> list[str]:
     """The substances of a list that starts here: "to sulfa, penicillin (hives) and codeine". Ends at the first word that is not part of a list."""
     tokens, out, i = [], [], 0
+    text = re.sub(r"^(\W*(?:to )?[a-z-]+) \d+(?:\.\d+)? ?%(?=(?: drops?)?\s*(?:$|[.,;]))", r"\1", text, flags=I)      # "allergic to timolol 0.5%"
     for t in _TOKEN.findall(text[:600]):                                      # "TMP-SMX", "amoxicillin-clavulanate"
         whole = t.lower() in KNOWN or t.lower() in _FILL or t.lower() == "beta-blocker" or "-" not in t
         tokens += [t] if whole else [x for x in t.split("-") if x]
     while i < len(tokens):
         name, n = _names(tokens, i)
         w = tokens[i].lower()
-        if name:
+        close = tokens.index(")", i) if skip and out and w == "(" and ")" in tokens[i:i + 8] else 0
+        if close and not any(_names(tokens, j)[0] for j in range(i, close)) and not _GIVEN.search(" ".join(tokens[i:close])):
+            i = close + 1                                                     # "Keflex (trouble breathing), latex": whatever it did
+        elif name:
             if re.match(r"(?:(?:eye )?drops? )?(?:twice|once (?:a|daily|per)|three times|four times|every|at (?:bed|night)|daily|nightly|bid|tid|qid|qhs|taper|\d)\b", " ".join(tokens[i + n:i + n + 4]), I):
                 break                               # "allergic to sulfa, timolol twice a day": the next line, not the list
             out.append(name)
@@ -189,6 +193,95 @@ def _quote(words: str) -> str:
     return words if len(words) <= 160 else words[:157] + "..."
 
 
+_NEW_AND_WHAT = re.compile(r", ?(?:[\w-]+ ){0,2}[\w-]+,? (?:(?:it|which|that) )?(?:(?:causes?|caused|gave|gives) )?(?:(?:him|her|them|a|an|bad|severe|skin) ){0,3}(?:hives|rash|anaphylaxis|swelling|blisters)\b", I)
+# "New allergy, Pataday", "allergy: Lotemax": the treatment or the culprit? What is given FOR an allergy (steroids, antihistamines, whitening drops, cyclosporine) is no entry when only a comma or a colon stands there.
+_TREATS = re.compile(r"steroid|cort|predni|pred\b|^pred|dexameth|^dex|decadron|dextenza|durezol|difluprednate|lotep|lotemax|inveltys|eysuvis|zylet|alrex|fluorometh|^fml|flarex|flonase|flovent|flutic|fluocin|iluvien|yutiq|retisert|ozurdex|triam|triesence|xipere|kenalog|medrol|maxidex|"
+                     r"maxitrol|tobradex|rimexolone|vexol|budesonide|pulmicort|rhinocort|mometasone|nasonex|clobetasol|rayos|ketotifen|alaway|zaditor|olopat|pat[ao]|pazeo|azelast|optivar|epinast|elestat|bepo|bepreve|alcaft|lastacaft|cetir|zerviate|zyrtec|emedast|emadine|nedocromil|alocril|cromol|opticrom|"
+                     r"crolom|lodox|alomide|lorat|claritin|fexo|allegra|benadryl|diphenhyd|hydroxyz|atarax|vistaril|pheniramine|naph|opcon|visine|tetrahydroz|oxymetaz|upneeq|lumify|cyclospor|ciclospor|restasis|cequa|klarity|vevye|verkazia|lifitegrast|xiidra|tacrolimus|protopic|^acular|ketorolac|acuvail|tyrvaya|"
+                     r"varenicline|miebo|perfluoro|tryptyr|omnipred|inflamase|deltasone|tri.moxi|blephamide|pred.moxi|dex.moxi|neo.poly.dex|cortisporin", I)
+CULPRITS = {k for k in {*FAMILIES, *KNOWN} if not _TREATS.search(k)}
+_AS_ONE = re.compile(r"^\W*(?:please )?(?:note|record|mark|list|enter|add) ([\w ,/-]{3,80}?) as an? (?:new |drug )?allergy(?:,? please)?\W*$", I)
+# "Allergies: PCN; timolol, rash.", "Allergic to PCN. Sulfa.", "Allergic to sulfa. No, penicillin.": the list goes on behind the stop (_joined).
+_LIST_BEGINS = re.compile(r"(?<!not )(?<!n't )(?<!no )(?<!never )(?<!any )\ballerg(?:ies ?:|ic to)(?! (?:nothing|none|no|any)\b)[^.;\n?]{2,120}", I)
+_AGAIN = re.compile(r"\W*(?:(?:no,|(?:sorry|and|also|plus|actually|wait|i meant?),?) )+", I)
+_BRACKET = re.compile(r"\(([^()]*)\)")
+_DID_THAT = _REACT | set("nausea nauseous vomiting vomited itching itchy itch redness wheezing diarrhea dizziness dizzy headache shock upset stomach burning burns stinging stings lid lids too z pf xe hd".split())
+_NO_DRUG = re.compile(r"(?:and |also )?(?:cats?|dogs?|pets?|dander|dust(?: mites?)?|pollens?|mold|grass(?:es)?|trees?|ragweed|hay ?fever|seasonal|environmental|shellfish|seafood|fish|shrimp|(?:tree |pea)?nuts?|eggs?|milk|dairy|soy|gluten|wheat|strawberr(?:y|ies)|bees?|(?:bee|wasp) stings?|wasps?|nickel|(?:iv |red |contrast )*(?:contrast|dye))", I)
+# what is on allergy lists and is seldom prescribed in an eye clinic: behind a full stop, "Allergic to penicillin. Doxycycline." is the treatment
+_ON_LISTS = {"sulfa", "penicillin", "latex", "iodine", "codeine", "morphine", "adhesive", "cephalosporin", "aspirin", "nsaid", "bactrim", "septra"}
+_OFTEN = {"keflex", "cephalexin", "amoxicillin", "augmentin", "erythromycin", "tetracycline", "clindamycin", "cipro", "ibuprofen", "lisinopril", "tramadol", "hydrocodone", "oxycodone"}      # behind ";" also these
+_SKIN = {"neomycin", "neosporin", "betadine", "povidone iodine"}                 # behind ";" and behind "also ..."
+
+
+_FORMS = set("p ds ointment ointments class pill tablets injection injections shot".split())
+# in brackets, or behind the drug: how it is given, or that it is no allergy ("Vigamox (four times a day)", "Keflex (tolerated)")
+_GIVEN = re.compile(r"\b(?:tolerat\w+|ok|okay|fine|none|no|not|never|negative|daily|bid|tid|qid|qhs|qd|q\d*h?|times?|hours?|hourly|bedtime|morning|night|day|week|today|tomorrow|now|od|os|ou|right|left|start\w*|continu\w+|stop\w*|hold|given|refill\w*|instead)\b", I)
+_HOME = re.compile(r"\s*(?:(?:home|current|eye|glaucoma|topical|other) )*(?:med|drops?\b)", I)
+_IN_BRACKETS = _DID_THAT | set("sob gi angioedema dyspnea skin facial tongue throat trouble shortness breathing breath dermatitis conjunctivitis follicular contact hyperemia redness confusion hallucinations constipation palpitations irritation blisters blistering".split())
+# surely a reaction, not what is wrong today: behind a full stop "Allergic to PCN. Restasis, stinging." is the treatment
+_SURE_DID = set("hives rash anaphylaxis anaphylactic swelling nausea vomiting itching angioedema wheezing diarrhea shock".split())
+
+
+# talk about a drug and not about this patient: "Reactions to Eylea reviewed.", "Call for reactions to Vigamox."
+_IN_GENERAL = re.compile(r"\b(?:people|patients|some|many|rare|uncommon|common|we|discuss\w*|review\w*|explain\w*|includes?|possible|potential|consent\w*|counsel\w*|understands?|warn\w*|told|call|watch|return)\b", I)
+
+
+def _list_part(part: str, stop: str) -> tuple[list[str], bool] | None:
+    """(the substances, is a reaction told) of a part that is nothing but a piece of an allergy list; None when one word of it is anything else ("Vigamox started", "Keflex tolerated", "timolol both eyes").
+    A substance we do not know ("Demerol") stands alone between two ";" and is passed over: ([], False)."""
+    if _NO_DRUG.fullmatch(part.strip()):
+        return [], False
+    if ":" in part or _HOME.match(part):                                       # "Allergies: sulfa; meds: timolol", "...; eye drops latanoprost"
+        return None
+    part = re.sub(r"\b(?:red|itchy|swollen|puffy|watery) (?:eyes?|lids?|eyelids?|lips?)\b", "swelling", part, flags=I)
+    told, bare = _BRACKET.findall(part), re.sub(r"\b\d+(?:\.\d+)?\s*(?:%|mg\b)", " ", _BRACKET.sub(" ", part))
+    if any(_GIVEN.search(x) for x in told) or stop == "." and any(not set(re.findall(r"[a-z-]+", x.lower())) & _IN_BRACKETS for x in told):
+        return None
+    words, names, other, i, did = _TOKEN.findall(bare), [], 0, 0, bool(told)
+    while i < len(words):
+        name, n = _names(words, i)
+        other += not name and words[i].lower() not in _FILL | _DID_THAT | _FORMS | {"plus"}
+        did |= words[i].lower() in (_SURE_DID if stop == "." else _DID_THAT)
+        names, i = names + [name] * bool(name), i + (n or 1)
+    if other:
+        return ([], False) if stop == ";" and not names and other < 3 and not _GIVEN.search(bare) else None
+    return (names, did) if names else None
+
+
+def _joined(text: str) -> str:
+    """The text with a comma where an allergy list goes on behind ";" or "."."""
+    for m in reversed(list(_LIST_BEGINS.finditer(text))):
+        at, first, heading = m.end(), _TOKEN.findall(m[0])[1:], ":" in m[0][:12]
+        drug, new = any(_names(first, i)[0] for i in range(len(first))), ""     # "Allergic to cats; Pataday." is the treatment
+        while text[at:at + 1] in (".", ";") and text[at:at + 1]:
+            stop, again = text[at], None
+            begin = at + 1 + len(re.match(r"\s*" if stop == ";" else r"[^\S\n]*", text[at + 1:])[0])      # one item on a line, with ";" behind it
+            end = re.compile(r"[.;\n?]|$").search(text, begin).start()
+            part = text[begin:end]
+            if begin == at + 1 or text[end:end + 1] == "?":
+                break
+            if stop == "." and (again := _AGAIN.match(part)):
+                part = part[again.end():]
+            found = _list_part(part, stop)
+            if not found or stop == "." and not found[0]:
+                break
+            names, told = found
+            if names and not told:                                              # a bare name: a part of the list, or already the treatment ("Allergic to sulfa; Cosopt.")
+                sorry = again and re.match(r"\W*(?:no|sorry|actually|wait|i mean)", again[0], I)
+                if not (drug and sorry) and set(names) - (CULPRITS if stop == ";" and drug and heading else _ON_LISTS | _OFTEN | _SKIN if stop == ";" else _ON_LISTS | _SKIN if again or re.search(r"\btoo\W*$", part, I) else _ON_LISTS - {"aspirin"}):
+                    break
+            drug = bool(names) or drug and bool(_NO_DRUG.fullmatch(part.strip()))      # behind a word we do not know only what is surely an allergy: it may be a finding
+            new = ", " + part.strip()
+            text, at = text[:at] + new + text[end:], at + len(new)
+    return text
+
+
+# "Her throat closed up with penicillin", not the moon face of prednisone and not "swollen after Keflex was stopped"; "face swollen on Keflex" may be the infection it is given for
+_THROAT = re.compile(r"\b(?:throat|face|lips?|tongue) (?:(?:got|was|were|became) )?(?:(?:closed|closes|swelled|swells|swole|blew)(?: up| shut)? (?:with|from|after|on|when (?:she|he|i|they) (?:took|takes|had|got|used))|swollen(?: up| shut)? (?:with|from|after|when (?:she|he|i|they) (?:took|takes|had|got|used))) (?:taking |using |a |an |the |her |his )?([a-z][a-z-]+)(?! (?:(?:was|were|is|has been|had been|got) )?(?:stop\w*|end\w*|finish\w*|surgery|withdraw\w*|h[eo]ld|taper\w*))\b", I)
+_MOON = re.compile(r"steroid|predni|medrol|cort(?:ef|isone)|^dexameth|decadron|deltasone|rayos", I)
+_ON_THE_LIST = re.compile(r"^\W*(?:please )?(?:put|add|enter) ((?:[\w-]+,? ){1,6}?)(?:to|on|onto|in) (?:the |her |his |their )?(?:allergy list|allergies|list of allergies)(?:,? please)?\W*$", I)
+
+
 def allergies(text: str) -> list[dict]:
     """[{substance, quote}], each substance once, in the order said."""
     out: dict[str, tuple[str, bool]] = {}
@@ -199,18 +292,23 @@ def allergies(text: str) -> list[dict]:
             if n not in out or out[n][1] and not kin:
                 out[n] = (_quote(words), kin)
 
-    for sent, question, ctx in _statements(re.sub(r"-(?=allergic\b)", " ", text, flags=I)):          # "sulfa-allergic"
+    text = re.sub(r"\b(?:plus|as well as)\b", "and", re.sub(r"-(?=allergic\b)", " ", text, flags=I), flags=I)                      # "sulfa-allergic"
+    for sent, question, ctx in _statements(_joined(text)):
         if question and ALLERGY.search(question) and not KIN.search(question) and not TREATED.search(question):        # "Any allergies?" "Yeah, sulfa."
             heard(_walk(sent, _YES, True), f"{question} {sent}")
         for m in ALLERGY.finditer(sent):
             before, after = sent[max(0, m.start() - 400):m.start()], sent[m.end():m.end() + 600]
+            if m[0].lower().endswith("reactions") and _IN_GENERAL.search(sent) and not re.search(r"(?:\b(?:he|she|patient|pt)\b[^.;]*|^\W*)\b(?:has|had|have|having|reports?|reported|describes?|remembers|gets?|got) (?:\w+ ){0,3}reactions$", sent[:m.end()], I):      # "Reactions to latanoprost are rare."
+                continue
             if m[0].lower() == "nkda" or _denied(before, after, m[0]):
                 exc = re.search(r"\b(?:except|other than|besides|apart from)\b(?: for| to)?", after, I)
                 if exc:                                                               # "no known allergies except sulfa"
                     heard(_walk(after[exc.end():]), sent[max(0, m.start() - 40):])
                 continue
             told = sent[max(0, m.start() - 60):]
-            if not re.match(r"\s*(?:,|(?:and|or|for|(?:eye )?drops?|pills?)\b)", after):      # "itching from allergies, ketotifen twice a day" is the treatment
+            if m[0].lower() == "allergy" and re.search(r"\bnew (?:drug )?$", before, I) and after[:1] == "," and (_NEW_AND_WHAT.match(after) or (new := _list_part(re.sub(r",? stop (?:it|that)\b", "", after).strip(" ,."), ",")) and set(new[0]) & CULPRITS):      # "New allergy, moxifloxacin, rash." ("New allergy, Pataday." is the treatment)
+                heard(_walk(after[1:]), told)
+            elif not re.match(r"\s*(?:,|(?:and|or|for|(?:eye )?drops?|pills?)\b)", after):      # "itching from allergies, ketotifen twice a day" is the treatment
                 heard(_walk(after, skip=bool(re.match(r"\s*(?:to\b|:|includ|are\b)", after))), told)
             if re.match(r"allerg(?:y|ies)|sensitivity|intolerance", m[0], I) or m[0].lower() == "allergic" and not re.match(r" (?:to|conjunctiv|react|rhin|bleph|derm|response|disease|shiner|eye|kerat|\w*itis)", after, I) and not re.match(r"\s*(?:eye )?(?:drops?|pills?)\b", after, I):         # "a sulfa allergy", "penicillin and sulfa allergies"
                 words = _TOKEN.findall(before[-120:])
@@ -224,6 +322,10 @@ def allergies(text: str) -> list[dict]:
         for m in CANNOT.finditer(sent):
             if not KIN.search(sent[max(0, m.start() - 400):m.start()]) and re.match(r"\s+(?:[\w-]+ ?){1,4}(?:[.,;]|$)", sent[m.end():m.end() + 80]):      # not "... for a week before surgery"
                 heard(_walk(sent[m.end():m.end() + 600]), sent[max(0, m.start() - 60):])
+        for m in _AS_ONE.finditer(sent):                                      # "List penicillin as an allergy."
+            heard(_walk(m[1], skip=False), sent[m.start():])
+        for m in _ON_THE_LIST.finditer(sent):                                 # "Add brimonidine to the allergy list."
+            heard(_walk(m[1], skip=False), sent[m.start():])
         for m in _NAMED_REACTION.finditer(sent):                              # "Sulfa: anaphylaxis"
             words = _TOKEN.findall(m[1])
             name = _names(words, len(words) - 1)[0]
@@ -233,6 +335,11 @@ def allergies(text: str) -> list[dict]:
             word = m[1] or m[2]
             if _names([word], 0)[0] and not (NOT.search(sent[max(0, m.start() - 400):m.start()]) if m[2] else _denied(sent[max(0, m.start() - 400):m.start()], "")) and not KIN.search(m[0]):      # "I took Septra and my face swelled up"
                 heard([_names([word], 0)[0]], sent[max(0, m.start() - 60):])
+        for m in _THROAT.finditer(sent):                                       # "Her throat closed up with penicillin"
+            if (n := _names([m[1]], 0)[0]) and not (_MOON.search(n) or _denied(sent[max(0, m.start() - 400):m.start()], "")):      # not the moon face of prednisone
+                heard([n], sent[max(0, m.start() - 60):])
+        if (m := re.match(r"\W*([a-z][a-z-]+), (?:anaphylaxis|hives)\W*$", sent, I)) and _names([m[1]], 0)[0]:      # "Penicillin, anaphylaxis." and nothing else
+            heard([_names([m[1]], 0)[0]], sent)
         # "penicillin gave her hives", "sulfa makes her break out"
         for m in re.finditer(r"\b(?:gave|gives|give|caused|causes|makes|made|makes?)\b", sent, I):
             near = _TOKEN.findall(sent[m.end():m.end() + 80])[:8]

@@ -665,13 +665,16 @@ def again(text: str, told: list[str], transcript: str, drafted: dict, working: d
     said since then still comes after them, and may change them. A new draft replaces what was corrected by hand, as it does for dictated words; only a sentence
     of which nothing stands any more stays out: it was taken out. A row of the doctor's own plan comes back only as it was filed: one that was changed or taken out does not."""
     c = working or drafted
+    parts = lambda t: [sr.words(x) for x in re.split(r"(?<=[.!?;])\s+|\n+", t or "") if x.strip()]      # noqa: E731
+    spoken = lambda s, words: all(x in parts(words) for x in parts(s))      # noqa: E731  whole sentences: "Her sister has asthma." does not hold "Has asthma."
     orders, meds = [scribe.Order(**o) for o in c.get("orders") or []], [scribe.MedDraft(**m) for m in c.get("medications") or []]
     def stands(s: str) -> bool:
         if not (found := _rows(s)):
-            return False
+            # a fact about the patient ("He is allergic to sulfa.", told_facts.py) files no row and is not lost with the old note; but where that note was made from its words, the text decides: deleted or corrected there, it is over
+            return own_row(s) is None and not s.startswith("{") and not spoken(s, transcript)
         at = set(place(found, orders=orders, medications=meds, follow_up=c.get("follow_up"), plan=(c.get("findings") or {}).get("plan_text")))
         return at == {"there"} if own_row(s) else at != {"new"}
-    back = [s for s in dict.fromkeys([*(drafted.get("told") or []), *((working or {}).get("told") or [])]) if s not in told and s not in text and stands(s)]
+    back = [s for s in dict.fromkeys([*(drafted.get("told") or []), *((working or {}).get("told") or [])]) if s not in told and s not in text and not (own_row(s) is None and not _rows(s) and spoken(s, text)) and stands(s)]
     told, back = [*(s for s in back if own_row(s)), *told], [s for s in back if not own_row(s)]
     if not back:
         return text, told

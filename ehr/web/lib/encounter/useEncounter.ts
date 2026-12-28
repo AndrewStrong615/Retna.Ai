@@ -406,6 +406,13 @@ export function useEncounter(id: string) {
     throw new Error("The note is being changed. Press again in a moment.");
   };
 
+  /** A fact about the patient (lib/assistant/useFacts.ts) stands among the told sentences of the note, where every drug check reads it; on = false takes it out. False: not possible right now. */
+  const noteFact = (words: string, on: boolean): boolean => {
+    if (!noteRef.current || modeRef.current !== "on" || !canEdit.current) return false;
+    if (!!noteRef.current.told?.includes(words) !== on) mutate((x) => ({ ...x, told: [...(x.told ?? []).filter((s) => s !== words), ...(on ? [words] : [])] }));
+    return !!noteRef.current.told?.includes(words) === on;
+  };
+
   /** The ticked rows of the doctor's own plan, exactly as they stood on its card (backend/app/own_plans.py). Each brings its own entry for `told`. */
   const fileOwn = (rows: { row: srv.FiledRow; told: string }[]) => {
     if (modeRef.current !== "on" || !canEdit.current) throw new Error("The note cannot be changed right now. Press again in a moment.");
@@ -697,7 +704,7 @@ export function useEncounter(id: string) {
 
   const addAmendment = async (text: string) => { try { await srv.amend(id, text); } finally { await load(false); } };      // after a lost answer, too: it may be there
   return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
-    rescued, setRescued, next, editable, setField, upd, structure, tell, fileOwn, addWords, addError, adding, canAdd, saidMore: !!since, /** dictated words that correct the note: their row waits for a press */ correcting: fixes.rows.some((r) => !r.typed), justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, setNextTime, addAmendment,
+    rescued, setRescued, next, editable, setField, upd, structure, tell, noteFact, fileOwn, addWords, addError, adding, canAdd, saidMore: !!since, /** dictated words that correct the note: their row waits for a press */ correcting: fixes.rows.some((r) => !r.typed), justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, setNextTime, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
     readiness, recheckAtSign, fixes, /** takes one change back, only while the note is still what it left; the answers that stand now */ revert: revertFix, decided: () => decRef.current, finalizeBasis, setExternal, leaveOut, words, changed, fromRecording, corrections, /** the note is made again around what the physician changed: nothing of it is replaced */ stay: mode === "on" && !(base as { redacted?: boolean } | null)?.redacted, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };

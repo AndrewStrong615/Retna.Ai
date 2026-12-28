@@ -101,7 +101,7 @@ export const inNote = (n: Note, r: any): boolean => (r.list === "orders" ? n.ord
 /** The entries of `told` in words: pressed sentences as they were said, and those rows of an own plan that still stand in the note. */
 export function toldSays(told: string[], note: Pick<Note, "orders" | "medications" | "follow_up" | "findings">): string {
   const own = told.flatMap((s) => { const r = ofPlan(s); return r && inNote(note as Note, r) ? [rowSays(r)] : []; }), said = told.filter((s) => !ofPlan(s));
-  return [...(said.length ? [`Told to the assistant and added with a press: ${said.join(" ")}`] : []), ...(own.length ? [`Added from the physician\u2019s own saved plan: ${own.join("; ")}.`] : [])].join(" ");
+  return [...(said.length ? [`Told to the assistant: ${said.join(" ")}`] : []), ...(own.length ? [`Added from the physician\u2019s own saved plan: ${own.join("; ")}.`] : [])].join(" ");
 }
 /** Rows of an own plan that stood in the note `was`, also with another eye or other directions, and that the note made anew does not hold. */
 export const notPutBack = (was: Note | null, now: Note): string[] => (was?.told ?? []).flatMap((s) => {

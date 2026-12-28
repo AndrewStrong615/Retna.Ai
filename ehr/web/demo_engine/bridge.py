@@ -490,6 +490,7 @@ CALLS = {
     "alerts": (dict, _alerts),
     "listen": (listen.Heard, lambda conn, e, b, u: listen.listen(e, b, u, conn)),      # the visit assistant: today's words against the chart, and what is new since the last visit
     "correct": (corrections.Look, lambda conn, e, b, u: corrections.correct_the_note(e, b, u, conn)),      # one correction of the finished note, before and after
+    "fact": (main.told_facts.Said, lambda conn, e, b, u: main.told_a_fact(e, b, u, conn)),      # a fact about the patient told to the assistant
     "told": (main.told_mod.Told, lambda conn, e, b, u: main.told_the_assistant(e, b, u, conn)),      # what a press on an instruction files
     "own-plans": (dict, lambda conn, e, b, u: own_plans.own_plans(u, conn)),
     "keep-plan": (own_plans.Note, lambda conn, e, b, u: own_plans.keep_plan(e, b, u, conn)),
