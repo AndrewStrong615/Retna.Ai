@@ -133,7 +133,7 @@ export function takesBack(text: string): Off | null {
 /** a whole word of the text */
 export const holds = (text: string, what: string) => new RegExp(`(?<![\\w-])${what.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(text);
 // ---- is a denial about the very thing that was told, and is it all that was told? "Bactrim gave her a rash" is not taken back by "She has no rash", nor "allergic to sulfa but tolerates penicillin" by "not allergic to penicillin"
-const SMALL = /\b(?:he|she|the|this|my|our|patient|pt|is|was|has|had|have|got|also|an?|al+ergic|allerg(?:y|ies)|intoleran(?:t|ce)|to|known|severe|bad|mild|history|of|very|drugs?|medicines?|medications?|(?:mr|mrs|ms|miss)\.? [\w-]+)\b/gi;
+const SMALL = /\b(?:he|she|the|this|my|our|patient|pt|is|was|has|had|have|got|also|an?|al+ergic|allerg(?:y|ies)|intoleran(?:t|ce)|sensitiv(?:e|ity)|to|known|severe|bad|mild|history|of|very|drugs?|medicines?|medications?|(?:mr|mrs|ms|miss)\.? [\w-]+)\b/gi;
 const DID_IT = /\b(?:it|gave|gives|causes?|caused|from|him|her|with|hives|rash(?:es)?|anaphyla\w+|swelling|itch(?:ing|y)?|redness|nausea|vomiting|burning|stinging|wheezing|angioedema)\b/gi;
 export const readAs = (read: string) => { const m = /^(.*?)(?: \(written (.*?)(, please check)?\))?$/.exec(read)!; return { is: m[1].toLowerCase(), was: m[2]?.toLowerCase(), guess: !!m[3] }; };
 /** "it": this and nothing else. "more": this, and something else beside it. */
