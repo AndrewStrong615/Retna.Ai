@@ -794,5 +794,9 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
     ["Move this note to Sean O'Brien.", "Sean O'Brien"], ['this note belongs in mrs. garcia’s chart', 'mrs. garcia']]) eq(wrongChart(x), who, x);
   for (const x of ['send this to the front desk', 'put this in the plan', 'move this to the plan', 'copy this to PCP', 'Send the note to Dr. Kim', 'who is the next patient', 'wrong eye', 'the wrong patient was called', 'did I pick the wrong patient last time',
     'this is Maria Garcia', 'Wrong chart scanned last week, please file it again', 'Move the lid to check for a foreign body', '', 'Lens clear.']) eq(wrongChart(x), null, x);
+  // what a separate reviewer wrote to break it: the first number may only fall, the second only rise
+  const { none, asked } = JSON.parse(readFileSync(new URL('../../backend/tests/wrong_chart_review.json', import.meta.url), 'utf8')).told;
+  eq(none.filter((x) => wrongChart(x) !== null).length <= 1, true, 'told: not about a wrong chart'); eq(asked.filter((x) => wrongChart(x) !== null).length >= 56, true, 'told: about a wrong chart');
+  eq(wrongChart('Wrong chart. Move this to Mr. A. Lopez.'), 'Mr. A. Lopez', 'two sentences'); eq(wrongChart('Move this to Mrs. Garcia. Macula flat.'), null, 'a finding behind it');
 }
 console.log(bad ? `${bad} of ${n} FAILED` : `ok: ${n} checks of the assistant's questions, answers and voice`); process.exit(bad ? 1 : 0);

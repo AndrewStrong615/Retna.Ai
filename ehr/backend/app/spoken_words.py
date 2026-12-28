@@ -10,6 +10,7 @@ Lock order as everywhere: the encounter row first.
 """
 import hashlib
 import hmac
+import json
 from uuid import UUID
 
 import psycopg
@@ -71,6 +72,23 @@ def put(conn, encounter_id, words: str, draft_version: int) -> None:
                      {"e": encounter_id, "w": words, "k": _key(), "v": draft_version})
 
 
+def away(conn, encounter_id) -> list[dict]:
+    """What was moved from here to another patient's visit in the last day (wrong_chart.py): [{"words", "to"}], oldest first."""
+    row = conn.execute(f"SELECT CASE WHEN away_at > clock_timestamp() - interval '{KEEP}' THEN away END AS locked FROM spoken_words WHERE encounter_id = %s", (encounter_id,)).fetchone()
+    if not row or not row["locked"]:
+        return []
+    try:
+        with conn.transaction():
+            return json.loads(conn.execute("SELECT pgp_sym_decrypt(%s, %s) AS w", (row["locked"], _key())).fetchone()["w"])
+    except psycopg.errors.ExternalRoutineInvocationException:      # "Wrong key or corrupt data"
+        return []
+
+
+def put_away(conn, encounter_id, gone: list[dict]) -> None:
+    conn.execute("UPDATE spoken_words SET away = CASE WHEN %(n)s THEN pgp_sym_encrypt(%(w)s, %(k)s) END, away_at = clock_timestamp() WHERE encounter_id = %(e)s",
+                 {"n": bool(gone), "w": json.dumps(gone), "k": _key(), "e": encounter_id})
+
+
 def in_a_note(conn, encounter_id, transcript: str) -> None:
     """A note was just made from this dictation (/process, /add-words): what it holds is kept nowhere else."""
     if (kept := stored(conn, encounter_id))["words"] and _in(kept["words"], transcript):
@@ -106,6 +124,10 @@ def save_words(encounter_id: UUID, body: Words, user=Depends(auth.require_role("
     # A save that was on its way while the note was made comes too late: the note holds these words.
     if words and note and (_in(words, note["transcript"]) if body.draft_version < note["version"] else _flat(words) == _flat(note["transcript"])):
         words = ""
+    if words and words != kept["words"]:
+        from . import wrong_chart      # it needs this module
+        if wrong_chart.moved_away(conn, encounter_id, words):
+            raise pd._err(409, "moved_away", "These words were moved to another patient's visit. They are not kept here again.")
     if not words or words != kept["words"] or body.draft_version != kept["draft_version"]:
         put(conn, encounter_id, words, body.draft_version)
     now = conn.execute("SELECT revision, saved_at FROM spoken_words WHERE encounter_id = %s", (encounter_id,)).fetchone()

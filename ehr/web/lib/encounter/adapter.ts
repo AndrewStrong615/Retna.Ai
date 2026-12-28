@@ -53,15 +53,15 @@ export const keptWords = (id: string, background = false) => api<Kept>(`/encount
 export const keepWords = (id: string, body: { words: string; draft_version: number; expected_revision: number }, background = false) => api<{ revision: number; saved_at: string | null }>(`/encounters/${id}/spoken-words`, { method: "PUT", body, background, own: 10_000 });
 // Dictated into the wrong chart (backend/app/wrong_chart.py; lib/encounter/useWrongChart.ts is the only caller)
 /** What was said that speaks of somebody else. at: where its sentence begins in the text, counted in characters as the server counts them. */
-export type Mark = { id: string; kind: "name" | "age" | "birthday" | "said"; quote: string; at: number };
+export type Mark = { id: string; kind: "name" | "age" | "birthday" | "said" | /** moved from here to another visit before */ "moved"; quote: string; at: number };
 export type Whither = { visits: { encounter_id: string; first_name: string; last_name: string; dob: string; age: number; chief_complaint: string | null; note_started: boolean; recorded: boolean; signed: boolean; named: boolean }[];
-  /** the name that was said, when none of these visits is theirs */ missing: string | null; marks: Mark[]; note: boolean; recorded: boolean; /** what this physician put on this chart since the visit was opened */ entered: Entered[] };
-export type Entered = { kind: "allergies" | "problems" | "medications" | "next-time" | "treatments" | "target"; id: string; text: string };
+  /** the name that was said, when none of these visits is theirs */ missing: string | null; marks: Mark[]; note: boolean; recorded: boolean; /** what this physician did on this chart since the visit was opened */ entered: Entered[]; /** sentences told to the note alone: they stand in no dictation */ pressed: string[] };
+export type Entered = { kind: "allergies" | "problems" | "medications" | "next-time" | "treatments" | "target" | "read" | "asked" | "off" | "reminder"; id: string; text: string };
 export const whose = (id: string, text: string) => api<{ marks: Mark[] }>(`/encounters/${id}/whose`, { body: { text }, background: true, once: true });
 export const whereTo = (id: string, text: string, named = "") => api<Whither>(`/encounters/${id}/move-words`, { body: { text, ...(named && { named }) } });
-export const moveWords = (id: string, body: { text: string; start: number; to: string; expected_revision: number }) => api<{ to: string; words: string; note_gone: boolean }>(`/encounters/${id}/move`, { body });
+export const moveWords = (id: string, body: { text: string; start: number; to: string; expected_revision: number; draft_version: number }) => api<{ to: string; words: string; note_gone: boolean }>(`/encounters/${id}/move`, { body });
 const WRONG = "Entered in the wrong chart";
-export const takeOff = (x: Entered, encounter_id: string): Promise<unknown> => (x.kind === "next-time" ? pressNext(x.id, "take back", encounter_id)
+export const takeOff = (x: Entered, encounter_id: string): Promise<unknown> => (x.kind === "next-time" ? pressNext(x.id, "take back", encounter_id) : x.kind === "reminder" ? keepThing(encounter_id, { kind: "reminder", item: x.id, done: true })
   : x.kind === "problems" ? api(`/problems/${x.id}/end`, { body: { outcome: "mistake", reason: WRONG } }) : x.kind === "medications" ? api(`/medications/${x.id}/stop`, { body: { reason: WRONG, mistake: true } }) : api(`/${x.kind}/${x.id}/remove`, { body: { reason: WRONG } }));
 // What the visit assistant keeps for an open visit (backend/app/assistant_kept.py; lib/assistant/useKept.ts is the only caller)
 export type Thing = { kind: "reminder"; item: string; text: string; done?: false } | { kind: "reminder"; item: string; done: true } | { kind: "seen"; item: string };

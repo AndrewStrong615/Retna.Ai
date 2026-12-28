@@ -23,3 +23,41 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION draft_moved(uuid, uuid, integer[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION draft_moved(uuid, uuid, integer[]) TO ehr_app;
+
+-- What was moved away from a visit is remembered with it (encrypted like the words themselves): another window that still shows those words, or a note that was being made of them,
+-- must not bring them back in silence. It goes the same ways as the words: when the visit closes, and after a day.
+ALTER TABLE spoken_words ADD COLUMN away bytea, ADD COLUMN away_at timestamptz;
+CREATE OR REPLACE FUNCTION spoken_words_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.revision := 1;
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.encounter_id <> OLD.encounter_id THEN
+      RAISE EXCEPTION 'spoken words belong to one visit' USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.away IS DISTINCT FROM OLD.away AND NEW.words IS NOT DISTINCT FROM OLD.words THEN      -- the words themselves are the same as before
+      NEW.revision := OLD.revision;
+    ELSE
+      NEW.revision := OLD.revision + 1;
+    END IF;
+  END IF;
+  IF NEW.words IS NOT NULL THEN
+    IF (SELECT status FROM encounters WHERE encounter_id = NEW.encounter_id FOR SHARE) NOT IN ('queued', 'in-progress') THEN
+      RAISE EXCEPTION 'this visit is closed: no spoken words are kept for it' USING ERRCODE = 'check_violation';
+    END IF;
+    IF EXISTS (SELECT 1 FROM ambient_sessions WHERE encounter_id = NEW.encounter_id) THEN
+      RAISE EXCEPTION 'this visit has a recorded conversation: its words are never kept here' USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE FUNCTION encounter_closed_erases_spoken_words() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE spoken_words SET words = NULL, away = NULL WHERE encounter_id = NEW.encounter_id AND (words IS NOT NULL OR away IS NOT NULL);
+  RETURN NULL;
+END $$;
+CREATE OR REPLACE FUNCTION spoken_words_purge() RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  WITH gone AS (UPDATE spoken_words SET words = CASE WHEN saved_at < clock_timestamp() - interval '24 hours' THEN NULL ELSE words END,
+                                        away = CASE WHEN away_at < clock_timestamp() - interval '24 hours' THEN NULL ELSE away END
+                WHERE (words IS NOT NULL AND saved_at < clock_timestamp() - interval '24 hours') OR (away IS NOT NULL AND away_at < clock_timestamp() - interval '24 hours') RETURNING 1)
+  SELECT count(*)::int FROM gone
+$$;

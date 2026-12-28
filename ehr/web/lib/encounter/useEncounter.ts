@@ -264,7 +264,7 @@ export function useEncounter(id: string) {
   const provider = me === "provider";
   const words = useSpokenWords({ id, on: shown && open && provider && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(base), notes: enc?.notes, setText: setTranscript });
   // the words speak of somebody else than the patient on the screen: asked before a note is made of them
-  const whose = useWrongChart({ id, on: !!open && !!provider && enc?.provider_id === claim("sub") && !recordingOf(base) && sign.status !== "submitting", text: transcript, words, chart: () => refreshChart() }), whoseRef = useRef(whose); whoseRef.current = whose;
+  const whose = useWrongChart({ id, on: !!open && !!provider && enc?.provider_id === claim("sub") && !recordingOf(base) && sign.status !== "submitting", text: transcript, words, version: note?.draft_version ?? 0, chart: () => refreshChart() }), whoseRef = useRef(whose); whoseRef.current = whose;
 
   // other windows: a light background poll tells this one early (the revision check at save/sign remains the guard)
   useEffect(() => {

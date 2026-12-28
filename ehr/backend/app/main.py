@@ -605,7 +605,7 @@ def asked(conn, patient_id) -> dict:
         # a list that changed because two charts were joined was not the one gone through; nor was any before they were separated again: of whom was it asked?
         "AND NOT EXISTS (SELECT 1 FROM chart_joins j WHERE r.patient_id IN (j.kept, j.other) AND (r.reviewed_at < j.undone_at "
         "OR r.reviewed_at < j.joined_at AND (j.moved ? r.list OR j.moved -> 'chart_reviews' ? r.review_id::text))) AS holds, r.list = 'allergies' AND EXISTS (SELECT 1 FROM notes n JOIN encounters e USING (encounter_id, clinic_id) "
-        "WHERE e.patient_id = r.patient_id AND n.created_at > r.reviewed_at AND "   # any allergy word but a plain "no known allergies." (nothing after it: "... except sulfa") or a JSON key; one too many only means asking again
+        "WHERE e.patient_id = r.patient_id AND n.kind <> 'moved' AND n.created_at > r.reviewed_at AND "   # any allergy word but a plain "no known allergies." (nothing after it: "... except sulfa") or a JSON key; one too many only means asking again
         "(regexp_replace(concat_ws(' ', n.transcript, n.content), '\"[a-z_]*allerg[a-z_]*\":|\\m(no|not|denies|without)( any| known| current| drug| food| medication| history of)* allerg\\w*( to (any )?(drugs?|medications?|meds|foods?|anything))?(?=[.;\"\\\\]|\\s*$)', '', 'gi') ~* 'allerg' OR concat_ws(' ', n.transcript, n.content) ~* 'allerg[^.;]*[.;]\\s*(except|but|other than|apart from|besides|only|just)\\M|\\m(hives|rash|anaphyla\\w*|reacts? to|reactions? to)\\M')) AS mentioned, "
         "r.none AND NOT CASE r.list "
         "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id AND a.removed_at IS NULL) "
@@ -1200,7 +1200,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
         wd = physician_drafts._latest_rev(conn, encounter_id)
         if body.working_revision and not provisional:
             from . import additions      # it needs this module
-            if kept := additions.keep(conn, e, user, body.transcript, body.working_revision, baseline):
+            if kept := additions.keep(conn, e, user, body.transcript, body.working_revision, baseline, body.chart_ok):
                 return {"baseline": baseline, "provisional": False, **kept.pop("draft"), "kept": kept}
         said, told = told_mod.again(said, told, old["transcript"], old["content"], wd["content"] if wd and wd["source_draft_version"] == old["version"] else None)
     t0 = time.perf_counter()
@@ -1222,6 +1222,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     # again: the visit may have been signed while the model was working; the version is numbered under the lock.
     now = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone()
     _not_closed(now)
+    wrong_chart.before_a_note(conn, e, user, body.transcript, body.chart_ok, again=True)
     if body.working_revision and (wd := physician_drafts._latest_rev(conn, encounter_id)) and wd["revision"] != body.working_revision:      # corrected in another window meanwhile
         raise physician_drafts._err(409, "revision_conflict", "the note changed since you opened it: no new one was made", current_revision=wd["revision"], working=physician_drafts._public(wd))
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s",

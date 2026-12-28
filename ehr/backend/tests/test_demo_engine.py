@@ -786,6 +786,18 @@ def test_words_dictated_into_the_wrong_chart(both):
         assert out[-4]["words"] == own and out[-3]["words"].endswith(said) and out[-1] == [], out[-5:]
         out += [post("whose", {"text": out[-3]["words"]}, other), put("Wrong patient. Lens clear.")]
         out += [post("move", {"text": "Wrong patient. Lens clear.", "start": 0, "to": other, "expected_revision": kept(eid)["revision"]}), kept(eid), kept(other), post("whose", {"text": "Wrong patient. Lens clear."}, other), post("whose", {"text": "Wrong patient. Lens clear."})]
+        # another window still shows what was moved away: not kept here again, no note of it, until the physician says that it belongs here
+        out += [put(said), put(own + " " + said), post("whose", {"text": said}), post("process", {"transcript": said, "chart_ok": None}), put("Vision good both eyes.")]
+        assert [x[0] for x in out[-5:]] == [409, 409, 200, 409, 200] and out[-3][1]["marks"][0]["kind"] == "moved", out[-5:]
+        out += [post("move", {"text": "Vision good both eyes. " + said, "start": 0, "to": other, "expected_revision": kept(eid)["revision"], "draft_version": 1}), post("move", {"text": "Vision good both eyes.\n" + said, "start": 23, "to": other, "expected_revision": kept(eid)["revision"], "draft_version": 0}), kept(eid), kept(other)]
+        # what was done on this chart meanwhile is named
+        reminder = {"kind": "reminder", "item": uuid.uuid4().hex[:16], "text": "check the angle"}
+        out += [a("provider", "PUT", f"/encounters/{eid}/assistant-kept", reminder)[0], a("provider", "POST", f"/patients/{pid}/asked", {"list": "medications", "shown": []})[0]]
+        entered = post("move-words", {"text": said})[1]
+        out += [sorted((x["kind"], x["text"]) for x in entered["entered"]), entered["pressed"]]
+        assert ("reminder", "check the angle") in out[-2] and ("asked", "medications gone through with the patient") in out[-2], out[-2]
+        a("provider", "PUT", f"/encounters/{eid}/assistant-kept", {"kind": "reminder", "item": reminder["item"], "done": True})
+        put("")
         _, body = draft(a, eid, own, [MILD])      # numbers go on: nothing that went means anything again
         save = {"source_draft_version": 2, "review_decisions": [], "request_id": str(uuid.uuid4()), "content": {k: body[k] for k in NOTE[1:]}}
         out += [a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, **save}), a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, **save}), sign(a, eid, body | {"working_revision": 2})[-1]]

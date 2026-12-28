@@ -657,10 +657,10 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     added = new_words(body.transcript, ai_row["transcript"])
     if not added:
         raise pd._err(422, "dictation_changed", "the earlier dictation itself was changed: make the note again")
-    return _file(conn, e, user, baseline, latest, added, [], ai_row["transcript"].rstrip() + "\n" + added)
+    return _file(conn, e, user, baseline, latest, added, [], ai_row["transcript"].rstrip() + "\n" + added, body.chart_ok)
 
 
-def _file(conn, e, user, baseline: dict, latest, added: str, changed: list[tuple[str, str]], whole: str) -> dict:
+def _file(conn, e, user, baseline: dict, latest, added: str, changed: list[tuple[str, str]], whole: str, chart_ok: list[str] | None) -> dict:
     """The new words go into the note as the physician has it: a new draft version and a new working copy. latest() -> the two rows they are added to, or the refusal."""
     encounter_id = e["encounter_id"]
     masked = lambda t: deid.mask(t, e["first_name"], e["last_name"], e["dob"])      # noqa: E731
@@ -672,6 +672,7 @@ def _file(conn, e, user, baseline: dict, latest, added: str, changed: list[tuple
     ms = round((time.perf_counter() - t0) * 1000)
     _not_closed(conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone())
     ai_row, row = latest()                                               # again under the lock
+    wrong_chart.before_a_note(conn, e, user, whole, chart_ok, again=True)
     old = ai_row["content"]
     ai = scribe.ScribeResult(**{k: old[k] for k in scribe.ScribeResult.model_fields if k in old}).mask_again(masked)
     new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {}, on_file=on_file, before_told=old.get("told") or (), changed=[(masked(a), masked(b)) for a, b in changed],
@@ -701,7 +702,7 @@ def _file(conn, e, user, baseline: dict, latest, added: str, changed: list[tuple
     return _answer(conn, e, new_row, new_rev)
 
 
-def keep(conn, e, user, transcript: str, working_revision: int, baseline: dict) -> dict | None:
+def keep(conn, e, user, transcript: str, working_revision: int, baseline: dict, chart_ok: list[str] | None = None) -> dict | None:
     """The note is made again: with everything the physician changed, pressed, answered or confirmed in it. None = nothing of that kind stands there, so it can be made anew."""
     seen = pd._latest_ai(conn, e["encounter_id"])
 
@@ -719,4 +720,4 @@ def keep(conn, e, user, transcript: str, working_revision: int, baseline: dict) 
     if (ai_row["content"].get("ambient") or {}).get("session_id"):
         raise pd._err(409, "from_recording", "this note was made from a recorded conversation: write the words into the note")
     added, changed = changed_words(transcript, ai_row["transcript"])
-    return _file(conn, e, user, baseline, latest, added, changed, transcript) if added or changed else _answer(conn, e, ai_row, row)
+    return _file(conn, e, user, baseline, latest, added, changed, transcript, chart_ok) if added or changed else _answer(conn, e, ai_row, row)

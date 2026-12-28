@@ -48,6 +48,7 @@ export function useSpokenWords({ id, on, text, made, version, barred, notes, set
   };
 
   const failed = (x: any) => {
+    if (x?.detail?.code === "moved_away") { bad.current = now.current.said; setState("failed"); return; }      // they were moved to another visit in another window: not kept here again, unless the physician says that they belong here (`mine`)
     if (FINAL.includes(x?.status)) { offRef.current = true; setState("off"); return; }      // refused for good: closed meanwhile, not this physician's, an older server
     setState("failed");
     if (heldRef.current !== null && [400, 413, 422].includes(x?.status)) { bad.current = now.current.said; return; }
@@ -126,7 +127,9 @@ export function useSpokenWords({ id, on, text, made, version, barred, notes, set
   /** For a move to another visit (useWrongChart.ts): saves what stands here, then holds still until `go`. Gives the revision this window knows, or null: another window has newer words, which are offered. */
   const still = async (): Promise<number | null> => { await flush(3000); await running.current; if (otherRef.current) return null; moving.current = true; return rev.current; };
   const goOn = (newer?: Kept) => { moving.current = false; if (newer) setOther(newer); else plan(0); };
-  return { still, goOn, saved: on && held !== null && state === "" && !other && held === said, trouble: !on || state !== "" || !!other || ((barred || refused.current || said === bad.current) && !!said), other,
+  /** The physician said that the words belong to this patient after all. */
+  const mine = () => { if (bad.current !== null) { bad.current = null; setState(""); plan(0); } };
+  return { still, goOn, mine, saved: on && held !== null && state === "" && !other && held === said, trouble: !on || state !== "" || !!other || ((barred || refused.current || said === bad.current) && !!said), other,
     back: back && said && text.startsWith(back.text) ? back.at : undefined, flush, refusedSign, bring };
 }
 const LEAVING = "The words you left out were not off the server yet, so nothing was signed. Please sign again.";

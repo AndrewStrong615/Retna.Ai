@@ -15,11 +15,11 @@ export type Wanted = "make" | "auto" | "add" | "";
 type List = { text: string; v?: Whither; err?: string };
 const sameMarks = (a: Mark[], b: Mark[]) => a.length === b.length && a.every((m, i) => m.id === b[i].id && m.at === b[i].at);
 
-export function useWrongChart({ id, on, text, words, chart }: { id: string; on: boolean; /** the dictation box */ text: string; words: SpokenWords; /** something was taken off the chart */ chart: () => unknown }) {
+export function useWrongChart({ id, on, text, words, version, chart }: { /** the note on the screen, 0 = none */ version: number; id: string; on: boolean; /** the dictation box */ text: string; words: SpokenWords; /** something was taken off the chart */ chart: () => unknown }) {
   const [marks, setMarks] = useState<Mark[]>([]), [list, setList] = useState<List | null>(null), [busy, setBusy] = useState(""), [err, setErr] = useState("");
   const [gone, setGone] = useState<{ to: string; name: string } | null>(null), [unsure, setUnsure] = useState(false);
   const yes = useRef(new Set<string>()), wanted = useRef<Wanted>(""), looked = useRef(""), alive = useRef(true), turn = useRef(0), sentTo = useRef<{ to: string; name: string } | null>(null), named = useRef("");
-  const now = useRef({ id, on, text, words }); now.current = { id, on, text, words };
+  const now = useRef({ id, on, text, words, version }); now.current = { id, on, text, words, version };
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const found = (all: Mark[]) => { const left = all.filter((m) => !yes.current.has(m.id)); setMarks((old) => (sameMarks(old, left) ? old : left)); };
 
@@ -48,7 +48,7 @@ export function useWrongChart({ id, on, text, words, chart }: { id: string; on: 
     if (!alive.current) return;
     if (rev === null || now.current.text !== mine) { if (rev !== null) now.current.words.goOn(); setErr(rev === null ? "Newer words of this visit stand in another window. Bring them in first." : ""); return setBusy(""); }
     const before = sentTo.current; sentTo.current = { to, name };
-    try { await moveWords(id, { text: mine, start, to, expected_revision: rev }); if (alive.current) arrived({ to, name }); }
+    try { await moveWords(id, { text: mine, start, to, expected_revision: rev, draft_version: now.current.version }); if (alive.current) arrived({ to, name }); }
     catch (x: any) {
       if (!alive.current) return;
       const d = x?.detail;
@@ -77,12 +77,12 @@ export function useWrongChart({ id, on, text, words, chart }: { id: string; on: 
     want: (what: Wanted) => { wanted.current = what; },
     /** This is the right chart. Gives what had to wait for this answer. */
     yes: (): Wanted => {
-      for (const m of [...marks, ...(list?.v?.marks ?? [])]) if (!yes.current.has(m.id)) { yes.current.add(m.id); keepThing(id, { kind: "seen", item: m.id }).catch(() => {}); }      // (this page sends them with the note as well)
+      for (const m of [...marks, ...(list?.v?.marks ?? [])]) if (!yes.current.has(m.id)) { yes.current.add(m.id); keepThing(id, { kind: "seen", item: m.id }).then(() => { if (alive.current) now.current.words.mine(); }, () => {}); }      // (this page sends them with the note as well)
       const w = wanted.current; wanted.current = ""; setMarks([]); turn.current++; setList(null); setErr(""); return w;
     },
     /** Opens the list. name: whose words they are, when that was told to the assistant. */
     ask: (name = "") => { if (busy || unsure || gone) return; wanted.current = ""; named.current = name; void look(); },
-    remove: async (x: Entered) => { if (busy) return; setBusy(x.id); setErr(""); try { await takeOff(x, id); if (alive.current) setList((l) => l && { ...l, v: l.v && { ...l.v, entered: l.v.entered.filter((e) => e.id !== x.id) } }); void chart(); } catch (e) { if (alive.current) setErr(errText(e)); } finally { if (alive.current) setBusy(""); } },
+    remove: async (x: Entered) => { if (busy) return; setBusy(x.id); setErr(""); try { await takeOff(x, id); if (alive.current) setList((l) => l && { ...l, v: l.v && { ...l.v, entered: l.v.entered.filter((e) => e.id !== x.id || e.kind !== x.kind) } }); void chart(); } catch (e) { if (alive.current) setErr(errText(e)); } finally { if (alive.current) setBusy(""); } },
     go: () => gone && leaveTo(`/visit?id=${gone.to}`) };
 }
 export type WrongChart = ReturnType<typeof useWrongChart>;

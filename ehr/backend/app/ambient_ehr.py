@@ -572,7 +572,8 @@ def finalize(session_id: UUID, body: FinalizeBody, response: Response, user=Depe
            "ambient": {"session_id": str(session_id), "transcript_revision": s.store.revision,
                        "identity_version": s.identity_version, "transcript_digest": d.processing.transcript_digest,
                        "review_items": _review_items(d), "draft": d.model_dump(mode="json")}}
-    version = have + 1
+    version = conn.execute("SELECT max(version) AS v FROM notes WHERE encounter_id = %s", (e["encounter_id"],)).fetchone()["v"] or 0      # also above a note that was moved to another visit
+    version += 1
     conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
                  "VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s)",
                  (e["encounter_id"], version, _render(s), Jsonb(jsonable_encoder(out)), s.extractor.model, user["sub"]))

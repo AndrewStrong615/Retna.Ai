@@ -19,7 +19,7 @@ import { engine, notKept, warm } from "./demo_engine";
 import { uuid } from "./encounter/drafts";
 import { find, near } from "./demo_patients";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -250,6 +250,8 @@ function nextShown(db: Db, e: Row): Row[] {      // next_time.shown
 
 // ---- what backend/app is told about one visit (demo_engine/bridge.py: Db) ----
 const tasksOf = (db: Db, pid: string) => db.tasks.filter((t) => t.patient_id === pid).sort(newest).map((t) => ({ ...t, created_at: localIso(t.created_at) }));
+/** What was moved from a visit to another patient's in the last day (backend/app/wrong_chart.py). */
+const awayOf = (db: Db, ...ids: string[]) => Object.fromEntries(ids.map((id) => { const a = db.away?.[id]; return [id, a && Date.parse(a.at) > Date.now() - 864e5 ? a.gone : []]; }));
 const lastVersion = (db: Db, id: string) => Math.max(0, db.moved?.[id]?.version ?? 0, ...db.notes.filter((n) => n.encounter_id === id).map((n) => n.version));
 const seenAt = (db: Db, id: string): string[] => (db.kept?.[id] ?? []).filter((x) => x.kind === "seen" && Date.parse(x.saved_at) > Date.now() - 864e5).map((x) => x.item);
 function visitOf(db: Db, e: Row, user: string) {
@@ -264,7 +266,7 @@ function visitOf(db: Db, e: Row, user: string) {
     exams: earlierVisits(db, e).slice(0, 30).map((x) => ({ id: x.encounter_id, on: x.date_of_service, provider: "Dr. Demo Provider", findings: db.findings[x.encounter_id] ?? {}, note: signedNote(db, x.encounter_id),
       amended: amendedBy(db, x.encounter_id).filter((n) => !n.content.billing_codes && !n.content.glasses).map((n) => n.content.text ?? "") })),
     given: (db.treatments ?? []).filter((t) => t.patient_id === pid && !t.removed_at).map((t) => ({ code: t.code, name: t.name, eye: t.eye, on: t.done_on })),
-    seen: seenAt(db, e.encounter_id), last_revision: db.moved?.[e.encounter_id]?.revision ?? 0, moved_revision: db.moved?.[e.encounter_id]?.revision ?? 0,
+    seen: seenAt(db, e.encounter_id), away: awayOf(db, e.encounter_id), last_revision: db.moved?.[e.encounter_id]?.revision ?? 0, moved_revision: db.moved?.[e.encounter_id]?.revision ?? 0,
     ai_draft: draft ?? null, last_version: lastVersion(db, e.encounter_id), working: db.drafts?.find((x) => x.encounter_id === e.encounter_id) ?? null };
 }
 
@@ -415,6 +417,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (eid) openEnc(eid);
       if (table === "own_plans") { db.own_plans = [...(db.own_plans ?? []).filter((x) => x.plan_id !== row.plan_id), row]; continue; }
       if (table === "spoken_words") { keep(row.encounter_id, row.words, row.draft_version, true); continue; }      // moved to another visit (wrong_chart.py)
+      if (table === "away") { (db.away ??= {})[row.encounter_id] = { at: at_once, gone: row.away }; continue; }
       if (table === "assistant_kept") { if (!seenAt(db, row.encounter_id).includes(row.item)) ((db.kept ??= {})[row.encounter_id] ??= []).push({ item: row.item, kind: "seen", text: null, done: false, saved_at: at_once }); continue; }
       if (table === "moved") {
         const id = row.encounter_id, gone = (v: number) => row.versions.includes(v), wd = db.drafts?.find((x) => x.encounter_id === id), was = db.moved?.[id];
@@ -588,6 +591,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (String(body.reason).trim().length < 3) fail("give a reason", 422);
     if (role !== "provider" && (x.encounter_id || x.source === "signed visit")) fail("this diagnosis was signed by a physician: only a physician can end it", 403);
     if (role !== "provider") task(db, x.patient_id, null, "clinical", `Problem taken off the list: ${x.description}`, x.eye, "provider", null, `${body.outcome === "resolved" ? "Resolved" : "Entered by mistake"}: ${body.reason}. If that is wrong, record the problem again.`);
+    (db.off_by ??= {})[x.problem_id] = me.sub;
     const back = body.outcome === "mistake" ? db.problems.filter((y) => y.replaced_by === x.problem_id && y.status === "replaced") : [];   // the disease does not go with the wrong stage
     for (const y of back) Object.assign(y, { status: "active", ended_at: null, ended_by_name: null, ended_reason: null, replaced_by: null });
     return done({ ...Object.assign(x, { status: body.outcome, ended_at: now(), ended_reason: body.reason }), back_on_list: back });
@@ -596,7 +600,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, "provider", "technician", "admin");
     const a = db.allergies.find((x) => x.allergy_id === p[1]) ?? fail("allergy not found or already taken off the list", 409);
     if (String(body.reason).trim().length < 3) fail("give a reason", 422);
-    db.allergies = db.allergies.filter((x) => x !== a);
+    db.allergies = db.allergies.filter((x) => x !== a); (db.off_by ??= {})[a.allergy_id] = me.sub;
     (db.allergies_off ??= []).push({ ...a, removed_at: now(), removed_reason: String(body.reason).trim() });      // for "what changed since ..."; the real server also keeps who
     db.asked = (db.asked ?? []).filter((x) => x.patient_id !== a.patient_id || x.list !== "allergies");
     if (role !== "provider") task(db, a.patient_id, null, "clinical", `Allergy taken off the list: ${a.substance}`, null, "provider", null, `Reason: ${body.reason}. If that is wrong, record the allergy again.`);
@@ -770,11 +774,16 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       return ask("move-words", body, p[1], { visits: db.encounters.filter((x) => x.provider_id === me.sub && x.encounter_id !== p[1] && x.patient_id !== e.patient_id && x.status !== "cancelled" && [today(), e.date_of_service].includes(x.date_of_service))
         .sort((a, b) => a.created_at.localeCompare(b.created_at)).map((x) => { const { first_name, last_name, dob } = pat(x.patient_id); return { ...x, first_name, last_name, dob, recorded: false, note_started: db.notes.some((n) => n.encounter_id === x.encounter_id) }; }),
         mine: [["allergies", "allergy_id"], ["problems", "problem_id"], ["medications", "med_id"]].flatMap(([t, id]) => mine(db[t as "allergies"]).map((x) => ({ table_name: t, record_id: x[id] }))),
-        mine_next: (db.next ?? []).filter((n) => n.encounter_id === p[1] && !n.ended_at).map((n) => ({ id: n.next_id, text: n.words })), mine_treatments: mine(db.treatments).filter((t) => !t.removed_at).map((t) => ({ id: t.treatment_id, text: [t.name, t.drug, t.eye].filter(Boolean).join(" ") })) });
+        reminders: held(p[1], "reminder").map((x) => ({ item: x.item, text: x.text })),
+        done_here: { next_time_notes: (db.next ?? []).filter((n) => n.encounter_id === p[1] && !n.ended_at).map((n) => ({ id: n.next_id, text: n.words })), treatments: mine(db.treatments).filter((t) => !t.removed_at).map((t) => ({ id: t.treatment_id, text: [t.name, t.drug, t.eye].filter(Boolean).join(" ") })),
+          chart_reviews: ["allergies", "medications"].flatMap((list) => (db.asked ?? []).filter((a) => a.patient_id === e.patient_id && a.list === list && a.by === "Dr. Demo Provider" && a.reviewed_at >= e.created_at).slice(-1).map(() => ({ id: list, text: `${list} gone through with the patient` }))),
+          medications: db.medications.filter((x) => x.patient_id === e.patient_id && x.stopped_by_name === "Dr. Demo Provider" && x.stopped_at >= e.created_at).map((x) => ({ id: x.med_id, text: `${x.name} stopped` })),
+          allergies: (db.allergies_off ?? []).filter((x) => x.patient_id === e.patient_id && db.off_by?.[x.allergy_id] === me.sub && x.removed_at >= e.created_at).map((x) => ({ id: x.allergy_id, text: `allergy to ${x.substance} taken off` })),
+          problems: db.problems.filter((x) => x.patient_id === e.patient_id && db.off_by?.[x.problem_id] === me.sub && x.ended_at >= e.created_at).map((x) => ({ id: x.problem_id, text: `${x.description} ended` })) } });
     }
     if (body.to === p[1]) fail("That is the visit they are in already.", 422, { code: "same_visit", message: "That is the visit they are in already." });
     const there = visitOf(db, openEnc(body.to), me.sub), row = (id: string) => { const { words, ...k } = kept(id); return { ...k, saved_at: k.saved_at ?? now(), locked: words || null }; };
-    return ask("move", body, p[1], { other: { encounter: there.encounter, ai_draft: there.ai_draft }, words: { [p[1]]: row(p[1]), [body.to]: row(body.to) }, drafts: db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => a.version - b.version) });
+    return ask("move", body, p[1], { other: { encounter: there.encounter, ai_draft: there.ai_draft }, words: { [p[1]]: row(p[1]), [body.to]: row(body.to) }, away: awayOf(db, p[1], body.to), drafts: db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => a.version - b.version) });
   }
   if (p[2] === "check-meds" || p[2] === "medication-list" || p[2] === "add-words") { openEnc(p[1]); const a = await ask(p[2], body, p[1]); if (p[2] === "add-words") noted(p[1], body.transcript); return a; }
   if (p[0] === "patients" && p[2] === "imaging" && method === "GET") { need(role, "provider", "technician"); return { patient: { patient_id: p[1] }, studies: [] }; }      // no scans in the demo
@@ -841,6 +850,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const k = kept(p[1]), d = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
     if (method === "GET") return k;
     let words = String(body.words ?? "").trim();
+    if (words && words !== k.words && awayOf(db, p[1])[p[1]].length && await ask("moved-away", { text: words }, p[1])) fail("These words were moved to another patient's visit. They are not kept here again.", 409, { code: "moved_away", message: "These words were moved to another patient's visit. They are not kept here again." });
     if (k.revision !== body.expected_revision && k.words !== words) fail("Other words were dictated for this visit in another window.", 409, { code: "newer_words", message: "Other words were dictated for this visit in another window.", kept: k });
     if (words && d && (body.draft_version < d.version ? isIn(words, d.transcript) : oneLine(words) === oneLine(d.transcript))) words = "";
     if (!words || words !== k.words || body.draft_version !== k.draft_version) { keep(p[1], words, body.draft_version, true); save(db); }

@@ -12,10 +12,12 @@ import { link } from "@/lib/api";
 import { TryAgain } from "../TryAgain";
 
 type E = ReturnType<typeof useEncounter>;
-const WHAT: Record<Entered["kind"], string> = { allergies: "Allergy: ", problems: "Problem: ", medications: "Medicine: ", "next-time": "For the next visit: ", treatments: "Treatment: ", target: "" };
+const WHAT: Record<Entered["kind"], string> = { allergies: "Allergy: ", problems: "Problem: ", medications: "Medicine: ", "next-time": "For the next visit: ", treatments: "Treatment: ", target: "", read: "", asked: "", off: "", reminder: "Reminder: " };
+/** What cannot be undone here: where it is. */
+const THERE: Partial<Record<Entered["kind"], string>> = { target: "change it below the pressure", read: "read the scan again there", asked: "go through the list again with this patient", off: "enter it again if it was right" };
 const quoted = (all: Mark[]) => all.map((m) => `“${m.quote.replace(/[.,;:!?]+$/, "")}”`).join(all.length === 2 ? " and " : ", ");
-/** Where the words about somebody else begin, when words that may still be this patient's stand before them. */
-const from = (all: Mark[], text: string) => { const m = all.filter((x) => x.kind !== "said").sort((a, b) => a.at - b.at)[0]; return m && Array.from(text).slice(0, m.at).join("").trim().split(/\s+/).length > 3 ? m : null; };
+/** Where the words about somebody else begin, when words that may still be this patient's stand before them. "Wrong chart." at the very end speaks of all of them. */
+const from = (all: Mark[], text: string) => { const m = all.filter((x) => x.kind !== "said" || Array.from(text).slice(x.at).join("").trim().length > x.quote.length + 3).sort((a, b) => a.at - b.at)[0]; return m && Array.from(text).slice(0, m.at).join("").trim().split(/\s+/).length > 3 ? m : null; };
 
 /** live: the microphone is on, or the last words are still being written down. stop: end it. on: what waited for the answer goes on now. */
 export function WrongChart({ w, live, stop, on }: { w: E; live: boolean; stop: () => void; on: (what: Wanted) => void }) {
@@ -25,9 +27,9 @@ export function WrongChart({ w, live, stop, on }: { w: E; live: boolean; stop: (
   if (!l && !c.marks.length) return null;
   const once = (f: () => unknown) => (e: React.MouseEvent) => { if (e.detail < 2) void f(); };      // the second click of a double click must not press what stands there next
   const first = w.enc.first_name, me = `${first} ${w.enc.last_name}`, age = ageOn(w.enc.dob), off = !!c.busy || c.unsure, writing = w.gen.status === "processing" || w.sign.status === "submitting";
-  const v = l?.v, marks = v?.marks ?? c.marks, begin = l && v ? from(marks, l.text) : null, chosen = !begin ? true : part?.text === l!.text ? part.all : null;
+  const v = l?.v, marks = v?.marks ?? c.marks, said = marks.filter((m) => m.kind !== "moved"), begin = l && v ? from(marks, l.text) : null, chosen = !begin ? true : part?.text === l!.text ? part.all : null;
   return <section className="asst chartq" ref={root} tabIndex={-1} aria-label="Is this the right chart?" data-testid="wrong-chart" onFocus={() => { inside.current = true; }} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) inside.current = false; }}>
-    <p role="alert"><b>Is this the right chart?</b> {marks.length > 0 && <>You said {quoted(marks)}. </>}This is <b>{me}</b>{age != null && `, ${age}`}.</p>
+    <p role="alert"><b>Is this the right chart?</b> {said.length > 0 && <>You said {quoted(said)}. </>}{marks.length > said.length && <>These words were moved from here to another visit before. </>}This is <b>{me}</b>{age != null && `, ${age}`}.</p>
     {!l && <p className="acts"><button className="mini" onClick={once(() => on(c.yes()))} disabled={writing} data-testid="chart-yes">Yes, this is {first}</button>
       <button className="mini" onClick={once(() => { stop(); c.ask(); })} disabled={writing} data-testid="chart-move">Move the words</button></p>}
     {l && <>
@@ -35,6 +37,7 @@ export function WrongChart({ w, live, stop, on }: { w: E; live: boolean; stop: (
       {!v && !l.err && <p className="muted">Loading…</p>}
       {v?.recorded && <p data-testid="chart-recorded">A conversation was recorded at this visit, so its words cannot be moved. Discard the recording if it belongs to somebody else.</p>}
       {v && !v.recorded && !l.text.trim() && !v.note && <p data-testid="chart-empty">Nothing is dictated here yet, so there is nothing to move.</p>}
+      {v && !v.recorded && !l.text.trim() && v.note && <p data-testid="chart-empty">The text box is empty, so there are no words to move. Open this visit again: the words the note was made from come back into the box, and can then be moved.</p>}
       {v && !v.recorded && !!l.text.trim() && <>
         {begin && <div className="which" role="group" aria-label="Which words?"><b>Which words?</b><button type="button" className="mini" aria-pressed={chosen === false} disabled={off} onClick={once(() => setPart({ text: l.text, all: false }))} data-testid="chart-from">From “{begin.quote}” on</button>
           <button type="button" className="mini" aria-pressed={chosen === true} disabled={off} onClick={once(() => setPart({ text: l.text, all: true }))} data-testid="chart-all">All of them</button></div>}
@@ -45,10 +48,11 @@ export function WrongChart({ w, live, stop, on }: { w: E; live: boolean; stop: (
         {v.missing && <p data-testid="chart-missing">No open visit of yours today is for “{v.missing}”. Open that visit first (or have the front desk check them in), then come back: the words are kept here.</p>}
         {!v.missing && v.visits.length === 0 && <p data-testid="chart-missing">You have no other open visit today. Open the right patient’s visit first, then come back: the words are kept here.</p>}
         {live && <p className="muted" role="status">Your last words are still being written down.</p>}
-        {v.note && <p className="small">The note that was made here goes away with its words. It is made anew at the other visit.</p>}
+        {v.note && <p className="small" data-testid="chart-note">The note that was made here goes away with its words. It is made anew at the other visit: what you corrected, answered or pressed in it does not go along.</p>}
+        {v.pressed.length > 0 && <p className="small" data-testid="chart-pressed">Told to the note, {chosen === false ? "kept here as words" : "goes along as words"}: {v.pressed.map((x) => `“${x}”`).join(" ")}</p>}
       </>}
-      {v && v.entered.length > 0 && <div className="small" data-testid="chart-entered"><p>You also entered this on {first}’s chart today. It stays, unless you take it off:</p><ul>{v.entered.map((x) => <li key={x.id}><span>{WHAT[x.kind]}{x.text}</span>
-        {x.kind === "target" ? <span className="muted"> (change it below the pressure)</span> : <button type="button" className="mini" disabled={off} onClick={once(() => c.remove(x))}>Take off</button>}</li>)}</ul></div>}
+      {v && v.entered.length > 0 && <div className="small" data-testid="chart-entered"><p>You also did this on {first}’s chart today. It stays, unless you take it off:</p><ul>{v.entered.map((x) => <li key={x.kind + x.id}><span>{WHAT[x.kind]}{x.text}</span>
+        {THERE[x.kind] ? <span className="muted"> ({THERE[x.kind]})</span> : <button type="button" className="mini" disabled={off} onClick={once(() => c.remove(x))}>Take off</button>}</li>)}</ul></div>}
       {c.err && <p className="bad" role="alert" data-testid="chart-err">{c.err}</p>}
       <p className="acts"><button className="mini" disabled={!!c.busy} onClick={once(() => (c.unsure ? c.close() : on(c.yes())))} data-testid="chart-stay">{c.unsure ? "Leave them here" : `This is ${first}: leave them here`}</button></p></>}
   </section>;

@@ -19,18 +19,20 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, own_words, patients, physician_drafts as pd, spoken_words
+from . import assistant_kept, audit, auth, own_words, patients, physician_drafts as pd, spoken_words, told as told_mod
 from .main import _own_open_encounter, app, chart_lists, conn_for
 
 I = re.I
 DAYS_OFF = 5                     # years between the age said and the chart's: less may be a slip, or last year's age read out
+LONG = 400                       # letters of one sentence that are looked at: whoever is spoken of is named at its beginning (and speech without any full stop stays quick)
 
 _TITLE = r"(?:mr|mrs|ms|miss|mister|missus)"
 _DOT = re.compile(r"\b(mrs?|ms|dr|jr|sr|st|prof|[A-Z]|d\.?o\.?b|yr|y\.?o)\.(?=\s)", I)       # "Mrs. Garcia" is one sentence
-_FILL = r"(?i:(?:ok|okay|all right|alright|right|so|now|and|then|well|hello|hi|good (?:morning|afternoon)|um|uh|sorry|today)\b[\s,.!:–-]*)*"
-_PARTICLE = r"(?:de|del|de la|de los|la|le|van|van der|van den|von|der|bin|al|el|dos|da|di|du|st|mc|mac|o)"
+_RUN = re.compile(r"(?<=[\s.,!:–-]{3})[^\S\n]+|(?<=[\s.,!:–-]{3})[.,!:–-]+")                     # rows of blanks and dots say nothing, and make the wordings below slow
+_FILL = r"(?i:(?:ok|okay|all right|alright|right|so|now|and|then|well|hello|hi|good (?:morning|afternoon)|um|uh|sorry|today|hpi|history of present illness|seen today is|(?:chief )?complaint)\b[\s,.!:–-]{0,6})*"
+_PARTICLE = r"(?:de|del|de la|de los|la|le|van|van der|van den|van de|von|der|bin|al|el|dos|da|di|du|st|mc|mac|o)"
 _NAME = r"[A-ZÀ-ÖØ-Þ][\w'’-]*"
-_FULL = rf"{_NAME}(?:\s+(?:{_PARTICLE}\s+)?{_NAME}){{0,3}}"
+_FULL = rf"(?:{_PARTICLE}\s+)?{_NAME}(?:\s+(?:{_PARTICLE}\s+)?{_NAME}){{0,3}}"
 
 # ---- who may be spoken of besides the patient ----
 _KIN = (r"\b(?:wife|husband|spouse|partner|fianc[eé]e?|boyfriend|girlfriend|son|daughter|child(?:ren)?|kids?|grand\w+|mom|mum|mommy|dad|mother|father|parents?|brothers?|sisters?|siblings?|twins?|aunt|uncle|niece|nephew|cousin|"
@@ -38,46 +40,70 @@ _KIN = (r"\b(?:wife|husband|spouse|partner|fianc[eé]e?|boyfriend|girlfriend|son
         r"doctor|dr|physician|surgeon|optometrist|ophthalmologist|provider|pharmacist|specialist|donor|baby|family|relatives?|representative|rep|namesake|donated)\b")
 _BESIDE = re.compile(_KIN + r"|\b(?:calling|calls|called|speaking|dictating|dictated|on the (?:phone|line)|accompanied|brought (?:in )?by|lives with|married|named after|referred|recommended|instead of|mixed up|not to be confused|same name|"
                      r"looks like|like (?:mr|mrs|ms|miss)|chart of|case of|operated|with him|for him|with them|for them)\b|\bwith her(?=\W*(?:$|[.,;]|and\b|today|in\b|to\b|here|because|but|as\b))", I)
-_PERSON = r"(?:man|woman|male|female|gentleman|lady|boy|girl|guy|patient|child|kid|teenager|teen|infant|toddler|baby|newborn|pt|fellow|person|m|f)"
+_PERSON = r"(?:man|woman|male|female|gentleman|lady|boy|girl|guy|patient|child|kid|teenager|teen|infant|toddler|baby|newborn|pt|fellow|person|m|f|(?:(?:college|high school|nursing|medical|graduate|grade school|school|retired|office|construction|factory|farm|(?:soft |hard |rgp )?contact lens)\s+){0,2}(?:teacher|nurse|student|driver|welder|farmer|mechanic|carpenter|electrician|plumber|cook|chef|engineer|programmer|secretary|cashier|veteran|soldier|athlete|wearer|worker|technician|lawyer|accountant|homemaker|retiree|firefighter|police officer|pilot|artist|musician|gardener|landscaper|painter|roofer))"
 _GROWN = re.compile(r"\b(?:man|woman|gentleman|lady|guy)\b", I)
 _LOOKS = (r"(?:(?:very|otherwise|generally|previously|right|left|hand(?:ed)?|well|new|established|returning|"
-          r"white|black|hispanic|latin[oa]|asian|indian|chinese|caucasian|african|american|native|middle|eastern|european|filipin[oa]|"
-          r"healthy|pleasant|nice|lovely|delightful|elderly|retired|diabetic|hypertensive|myopic|hyperopic|pseudophakic|phakic|aphakic|monocular|obese|pregnant|male|female|functionally|one-eyed|type|1|2|one|two)[\s,-]+){0,5}")
+          r"white|black|hispanic|latin[oa]|asian|indian|chinese|caucasian|african|american|native|middle|eastern|european|filipin[oa]|vietnamese|korean|japanese|mexican|pakistani|nigerian|ethiopian|somali|russian|(?:right|left)[ -]eyed|"
+          r"healthy|pleasant|nice|lovely|delightful|elderly|retired|diabetic|hypertensive|myopic|hyperopic|pseudophakic|phakic|aphakic|monocular|obese|pregnant|male|female|functionally|one-eyed|type|1|2|one|two)[\s,-]{1,3}){0,5}")
 
 _ONES = {w: n for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}
 _TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 _N = (r"(?:\d{1,3}|(?:" + "|".join(_TENS) + r")(?:[ -](?:" + "|".join(list(_ONES)[1:10]) + r"))?|" + "|".join(sorted(list(_ONES)[1:], key=len, reverse=True)) + r")")
-_AGE = rf"(?P<n>(?<![\d.,/-]){_N})(?:[\s-]*(?:(?P<year>years?|yrs?)(?P<old>[\s-]*(?:of age|old|o\b))?|(?P<yo>y\s?/?\s?o\b)|(?P<month>months?|mos?)[\s-]*(?:of age|old|o\b)|(?P<week>weeks?)[\s-]*(?:of age|old)|(?P<day>days?)[\s-]*old))"
+_AGE = rf"(?P<n>(?<![\d.,/-]){_N})(?:[\s-]{{0,3}}(?:(?P<year>years?|yrs?)(?P<old>[\s-]{{0,3}}(?:of age|old|o\b))?|(?P<yo>y\s?/?\s?o\b)|(?P<month>months?|mos?)[\s-]{{0,3}}(?:of age|old|o\b)|(?P<week>weeks?)[\s-]{{0,3}}(?:of age|old)|(?P<day>days?)[\s-]{{0,3}}old))"
 _IS = r"(?:\s+is|'s|’s)"
 _SUBJECT = rf"(?:(?:this|he|she|the patient|this patient|patient|pt){_IS}(?:\s+(?:now|currently))?\s+)"
-_HERE = (rf"(?:(?:is|'s|’s|was|has been|who is|who's)\s+(?:(?:also|now|just)\s+)?(?:(?:here|back|in|coming in|seen|being seen|presenting|returning|following up|scheduled|the next patient|my next patient|our next patient|(?:a |an )?new patient|(?:a |an )?{_N}[\s-]*(?:y|month))\b)"
-         rf"|(?:comes|came|walked|coming) (?:in|back)\b|presents?\b|presented\b|returns?\b|returned\b|here (?:for|today|with|to|because)\b|(?:follow[- ]?up|post[- ]?op) (?:for|visit|after)\b)")
+_AGE_BEHIND = rf"\s*,?\s*(?:(?:is|'s|’s|who is|who's|she is|he is)\s+)?(?:(?:a|an|our)\s+)?{_LOOKS}{_AGE}"
+
+# ---- the words that make somebody who is named a patient of today: they come FOR something of the eyes. "Is here", "is back", "is in" alone say nothing: so is the wife, and so is the implant ----
+_AT_VISIT = r"^\s*,\s*(?!(?:who|whose|the|his|her|a|an|and|or|not|from|at|as|please)\b)(?:[\w/'-]+\W{1,3}){0,3}?"
+_VISIT = (r"\b(?:eyes?|vision|visual|sight|blur\w*|follow[- ]?ups?|check[- ]?ups?|check|recheck|exam\w*|visit|post[- ]?op\w*|pre[- ]?op\w*|injections?|shots?|pressures?|iop|contacts?|lens(?:es)?|cataracts?|glaucoma\w*|macula\w*|retin\w*|"
+          r"glasses|refraction|laser|yag|slt|prk|lasik|surgery|dilat\w*|dry|red|redness|pain\w*|floaters?|flash\w*|curtain|diabet\w*|annual|yearly|consult\w*|second opinion|evaluation|screening|kerat\w*|cornea\w*|uveitis|iritis|conjunctiv\w*|"
+          r"chalazi\w*|stye|bleph\w*|lids?|ptosis|double|diplopia|amblyopia|strabismus|esotropia|exotropia|patching|tearing|itch\w*|foreign body|abrasion|ulcer|trauma|headaches?|loss|amd|dme|drusen|epiretinal|hole|detachment|avastin|eylea|"
+          r"lucentis|vabysmo|treatment|suture\w*|stitch\w*|oct|visual fields?|scar\w*|graft|transplant)\b")
+_COME = r"(?:here|in|back|seen|being seen|coming in|presenting|returning|following up)"
+_FOR = (rf"\s*,?\s*(?:(?:(?:who\s+)?(?:is|was)|'s|’s|who's|she is|he is)\s+)?(?:(?:also|now|just|again)\s+)?(?:{_COME}\s+)?(?:(?:here|today|again|now|in clinic|this (?:morning|afternoon))\b[\s,]{{0,3}}){{0,3}}"
+        rf"(?:(?:comes?|came|walked|coming) (?:in|back)\s+|(?:presents?|presented|returns?|returned)\s+)?(?:(?:today|again)\s+)?(?:with (?:his|her) \w+(?: \w+)?\s*,?\s*)?")
+_COMES_FOR = re.compile(rf"^(?:{_FOR}(?:for|with|after|complaining of|because of|to have|to check|to follow up)\b(?=(?:\W{{1,3}}[\w/'’-]+){{0,7}}?\W{{0,3}}{_VISIT})|\s*,?\s*referred (?:by|from)\b.{{1,40}}?\bfor\b(?=.{{0,40}}?{_VISIT}))", I | re.S)
+_WHO = re.compile(rf"^(?:{_AGE_BEHIND}|\s*(?:,\s*(?:{_SUBJECT})?|{_IS}\s+)(?:{_N})\s*(?:,|\.|$)|\s*,?\s*(?:date of birth|dob|d\.?o\.?b|born)\b)", I)
+_THEN = re.compile(rf"^{_FILL}(?:(?:he|she|the patient)(?:\s+is|'s|’s)\s+(?:(?:a|an)\s+)?{_LOOKS}(?:{_AGE}|{_N}\s*(?:$|[.,]))|(?:(?:he|she|the patient)\s+)?(?:(?:is|'s|’s)\s+)?(?:here|(?:presents|comes in|came in|returns|complain\w*|reports|has|had))\b(?:\s+today)?(?:\s+(?:for|with|of))?(?=(?:\W{{1,3}}[\w/'’-]+){{0,7}}?\W{{0,3}}{_VISIT})|"
+                   r"(?:chief complaint|history of present|hpi|vision|visual acuity|va|pressures?|iop|lens|cornea|conjunctiva|macula|lids|slit lamp|dilated|pupils|exam|assessment|anterior|follow[- ]?up)\b)", I)
+_NOT_THIS = re.compile(r"\b(?:your|yours|you|tomorrow|(?:next|last|this coming) (?:week|month|time)|(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|prior auth\w*|paperwork|forms?|meeting|questions?|training|teaching|therapy|on behalf|instead|cannot|can't|because (?:he|she)|"
+                       r"to (?:do|give|help|drive|take|pick|interpret|translate|read|sign|get)|translat\w*|interpret\w*|scheduler|coordinator|manager|worker|attorney|lawyer|volunteer|intern|photographer|optician|fitter|orthoptist|sitter|significant|"
+                       r"him|them|formerly|maiden|n[eé]e|used to be|same name|on the (?:phone|line)|calling|calls|called|dictating|speaking)\b", I)
+_WITH_KIN = re.compile(rf"\bwith (?:his|her|the) (?:\w+ )?{_KIN[2:]}|\b(?:his|her) (?:\w+ )?{_KIN[2:]} (?:has|had|have)\b|\b(?:referred|sent) (?:by|from)\b.*?(?=\bfor\b|[.,]|$)", I)     # those may come along: "here with her daughter for cataract"
 
 # ---- the wordings ----
-_LEAD = (r"(?P<lead>this is|here is|here's|here comes|here we have|we have(?: here)?|i have(?: here)?|i(?:'m| am) (?:now )?(?:seeing|with)|now seeing|seeing|(?:my |our |the )?next (?:patient|up|one)(?: today)?(?: is(?: going to be)?)?|"
-         r"next is|up next(?: is)?|new patient|moving on to|on to|(?:the )?patient(?:'s|’s)? name(?: is)?|(?:the )?patient is|patient)")
-_NAMED = re.compile(rf"^{_FILL}(?:(?i:{_LEAD})\s*[,:–-]?\s+)(?P<title>(?i:{_TITLE})\s+)?(?P<name>{_FULL}|(?<=\s)[a-z][\w'’-]+)(?P<rest>.*)$", re.S)
-_COMES = re.compile(rf"^{_FILL}(?P<title>(?i:{_TITLE})\s+)?(?P<name>{_FULL}|(?<=\s)[a-z][\w'’-]+)(?P<rest>\s*,?\s*(?i:{_HERE}).*)$", re.S)
-_OLD = re.compile(rf"^{_FILL}(?:(?i:{_LEAD})\s*[,:–-]?\s+|{_SUBJECT})?(?P<this>this\s+)?(?:(?:a|an|our|the)\s+)?{_LOOKS}{_AGE}(?P<rest>.*)$", I | re.S)
+_SURE = r"(?:my |our |the )?next (?:patient|up|one)(?: today)?(?: is(?: going to be)?)?|next is|up next(?: is)?|new patient(?: is)?|moving on to|on to|(?:the )?patient(?:'s|’s)? name(?: is)?|(?:the )?patient is|patient(?=\s*:)"
+_LEAD = rf"(?:(?P<sure>{_SURE})|(?P<lead>this is|here is|here's|here comes|here we have|we have(?: here)?|i have(?: here)?|i(?:'m| am) (?:now )?(?:seeing|with)|now seeing|seeing|patient))"
+_NAMED = re.compile(rf"^{_FILL}(?:(?i:{_LEAD})\s*[,:–-]?\s+)(?P<title>(?!MR|MS|MISS)(?i:{_TITLE})\s+)?(?P<name>{_FULL}|(?<=\s)[a-z][\w'’-]+)(?P<rest>.*)$", re.S)
+_COMES = re.compile(rf"^{_FILL}(?P<title>(?!MR|MS|MISS)(?i:{_TITLE})\s+)?(?P<name>{_FULL}|(?<=\s)[a-z][\w'’-]+)(?P<rest>\s*,?\s*(?:is|'s|’s|was|who|here|comes?|came|walked|presents?|presented|returns?|returned|follow|a|an|DOB|dob|d\W?o\W?b|date of birth|born|\d{{1,3}})\b.*)$", re.S)
+_OLD = re.compile(rf"^{_FILL}(?:(?i:(?:{_SURE}|this is|here is|here's|here comes|here we have|we have(?: here)?|i have(?: here)?|i(?:'m| am) (?:now )?(?:seeing|with)|now seeing|seeing|patient))\s*[,:–-]?\s+|{_SUBJECT})?(?P<this>this\s+)?(?:(?:a|an|our|the)\s+)?{_LOOKS}{_AGE}(?P<rest>.*)$", I | re.S)
 _SHORT = re.compile(rf"^{_FILL}(?P<n>\d{{1,2}})\s?(?P<sex>[MF])\b(?=\s*(?:,|here|with|w/|who|presents|presenting|c/o|s/p|for\b|h/o|hx))(?P<rest>.*)$", re.S)
-_BORN = re.compile(r"\b(?:date of birth|d\s?\.?\s?o\s?\.?\s?b\b|birth\s?date|birthday|born)\W*(?:(?:is|was|on|in)\b\W*){0,2}(?P<rest>.*)$", I | re.S)
-_OF_HER = re.compile(rf"^{_FILL}(?:(?:his|her|the|patient(?:'s|’s)?|the patient(?:'s|’s)?|pt)\s+)*(?:date of birth|d\s?\.?\s?o\s?\.?\s?b\b|birth\s?date|birthday)|^{_FILL}(?:he|she|the patient|patient|pt)\s+was\s+born\b", I)
+_JUST = re.compile(rf"^{_FILL}(?:{_SUBJECT}|(?:(?:patient|patient's|her|his|the)\s+)?age(?: is)?\s*[:,]?\s*)(?P<n>{_N})(?P<rest>[\s.]*)$", I)
+# what may stand behind "45 year old woman": what she has or comes for. "... boy hit her with a ball" is somebody else
+_GOES_ON = re.compile(r"^\s*(?:$|[.,;:]|(?:with|w/|for|and|from|here|presenting|presents|presented|comes|came|coming|complain\w*|c/o|s/p|h/o|status post|referred|seen|being seen|follow\w*|returns|returning|reports|wearing|has|had|in (?:for|today|with)|today|back|"
+                      r"who(?: is|'s| has| had| was| wears| presents| comes| came| reports| returns| noticed| complains)|was (?:hit|struck|referred|seen|sent)|contact|first|new)\b)", I)
+_NOT_NOW = re.compile(r"\b(?:when|at the time|at diagnosis|at onset|diagnosed at|(?:19|20)\d\d|graft\w*|tissue|donor|cadaver\w*|eye bank|cell count|records?|has it|same (?:thing|problem|age)|similar\w*|did (?:very )?well|last (?:week|month|year)|years ago|of mine|case|study|"
+                      r"hit (?:him|her)|punched|poked|kicked|threw|struck (?:him|her)|bumped into|attacked|assaulted)\b", I)
+_BORN = re.compile(r"\b(?:date of birth|d\s?\.?\s?o\s?\.?\s?b\b|birth\s?date|birthday|born)\W{0,4}(?:(?:is|was|on|in|the)\b\W{0,3}){0,2}(?P<rest>.*)$", I | re.S)
+_OF_HER = re.compile(rf"^{_FILL}(?:(?:his|her|the|patient(?:'s|’s)?|the patient(?:'s|’s)?|pt)\s+)*(?:date of birth|d\s?\.?\s?o\s?\.?\s?b\b|birth\s?date|birthday|born\b)|^{_FILL}(?:he|she|the patient|patient|pt)\s+was\s+born\b", I)
 _IN = re.compile(r"^(?:in\s+)?((?:19|20)\d\d)\b(?!\s*[-/])")
 
-_WRONG = r"(?:the )?wrong (?:chart|patient|visit|record|person|file|note|encounter|one)"
+_WRONG = r"(?:the )?wrong (?:chart|patient|patient'?s'? chart|record)"
 _THIS = r"(?:this|that|it|all (?:of )?this|all (?:of )?that|everything|these words|this note|the note|this dictation|the dictation|my dictation|that note|that dictation)"
-_ELSE = r"(?:another|a different|the other|the next|the previous|someone else's|somebody else's)(?: (?:patient|person|chart|visit))?(?:'s)?(?: (?:chart|visit))?"
-_ASKED = re.compile(rf"^{_FILL}(?:oops|oh(?: no)?|wait|hold on|stop|no|my mistake|damn|actually|i think|i believe|it looks like|looks like|apparently)?[\s,.!]*(?:oops|oh|wait|no|sorry|i think)?[\s,.!]*(?:"
-                    rf"{_WRONG}|(?:(?:this|that|it)(?:{_IS}| was)|i(?:'m| am| was) (?:in|on)|we(?:'re| are) in|i have|i(?:'ve| have) got|i(?:'ve| have)? opened|i(?:'ve| have)? picked) {_WRONG}|"
-                    rf"i(?:'ve| have| was)? (?:just )?(?:dictated|dictating|said|recorded|wrote|put|entered|been dictating|talking)(?: {_THIS})? (?:in|into|on|for|to|about) (?:{_WRONG}|{_ELSE})|"
+_ELSE = r"(?:(?:another|a different|the other|the next|the previous) (?:patient|person)(?:'s)?(?: (?:chart|visit))?|(?:someone|somebody) else(?:'s)?(?: (?:chart|visit))?|(?:another|a different) chart)"
+_ASKED = re.compile(rf"^{_FILL}(?:oops|oh(?: no)?|ah|wait|hold on|hang on|stop|no|my mistake|damn|darn|shoot|(?:scratch|ignore|delete|forget) (?:that|this|it|all that|everything)|actually|i think|i believe|it looks like|looks like|apparently)?[\s,.!]{{0,4}}(?:oops|oh|wait|no|sorry|i think)?[\s,.!]{{0,4}}(?:"
+                    rf"{_WRONG}|(?:(?:this|that|it)(?:{_IS}| was)|i(?:'m| am| was) (?:in|on)|we(?:'re| are) in|i have|i(?:'ve| have) got|i(?:'ve| have)? opened|i(?:'ve| have)? (?:picked|clicked|clicked on|selected)) {_WRONG}|this(?: is|'s) (?:someone|somebody) else's chart|"
+                    rf"i(?:'ve| have| was|'m| am)? (?:just )?(?:dictated|dictating|said|recorded|wrote|put|entered|been dictating|talking)(?: {_THIS})? (?:in|into|on|for|to|about) (?:{_WRONG}|{_ELSE})|"
                     rf"{_THIS}(?:{_IS}| was| were| went| goes| is all| was all| got)?(?: (?:dictated|recorded|meant|written|put|entered|said))? (?:in|into|on|for|to|about) (?:{_WRONG}|{_ELSE})|"
-                    rf"{_THIS} belongs (?:to|in|on) {_ELSE}|(?:this|that)(?: is|'s)(?: not|n't) (?:the )?(?:right|correct) (?:chart|patient|visit|record|person)|(?:this|that) isn't (?:the )?(?:right|correct) (?:chart|patient|visit|record|person)|not (?:the )?(?:right|correct) (?:chart|patient)"
-                    rf")(?:[\s,]*(?:sorry|oops|again|i think|i guess|by mistake|by accident))*[\s.!]*$", I)
-_MOVE = re.compile(rf"^{_FILL}(?i:(?:please |can you |could you )?(?:move|transfer|put|copy) (?:this|these|the|my|that) (?:note|words|dictation|visit note|text)(?: over)? (?:to|into|in|on|under)) (?P<title>(?i:{_TITLE})\s+)?(?P<name>{_FULL}|(?<=\s)[a-z][\w'’-]+)(?i:(?:'s|’s)? (?:chart|visit|record|note))?[\s.!?]*$")
-_NOT_THEM = re.compile(rf"^{_FILL}(?:no[\s,]+|oops[\s,]+|wait[\s,]+)?(?:(?:this|that)(?: is|'s) not|(?:this|that) isn't)\s+(?P<title>{_TITLE}\s+)?(?P<name>[\w'’-]+(?:\s+[\w'’-]+){{0,3}}?)(?:(?:'s|’s)? (?:chart|visit|record|note))?[\s.!]*$", I)
-_NEXT = re.compile(rf"^{_FILL}(?:(?:on to |and )?(?:the |my |our )?next patient(?:,? please)?|new patient)\W*$", I)
+                    rf"{_THIS} belongs (?:to|in|on) {_ELSE}|(?:this|that)(?: is|'s)(?: not|n't) (?:the )?(?:right|correct) (?:chart|patient|record)|(?:this|that|it) isn't (?:the )?(?:right|correct) (?:chart|patient|record)|it's not the (?:right|correct) (?:chart|patient|record)|not (?:the )?(?:right|correct) (?:chart|patient)"
+                    rf")(?:[\s,]{{0,3}}(?:sorry|oops|again|i think|i guess|by mistake|by accident))*[\s.!]*$", I)
+_MOVE = re.compile(rf"^{_FILL}(?:(?i:(?:please |can you |could you )?(?:move|transfer) (?:this|these|the|my|that) (?:note|words|dictation|visit note|text)(?: over)? (?:to|into|in|on|under)|(?:this|that|this note|this dictation) belongs (?:to|in|on)|(?:this|that|it|this note) was (?:all )?(?:meant )?for(?= (?:mr|mrs|ms|miss)\b)) |(?i:(?:please |can you |could you )?(?:move|transfer) (?:this|that|it)(?: over)? (?:to|into)) (?=[^.]{{1,50}}['’]s (?i:chart|visit)))"
+                   rf"(?P<title>(?i:{_TITLE})\s+)?(?P<name>{_FULL}?|(?<=\s)[a-z][\w'’-]+?)(?i:(?:'s|’s)? (?:chart|visit|record|note))?[\s.!?]*$")
+_NOT_THEM = re.compile(rf"^{_FILL}(?i:no[\s,]{{1,3}}|oops[\s,]{{1,3}}|wait[\s,]{{1,3}})?(?i:(?:this|that)(?: is|'s) not|(?:this|that) isn't)\s+(?P<title>(?i:{_TITLE})\s+)?(?P<name>{_FULL}?)(?i:(?:'s|’s)? (?:chart|visit|record|note))?[\s.!]*$")
+_NEXT = re.compile(rf"^{_FILL}(?:(?:on to |and )?(?:the |my |our )?next patient(?:,? please)?)\W*$", I)
 _BEHIND = 12                     # words dictated before a bare "Next patient." without which it only opens the visit
-_TAKEN_BACK = re.compile(r"\b(?:sorry|correction|scratch that|strike that|i mean|i meant|no wait|actually|rather|oops|correct that|excuse me)\b", I)
+_TAKEN_BACK = re.compile(r"\b(?:sorry|correction|scratch that|strike that|i mean|i meant|no wait|actually|rather|oops|correct that|excuse me)\b|\bno,? (?=\d)", I)
 
 
 def _number(t: str) -> int:
@@ -101,7 +127,25 @@ def _no_names() -> frozenset:
         impression follow visit vision pressure doctor nurse room exam monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december
         fuchs hutchinson marcus gunn horner horners graves sjogren sjogrens stevens johnson bell bells terson roth kayser fleischer vogt haab krukenberg sampaolesi hollenhorst elschnig koeppe busacca dalen descemet bowman schirmer
         goldmann humphrey amsler ishihara snellen jaeger seidel shafer spaeth coats eales best stargardt leber behcet lyme marfan down turner usher bardet biedl wagner stickler terrien salzmann thygeson mooren
+        posner schlossman tolosa hunt sturge weber hippel lindau irvine gass harada koyanagi ehlers danlos sanfilippo kearns sayre wyburn mason axenfeld rieger peters cogan chandler holmes crouzon apert goldenhar treacher collins refsum sorsby
+        doyne bietti favre valsalva purtscher eisenmenger takayasu churg strauss wegener reiter whipple crohn crohns kawasaki lambert eaton guillain barre arnold chiari dandy walker fisher bascom palmer hopkins mayo wills moorfields kaiser permanente
+        herick ramsay johns jehovah jehovahs imaging native american walgreens costco cvs walmart epic pharmacy optical clinic hospital center institute tecnis acrysof clareon toric symfony vivity panoptix hydrus istent express tube shunt stent implant lens
         mittendorf bergmeister weiss drance bjerrum watzke allen charles bonnet parinaud duane brown moebius adie argyll robertson ahmed baerveldt molteno xen ozurdex medicare medicaid blue cross""".split())
+
+
+# Family names that are ordinary words as well: behind a first name, or behind Mr. or Mrs., they are a name
+_SURNAMES = frozenset("""johnson brown white young allen turner long foster bell stevens kennedy burns wagner black robertson stone rice ray king green hill wood woods cook baker carter price field fields day may charles cooper ward gray grey hall lane fox
+    reed west banks park parks hunt cross wells little best sharp small short early page marsh bishop knight pope rose lake ford bush moon frost snow winter waters rivers poole mason walker fisher palmer hopkins weber peters collins chandler holmes
+    eaton arnold barre strauss strong power powers mann love street bond case chase coats downs graves horner fuchs weiss leber barnes flowers gold silver""".split())
+_KEYS = str.maketrans("bpfvckgjqxszdtlmnr", "bbvvccccccssddlmnr", "aeiouyhw")
+
+
+def _key(n: str) -> str:
+    """How a name sounds, roughly: its consonants, b like p, c like k and g (Patel, Battle; Cruz, Krus)."""
+    return re.sub(r"(.)\1+", r"\1", n.replace("cr", "kr").replace("ck", "k").replace("ph", "f").replace("ew", "u").translate(_KEYS))
+
+
+_ALIKE = [frozenset(x.split()) for x in ("nguyen huynh win wynn winn wen nwin newin nuyen when gwen", "li lee lea leigh le lie ly", "white whyte wight", "cruz crews cruise krus", "le lay lee ley", "ngo no know go", "xu shoe sue su", "zhao jow chow", "wu woo", "hsu shoe su sue")]
 
 
 def _sounds(a: str, b: str) -> bool:
@@ -109,15 +153,21 @@ def _sounds(a: str, b: str) -> bool:
     a, b = patients.plain(a).replace(" ", ""), patients.plain(b).replace(" ", "")
     if not a or not b:
         return False
-    return a in b or b in a or difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= (0.5 if a[0] == b[0] else 0.6)
+    if a == b or any({a, b} <= g for g in _ALIKE) or len(k := _key(a)) > 1 and k == _key(b):
+        return True
+    if min(len(a), len(b)) < 3:
+        return False
+    return min(len(a), len(b)) > 3 and (a in b or b in a) or difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= (0.5 if a[0] == b[0] else 0.6)
 
 
-def _own(said: list[str], names: list[tuple[str, str]], title: bool) -> bool:
+def _own(said: list[str], names: list[tuple[str, str]], title: bool, others: tuple = ()) -> bool:
     """May this be the patient after all: any word of the name as it is, or was, on the chart, a short form of it, or one that sounds like it. A whole name with another surname is somebody else."""
     said = [w for w in said if len(w) > 1] or said
+    if any(patients._slip(patients.plain(said[-1]), patients.plain(last)) or patients.plain(said[-1]) == patients.plain(last) for _, last in others):
+        return True
     for first, last in names:
         words = [w for w in re.findall(r"[\w'’-]+", f"{first} {last}") if len(w) > 1]
-        firsts, lasts = [w for w in words if w in first.split()] or [first], [last, *last.split()]
+        firsts, lasts = [w for w in words if w in first.split()] or [first], [last, *re.split(r"[\s-]+", last)]
         joined = "".join(said)
         if _sounds(joined, last) or _sounds(joined, first + last) or any(_sounds(s, x) for s in (said if title or len(said) == 1 else said[1:]) for x in lasts):
             return True
@@ -145,14 +195,16 @@ def _age_fits(said: float, real: float) -> bool:
 
 def _birthday(rest: str, today: dt.date) -> tuple[list[dt.date], int | None, str] | None:
     """The days that can be meant, or only a year, and the words of it."""
+    whole, rest = rest, re.sub(r"(?<=\d)(st|nd|rd|th) of(?= [A-Z])", r"\1", rest[:60])       # "5th of May 1981"
+    cut = len(whole[:60]) - len(rest)
     for rx, order in ((patients.ISO, (1, 2, 3)), (patients.US, (3, 1, 2)), (patients.MONTH_FIRST, (3, 1, 2)), (patients.DAY_FIRST, (3, 2, 1)), (_SPACED, (3, 1, 2))):
         m = rx.search(rest[:40])
         if m and not re.search(r"[A-Za-z]{3}", rest[:m.start()].replace("the", "")):
             y, a, b = (m[i] for i in order)
             days = patients._dates(y, a, b, today) + (patients._dates(y, b, a, today) if a.isdecimal() and int(b) <= 12 else [])
-            return (days, None, rest[:m.end()]) if days else None
+            return (days, None, whole[:m.end() + cut]) if days else None
     if m := _IN.match(rest):
-        return [], int(m[1]), rest[:m.end()]
+        return [], int(m[1]), whole[:m.end()]
     return None
 
 
@@ -169,80 +221,139 @@ def _id(kind: str, value: str) -> str:
     return hashlib.sha256(f"wrong chart {kind} {value}".encode()).hexdigest()[:16]
 
 
-def marks(text: str, names: list[tuple[str, str]], dob: dt.date, day: dt.date) -> list[dict]:
-    """What speaks against this chart: [{"id", "kind": name | age | birthday | said, "quote", "at": where its sentence begins, "value"}]. names = (first, last) as they are and were."""
-    flat = _DOT.sub(lambda m: m[1].replace(".", " ") + " ", text.replace("’", "'"))       # the same length: `at` is a place in the text itself
-    spans, out = _sentences(flat), []
+def _short(text: str) -> tuple[str, list[int]]:
+    """The text without its long rows of blanks and dots, and where each of its letters stands in the text itself."""
+    out, at, last = [], [], 0
+    for m in _RUN.finditer(text):
+        out.append(text[last:m.start()])
+        at += range(last, m.start())
+        last = m.end()
+    out.append(text[last:])
+    return "".join(out), [*at, *range(last, len(text) + 1)]
+
+
+def marks(text: str, names: list[tuple[str, str]], dob: dt.date, day: dt.date, others: tuple = ()) -> list[dict]:
+    """What speaks against this chart: [{"id", "kind": name | age | birthday | said, "quote", "at": where its sentence begins, "value"}]. names = (first, last) as they are and were; others = people
+    who are nobody else either (the physician)."""
+    flat, place = _short(text)
+    flat = _DOT.sub(lambda m: m[1].replace(".", " ") + " ", flat.replace("’", "'"))       # the same length
+    spans, out, words = _sentences(flat), {}, 0
     real = (day - dob).days / 365.25
-    known = 0 <= real <= 115
+    known, times = 0 <= real <= 115, {}
     for i, (a, b) in enumerate(spans):
-        s, after = flat[a:b], flat[slice(*spans[i + 1])] if i + 1 < len(spans) else ""
-        before = flat[slice(*spans[i - 1])] if i else ""
-        found = []
+        s, after = flat[a:min(b, a + LONG)], flat[spans[i + 1][0]:min(spans[i + 1][1], spans[i + 1][0] + LONG)] if i + 1 < len(spans) else ""
+        before = " ".join(flat[max(x, y - LONG):y] for x, y in spans[max(0, i - 2):i])
 
         def add(kind, value, start=0, end=len(s), a=a, name=None):          # places inside this sentence; the quote is the text's own
-            found.append({"name": name, "id": _id(kind, value), "kind": kind, "value": value, "quote": " ".join(text[a + start:a + end].split()).strip(" ,;:-–"), "at": a})
-        if (m := _MOVE.match(s)) and (m["title"] or m["name"][0].isupper() and not any(w.lower() in _no_names() for w in m["name"].split())) and not _BESIDE.search(s):
+            if kind == "said":        # a second "Next patient." is another one: a Yes to the first says nothing about it
+                times[value] = n = times.get(value, 0) + 1
+                value += f" {n}" if n > 1 else ""
+            out.setdefault(_id(kind, value), {"name": name, "id": _id(kind, value), "kind": kind, "value": value, "quote": " ".join(text[place[a + start]:place[a + end]].split()).strip(" ,;:-–"), "at": place[a]})
+        if (m := _MOVE.match(s)) and (m["title"] or m["name"][0].isupper() and not any(w.lower() in _no_names() - _SURNAMES for w in m["name"].split())) and not _BESIDE.search(s):
             add("said", patients.plain(s), name=m["name"])
-        elif _ASKED.match(s) or (m := _NOT_THEM.match(s)) and _names_own(m["name"], names) and not _BESIDE.search(s):
+        elif _ASKED.match(s) or (m := _NOT_THEM.match(s)) and _is_own(m["name"], names):
             add("said", patients.plain(s))
-        elif _NEXT.match(s) and len(flat[:a].split()) >= _BEHIND and after:
+        elif _NEXT.match(s) and words >= _BEHIND and after:
             add("said", "next patient")
         else:
-            if (m := _NAMED.match(s) or _COMES.match(s)) and (who := _person(m, after)):
-                if not _own(who, names, bool(m["title"])) and not _BESIDE.search(s) and not _kin_of(after) and not (_TAKEN_BACK.search(s + " " + after) and _names_own(m["rest"] + " " + after, names)):
-                    add("name", " ".join(map(patients.plain, who)), m.start("title") if m["title"] else m.start("name"), m.end("name"))
-            else:
-                m = None
+            m, who = _somebody(s, after, names)
+            if who and _own(who, names, bool(m["title"]), others):
+                who = None
+            if who:
+                end = m.end("name") - (len(m["name"]) - len(" ".join(who)) if m["name"].startswith(" ".join(who)) else 0)
+                add("name", " ".join(map(patients.plain, who)), m.start("title") if m["title"] else m.start("name"), end)
             if known:
-                _look_age(s, m.start("rest") if m else None, before, after, real, add)
-        if known and (m := _BORN.search(s)) and _OF_HER.match(s) and not _BESIDE.search(s) and (said := _birthday(m["rest"], day)) and _other_day(said[0], said[1], dob):
-            again = _BORN.search(after) or _TAKEN_BACK.search(after)
-            if not (again and (more := _birthday(after[again.end():].strip(" ,.:"), day)) and not _other_day(more[0], more[1], dob)):
+                _look_age(s, m.start("rest") if who else None, before, after, real, add)
+        if known and (m := _BORN.search(s)) and (_OF_HER.match(s) or _named_before(s[:m.start()])) and not _BESIDE.search(s) and (said := _birthday(m["rest"], day)) and _other_day(said[0], said[1], dob):
+            again = _BORN.search(after) or _TAKEN_BACK.search(after) or _TAKEN_BACK.search(m["rest"][len(said[2]):])
+            more = _birthday(((after if again.string is after else again.string)[again.end():]).strip(" ,.:"), day) if again else None
+            if not (more and not _other_day(more[0], more[1], dob)) and not (said[0] and all((day - d).days < 366 for d in said[0]) and real > 2 and re.search(r"birthday", s, I)):
                 add("birthday", str(said[1] or said[0][0]), m.start(), m.start("rest") + len(said[2]))
-        out += found
-    return out
+        words += len(flat[a:b].split())
+    return list(out.values())[:20]       # more than anybody reads: once these are answered, the next ones come
 
 
-def _person(m, after: str) -> list[str] | None:
-    """The words of the name that was said, if they surely are one."""
+def _named_before(lead: str) -> bool:
+    """"Patient Maria Garcia, DOB 5/5/1981": the birthday of the one who is named, the patient or not."""
+    m = re.match(rf"^{_FILL}(?i:(?:this is|patient(?: is|'s name is|:)?|(?:the |my |our )?next patient(?: is)?)[\s,:]+)?(?i:{_TITLE}\s+)?(?P<name>{_FULL})\s*[,.:;-]?\s*$", lead)
+    return bool(m) and not any(w.lower() in _no_names() - _SURNAMES for w in m["name"].split())
+
+
+def _somebody(s: str, after: str, names) -> tuple:
+    """(match, the words of the name) of a person this sentence surely presents as a patient of today, else (None, None)."""
+    for rx in (_NAMED, _COMES):
+        if not (m := rx.match(s)):
+            continue
+        who = _person(m)
+        if not who:
+            continue
+        g, rest, title = m.groupdict(), m["rest"], (m["title"] or "").strip().lower()
+        about = _WITH_KIN.sub(" ", rest)
+        other = r"\b(?:his|him|he)\b" if title in ("mrs", "ms", "miss", "missus") else r"\b(?:her|hers|she)\b" if title in ("mr", "mister") else r"(?!)"
+        if _KIN_RX.search(about) or _NOT_THIS.search(about) or re.search(other, rest, I) or _names_own(rest + " " + after, names) or _kin_of(after):
+            return None, None
+        bare = re.match(r"\W*$", rest)
+        if g.get("sure") and (title and who[0][0].isupper() or len(who) > 1 and re.search(r"next (?:patient|one)|new patient|name|patient$", g["sure"], I)) or _WHO.match(rest) or _COMES_FOR.match(rest) or (title or len(who) > 1) and re.match(_AT_VISIT + _VISIT, rest, I):
+            return m, who
+        if bare and (title or len(who) > 1) and _THEN.match(after) and not _KIN_RX.search(_WITH_KIN.sub(" ", after)) and not _NOT_THIS.search(after) and not re.search(other, after, I):
+            return m, who
+    return None, None
+
+
+_KIN_RX = re.compile(_KIN, I)
+
+
+def _person(m) -> list[str] | None:
+    """The words of the name that was said, if they surely are one. A word behind it that is none ("Mrs. Garcia Vision 20/40") is not part of it."""
     words, title, rest = m["name"].split(), bool(m["title"]), m["rest"]
     if re.match(r"['’]s?\b(?!\s+(?:here|back|in|a|an|\d))", rest) or re.search(r"['’]s?$", m["name"]):      # Mr. Miller's daughter
         return None
+    is_word = lambda w: w.lower() in _no_names() and w.lower() not in _SURNAMES      # noqa: E731
+    while len(words) > 1 and is_word(words[-1]):
+        words.pop()
     if title:
-        return None if words[0].lower() in _no_names() and not words[0][0].isupper() or words[0].lower() in ("patient", "right", "left") else words
-    if len(words) < 2 or own_words._drugs(m["name"]) or any(w.lower() in _no_names() for w in words) or any(w.isupper() and len(w) > 1 for w in words):
+        w = words[0].lower()
+        return None if len(w) < 2 or is_word(w) and not words[0][0].isupper() or w in ("patient", "right", "left") else words
+    if len(words) < 2 or own_words._drugs(" ".join(words)) or words[0].lower() in _no_names() or any(map(is_word, words)) or any(w.isupper() and len(w) > 1 for w in words):
         return None
-    lead = m.groupdict().get("lead")
-    sure = lead and re.search(r"name", lead, I) or re.match(rf"\s*,?\s*(?:{_HERE}|(?:a |an |who is |she is |he is )?{_LOOKS}{_AGE}|(?:for|with) (?:her|his|a|an|the)\b|\d{{1,2}}\b)", rest, I) \
-        or lead and re.match(r"\W*$", rest) and (re.search(r"next|new|up|on to", lead, I) or re.match(rf"{_FILL}(?:(?:he|she|the patient) {_IS}\s+)(?:a |an )?{_LOOKS}{_AGE}", after, I)
-                                                    or re.match(rf"{_FILL}(?:he|she|the patient) is \d{{1,2}}\W*$", after, I))
-    return words if sure else None
+    return words
 
 
 def _kin_of(after: str) -> bool:
     """"This is Mrs. Garcia. She is his daughter." """
-    return bool(re.match(rf"{_FILL}(?:he|she|they)(?:\s+is|'s|\s+are)\s+(?:(?:his|her|the|a|an|their|our|my|patient's|the patient's)\s+)+(?:\w+\s+)?{_KIN}|{_FILL}(?:his|her|the patient's) {_KIN}", after, I))
+    return bool(re.match(rf"{_FILL}(?:he|she|they|this)(?:\s+is|'s|\s+are)\s+(?:(?:his|her|the|a|an|their|our|my|patient's|the patient's|[A-Z]\w+'s)\s+)+(?:\w+\s+)?{_KIN}|{_FILL}(?:his|her|the patient's) {_KIN}", after, I))
 
 
 def _names_own(text: str, names) -> bool:
-    return any(len(w) > 1 and re.search(rf"\b{re.escape(w)}\b", text, I) for pair in names for n in pair for w in n.split())
+    """A word of the patient's name, written as a name."""
+    return any(len(w) > 1 and re.search(rf"\b{re.escape(w)}\b", text) for pair in names for n in pair for w in n.split() if w[:1].isupper())
+
+
+def _is_own(name: str, names) -> bool:
+    """Exactly this patient's name: "This is not Otto.", and not "This is not Miller Fisher syndrome"."""
+    said = patients.plain(name)
+    return any(said in (patients.plain(first), patients.plain(last), patients.plain(f"{first} {last}")) for first, last in names)
 
 
 def _look_age(s: str, behind: int | None, before: str, after: str, real: float, add) -> None:
     behind_name, shift = (s[behind:], behind) if behind is not None else (None, 0)
     if behind_name is not None:
-        m = re.match(rf"^\s*,?\s*(?:(?:is|'s|’s|who is|who's|she is|he is)\s+)?(?:(?:a|an|our)\s+)?{_LOOKS}{_AGE}(?P<rest>.*)$", behind_name, I | re.S) or re.match(r"^\s*,\s*(?P<n>\d{1,2})(?=\s*(?:,|\.|$))(?P<rest>.*)$", behind_name, re.S)
+        m = re.match(rf"^{_AGE_BEHIND}(?P<rest>.*)$", behind_name, I | re.S) or re.match(r"^\s*,\s*(?P<n>\d{1,2})(?=\s*(?:,|\.|$))(?P<rest>.*)$", behind_name, re.S)
         plain = True
     else:
-        m = _OLD.match(s) or _SHORT.match(s)
-        plain = bool(m) and (bool(m.groupdict().get("sex")) or bool(re.match(rf"{_FILL}{_SUBJECT}", s, I)) and bool(re.match(rf"\s*(?:$|[.,;]|and\b|with\b|who\b|here\b|today\b|now\b|{_LOOKS}{_PERSON}\b)", m["rest"], I))
-                             or bool(re.match(rf"\s*,?\s*{_LOOKS}{_PERSON}\b(?!['’]s)", m["rest"], I)))
+        m = _OLD.match(s) or _SHORT.match(s) or _JUST.match(s)
+        person = re.match(rf"\s*,?\s*{_LOOKS}{_PERSON}\b(?!['’]s)", m["rest"], I) if m else None
+        plain = bool(m) and (m.re is not _OLD or not person and bool(re.match(r"\s*(?:,\s*)?(?:with|here|presents|presenting|complaining|who (?:has|is here|presents)|has)\b", m["rest"], I)) or bool(person and _GOES_ON.match(m["rest"][person.end():]))
+                             or not person and bool(re.match(rf"{_FILL}{_SUBJECT}", s, I)) and bool(re.match(r"\s*(?:$|[.,;]|and\b|with\b|who\b|here\b|today\b|now\b)", m["rest"], I)))
     if not m or not plain or m.groupdict().get("year") and not m["old"]:       # "She is 6 years out from surgery"
         return
-    if re.match(r"\s*(?:when|at the time|in (?:19|20)\d\d)\b", m["rest"], I) or _BESIDE.search(s if behind_name is None else behind_name.split(",")[0]) and not re.search(rf"^\s*,?\s*{_LOOKS}{_PERSON}\b[^.]*$", m["rest"], I):
+    if _NOT_NOW.search(m["rest"]) or re.search(r"\b(?:graft\w*|tissue|donor|cadaver\w*|eye bank|cell count|records?|outside note|note reads|exposure|report(?:s|ed)?|read)\b", before + " " + s[:m.start("n")] if behind_name is None else before, I):
         return
-    if behind_name is None and (re.search(_KIN, s[:m.start("n")], I) or re.search(_KIN, before, I)):      # "Her son came along. He is 45 years old."
+    if behind_name is None and re.match(rf"{_FILL}(?:he|she)\b", s, I) and _NOT_THIS.search(before):      # "Ana Ruiz is here interpreting. She is 30 years old."
+        return
+    if re.search(r"(?:\d|\b(?:" + "|".join(_TENS) + r"))[.,]?$", before.strip(), I):      # "He is a 70. 5 year old male": the engine cut the number
+        return
+    if behind_name is None and (_KIN_RX.search(s[:m.start("n")]) or _KIN_RX.search(before)):      # "Her son came along. He is 45 years old."
         return
     said = _age(m) if m.groupdict().get("month") is not None or m.groupdict().get("week") is not None or m.groupdict().get("day") is not None else float(_number(m["n"]))
     if said is None or said > 110 or _age_fits(said, real) or said < 14 and _GROWN.match(re.sub(rf"^\s*,?\s*{_LOOKS}", "", m["rest"], flags=I)):       # "70, 5 year old man"
@@ -270,6 +381,7 @@ class Move(BaseModel):
     start: int = Field(0, ge=0)                  # what goes: from here to the end. 0 = all of it
     to: UUID
     expected_revision: int = Field(0, ge=0)      # of the words kept for this visit, as in spoken_words.py
+    draft_version: int | None = Field(None, ge=0)      # the note that stood on that screen, 0 = none: one that was made in another window since is not moved unseen
 
 
 def _names(e) -> list[tuple[str, str]]:
@@ -281,17 +393,43 @@ def _against(conn, e, user, text: str) -> list[dict]:
     """The marks nobody has answered yet. The physician's own name is never another patient's."""
     me = (conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone() or {}).get("full_name") or ""
     me = [w for w in me.split() if patients.plain(w).strip(".") not in patients.TITLES | {"dr", "md", "do", "od"}]
-    names = _names(e) + ([(" ".join(me[:-1]), me[-1])] if len(me) > 1 else [])
-    found = marks(text, names, e["dob"], e["date_of_service"])
+    found = marks(text, _names(e), e["dob"], e["date_of_service"], ((" ".join(me[:-1]), me[-1]),) if len(me) > 1 else ())
+    found = moved_away(conn, e["encounter_id"], text) + found
     seen = {r["item"] for r in conn.execute("SELECT item FROM assistant_kept WHERE encounter_id = %s AND kind = 'seen' AND item = ANY(%s)", (e["encounter_id"], [m["id"] for m in found])).fetchall()} if found else set()
     return [m for m in found if m["id"] not in seen]
 
 
-def before_a_note(conn, e, user, text: str, asked: list[str] | None) -> None:
+def _tokens(text: str) -> list[str]:
+    return [w for w in (patients.plain(x) for x in text.split()) if w]
+
+
+def moved_away(conn, encounter_id, text: str) -> list[dict]:
+    """The marks for words that were moved from here to another patient's visit and stand here again: from a second window, or from a note that was being made meanwhile.
+    All of them, or most of them; a few words alone are nobody's own ("Macula flat."), unless nothing else stands there."""
+    out, here = [], None
+    for w in spoken_words.away(conn, encounter_id):
+        here, went = here or [(patients.plain(text[a:b]), a) for a, b in _sentences(text)], _tokens(w["words"])
+        parts = [patients.plain(w["words"][a:b]) for a, b in _sentences(w["words"])]
+        mine = {p for p, _ in here}
+        same = [p for p in parts if p in mine]
+        if not went or len(went) < 8 and _tokens(text) != went or not (sum(len(p) for p in same) >= .6 * sum(map(len, parts)) or f" {' '.join(went)} " in f" {' '.join(_tokens(text))} " or " ".join(went).startswith(" ".join(_tokens(text)))):
+            continue
+        at = next((a for p, a in here if p in same), 0)
+        out.append({"id": _id("moved", " ".join(went)), "kind": "moved", "quote": " ".join(w["words"].split()[:8]), "at": at, "value": w["to"], "name": None})
+    if not out:
+        return out
+    seen = {r["item"] for r in conn.execute("SELECT item FROM assistant_kept WHERE encounter_id = %s AND kind = 'seen' AND item = ANY(%s)", (encounter_id, [m["id"] for m in out])).fetchall()}
+    return [m for m in out if m["id"] not in seen]
+
+
+def before_a_note(conn, e, user, text: str, asked: list[str] | None, again: bool = False) -> None:
     """No note is made, and nothing leaves the clinic, while the words speak of somebody else and the physician has not said that the chart is right.
-    asked = the marks they answered with "Yes". None: a screen that cannot ask (the old visit screen) goes on as before."""
-    if asked is not None and (left := [m for m in _against(conn, e, user, text) if m["id"] not in asked]):
-        raise pd._err(409, "wrong_chart", "Is this the right chart? No note was made: the dictation speaks of somebody else.", marks=[_out(m) for m in left])
+    asked = the marks they answered with "Yes". None: a screen that cannot ask (the old visit screen) goes on as before, except with words that were moved away.
+    again: the visit is locked now and the note is made; were its words moved to another visit while it was being made?"""
+    marks_ = moved_away(conn, e["encounter_id"], text) if again or asked is None else _against(conn, e, user, text)
+    if left := [m for m in marks_ if m["id"] not in (asked or ())]:
+        why = "these words were moved to another patient's visit" if all(m["kind"] == "moved" for m in left) else "the dictation speaks of somebody else"
+        raise pd._err(409, "wrong_chart", f"Is this the right chart? No note was made: {why}.", marks=[_out(m) for m in left])
 
 
 def _out(m: dict) -> dict:
@@ -333,7 +471,7 @@ def where_to(encounter_id: UUID, body: Where, user=Depends(auth.require_role("pr
         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) WHERE e.provider_id = %s AND e.encounter_id <> %s AND e.patient_id <> %s AND e.status <> 'cancelled' "
         "AND e.date_of_service IN (current_date, %s) ORDER BY e.created_at", (user["sub"], encounter_id, e["patient_id"], e["date_of_service"])).fetchall()
     names = _names(e)
-    found = marks(body.text, names, e["dob"], e["date_of_service"])
+    found = moved_away(conn, encounter_id, body.text) + marks(body.text, names, e["dob"], e["date_of_service"])
     asked = " ".join(w for w in body.named.replace(".", " ").split() if patients.plain(w) not in patients.TITLES)
     meant = ([{"kind": "said", "name": asked}] if asked else []) + found
     out = [{**{k: r[k] for k in ("encounter_id", "patient_id", "first_name", "last_name", "dob", "chief_complaint", "note_started", "recorded")}, "age": years(r["dob"], e["date_of_service"]),
@@ -343,11 +481,12 @@ def where_to(encounter_id: UUID, body: Where, user=Depends(auth.require_role("pr
     audit.read(conn, "encounters", out, "encounter_id")
     recorded = conn.execute("SELECT 1 FROM ambient_sessions WHERE encounter_id = %s", (encounter_id,)).fetchone()
     who = body.named.strip() if asked else next((m["quote"] if m["kind"] == "name" else m["name"] for m in found if m["kind"] == "name" or m["name"]), None)
-    return {"visits": out, "missing": None if any(v["named"] for v in out) else who, "marks": [_out(m) for m in found], "note": bool(pd._latest_ai(conn, encounter_id)), "recorded": bool(recorded), "entered": _entered(conn, e, user)}
+    return {"visits": out, "missing": None if any(v["named"] for v in out) else who, "marks": [_out(m) for m in found], "note": bool(pd._latest_ai(conn, encounter_id)), "recorded": bool(recorded), "entered": _entered(conn, e, user),
+            "pressed": _pressed(conn, encounter_id, body.text)}
 
 
 def _entered(conn, e, user) -> list[dict]:
-    """Rows of this chart that this physician made since the visit was opened and that still count: {"kind", "id", "text"}."""
+    """What this physician did on this chart since the visit was opened and still counts: {"kind", "id", "text"}. The kinds "read", "asked", "off", "target" have no button here: they are undone where they were done."""
     mine = {(r["table_name"], r["record_id"]) for r in conn.execute(
         "SELECT table_name, record_id FROM audit_logs WHERE user_id = %s AND action = 'CREATE' AND \"timestamp\" >= %s AND table_name IN ('allergies', 'problems', 'medications')",
         (user["sub"], e["created_at"])).fetchall()}
@@ -355,24 +494,48 @@ def _entered(conn, e, user) -> list[dict]:
     for table, key, name in (("allergies", "allergy_id", "substance"), ("problems", "problem_id", "description"), ("medications", "med_id", "name")):
         out += [{"kind": table, "id": r[key], "text": r[name]} for r in lists[table] if (table, str(r[key])) in mine]
     since = {"p": pid, "u": user["sub"], "t": e["created_at"], "e": e["encounter_id"]}
-    for kind, sql in (("next-time", "SELECT next_id AS id, words AS text FROM next_time_notes WHERE patient_id = %(p)s AND written_by = %(u)s AND encounter_id = %(e)s AND ended_at IS NULL ORDER BY written_at"),
-                      ("treatments", "SELECT treatment_id AS id, concat_ws(' ', name, drug, eye) AS text FROM treatments WHERE patient_id = %(p)s AND recorded_by = %(u)s AND recorded_at >= %(t)s AND removed_at IS NULL ORDER BY recorded_at"),
-                      ("target", "SELECT DISTINCT ON (eye) target_id AS id, 'target pressure ' || eye || ' ' || coalesce(mmhg::text, 'taken away') AS text FROM iop_targets WHERE patient_id = %(p)s AND set_by = %(u)s AND set_at >= %(t)s ORDER BY eye, set_at DESC")):
+    for kind, table, sql in (("next-time", "next_time_notes", "SELECT next_id AS id, words AS text FROM next_time_notes WHERE patient_id = %(p)s AND written_by = %(u)s AND encounter_id = %(e)s AND ended_at IS NULL ORDER BY written_at"),
+                             ("treatments", "treatments", "SELECT treatment_id AS id, concat_ws(' ', name, drug, eye) AS text FROM treatments WHERE patient_id = %(p)s AND recorded_by = %(u)s AND recorded_at >= %(t)s AND removed_at IS NULL ORDER BY recorded_at"),
+                             ("target", "iop_targets", "SELECT DISTINCT ON (eye) target_id AS id, 'target pressure ' || eye || ' ' || coalesce(mmhg::text, 'taken away') AS text FROM iop_targets WHERE patient_id = %(p)s AND set_by = %(u)s AND set_at >= %(t)s ORDER BY eye, set_at DESC"),
+                             ("read", "imaging_reads", "SELECT r.read_id AS id, 'what you read on a scan: ' || left(coalesce(r.interpretation, r.reason), 80) AS text FROM imaging_reads r JOIN imaging_studies s USING (study_id, clinic_id) WHERE s.patient_id = %(p)s AND r.reviewed_by = %(u)s AND r.recorded_at >= %(t)s ORDER BY r.recorded_at"),
+                             ("asked", "chart_reviews", "SELECT DISTINCT ON (list) review_id AS id, list || ' gone through with the patient' AS text FROM chart_reviews WHERE patient_id = %(p)s AND reviewed_by = %(u)s AND reviewed_at >= %(t)s ORDER BY list, reviewed_at DESC"),
+                             ("off", "medications", "SELECT med_id AS id, name || ' stopped' AS text FROM medications WHERE patient_id = %(p)s AND stopped_by = %(u)s AND stopped_at >= %(t)s ORDER BY stopped_at"),
+                             ("off", "allergies", "SELECT allergy_id AS id, 'allergy to ' || substance || ' taken off' AS text FROM allergies WHERE patient_id = %(p)s AND removed_by = %(u)s AND removed_at >= %(t)s ORDER BY removed_at"),
+                             ("off", "problems", "SELECT problem_id AS id, description || ' ended' AS text FROM problems WHERE patient_id = %(p)s AND ended_by = %(u)s AND ended_at >= %(t)s ORDER BY ended_at")):
         rows = conn.execute(sql, since).fetchall()
-        audit.read(conn, {"next-time": "next_time_notes", "treatments": "treatments", "target": "iop_targets"}[kind], rows, "id")
+        audit.read(conn, table, rows, "id")
         out += [{"kind": kind, **r} for r in rows]
-    return out
+    return out + [{"kind": "reminder", "id": r["item"], "text": r["text"]} for r in assistant_kept.reminders(conn, e["encounter_id"])]
 
 
-def _made_of(transcript: str, text: str, moved: str, rest: str) -> bool:
-    """Was this draft made of words that go? One made of exactly what stays is still this patient's note."""
+def _blocks(a: list[str], b: list[str], least: int = 4) -> list:
+    """Rows of at least `least` words that stand in both."""
+    return [m for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks() if m.size >= least]
+
+
+def _made_of(transcript: str, moved: str, rest: str) -> bool:
+    """Was this draft made of words that go? One made of what stays is still this patient's note, also when a word of it was corrected since. When unsure it goes: what stays is kept as words."""
     if spoken_words._in(transcript, rest):
         return False
-    if spoken_words._in(transcript, text):
-        return True
-    said = {patients.plain(moved[a:b]).strip(" .") for a, b in _sentences(moved)}      # the text was changed since: does most of it stand in what goes?
-    parts = [patients.plain(transcript[a:b]).strip(" .") for a, b in _sentences(transcript)]
-    return sum(p in said for p in parts) * 2 >= max(1, len(parts))
+    said, stays, goes = _tokens(transcript), _tokens(rest), _tokens(moved)
+    for n in range(min(len(said), len(goes)), 0, -1):              # it reaches into what goes: "... return in 1 year. Next patient. This is"
+        if said[-n:] == goes[:n] and (n > 1 or said[:-n] == stays):
+            return True
+    left = [True] * len(said)
+    for m in _blocks(said, stays, 3):
+        left[m.a:m.a + m.size] = [False] * m.size
+    alone = [w if k else f"\0{i}" for i, (w, k) in enumerate(zip(said, left, strict=True))]      # the words of it that stay are no evidence, however alike two eyes' exams sound
+    in_moved = [m.size for m in _blocks(alone, goes, min(4, max(1, sum(left))))]
+    return bool(in_moved) and (max(in_moved) >= 12 or sum(in_moved) * 2 >= sum(left))
+
+
+def _pressed(conn, encounter_id, text: str, versions: list[int] | None = None) -> list[str]:
+    """Sentences told to the assistant for the note here ("He is allergic to sulfa.", "Order an OCT both eyes."): they stand in no dictation, so they would be lost with the note. versions: of these drafts only."""
+    ai, row = pd._latest_ai(conn, encounter_id), pd._latest_rev(conn, encounter_id)
+    if not ai or versions is not None and ai["version"] not in versions:
+        return []
+    told = told_mod.of(ai["content"].get("told"), pd.DraftContent(**row["content"]) if row and row["source_draft_version"] == ai["version"] else None)
+    return [t for t in told if not told_mod.own_row(t) and not t.startswith("{") and spoken_words._flat(t) not in spoken_words._flat(text)]
 
 
 @app.post("/encounters/{encounter_id}/move")
@@ -395,21 +558,49 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
     rest, gone = body.text[:body.start].strip(), body.text[body.start:].strip()
     if not gone:
         raise pd._err(422, "nothing_to_move", "There are no words to move.")
+    if body.draft_version is not None and body.draft_version != ((pd._latest_ai(conn, encounter_id) or {}).get("version") or 0):
+        raise pd._err(409, "newer_note", "Another note was made for this visit in another window. Nothing was moved: open the visit again and look at it first.")
     there, note = spoken_words.stored(conn, body.to), pd._latest_ai(conn, body.to)
     before, version = (there["words"], there["draft_version"]) if there["words"] else (note["transcript"], note["version"]) if note else ("", 0)
-    words = f"{before.rstrip()}\n{gone}" if before.strip() else gone
+    drafts = conn.execute("SELECT version, transcript FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version", (encounter_id,)).fetchall()
+    theirs = [d["version"] for d in drafts if _made_of(d["transcript"] or "", gone, rest)]
+    left = max((d["version"] for d in drafts if d["version"] not in theirs), default=0)
+    pressed = _pressed(conn, encounter_id, body.text, theirs)
+    if not rest:
+        gone = "\n".join([gone, *pressed])
+    elif pressed:                                          # whose they were nobody knows: they stay where they were told, and stand in the box
+        rest = "\n".join([rest, *pressed])
+    new = _not_there(gone, before, [w["words"] for w in spoken_words.away(conn, encounter_id) if w["to"] == str(body.to)])
+    words = "\n".join(x for x in (before.rstrip(), new) if x)
     if len(words) > 100000:
         raise pd._err(422, "too_long", "Too many words stand at that visit already. Nothing was moved.")
-    drafts = conn.execute("SELECT version, transcript FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version", (encounter_id,)).fetchall()
-    theirs = [d["version"] for d in drafts if _made_of(d["transcript"] or "", body.text, gone, rest)]
-    left = max((d["version"] for d in drafts if d["version"] not in theirs), default=0)
     if theirs:
         conn.execute("SELECT draft_moved(%s, %s, %s)", (encounter_id, body.to, theirs))
-    spoken_words.put(conn, body.to, words, version)
+    if new or there["words"]:
+        spoken_words.put(conn, body.to, words, version)
     held = left and any(d["version"] == left and spoken_words._flat(d["transcript"]) == spoken_words._flat(rest) for d in drafts)
     spoken_words.put(conn, encounter_id, "" if held else rest, left)
+    spoken_words.put_away(conn, encounter_id, [*(w for w in spoken_words.away(conn, encounter_id) if w["words"] != gone), {"words": gone, "to": str(body.to)}][-5:])
+    if back := spoken_words.away(conn, body.to):           # moved back to where they came from: they belong here after all
+        held_ = " ".join(_tokens(gone))
+        spoken_words.put_away(conn, body.to, [w for w in back if " ".join(_tokens(w["words"])) not in held_ and held_ not in " ".join(_tokens(w["words"]))])
     # "Wrong chart." is over once the words are where they belong. A name or an age that does not fit there either is asked about there again
-    for m in marks(gone, _names(to), to["dob"], to["date_of_service"]):
-        if m["kind"] == "said":
+    for m in marks(words, _names(to), to["dob"], to["date_of_service"]):
+        if m["kind"] == "said" and m["at"] >= len(words) - len(new):
             conn.execute("INSERT INTO assistant_kept (encounter_id, item, kind) VALUES (%s, %s, 'seen') ON CONFLICT DO NOTHING", (body.to, m["id"]))
     return {"to": body.to, "words": rest, "revision": spoken_words.stored(conn, encounter_id)["revision"], "note_gone": bool(theirs), "draft_version": left}
+
+
+def _not_there(gone: str, before: str, earlier: list[str]) -> str:
+    """What of these words does not stand at that visit yet: a second window that still showed them moves nothing twice."""
+    there = f" {' '.join(_tokens(before))} "
+    if f" {' '.join(_tokens(gone))} " in there:
+        return ""
+    for w in sorted(map(_tokens, earlier), key=len, reverse=True):
+        if w and _tokens(gone)[:len(w)] == w and f" {' '.join(w)} " in there:
+            seen = 0
+            for m in re.finditer(r"\S+", gone):
+                seen += bool(patients.plain(m[0]))
+                if seen == len(w):
+                    return gone[m.end():].strip()
+    return gone

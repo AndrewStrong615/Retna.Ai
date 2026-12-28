@@ -49,7 +49,8 @@ async function apiLogin(seeded) {
   const desk = await apiLogin('frontdesk@demo.example'), prov = await apiLogin('provider@demo.example'), PROV = own('provider@demo.example'), tag = crypto.randomBytes(3).toString('hex').replace(/\d/g, (d) => 'ghijklmnop'[d]);
   const visit = async (first, last, dob) => { const p = await api('/patients?confirm_new=true', { token: desk, body: { first_name: first, last_name: last, dob } }); return { p: p.patient_id, e: (await api('/encounters', { token: prov, body: { patient_id: p.patient_id } })).encounter_id, last }; };
   const kept = (v) => api(`/encounters/${v.e}/spoken-words`, { token: prov }), chart = (v) => api(`/encounters/${v.e}`, { token: prov }), notes = (v) => psql(`SELECT kind FROM notes WHERE encounter_id = '${v.e}' ORDER BY version`);
-  const G = 'Garcia' + tag, SAID = `This is Mrs. ${G}, a 45 year old woman with keratoconus, here for her contact lens check. Cornea OD inferior thinning, OS clear. Assessment: keratoconus right eye. Plan: rigid lens fitting, return in 3 months.`;
+  // a tail of its own: two names with the same tail may be one name heard wrong, and then nothing is asked
+  const G = 'Garcia' + tag.replace(/./g, (c) => 'qrstuvwxyz'[c.charCodeAt(0) % 10]), SAID = `This is Mrs. ${G}, a 45 year old woman with keratoconus, here for her contact lens check. Cornea OD inferior thinning, OS clear. Assessment: keratoconus right eye. Plan: rigid lens fitting, return in 3 months.`;
   const OWN = 'Lens OU clear. Macula OU flat. Assessment: dry eye both eyes. Plan: artificial tears four times a day both eyes, return in 6 months.';
   const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] }), ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, permissions: ['microphone'], timezoneId: 'UTC' }); await ctx.addInitScript(EARS);
   const page = await ctx.newPage(), errs = [], asked = []; page.setDefaultTimeout(15000); page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => { asked.push(d.message()); return d.accept(); });
@@ -92,9 +93,18 @@ async function apiLogin(seeded) {
   await open(ann); await page.waitForTimeout(800); await shot('6_again'); check(await box.inputValue() === '' && (await t('structure').count()) === 0 && !(await page.locator('body').innerText()).includes('inferior thinning'), 'opened again, the first visit has no words and no note');
 
   // 4. words of this patient first, somebody else's behind them: the doctor says which go
-  const carl = await visit('Carl', 'Dorn' + tag, '1948-06-06'); await open(carl); await box.fill(OWN + ' ' + SAID); await card.waitFor(); await t('chart-move').click(); await t('chart-from').waitFor();
+  const carl = await visit('Carl', 'Dorn' + tag, '1948-06-06'); await open(carl); const LATER = SAID.replace('inferior thinning', 'inferior steepening'); await box.fill(OWN + ' ' + LATER); await card.waitFor(); await t('chart-move').click(); await t('chart-from').waitFor();
   check(await row(maria).isDisabled(), 'which words go is asked first'); await shot('5_which_words'); await t('chart-from').click(); await row(maria).click(); await at(maria);
-  check((await kept(carl)).words === OWN && (await kept(maria)).words.endsWith(SAID), 'only the words from there on go, the others stay');
+  check((await kept(carl)).words === OWN && (await kept(maria)).words.endsWith(LATER), 'only the words from there on go, the others stay');
+
+  // ... also when nobody is named: "Next patient." is enough, and words behind it are not taken along unseen
+  const cora = await visit('Cora', 'Dahl' + tag, '1949-06-06'); await open(cora); await box.fill(OWN + ' Next patient. Discs OU cup to disc 0.8. Assessment: glaucoma both eyes.'); await card.waitFor(); await t('chart-move').click(); await t('chart-from').waitFor();
+  check((await t('chart-from').innerText()).includes('Next patient') && await row(nora).isDisabled(), '"Next patient." in the middle: which words go is asked');
+  const two = await ctx.newPage(); await two.goto(`${WEB}/visit?id=${cora.e}`); await two.getByTestId('dictation').waitFor(); await two.waitForFunction(() => document.querySelector('#tx')?.value.includes('cup to disc'));      // the same visit in a second window
+  await t('chart-from').click(); await row(nora).click(); await at(nora); check((await kept(cora)).words === OWN, 'and the first patient’s stay');
+  await two.locator('#tx').press('Control+End'); await two.keyboard.type(' Lids normal.'); await two.waitForTimeout(4000);
+  check((await kept(cora)).words === OWN && (await two.getByTestId('wrong-chart').innerText()).includes('moved from here to another visit'), 'a second window that still shows them does not bring them back: it asks');
+  await two.close();
 
   // 5. the answer gets lost: nothing is saved here meanwhile, and the words end up in exactly one chart
   const dora = await visit('Dora', 'Eck' + tag, '1955-05-05'); await open(dora); await box.fill('This is the wrong chart. Lens OD clear.'); await card.waitFor(); await t('chart-move').click(); await row(nora).waitFor();

@@ -6,13 +6,17 @@ import json
 import os
 import random
 import re
+import threading
+import time
 import uuid
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 
-from app import scribe, spoken_words, wrong_chart
-from tests.test_ambient_ehr import KEY, second_provider, start
+from app import main, scribe, spoken_words, wrong_chart
+from tests.review_util import sign_confirming
+from tests.test_ambient_ehr import KEY, ROUTINE, act, feed, finalize, second_provider, start
 from tests.test_integrity import h, owner_rows  # noqa: F401
 from tests.test_physician_draft_races import parallel
 from tests.test_physician_drafts import save
@@ -372,3 +376,241 @@ def test_any_order_of_steps_loses_no_word(env, h, seed):
         want = [s for s, x in home.items() if x == e]
         assert sorted(re.findall(r"Remark \d+ noted\.", box[e])) == sorted(want), (seed, e, box[e], want)
         assert not set(re.findall(r"Remark \d+ noted\.", draft(c, h, e))) - set(want)
+
+
+def test_the_sentences_a_reviewer_wrote_to_break_it():
+    """A wrong alarm is worse than a missed one: the first number may only fall, the second only rise."""
+    j, wrong, noticed = json.load(open(os.path.join(HERE, "wrong_chart_review.json"))), [], 0
+    day = dt.date.fromisoformat(j["day"])
+    for chart, said_ in j["charts"].items():
+        first, last, dob = chart.split("|")
+        ask = lambda t: wrong_chart.marks(t, [(first, last)], dt.date.fromisoformat(dob), day, (("Demo", "Provider"),))      # noqa: E731, B023
+        wrong += [t for t in said_["silent"] if ask(t)]
+        noticed += sum(bool(ask(t)) for t in said_["asked"])
+    assert len(wrong) <= 1 and noticed >= 240, (wrong, noticed)
+
+
+def test_long_and_odd_texts_are_quick():
+    for t in (" " * 4000 + "x", ". " * 3000, "This is Mrs. " + "Garcia " * 3000, "Mrs. Garcia is here " + "today " * 80 + "for", "a 45 year old " * 3000, "Next patient. Macula flat. " * 1000, "This is A' " * 2000):
+        start = time.monotonic()
+        assert len(said(t)) <= 20 and time.monotonic() - start < 1, t[:30]
+
+
+GLAUCOMA = "Discs OU cup to disc 0.8. Assessment: glaucoma OU. Plan: return in 6 months."      # nobody is named: only the move itself says whose it is
+EXAM = ("Vision 20/30 right eye. Vision 20/40 left eye. Pressure 15 both eyes. Lids normal both eyes. Cornea clear both eyes. Lens OS 2+ NS. Macula flat both eyes. Vessels normal both eyes. "
+        "Assessment: cataract OS. Plan: return in 1 year.")
+NOTE = ("draft_version", "findings", "billing", "orders", "medications", "follow_up")
+
+
+def pair(c, h):
+    return visit(c, h)[0], visit(c, h, "Maria", "Garcia", "1981-05-05")[0]
+
+
+def whose(c, h, eid, text):
+    return c.post(f"/encounters/{eid}/whose", headers=h["provider"], json={"text": text}).json()["marks"]
+
+
+def where(c, h, eid, text):
+    return c.post(f"/encounters/{eid}/move-words", headers=h["provider"], json={"text": text}).json()
+
+
+@pytest.mark.parametrize("how", ["process", "add-words"])
+def test_moved_while_a_note_was_being_made(env, h, monkeypatch, how):
+    """The note maker takes seconds: what was moved away meanwhile must not come back with its answer."""
+    c, real, at_work, go_on, out = env["client"], scribe.structure, threading.Event(), threading.Event(), {}
+    a, b = pair(c, h)
+    text = GLAUCOMA
+    if how == "add-words":
+        n = note(c, h, a, OTTO, []).json()
+        assert save(c, h, a, n).status_code == 200
+        text = f"{OTTO} {GLAUCOMA}"
+    rev = keep(c, h, a, text)
+
+    def slow(*x, **k):
+        at_work.set()
+        go_on.wait(20)
+        return real(*x, **k)
+    monkeypatch.setattr(scribe, "structure", slow)
+
+    def make():
+        with TestClient(main.app) as tc:
+            out["r"] = note(tc, h, a, text, []) if how == "process" else tc.post(f"/encounters/{a}/add-words", headers=h["provider"], json={"transcript": text, "draft_version": 1, "working_revision": 1, "chart_ok": []})
+    t = threading.Thread(target=make)
+    t.start()
+    assert at_work.wait(15)
+    moved = go(c, h, a, b, text, text.index("Discs"), rev=rev)
+    go_on.set()
+    t.join()
+    assert moved.status_code == 200 and out["r"].status_code == 409, out["r"].text
+    assert "cup to disc" not in json.dumps(c.get(f"/encounters/{a}", headers=h["provider"]).json()) and kept(c, h, b)["words"] == GLAUCOMA
+    # with "Yes, this is Otto" they are his again, and only then
+    marks = whose(c, h, a, text)
+    assert [m["kind"] for m in marks] == ["moved"]
+    monkeypatch.undo()
+    assert note(c, h, a, text, [marks[0]["id"]]).status_code == 200
+
+
+def test_a_second_window_does_not_bring_them_back(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    rev = keep(c, h, a, GLAUCOMA)
+    assert go(c, h, a, b, GLAUCOMA, rev=rev).status_code == 200
+    put = lambda words, r: c.put(f"/encounters/{a}/spoken-words", headers=h["provider"], json={"words": words, "expected_revision": r, "draft_version": 0})      # noqa: E731
+    now = kept(c, h, a)["revision"]
+    for words in (GLAUCOMA, GLAUCOMA + " Lids normal.", "Lids normal. " + GLAUCOMA, GLAUCOMA.replace("0.8", "0.7")):
+        r = put(words, now)
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "moved_away", words
+        assert [m["kind"] for m in whose(c, h, a, words)] == ["moved"]
+        for ok in ([], None):                                    # None: the old visit screen, too
+            assert note(c, h, a, words, ok).status_code == 409
+    # his own words are nobody else's, also where a sentence of hers is one of his as well
+    for words in (OTTO, EXAM, "Discs OU cup to disc 0.8. Lens OS 2+ NS. Assessment: cataract OS. Plan: surgery left eye.", "Return in 6 months."):
+        assert whose(c, h, a, words) == [], words
+    assert put(OTTO, now).status_code == 200
+    # pressed once more in the second window: it moves nothing twice, and what was said there since goes along
+    assert go(c, h, a, b, GLAUCOMA + " Lids normal.", rev=now).status_code == 409                     # it does not know of Otto's words
+    assert go(c, h, a, b, GLAUCOMA + " Lids normal.", rev=kept(c, h, a)["revision"]).json()["words"] == ""
+    assert kept(c, h, b)["words"].count("cup to disc") == 1 and kept(c, h, b)["words"].endswith("Lids normal.")
+
+
+def test_moved_back_they_belong_here(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    for _ in range(2):
+        assert go(c, h, a, b, GLAUCOMA).status_code == go(c, h, b, a, GLAUCOMA).status_code == 200
+        assert kept(c, h, a)["words"] == GLAUCOMA and kept(c, h, b)["words"] == "" and whose(c, h, a, GLAUCOMA) == [] and whose(c, h, b, GLAUCOMA)
+    assert note(c, h, a, GLAUCOMA, []).status_code == 200
+
+
+@pytest.mark.parametrize("change", [("20/30", "20/25"), ("Lids normal both eyes. ", ""), ("1 year", "2 years"), ("Macula flat", "Macula is flat")])
+def test_a_corrected_text_leaves_no_note_of_both_people(env, h, change):
+    c = env["client"]
+    a, b = pair(c, h)
+    text = f"{EXAM} Next patient. {GLAUCOMA}"
+    assert note(c, h, a, text).status_code == 200
+    now = text.replace(*change)
+    r = go(c, h, a, b, now, now.index("Next patient")).json()
+    assert r["note_gone"] and draft(c, h, a) == "" and "glaucoma" not in json.dumps(c.get(f"/encounters/{a}", headers=h["provider"]).json()).lower()
+    # and a note of his own part alone stays, although a word of it was corrected since
+    a, b = pair(c, h)
+    assert note(c, h, a, EXAM, []).status_code == 200
+    r = go(c, h, a, b, now, now.index("Next patient")).json()
+    assert not r["note_gone"] and draft(c, h, a) == EXAM and r["words"] == now[:now.index("Next patient")].strip()
+
+
+@pytest.mark.parametrize("made, moved, rest, gone", [
+    ("vision 20/40 right 20/60 left cornea right eye steepening assessment keratoconus both eyes plan return in six months", "vision 20/40 right 20/60 left cornea right eye steepening assessment keratoconus both eyes plan return in four months", "", True),
+    (EXAM, GLAUCOMA, "", False),                                                                # the box was cleared, somebody else was dictated: his note stands
+    (EXAM, EXAM.replace("cataract OS", "cataract OU"), "", True),
+    (EXAM, EXAM, EXAM.replace("cataract OS", "cataract"), True),
+    (EXAM, "Next patient. " + EXAM.replace("20/40", "20/50"), EXAM, False),                       # two people with nearly the same normal exam
+    (EXAM + " Next patient.", "Next patient. " + GLAUCOMA, EXAM, True),
+    ("Lens clear.", "Lens clear.", "", True)])
+def test_which_notes_were_made_of_what_goes(made, moved, rest, gone):
+    assert wrong_chart._made_of(made, moved, rest) is gone
+
+
+def test_what_was_told_to_the_note_goes_with_it(env, h):
+    """A sentence told to the assistant stands in no dictation: it would be gone with the note."""
+    c, sulfa = env["client"], "She is allergic to sulfa."
+    a, b = pair(c, h)
+    n = note(c, h, a, GLAUCOMA, []).json()
+    body = {"source_draft_version": 1, "expected_revision": 0, "request_id": str(uuid.uuid4()), "content": {k: n[k] for k in NOTE[1:]} | {"told": [sulfa]}}
+    assert c.put(f"/encounters/{a}/physician-draft", headers=h["provider"], json=body).status_code == 200
+    assert where(c, h, a, GLAUCOMA)["pressed"] == [sulfa]
+    assert go(c, h, a, b, GLAUCOMA).status_code == 200 and kept(c, h, b)["words"] == f"{GLAUCOMA}\n{sulfa}"
+    # when a part stays here, nobody knows whose it was: it stays, as words
+    a, b = pair(c, h)
+    text = f"{EXAM} {GLAUCOMA}"
+    n = note(c, h, a, text, []).json()
+    body |= {"request_id": str(uuid.uuid4()), "content": {k: n[k] for k in NOTE[1:]} | {"told": [sulfa]}}
+    assert c.put(f"/encounters/{a}/physician-draft", headers=h["provider"], json=body).status_code == 200
+    r = go(c, h, a, b, text, text.index("Discs")).json()
+    assert r["words"] == f"{EXAM}\n{sulfa}" == kept(c, h, a)["words"] and sulfa not in kept(c, h, b)["words"]
+
+
+def test_a_note_of_another_window_is_not_moved_unseen(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    n = note(c, h, a, GLAUCOMA, []).json()
+    save(c, h, a, n)
+    assert c.post(f"/encounters/{a}/add-words", headers=h["provider"], json={"transcript": GLAUCOMA + " Stop the timolol drops.", "draft_version": 1, "working_revision": 1}).status_code == 200
+    body = {"text": GLAUCOMA, "to": b, "expected_revision": kept(c, h, a)["revision"], "draft_version": 1}
+    r = c.post(f"/encounters/{a}/move", headers=h["provider"], json=body)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "newer_note" and "timolol" in draft(c, h, a) and not kept(c, h, b)["words"]
+    assert c.post(f"/encounters/{a}/move", headers=h["provider"], json=body | {"text": draft(c, h, a), "draft_version": 2}).status_code == 200
+
+
+def test_the_next_wrong_patient_is_asked_about_again(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    text = f"{OTTO} Next patient. {GARCIA}"
+    assert go(c, h, a, b, text, text.index("Next patient")).status_code == 200
+    box = kept(c, h, b)["words"]
+    assert whose(c, h, b, box) == []
+    assert [m["quote"] for m in whose(c, h, b, box + " Next patient. Vision 20/20 both eyes. Lens clear both eyes.")] == ["Next patient."]
+    a, b = pair(c, h)
+    assert go(c, h, a, b, GARCIA + " Wrong chart.").status_code == 200
+    box = kept(c, h, b)["words"]
+    assert whose(c, h, b, box) == [] and whose(c, h, b, box + " Lens OS 3+ NS. Wrong chart.")
+
+
+def test_everything_done_on_this_chart_is_named(env, h):
+    c, P = env["client"], h["provider"]
+    p = visit(c, h)[1]
+    old = c.post(f"/patients/{p}/medications", headers=h["technician"], json={"name": "timolol 0.5%", "eye": "OU", "sig": "BID"}).json()["med_id"]
+    a = c.post("/encounters", headers=P, json={"patient_id": p}).json()["encounter_id"]
+    assert c.put(f"/encounters/{a}/assistant-kept", headers=P, json={"kind": "reminder", "item": "ab" * 8, "text": "check the angle"}).status_code == 200
+    assert c.post(f"/medications/{old}/stop", headers=P, json={"reason": "stopped, burning"}).status_code == 200
+    assert c.post(f"/patients/{p}/asked", headers=P, json={"list": "allergies", "shown": []}).status_code == 201
+    got = where(c, h, a, GARCIA)["entered"]
+    assert {(x["kind"], x["text"]) for x in got} == {("reminder", "check the angle"), ("off", "timolol 0.5% stopped"), ("asked", "allergies gone through with the patient")}
+
+
+def test_words_that_were_moved_say_nothing_about_this_patient(env, h):
+    c, P = env["client"], h["provider"]
+    a, p = visit(c, h)
+    b, _ = visit(c, h, "Maria", "Garcia", "1981-05-05")
+    assert c.post(f"/patients/{p}/asked", headers=P, json={"list": "allergies", "shown": []}).status_code == 201
+    asked = lambda: c.get(f"/encounters/{a}", headers=P).json()["context"]["asked"]["allergies"]      # noqa: E731
+    was, text = asked(), "She is allergic to penicillin. " + GLAUCOMA
+    note(c, h, a, text, [])
+    assert asked() != was
+    go(c, h, a, b, text)
+    assert asked() == was
+
+
+def test_a_conversation_can_be_recorded_where_a_note_was_moved_away(env, h, monkeypatch):
+    c, P = env["client"], h["provider"]
+    a, b = pair(c, h)
+    note(c, h, a, GARCIA)
+    assert go(c, h, a, b, GARCIA).status_code == 200
+    monkeypatch.setenv("AMBIENT_ENABLED", "1")
+    monkeypatch.setenv("AMBIENT_SNAPSHOT_KEY", KEY)
+    sid = start(c, P, a).json()["session_id"]
+    feed(c, P, sid, ROUTINE)
+    act(c, P, sid, "stop")
+    assert finalize(c, P, sid).status_code in (200, 201)
+
+
+def test_what_was_moved_away_is_forgotten_when_the_visit_closes_and_after_a_day(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    go(c, h, a, b, GLAUCOMA)
+    away = lambda e: owner_rows(env, "SELECT away IS NOT NULL AS x, away::text LIKE '%%glaucoma%%' AS plain FROM spoken_words WHERE encounter_id = %s", e)[0]      # noqa: E731
+    assert away(a) == {"x": True, "plain": False}
+    n = note(c, h, a, EXAM, []).json()
+    signed = sign_confirming(c, h["provider"], a, {k: n[k] for k in NOTE})
+    assert signed.status_code == 200, signed.text
+    assert not away(a)["x"]
+    a, b = pair(c, h)
+    go(c, h, a, b, GLAUCOMA)
+    keep(c, h, a, OTTO)
+    with psycopg.connect(env["owner"]) as o:
+        o.execute("ALTER TABLE spoken_words DISABLE TRIGGER USER")
+        o.execute("UPDATE spoken_words SET away_at = away_at - interval '25 hours' WHERE encounter_id = %s", (a,))
+        o.execute("ALTER TABLE spoken_words ENABLE TRIGGER USER")
+        o.commit()
+        assert whose(c, h, a, GLAUCOMA) == []
+        o.execute("SELECT spoken_words_purge()")
+    assert not away(a)["x"] and kept(c, h, a)["words"] == OTTO
