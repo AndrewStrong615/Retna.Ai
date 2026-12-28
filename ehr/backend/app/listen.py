@@ -22,8 +22,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, before_leaving, cds, deid, diagnoses, diagnosis_search, drug_check, each_eye, join_charts, logsafe, own_words, said_risks, scribe, treatments
 from . import scribe_review as sr
+from .told import MOST, Sentence
 from .treatments import DRUGS, Detail
-from .main import _latest_draft, _own_open_encounter, _plan_words, app, chart_lists, conn_for, scribe_input
+from .main import _latest_draft, _own_open_encounter, _plan_words, app, chart_lists, conn_for, said_today, scribe_input
 
 log = logging.getLogger("aetheris.listen")
 I = re.I
@@ -358,6 +359,7 @@ class Heard(BaseModel):
     """transcript: the dictated text as it stands. The rest: the note, once there is one, as it stands on the screen."""
     model_config = ConfigDict(extra="forbid")
     transcript: str = Field("", max_length=100_000)
+    told: list[Sentence] = Field([], max_length=MOST)
     findings: scribe.Exam | None = None
     billing: scribe.Billing | None = None
     orders: list[scribe.Order] = []
@@ -427,6 +429,7 @@ def listen(encounter_id: UUID, body: Heard, user=Depends(auth.require_role("prov
         text = deid.mask(body.transcript, e["first_name"], e["last_name"], e["dob"])
         if body.findings:
             text = _latest_draft(conn, e)["transcript"]
+        said = said_risks.names(lists, said_today(conn, e, body.transcript, body.told))
     # two people shared this chart once: of whom the old exams and treatments are, nobody has sorted out yet. The drug check and the allergies count all the same
     shared = join_charts.mixed_up(conn, e["patient_id"], "provider")
     past = None if shared else each_eye.history(conn, e)
@@ -442,7 +445,7 @@ def listen(encounter_id: UUID, body: Heard, user=Depends(auth.require_role("prov
                 facts += before_leaving.lines(conn, e, body, shared)
         except Exception as exc:
             log.error("before leaving: %s", logsafe.error(exc))
-    return {"facts": facts}
+    return {"facts": facts, "said": said}
 
 
 def _facts(e, body: Heard, text: str, lists: dict, tech: dict, chart: Chart, past) -> list[dict]:

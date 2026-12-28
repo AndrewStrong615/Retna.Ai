@@ -13,6 +13,7 @@ import re
 from . import cds
 from . import diseases as dx
 from . import scribe_review as sr
+from . import spelling
 
 I = re.I
 SAME = {"pcn": "penicillin", "sulpha": "sulfa", "sulfur": "sulfa", "sulfer": "sulfa", "sulfas": "sulfa", "sulfonamide": "sulfa", "sulfonamides": "sulfa", "sulphonamide": "sulfa", "sulphonamides": "sulfa", "steroids": "steroid", "sulfites": "sulfite", "bak": "benzalkonium", "penicillins": "penicillin", "nsaids": "nsaid",
@@ -65,6 +66,10 @@ def _yes(answer: str) -> bool:
     return len(answer) < 90 and bool(_YES_WORDS.search(answer)) and not _NO_WORDS.search(answer) and not KIN.search(re.sub(r"\bas a child\b", "", answer))
 
 
+# a drug that is not in the table and says its family itself, as cds.read reads it on the list: "nafcillin", "lomefloxacin", "cefoxitin"
+_BY_ITS_ENDING = re.compile(r"[a-z]+(?:cillin|floxacin|thromycin|cycline)|cef[a-z]{3,}|sulfa(?!te)[a-z]+")
+
+
 def _names(tokens: list[str], i: int) -> tuple[str, int]:
     """(the substance that starts at token i, how many tokens it takes) or ("", 0)."""
     w = tokens[i].lower().rstrip("'")
@@ -75,7 +80,7 @@ def _names(tokens: list[str], i: int) -> tuple[str, int]:
         return pair, 2
     if w.replace("-", " ") in ("beta blocker", "beta blockers"):
         return "beta blocker", 1
-    return (w, 1) if w in KNOWN else ("", 0)
+    return (w, 1) if w in KNOWN or _BY_ITS_ENDING.fullmatch(w) and not spelling.meant(w)[0] else ("", 0)
 
 
 # In a list of allergies an unknown item is passed over ("codeine, shellfish, sulfa"), unless it looks like the next line of the note.
@@ -282,8 +287,28 @@ _MOON = re.compile(r"steroid|predni|medrol|cort(?:ef|isone)|^dexameth|decadron|d
 _ON_THE_LIST = re.compile(r"^\W*(?:please )?(?:put|add|enter) ((?:[\w-]+,? ){1,6}?)(?:to|on|onto|in) (?:the |her |his |their )?(?:allergy list|allergies|list of allergies)(?:,? please)?\W*$", I)
 
 
+_ALLERGY_NEAR = re.compile(rf"{ALLERGY.pattern}|{CANNOT.pattern}|allerg|\b(?:{'|'.join(sorted(_REACT - {'breathing', 'breathe'}))}|breaks?|broke|react\w*)\b", I)
+
+
 def allergies(text: str) -> list[dict]:
-    """[{substance, quote}], each substance once, in the order said."""
+    """[{substance, quote}], each substance once, in the order said. A misspelled name counts as what it may mean (spelling.py), with `written` = the word as it stands there and
+    `unsure` = somebody has to say what is meant; of two drugs that fit both count."""
+    text = spelling.allergic(text)
+    out = _allergies(text)
+    if not _ALLERGY_NEAR.search(text):
+        return out
+    here = {a["substance"] for a in out}
+    for other, swaps in spelling.variants(text):
+        for a in _allergies(other):
+            words = [swaps[w] for w in a["substance"].split() if w in swaps]
+            if a["substance"] not in here and words:
+                quote = re.sub(r"[A-Za-z]+", lambda m: swaps[m[0]][0] if m[0] in swaps else m[0], a["quote"])      # noqa: B023
+                out.append({**a, "quote": quote, "written": " ".join(w for w, _ in words), "unsure": not all(sure for _, sure in words)})
+                here.add(a["substance"])
+    return out
+
+
+def _allergies(text: str) -> list[dict]:
     out: dict[str, tuple[str, bool]] = {}
 
     def heard(names, words):
@@ -495,6 +520,7 @@ def diseases(text: str, kin: dict | None = None) -> dict[str, tuple[str, str | N
     """{group: (the words, the one eye they name or None)}: diseases of diseases.DISEASES the patient is said to have.
     `kin` receives {group: the words} for those that are probably a relative's (_relative)."""
     out: dict[str, tuple[str, str | None]] = {}
+    text = spelling.illness(text)
     last, missed = "", {}
     said_last = ""
     for sent, _, ctx in _statements(text):
@@ -617,12 +643,56 @@ def names_of(text: str, problem_id: str) -> list[str]:
     """The words of `text` that name the disease of this alert: "bradycardia" and "heart block" warn about the same drugs, but are not the same news."""
     if not problem_id.startswith("said"):
         return []
-    out = set()
+    out, text = set(), spelling.illness(text)
     for a, b in sr.sentences(text):      # one by one: "No COPD.", "Her mother has COPD." name it and say nothing about this patient
         s = text[a:b]
         if any(_said_id(g) == problem_id for g in diseases(s)):
             out |= {" ".join(s[x:y].lower().split()) for group, x, y in dx.named(s, told=True) if _said_id(group) == problem_id}
     return sorted(out)
+
+
+# An allergy that is told and in which no substance is understood: "allergic to flubbox", "allergic to some antibiotic, she does not know which".
+_TOLD = re.compile(r"\b(?:allergic to|allerg(?:y|ies) to|(?:drug )?allergies ?:|intoleran(?:t|ce) (?:of|to)|(?:bad|severe|allergic) reactions? to)(?![a-z])", I)
+_ENDS = re.compile(r"[,;:.()?!/&\n]|\b(?:allerg\w+|and|or|but|because|since|so|with|which|that|it|he|she|they|we|i|when|as|from|in|on|at|causes?|caused|gave|gives|makes?|made|years?|today|now|then|start\w*|stop\w*|use|switch\w*)\b", I)
+_VAGUE = re.compile(r"\W*(?:[\w-]+ ){0,4}(?:antibiotics?|an(?:a)?esthetics?|painkillers?|(?:eye ?)?drops?|medicines?|medications?|drugs?|pills?|ointments?|something)\W*", I)
+
+
+def unread(text: str) -> list[str]:
+    """The words of an allergy that nobody here can read, as they were said: a word that is none we know, or "some antibiotic". Not what is no medicine (cats, latex), nor another real one (Demerol)."""
+    text, out = spelling.allergic(text), []
+    if not _TOLD.search(text):
+        return out
+    for sent, _, ctx in _statements(text):
+        for m in () if sent.endswith("?") else _TOLD.finditer(sent):
+            parts, at, colon = [], m.end(), ":" in m[0]
+            while at < len(sent) and len(parts) < 12:                          # the items of the list, up to the first word that begins something else
+                stop = _ENDS.search(sent, at)
+                parts.append("" if stop and stop[0] == ":" else sent[at:stop.start() if stop else len(sent)][:80])
+                if not stop or stop[0].lower() not in (",", "/", "&", "and", "or") and not (colon and stop[0] == ";"):
+                    break
+                at = stop.end()
+            known = any(_names(words, i)[0] or spelling.meant(words[i])[0] for words in map(_TOKEN.findall, (x.replace("-", " ") for x in parts)) for i in range(len(words)))
+            new = []
+            for k, x in enumerate(parts):
+                odd = [w for w in spelling.unreadable(x) if not re.search(rf"\b{w}[ -](?:blockers?|agonists?)\b", x, I)]
+                if k == 0 and not known and _VAGUE.fullmatch(x):
+                    new.append(x.strip())
+                elif odd and (k == 0 or len(x.split()) < 3):
+                    new.append(" ".join(odd))
+            before = sent[max(0, m.start() - 400):m.start()]
+            if new and not (_denied(before, sent[m.end():], m[0]) or re.search(r"\b(?:any|who|who's|is (?:he|she|the patient)) $|^who\b", before, I) or _IN_GENERAL.search(before + m[0]) or _relative(sent, m.start(), ctx)):
+                out += new
+    return list(dict.fromkeys(out))
+
+
+def unread_lines(lists: dict, text: str, meds: list[dict]) -> list[dict]:
+    """One quiet line per allergy the drug checks cannot compare with what is prescribed or given today: silence would look like "checked"."""
+    if not any((m.get("name") or "").strip() and not cds.only_stops(str(m.get("sig") or "")) for m in meds):
+        return []
+    said = [x for t in (text, *(lists.get("next_time") or ())) for x in unread(t)]
+    chart = [a["substance"] for a in lists["allergies"] if cds.unread(a["substance"])]
+    return [*({"id": f"cds:unread:said:{x.lower()[:40]}", "severity": "info", "message": f"An allergy was told that the drug checks could not read: \u201c{x}\u201d. Nothing was compared with it.", "source": f"today's words; {cds.RULES_VERSION}"} for x in dict.fromkeys(said) if not any(x.lower() in c.lower() for c in chart)),
+            *({"id": f"cds:unread:chart:{x.lower().strip()[:40]}", "severity": "info", "message": f"The drug checks cannot read this entry of the allergy list: \u201c{x}\u201d. Nothing was compared with it.", "source": f"allergy list; {cds.RULES_VERSION}"} for x in dict.fromkeys(chart))]
 
 
 def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
@@ -651,7 +721,7 @@ def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
 
 
 def _not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
-    new = [{"allergy_id": "said" + a["substance"].replace(" ", ""), "reaction": None, "severity": None, "said": a["quote"], "substance": a["substance"], "kin": a.get("kin")}
+    new = [{"allergy_id": "said" + a["substance"].replace(" ", ""), "reaction": None, "severity": None, "said": a["quote"], "substance": a["substance"], "kin": a.get("kin"), "written": a.get("written"), "unsure": a.get("unsure")}
            for a in allergies(text) if not _covered(a["substance"], lists["allergies"], a["quote"])]
     found, kin = [], {}
     own = diseases(text, kin)
@@ -663,23 +733,34 @@ def _not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
     return new, found
 
 
+OR = " or "
 ALLERGY_TASK, DISEASE_TASK = "Allergy mentioned, not on the chart: ", "Mentioned, not on the problem list: "
 
 
 def reminders(new_allergies: list[dict], new_problems: list[dict]) -> list[tuple[str, str, str]]:
     """[(title, the words, what the technician should do)] for what not_on_chart found."""
-    return [*((ALLERGY_TASK + a["substance"], a["said"], "record it on the chart (with the reaction)") for a in new_allergies if not a.get("kin")),
+    ask = {}                                                                  # of one misspelled word one task, whatever it may mean
+    for a in new_allergies:
+        if not a.get("kin"):
+            ask.setdefault(a["written"] if a.get("unsure") else a["substance"], []).append(a)
+    return [*((ALLERGY_TASK + OR.join(a["substance"] for a in one), one[0]["said"], (f"ask what \u201c{one[0]['written']}\u201d is, then " if one[0].get("unsure") else "") + "record it on the chart (with the reaction)") for one in ask.values()),
             *((DISEASE_TASK + p["description"], p["said"], f"add it to the problem list ({p['why']})") for p in new_problems if p["why"])]
 
 
 def recorded(title: str, lists: dict) -> bool:
     """Is what this reminder asks for on the chart now?"""
     if title.startswith(ALLERGY_TASK):
-        return _covered(title.removeprefix(ALLERGY_TASK), lists["allergies"])
+        return any(_covered(x, lists["allergies"]) for x in title.removeprefix(ALLERGY_TASK).split(OR))
     return any(title == DISEASE_TASK + name and any(_holds(p, group, None) or group == "kidney" and _holds(p, "kidney, unstaged", None) for p in lists["problems"]) for group, (name, _) in SPOKEN.items())
+
+
+def names(lists: dict, text: str) -> dict:
+    """What was said today and is not on the chart, for the page: {"allergies", "problems", "unread"}. The drug checks look for the first two; relatives' are left out."""
+    al, pr = ([x for x in found if not x.get("kin")] for found in not_on_chart({**lists, "next_time": []}, text))
+    return {"allergies": [a["substance"] + (f" (written {a['written']})" if a.get("written") else "") for a in al], "problems": list(dict.fromkeys(p["description"] for p in pr)), "unread": list(dict.fromkeys(unread(text)))}
 
 
 def alerts(lists: dict, text: str, meds: list[dict]) -> list[dict]:
     """cds.alerts for the chart and for what was said today."""
     al, pr = not_on_chart(lists, text)
-    return cds.alerts(lists["allergies"] + al, lists["problems"] + pr, meds)
+    return cds.alerts(lists["allergies"] + al, lists["problems"] + pr, meds) + unread_lines(lists, text, meds)

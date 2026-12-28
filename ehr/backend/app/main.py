@@ -1287,6 +1287,14 @@ def _latest_draft(conn, e):
     return {**d, "transcript": deid.mask(d["transcript"] or "", *deid.names_then(conn, e["patient_id"], d["created_at"], e["encounter_id"]))} if d else {"transcript": "", "content": {}}
 
 
+
+def said_today(conn, e, words: str, told: list[str]) -> str:
+    """Everything of this visit that a drug check reads, masked: what the note was made from, the words in the box now, and what the visit assistant was told."""
+    draft = _latest_draft(conn, e)
+    box = deid.mask(words, e["first_name"], e["last_name"], e["dob"]) if words.strip() else ""
+    return told_mod.said("\n".join(dict.fromkeys(x for x in (draft["transcript"], box) if x)), draft["content"].get("told"), told)
+
+
 class MedListIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     medications: list[scribe.MedDraft]

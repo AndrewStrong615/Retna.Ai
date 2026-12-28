@@ -65,7 +65,7 @@ const TALK = /^\W*(?:(?:ok(?:ay)?|yes|yeah|yep|no|right|good|all right|alright|t
 const EXAM = /\b(?:right|left|both|od|os|ou|lids?|eyelids?|forehead|discs?|nerves?|cornea\w*|conjunctiv\w*|chamber|papill\w*|follic\w*|macula\w*|retin\w*|iris|lens|cells?|flare|edema|o'clock)\b|\d ?\+/i;
 /** Only what the drug did: "it gave her red eyes", "both eyes swollen". */
 const DID = /^(?:(?:it|which|that|he|she|with|gets?|got|gave|gives?|makes?|made|caused?|causes|him|her|his|the|an?|bad|severe|mild|both|red|itchy|puffy|swollen|swelled|watery|burning|itching|swelling|eyes?|lids?|eyelids?|lips?|face|and|of|in|rash|hives|are|were)\W*)+$/i;
-const FACTISH = /al+erg|asthma|copd|emphysema|bronchitis|airway disease|bradycard|sick sinus|\bchf|dialysis|\bckd|\besrd|cirrhosis|myasthenia|addison|adrenal|intoleran|anaphyl|hives|tolerat|stevens|\b(?:heart|kidney|renal|liver) (?:failure|disease|block)/i;
+export const FACTISH = /al+erg|asthma|copd|emphysema|bronchitis|airway disease|bradycard|sick sinus|\bchf|dialysis|\bckd|\besrd|cirrhosis|myasthenia|addison|adrenal|intoleran|anaphyl|hives|tolerat|stevens|\b(?:heart|kidney|renal|liver) (?:failure|disease|block)/i;
 const toFile = (s: string) => !TALK.test(s) && !(DID.test(s) && !/\b(?:eye)?(?:lid|eye)s?\b/i.test(s)) && (!FACTISH.test(s) || (EXAM.test(s) && !/al+ergic to|allerg(?:y|ies) (?:to|:)|\b(?:has|had|have) .*(?:reaction|allergy) to/i.test(s)));
 /** One sentence. null: not surely told. */
 export function fact(sentence: string): Fact | null {
@@ -109,3 +109,20 @@ export const alsoFiles = (say: string) => sentences(say).some((p) => p.raw.split
   && (EXAM.test(x) ? !DID.test(x) : !HINT.test(x) && (!/^(?:since|for|about|last|it|which|that|as|when|he gets|she gets|with|years?|or)\b/i.test(x) || /\b(?:use|order|start|refer|pressure|iop|vision)\b/i.test(x)))));
 /** Is this statement about an allergy? Then the page says that the drug checks read none in it. */
 export const ofAllergy = (s: string) => /al+erg|intoleran|anaphyl|tolerate|react(?:s|ed|ion)/i.test(s);
+
+// ---- taken back by a whole known sentence about the same thing -----------------------------------------------------------------------------------------------------------------------
+const FIRST = "^(?:(?:no|oh|oops|sorry|wait|actually|correction|my mistake|i was wrong|i misspoke),? )*", TAIL = "(?: (?:any ?more|after all|actually|at all|though))*$", WHAT = "(?:an? |any |the |his |her )?(?:allergy to )?([a-z][\\w' /-]{2,40}?)", ONLY = "(?: (?:allergy|allergies))?";
+const DENIED = [re(`${FIRST}(?:${P}(?:'s| is| are| was) (?:really |actually )?(?:not|no longer|never)|${P} (?:isn't|wasn't|aren't)|not|no longer) (?:really |actually )?(?:al+ergic|intolerant) to ${WHAT}${TAIL}`),
+  re(`${FIRST}${P} (?:(?:really |actually )?(?:has|have|had)(?: got)? no|(?:really |actually )?(?:does|do|did)(?:n't| not) (?:really |actually )?have|never had|no longer has|hasn't got) ${WHAT}${ONLY}${TAIL}`),
+  re(`${FIRST}(?:there is |there's )?no (?:allergy to ${WHAT}|${WHAT} allergy)${TAIL}`)];
+const LISTS = "(?:the |his |her |their )?(?:(?:allergy|problem|allergies|problems) list|list of (?:allergies|problems)|allergies|problems|lists?|chart)";
+const ASKS_OFF = [re(`${FIRST}(?:please )?(?:remove|take|delete|strike|cross|drop) ${WHAT}${ONLY} (?:off|from|off of|out of) ${LISTS}$`), re(`${FIRST}(?:please )?(?:remove|delete|take off|take back|strike) ${WHAT} allergy$`)];
+const WRONG = re(`${FIRST}(?:(?:(?:that|this|it)(?:'s| was| is)|that) (?:all )?(?:wrong|a mistake|my mistake|not (?:right|true|correct)|incorrect|an? (?:error|slip))|take (?:that|it) back|i was wrong|i misspoke|never ?mind(?: that| it)?)$`);
+export type Off = /** "that was wrong": the last thing that was told */ { last: true } | { last?: false; /** "sulfa", as it was said */ what: string; /** "remove it from the list": an order about the list, and nothing else */ list: boolean };
+/** null: no such sentence. Words never take anything off a list of the chart: useFacts.ts shows the entry and the button. */
+export function takesBack(text: string): Off | null {
+  const s = flat(text).replace(/[\s.!]+$/, "").replace(/,? please$/i, ""), t = s.replace(/^((?:(?:no|oh|oops|sorry|wait|actually|correction|my mistake)[.,]? )+)/i, (x) => x.replace(/\./g, ",")); if (!s || /[?\ue000-\uf8ff]/.test(s)) return null;      // "Sorry. He has no asthma."
+  if (WRONG.test(t)) return { last: true };
+  const said = (rs: RegExp[]) => rs.map((r) => t.match(r)?.slice(1).find(Boolean)).find(Boolean), what = said(ASKS_OFF) ?? said(DENIED);
+  return !what || /\b(?:and|or|but)\b|,/i.test(what) ? null : { what: what.trim(), list: !!said(ASKS_OFF) };
+}

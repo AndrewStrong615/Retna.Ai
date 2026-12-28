@@ -21,6 +21,7 @@ const MayHave = ({ m, ask }: { m: May; ask: (q: string) => void }) => {
     {m.empty.map((t) => <p key={t} className="warn" data-testid="may-empty">{t}</p>)}
     {m.unread.allergies.length > 0 && <p className="warn" data-testid="may-unread">The check does not know what is meant by the allergy {list(m.unread.allergies)}. Please compare it yourself.</p>}
     {m.unread.medications.length > 0 && <p className={m.unread.medications.some((x) => x.includes("(taken off")) ? "warn" : "small"} data-testid="may-lines">On the medication list, now or before, and not known to the check: {m.unread.medications.join("; ")}.</p>}
+    {!!m.said?.length && <p className="warn" data-testid="may-said">Said today, not on the list: {m.said.join("; ")}. The check has compared it as well.</p>}
     {(m.eye === "OD" || m.eye === "OS") && <p className="small">Asked for the {m.eye === "OD" ? "right" : "left"} eye. Earlier use is shown for both.</p>}
     <ul>{m.rows.map((r) => {
       const warned = r.warnings.filter((w) => !/checked for allergies only/.test(w.text)), quiet = warned.length ? ": no stop." : ": no warning.";
@@ -32,9 +33,9 @@ const MayHave = ({ m, ask }: { m: May; ask: (q: string) => void }) => {
         {r.named ? <p data-testid="may-named">{r.had.length ? "Also named" : "Named"} in {r.named}. {m.rows.length > 1 && r.ask && <button type="button" className="mini" onClick={() => ask(r.ask!)}>Show these entries</button>}</p>
           : !one && !r.had.length && !r.kin.length && !r.warnings.length && <p className="muted small">No entry found.</p>}
         {one && !r.warnings.some((w) => w.level === "stop") && <p data-testid="may-silent">{r.allergies_only ? (m.compared.allergies.length ? `Compared with the allergies only (${m.compared.allergies.join(", ")})${quiet} Diseases were not compared.` : "Nothing was compared: no allergy to compare with, and diseases are not compared for this drug.")
-          : read.length ? `The label check compared ${read.join(" and ")}${quiet}` : "The label check had no allergy and no disease to compare."}</p>}</li>; })}</ul>
+          : read.length ? `The label check compared ${read.join(" and ")}${quiet}` : m.said?.length ? `The label check compared what was said today${quiet}` : "The label check had no allergy and no disease to compare."}</p>}</li>; })}</ul>
     {m.unread.problems.length > 0 && <p className="small" data-testid="may-unused">Not used by the check: {m.unread.problems.join("; ")}.</p>}
-    <p className="muted small" data-testid="may-limits">The same check as when you prescribe: the drug labels against this chart. Not checked: doses, kidney values, pregnancy and breast feeding, how soon after the last one, most effects of two drugs on each other, reasons why a drug was stopped, and what was only said today.{m.kinds && " The rows always stand in this order; it is no advice. No warning means only that the check found none."} On the list says nothing about use, and no entry says nothing about elsewhere.</p></section>;
+    <p className="muted small" data-testid="may-limits">The same check as when you prescribe: the drug labels against this chart. Not checked: doses, kidney values, pregnancy and breast feeding, how soon after the last one, most effects of two drugs on each other, reasons why a drug was stopped, and what was said today in other words than these.{m.kinds && " The rows always stand in this order; it is no advice. No warning means only that the check found none."} On the list says nothing about use, and no entry says nothing about elsewhere.</p></section>;
 };
 const Lines = ({ title, of, id }: { title: string; of: string[]; id?: string }) => of.length > 0 && <div data-testid={id}><h3>{title}</h3><ul>{of.map((x, i) => <li key={i}>{x}</li>)}</ul></div>;
 const Part = ({ p, eye }: { p: StoryPart; eye?: boolean }) => <>

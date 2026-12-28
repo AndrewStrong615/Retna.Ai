@@ -13,7 +13,7 @@ import { scansFor } from '../lib/assistant/records.ts';
 import { fromNote, ofNote, todayHolds } from '../lib/assistant/note.ts';
 import { answered } from '../lib/encounter/answered.ts';
 import { reminder } from '../lib/assistant/remind.ts';
-import { alsoFiles, beside, fact, facts } from '../lib/assistant/facts.ts';
+import { alsoFiles, beside, fact, facts, takesBack } from '../lib/assistant/facts.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
 let n = 0, bad = 0; const eq = (a, b, msg) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.error(`FAILED ${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); } };
 
@@ -779,6 +779,11 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
     'He is allergic to sulfa, corneal swelling right eye.', 'He is allergic to sulfa and the disc is swollen on the left.', 'He is allergic to penicillin - start doxycycline.', 'He has asthma with 2+ cell in the right eye.', 'He is allergic to sulfa but the cornea is clear.', 'He is allergic to latex, then order an OCT.'].map(alsoFiles), [true, true, true, true, false, false, false, false, false, true, true, true, true, true, true], 'more is said in the same sentence');
   eq(['Biopsy the lid lesion.', 'He has a corneal ulcer.', 'She should come back Friday.', 'Hypopyon.', 'SPK inferiorly.', 'No edema.', 'Swollen disc left eye.', 'Lids swollen.', 'Anterior chamber reaction 2+ right eye.', 'Has asthma.', 'Hives.', 'Okay.', 'Thank you.'].map((x) => facts(`He is allergic to sulfa. ${x}`, alone).told[0].also.length), [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0], 'whatever is said beside it is offered for the note');
   eq(['Open globe left eye.', 'Open angles both eyes.', 'Check the pressure in a week.', 'Read 20/40 with glasses.', 'Tell his wife.', 'What was her last pressure?', 'When did she stop timolol'].map((x) => !!facts(`He is allergic to sulfa. ${x}`, alone).plain), [true, true, true, true, true, false, false], 'only a question may leave a dictation');
+  // taken back in a sentence of its own: whole known forms, everything else is what it was before
+  const off = (x) => { const o = takesBack(x); return o && (o.last ? 'last' : `${o.list ? 'list: ' : ''}${o.what}`); };
+  for (const [x, want] of [['Sorry, he has no asthma.', 'asthma'], ['Sorry. He has no asthma.', 'asthma'], ['he is not allergic to sulfa any more', 'sulfa'], ['remove sulfa from the allergy list', 'list: sulfa'], ['that was wrong', 'last'], ["No, that's not right.", 'last'],
+    ['Take the penicillin allergy off his list, please.', 'list: penicillin'], ['Mrs. Lee is not allergic to sulfa.', 'sulfa'], ['He has no allergy to latex.', 'latex'], ["She doesn't have COPD", 'COPD'], ['Never mind.', 'last']]) eq(off(x), want, 'taken back: ' + x);
+  for (const x of ['Is he not allergic to sulfa?', 'He has no pain and no redness.', 'He is not allergic to sulfa but penicillin.', 'That was wrong, he has COPD.', 'Remove timolol from the note.', 'Take off latanoprost.', 'He has asthma.', 'Remove the plugs from the right eye.', 'delete the last order']) eq(off(x), null, 'not taken back: ' + x);
   for (const [list, is] of [[W.asks, true], [W.tells, false]]) for (const x of list) eq([told(`He is allergic to sulfa. ${x}`)[1], !!facts(`He is allergic to sulfa. ${x}`, alone).plain], is ? [x, false] : ['', false], (is ? 'asked: ' : 'told, goes with the fact: ') + x);
   for (const x of ['Is allergic to sulfa', 'Has asthma', 'Is on dialysis', "Can't take sulfa", 'Cannot take penicillin', 'Has a latex allergy', 'Did not tolerate brimonidine', 'Has asthma and COPD', 'Had anaphylaxis to penicillin']) eq(fact(x)?.kind, 'says', 'told: ' + x);
   eq(told('By the way, he is allergic to sulfa')[0], ['By the way, he is allergic to sulfa.'], 'word for word: its line finds it in the text again');

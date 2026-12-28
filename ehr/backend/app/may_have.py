@@ -15,7 +15,7 @@ answer that leaves it out would read like a yes.
 import datetime as dt
 import re
 
-from . import cds, diseases, drug_check, look_up, over_time, scribe, treatments, worked_out
+from . import cds, diseases, drug_check, look_up, over_time, said_risks, scribe, treatments, worked_out
 
 # The kinds, in the order in which most labels and textbooks name them: name | the members that are checked
 KINDS = [("Prostaglandins", ("latanoprost", "bimatoprost", "travoprost", "tafluprost", "latanoprostene bunod")),
@@ -178,11 +178,13 @@ def _found(name: str, eye: str, lists: dict, born, today) -> list[dict]:
     if bool(_SHOT.search(name)) or risks & _GIVEN and "steroid drops" not in risks:
         eyes = ["OD", "OS"] if eye == "OU" else [eye]
         codes = [scribe.Code(code="67028", description="Intravitreal injection", modifiers=["RT" if e == "OD" else "LT"]) for e in eyes]
-        found = drug_check.visit(lists, "", [], codes, [treatments.Detail(code="67028", eye=e, drug=name) for e in eyes], [], None, born, today)
+        found = drug_check.visit(lists, lists.get("said", ""), [], codes, [treatments.Detail(code="67028", eye=e, drug=name) for e in eyes], [], None, born, today)
     else:
-        found = drug_check.visit(lists, "", [scribe.MedDraft(name=name, eye=eye, sig="")], [], None, [], None, born, today)
+        found = drug_check.visit(lists, lists.get("said", ""), [scribe.MedDraft(name=name, eye=eye, sig="")], [], None, [], None, born, today)
     out = []
     for a in found:
+        if a["id"].startswith("cds:unread:"):          # `unread` names them once, whatever was asked
+            continue
         text = re.sub(rf"^{re.escape(name)} given today(?:, (?:right|left|both) eyes?)?", name, a["message"])
         side = _eye(((a.get("bound") or {}).get("record") or {}).get("eye"))
         if side and side not in text:
@@ -364,7 +366,7 @@ _TAG = re.compile(r"^\s*(?:(?:all )?right|quick question)\s*[,.:]\s*|(?:\s*,\s*(
 
 
 def answer(text: str, chart: dict, today: dt.date) -> dict | None:
-    """{"kinds": bool, "eye", "rows": [{"title", "members", "ask", "warnings": [{"level", "text"}], "had": [...], "kin": [...], "named"}], "empty": [...], "compared": what the check read, "unread": what it could not}, and
+    """{"kinds": bool, "eye", "rows": [{"title", "members", "ask", "warnings": [{"level", "text"}], "had": [...], "kin": [...], "named"}], "empty": [...], "compared": what the check read, "unread": what it could not, "said": what it read in the words of today and no list holds}, and
     the group of words for the entries below; or None: not such a question."""
     text, eye = _LEFT_OVER.sub(r"\1 remaining", _TAG.sub("", text)), None
     for side, rx in look_up._EYE:
@@ -375,7 +377,9 @@ def answer(text: str, chart: dict, today: dt.date) -> dict | None:
     form, what, x = a
     lists = {"allergies": [r for r in chart["allergies"] if not r.get("removed_at")], "medications": [r for r in chart["medications"] if r["status"] == "active"], "problems": [r for r in chart["problems"] if r["status"] == "active"],
              "next_time": [n["words"] for n in chart.get("next_time") or [] if not n["ended_on"] or str(n["ended_on"])[:10] >= str(today)]}      # an allergy that is only said there; ticked off today still counts, as in next_time.spoken
-    if x and not _stands(x, lists):
+    lists["said"] = chart.get("said") or ""            # in a visit: every word of today that the check of a prescription reads
+    said = said_risks.names(lists, lists["said"])
+    if x and not _stands(x, lists, [*said["allergies"], *said["problems"]]):
         return None
     born = chart.get("born")
     born = dt.date.fromisoformat(born[:10]) if isinstance(born, str) else born
@@ -400,18 +404,19 @@ def answer(text: str, chart: dict, today: dt.date) -> dict | None:
     empty = [] if lists["allergies"] or ((chart.get("asked") or {}).get("allergies") or {}).get("known_none") else ["No allergies recorded. That is not the same as no known allergies."]
     empty += [] if lists["problems"] else ["The problem list is empty."]
     unread = _unread(lists, runs)
-    return {"kinds": form != "drugs", "eye": eye, "rows": rows, "empty": empty, "unread": unread, "group": group,
+    unread["allergies"] += [f"{w} (said today)" for w in said["unread"] if not any(w.lower() in a.lower() for a in unread["allergies"])]
+    return {"kinds": form != "drugs", "eye": eye, "rows": rows, "empty": empty, "unread": unread, "group": group, "said": [*(f"allergy to {a}" for a in said["allergies"]), *said["problems"]],
             "compared": {"allergies": sorted(a["substance"] for a in lists["allergies"] if _knows_allergy(a["substance"] or "")), "problems": sorted(p["description"] or p["code"] for p in lists["problems"] if _knows_problem(p))}}
 
 
 _ADDS_NOTHING = {"her", "his", "their", "the", "a", "an", "severe", "mild", "bad", "known", "history", "of", "allergy", "to"}
 
 
-def _stands(x: str, lists: dict) -> bool:
-    """Is what she is asked about ("with her asthma") one entry of her lists that the check can read? Then it has. Every word of it, in one entry that speaks of herself, and the check must be able to read these words by themselves ("with stage 4" says nothing).
+def _stands(x: str, lists: dict, said: list[str] = ()) -> bool:
+    """Is what she is asked about ("with her asthma") one entry of her lists, or `said` today, that the check can read? Then it has. Every word of it, in one entry that speaks of herself, and the check must be able to read these words by themselves ("with stage 4" says nothing).
     Another medicine is not, unless her allergy to it is meant: the check compares only few pairs."""
     words = {w for w in re.findall(r"[a-z0-9]+", x.lower())} - _ADDS_NOTHING
     if cds.read(x).ingredients and "allerg" not in x.lower() or not (_knows_allergy(x) or diseases.groups({"description": x, "status": "active"})):
         return False
-    read = [str(a["substance"]) for a in lists["allergies"]] + [str(p["description"] or "") for p in lists["problems"] if _knows_problem(p)]
+    read = [str(a["substance"]) for a in lists["allergies"]] + [str(p["description"] or "") for p in lists["problems"] if _knows_problem(p)] + [*said]
     return bool(words) and any(words <= set(re.findall(r"[a-z0-9]+", e.lower())) and not re.search(r"\b(?:family|mother|father|brother|sister|no|not|denies|denied|possible|suspected|rule|ruled)\b", e, re.I) for e in read)
