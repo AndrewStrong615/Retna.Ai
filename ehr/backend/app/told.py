@@ -668,7 +668,7 @@ def again(text: str, told: list[str], transcript: str, drafted: dict, working: d
     orders, meds = [scribe.Order(**o) for o in c.get("orders") or []], [scribe.MedDraft(**m) for m in c.get("medications") or []]
     def stands(s: str) -> bool:
         if not (found := _rows(s)):
-            return False
+            return own_row(s) is None and not s.startswith("{")      # a fact about the patient ("He is allergic to sulfa.", told_facts.py) files no row: it is not lost with the old note
         at = set(place(found, orders=orders, medications=meds, follow_up=c.get("follow_up"), plan=(c.get("findings") or {}).get("plan_text")))
         return at == {"there"} if own_row(s) else at != {"new"}
     back = [s for s in dict.fromkeys([*(drafted.get("told") or []), *((working or {}).get("told") or [])]) if s not in told and s not in text and stands(s)]

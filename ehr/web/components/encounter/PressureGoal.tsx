@@ -21,6 +21,8 @@ export function PressureGoal({ goals, v, eye, before, edit }: { goals: Pressure;
   const last = useRef(edit); if (edit) last.current = edit;                      // a number typed when the visit was signed can still be saved
   useEffect(() => setSaved(""), [goals]);                                        // the page shows it itself now
   useEffect(() => askBeforeLeaving(() => typed?.trim() ? `The target pressure typed for the ${NAME[eye]} is not saved. Leave and lose it?` : ""), [typed, eye]);
+  // "Target 18" told to the assistant opens this box, empty: the number is never filled in
+  const can = !!edit; useEffect(() => { const open = (e: Event) => { if (!can || (e as CustomEvent).detail !== eye) return; setErr(""); setTyped((t) => t ?? ""); setTimeout(() => document.querySelector<HTMLInputElement>(`input[aria-label="Target pressure in mmHg, ${NAME[eye]}"]`)?.focus()); }; addEventListener("aetheris:target", open); return () => removeEventListener("aetheris:target", open); }, [can, eye]);
   const n = /^\d{1,2}$/.test((typed ?? "").trim()) ? Number(typed) : 0, ok = n >= 5 && n <= 30;
   const put = async (targets: Partial<Record<Eye, number | null>>, words: string) => {
     if (busy || !last.current) return;

@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, told_facts, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -1255,6 +1255,13 @@ def told_the_assistant(encounter_id: UUID, body: told_mod.Told, user=Depends(aut
     """What a press on an instruction to the visit assistant files, worked out from its words (told.py). Stores nothing."""
     _own_open_encounter(conn, encounter_id, user, lock=False)
     return told_mod.look(body)
+
+
+@app.post("/encounters/{encounter_id}/fact")
+def told_a_fact(encounter_id: UUID, body: told_facts.Said, user=Depends(auth.require_role("provider")), conn=conn_for):
+    """A fact about the patient told to the visit assistant: does it count in the drug checks, and what would a press put on a list (told_facts.py). Stores nothing."""
+    e = _own_open_encounter(conn, encounter_id, user, lock=False)
+    return told_facts.look(body.words, chart_lists(conn, e["patient_id"], active_only=True))
 
 
 MED_LIST_CHANGED = "The patient's medication list was changed by someone else meanwhile. Nothing was saved: open Review & sign again to see the list as it is now."

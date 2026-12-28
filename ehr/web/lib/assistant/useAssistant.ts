@@ -15,6 +15,7 @@ import { aboutNext, plain } from "./next";
 import { asDictated, instructions, spokenTo, stillAsks, withEye, cannot, type Doing, type Side } from "./doing";
 import { answer, heardSoFar, shortClips, type Answer, type Clip, unsure } from "./answer";
 import { allPassed, asksIn, bare, eyeAlone, freely, hangs, other, plainly, plainPassed, questions, replied, unclear, valueFirst, without, type Ask, type Found } from "./ask";
+import { facts as factsIn, ofAllergy, type Fact } from "./facts";
 import { besideLine, notCompared } from "@/lib/encounter/examBeside";
 import { fromNote, ofNote, todayHolds, type Today } from "./note";
 import { findingIn, heard, joined, otherEye } from "./press";
@@ -24,6 +25,7 @@ import { reminder } from "./remind";
 import { isInjection, type Given } from "../encounter/treatments";
 import { askClinic, clinicAsk, type Clinic, type ClinicAsk } from "./clinic";
 import { useKept } from "./useKept";
+import { useFacts } from "./useFacts";
 import { useOwnPlans } from "./useOwnPlans";
 import { useListening } from "./useListening";
 import { known, Voice, type Playing } from "./voice";
@@ -87,7 +89,7 @@ export const foundLine = (l: Look, w: { enc: any; note: { findings: Record<strin
 const NOT_KEPT = "Taken back. Nothing is kept for the next visit.";
 export const takenOn = (s: Scan["s"]) => when(s.study_at) ?? deviceTime(s.study_local) ?? "date not recorded";
 /** An instruction that was understood. `typed`: it stands nowhere else yet and waits for its press. Otherwise it was dictated, stands in the text already, and only its eye is missing. */
-export type Prepared = Doing & { id: number; visit: string; typed: boolean; /** what the press files, in the server's words */ files?: string; busy?: boolean; /** next: the number under which it is kept */ key?: string; /** a press got no answer: it may be stored */ tried?: boolean };
+export type Prepared = Doing & { id: number; visit: string; typed: boolean; /** what the press files, in the server's words */ files?: string; busy?: boolean; /** next: the number under which it is kept */ key?: string; /** a press got no answer: it may be stored */ tried?: boolean; tip?: string };
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export const titleOf = (x: Scan) => `${KINDS[x.s.kind] ?? x.s.kind}, ${EYE[x.eye]}, ${takenOn(x.s)}`;
 
@@ -118,6 +120,15 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     const add = does.filter((d) => d.next || (typed ? !has(d.say) : d.eye === "ask")).map((d) => ({ ...d, id: ++ids.current, visit, typed, ...(d.next && { key: crypto.randomUUID(), files: `For the next visit: ${d.next}` }) }));
     if (add.length) setReady((all) => [...all, ...add.filter((d) => !all.some((x) => x.visit === visit && x.typed === typed && same(x.say, d.say)))]);
     return old.map((d) => d.say);
+  };
+  // A fact about the patient is told, not asked (facts.ts)
+  const statements = useFacts(w, can && mode !== "off", { tell: (s) => tell(s), ready: (say) => setReady((all) => (all.some((x) => x.visit === now.current.w.enc?.encounter_id && same(x.say, say)) ? all : [...all, { say, eye: "none", id: ++ids.current, visit: now.current.w.enc.encounter_id, typed: true, ...(ofAllergy(say) && { tip: "The allergy list is not changed." }) }])),
+    refuse: (say) => setAsked((a) => [...a, { id: ++ids.current, words: say, what: "free", lines: ["Not understood as one entry. Please add it at the list itself."], pressed: true }]) });
+  const tells = (text: string) => factsIn(text, (s) => !!instructions(bare(s)).does.length || !!cannot(s) || heard(s, false).asks.some((q) => q.what !== "free") || !!clinicAsk(bare(s)));
+  /** Takes the facts of these words. A wording that may be a question ("Latex allergy") is looked up as well. */
+  const place = (told: Fact[], live: boolean) => {
+    if (now.current.w.enc.encounter_id) return statements.take(told, live);
+    setAsked((a) => [...a, { id: ++ids.current, words: told.map((f) => f.say).join(" "), what: "free", lines: [ELSEWHERE], pressed: true }]);
   };
   // what the patient sees: a copy, so that the next question never puts the doctor's page in front of them
   const [facing, setFacing] = useState<Facing>(null), turned = useRef(0), faced = useRef(facing), open = useRef(sheet); faced.current = facing; open.current = sheet;
@@ -308,8 +319,9 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
       const old = prepare(does, true); if (aside) tell(undone); else if (old.length) tell(`This stands in your text already: ${old.map((s) => `“${s}”`).join(" ")}`);
       if (!rest) return;
     }
-    if (!does.length && !off && refused(t)) return;
-    const t2 = rest || t, { asks } = heard(t2, false), rows = (asks.length ? asks : [{ what: "free" as const, eye: null, words: t2, start: 0, end: 0 }]).map((q) => ({ ...row(q, false, now.current.w.transcript), pressed: true })); add(rows);
+    const about = tells(rest || bare(t)), sure = about.told.filter((f) => f.kind !== "maybe"); if (about.told.length) { place(about.told, false); if (sure.length) { if (!about.rest && sure.length === about.told.length) { drop(); setSheet(null); setLeft(null); return; } t = about.rest || t; } }
+    if (!does.length && !off && !sure.length && refused(t)) return;
+    const t2 = (sure.length ? about.rest : rest) || t, { asks } = heard(t2, false), rows = (asks.length ? asks : [{ what: "free" as const, eye: null, words: t2, start: 0, end: 0 }]).map((q) => ({ ...row(q, false, now.current.w.transcript), pressed: true })); add(rows);
   };
   const tell = (s: string) => setNote((n) => (muted.current ? n : s));      // "the microphone hears the voice" stays for the visit
   /** Asked by press (press.ts). Gives back what belongs into the dictated text: sentences said behind the question. */
@@ -324,7 +336,14 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     const { does, rest, off, aside } = on ? instructions(text) : { does: [], rest: text, off: undefined, aside: undefined };
     if (off && !aside && !does.length && !rest) { setLeft(null); setSaid(text); tell(NOT_KEPT); return ""; }
     const notes = on ? asDictated(text, live) : null; if (notes) { setLeft(null); prepare(notes, false); tell(`All of this is in your text.${notes.length ? "" : " Nothing is kept for the next visit."}`); return text; }
-    if (live && does.length && /[\ue000-\uf8ff]/.test(text)) { setLeft(null); tell("Some of the words were not heard. All of it is in your text."); return text; } if (!does.length) return !live && !part && now.current.can && now.current.mode !== "off" && refused(text) ? "" : questioned(text, live, part);
+    if (live && does.length && /[\ue000-\uf8ff]/.test(text)) { setLeft(null); tell("Some of the words were not heard. All of it is in your text."); return text; }
+    // a fact about the patient: while dictating it is written down like every other sentence, else it goes where it counts
+    if (on && !does.length && !/[\ue000-\uf8ff]/.test(text)) {
+      const { told, rest: more } = tells(text), sure = told.filter((f) => f.kind !== "maybe"), says = sure.map((f) => f.raw).join(" ");
+      if (told.length && !sure.length) place(told, live);
+      if (sure.length) { const out = more ? questioned(more, live, part) : ""; if (!more) { setLeft(null); setSaid(text.trim()); drop(); setSheet(null); tell(""); } place(told, live); if (!live) return out; tell(`This is in your text: “${says}”`); return !more || out.trim() === more.trim() ? text : [says, out].filter(Boolean).join(" "); }
+    }
+    if (!does.length) return !live && !part && now.current.can && now.current.mode !== "off" && refused(text) ? "" : questioned(text, live, part);
     // an instruction: while dictating it is written down like every other sentence, else it waits for its press
     const says = does.map((d) => d.say).join(" "), old = prepare(does, !live), out = rest ? questioned(rest, live, part) : ""; if (!rest) { setLeft(null); setSaid(says); }
     if (live || old.length) tell(`This is in your text: “${live ? says : old.join(" ")}”`); else if (!rest) tell("");
@@ -396,5 +415,5 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   useEffect(() => askBeforeLeaving(() => { if (undone.current.length) return `Not ${undone.current.every((d) => d.next) ? "kept for the next visit" : "added to the note"} yet: ${undone.current.map((d) => d.say).join(" ")} Leave this visit all the same?`; const r = kept.now().reminders.filter((x) => !x.saved).map((x) => x.text); return r.length ? `You asked to be reminded, and that is ${kept.now().closed || !now.current.w.open ? "not kept, because this visit is closed" : "not saved yet"}: ${r.join("; ")}. Leave this visit all the same?` : ""; }) as () => void, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // turned on: as it was the last time here; the first time silent, because the patient would hear it (invented patients: aloud)
   const first = (): Mode => { try { return localStorage.getItem(key() + "sound") === "screen" ? "screen" : localStorage.getItem(key() + "sound") === "aloud" || DEMO ? "aloud" : "screen"; } catch { return "screen"; } };
-  return { can, mode, setMode, first, typed: !!w.transcript.trim(), asked, said, press, type, facing, shield, waiting: !!facing && ((!!left && left !== facing.left) || asked.some((x) => x.id > facing.upto && x.what !== "patient")), blank: !!facing && (!can || !!unsure(w.enc)), face: () => face(sheet), unface, draw: (m: Measure) => setSheet((s) => s && { ...s, show: m === "va" ? "visions" : "pressures" }), left: left?.why === "unknown" && w.fixes.rows.some((r) => !r.typed && left.words.includes(r.say.replace(/[.!\s]+$/, ""))) ? null : left, answerLeft, own, prepared, fixing: w.fixes.rows.filter((r) => r.typed).length, accept, putAway: away, note, sheet, close, putBack, assist, facts, dismiss, current, reminders: kept.reminders, reminded: kept.done, closed: kept.closed, noted: w.note?.findings ?? null, reviewed: w.review, years: (w.enc?.context?.trend ?? []).length > 1, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
+  return { can, mode, setMode, first, typed: !!w.transcript.trim(), asked, said, press, type, facing, shield, waiting: !!facing && ((!!left && left !== facing.left) || asked.some((x) => x.id > facing.upto && x.what !== "patient")), blank: !!facing && (!can || !!unsure(w.enc)), face: () => face(sheet), unface, draw: (m: Measure) => setSheet((s) => s && { ...s, show: m === "va" ? "visions" : "pressures" }), left: left?.why === "unknown" && w.fixes.rows.some((r) => !r.typed && left.words.includes(r.say.replace(/[.!\s]+$/, ""))) ? null : left, answerLeft, own, told: statements, prepared, fixing: w.fixes.rows.filter((r) => r.typed).length, accept, putAway: away, note, sheet, close, putBack, assist, facts, dismiss, current, reminders: kept.reminders, reminded: kept.done, closed: kept.closed, noted: w.note?.findings ?? null, reviewed: w.review, years: (w.enc?.context?.trend ?? []).length > 1, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
 }

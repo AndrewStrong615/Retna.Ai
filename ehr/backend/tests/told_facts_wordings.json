@@ -1,0 +1,233 @@
+{
+ "says": [
+  "he is allergic to brimonidine",
+  "she is allergic to sulfa, she gets hives",
+  "allergic to penicillin",
+  "new allergy, moxifloxacin, rash",
+  "he had a reaction to dorzolamide, swollen lids",
+  "she cannot tolerate latanoprost, red eyes",
+  "he has asthma",
+  "she has COPD now",
+  "he has heart block",
+  "he had a heart attack in October",
+  "she is pregnant",
+  "she is breast feeding",
+  "he has kidney stones",
+  "he is on dialysis now",
+  "he takes warfarin now",
+  "she started Ozempic last month",
+  "he is on prednisone 40 mg from his rheumatologist",
+  "he stopped the timolol himself",
+  "she is not using the latanoprost",
+  "he only uses the drops in the right eye",
+  "she ran out of drops two weeks ago",
+  "he uses the drops once a day instead of twice",
+  "his mother had glaucoma",
+  "her brother has retinitis pigmentosa",
+  "he had cataract surgery in Florida last spring, right eye",
+  "she got an Eylea injection somewhere else in November, right eye",
+  "he had SLT in the left eye years ago",
+  "he smokes a pack a day",
+  "he drives at night for work",
+  "he is one eyed, the left eye is blind",
+  "He has a pacemaker and heart block.",
+  "Brimonidine makes his eyes red.",
+  "He stopped the latanoprost himself.",
+  "He does not take the latanoprost any more.",
+  "He also takes apixaban from his cardiologist.",
+  "He moved, new address.",
+  "His daughter drives him.",
+  "He is not allergic to sulfa.",
+  "Patient denies any allergies."
+ ],
+ "list": [
+  "note an allergy to timolol",
+  "add an allergy to neomycin",
+  "Note an allergy to brimonidine, it gave him red eyes.",
+  "Add asthma to the problem list.",
+  "Put brimonidine on his allergy list."
+ ],
+ "maybe": [
+  "latex allergy",
+  "Penicillin allergy."
+ ],
+ "target": [
+  "set the target to 18 in both eyes",
+  "target 15 right eye",
+  "Target pressure is 18",
+  "target 18",
+  "Set the target"
+ ],
+ "asked": [
+  "Is he allergic to sulfa?",
+  "is he allergic to sulfa",
+  "Does she have asthma?",
+  "He is allergic to sulfa?",
+  "has she had a laser",
+  "any allergies",
+  "allergies",
+  "her last pressure",
+  "his medications",
+  "sulfa allergies when",
+  "target pressure",
+  "What is the target?",
+  "she was last seen when",
+  "who saw her last",
+  "pressure history",
+  "timolol",
+  "why did he stop timolol",
+  "family history",
+  "can she take Diamox",
+  "I want to see the OCT",
+  "food allergy",
+  "drug allergy"
+ ],
+ "rows": [
+  [
+   "He is allergic to brimonidine.",
+   [
+    "Brimonidine"
+   ]
+  ],
+  [
+   "she is allergic to sulfa, she gets hives",
+   [
+    "Sulfa (hives)"
+   ]
+  ],
+  [
+   "allergic to penicillin",
+   [
+    "Penicillin"
+   ]
+  ],
+  [
+   "new allergy, moxifloxacin, rash",
+   [
+    "Moxifloxacin (rash)"
+   ]
+  ],
+  [
+   "note an allergy to timolol",
+   [
+    "Timolol"
+   ]
+  ],
+  [
+   "add an allergy to neomycin",
+   [
+    "Neomycin"
+   ]
+  ],
+  [
+   "latex allergy",
+   [
+    "Latex"
+   ]
+  ],
+  [
+   "he had a reaction to dorzolamide, swollen lids",
+   [
+    "Dorzolamide (swollen lids)"
+   ]
+  ],
+  [
+   "she cannot tolerate latanoprost, red eyes",
+   [
+    "Latanoprost (red eyes)"
+   ]
+  ],
+  [
+   "Note an allergy to brimonidine, it gave him red eyes.",
+   [
+    "Brimonidine (red eyes)"
+   ]
+  ],
+  [
+   "He is allergic to sulfa and penicillin.",
+   [
+    "Sulfa",
+    "Penicillin"
+   ]
+  ],
+  [
+   "Put brimonidine on his allergy list.",
+   [
+    "Brimonidine"
+   ]
+  ],
+  [
+   "he has asthma",
+   [
+    "Asthma"
+   ]
+  ],
+  [
+   "she has COPD now",
+   [
+    "COPD"
+   ]
+  ],
+  [
+   "he has heart block",
+   [
+    "Heart block"
+   ]
+  ],
+  [
+   "he is on dialysis now",
+   [
+    "On dialysis"
+   ]
+  ],
+  [
+   "He has CKD stage 4.",
+   [
+    "CKD stage 4"
+   ]
+  ],
+  [
+   "She has asthma and COPD.",
+   [
+    "Asthma",
+    "COPD"
+   ]
+  ],
+  [
+   "Add asthma to the problem list.",
+   [
+    "Asthma"
+   ]
+  ]
+ ],
+ "no_rows": [
+  "Is he allergic to sulfa?",
+  "is he allergic to sulfa",
+  "Does she have asthma?",
+  "He is allergic to sulfa?",
+  "His mother is allergic to penicillin.",
+  "his mother had glaucoma",
+  "Her brother has asthma.",
+  "He is not allergic to sulfa.",
+  "He is no longer allergic to sulfa.",
+  "She has no asthma.",
+  "No known drug allergies.",
+  "NKDA",
+  "He is allergic to nothing.",
+  "He might be allergic to sulfa.",
+  "He is allergic to sulfa, sorry, penicillin.",
+  "He is allergic to sulfa. Sorry, penicillin.",
+  "He is allergic to sulfa, she is not sure.",
+  "He is allergic to cats.",
+  "He is allergic to flubbox.",
+  "He is allergic to sulfa and flubbox.",
+  "He has asthma or COPD, unclear.",
+  "She had asthma as a child.",
+  "he takes warfarin now",
+  "he has a heart attack in October",
+  "New allergy, start ketotifen.",
+  "New allergy, itching from pollen, start ketotifen.",
+  "New allergy, moxifloxacin twice a day.",
+  "He is allergic to sulfa per his wife's chart."
+ ]
+}

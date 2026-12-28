@@ -189,6 +189,9 @@ def _quote(words: str) -> str:
     return words if len(words) <= 160 else words[:157] + "..."
 
 
+_ON_THE_LIST = re.compile(r"^\W*(?:please )?(?:put|add|enter) ((?:[\w-]+,? ){1,6}?)(?:to|on|onto|in) (?:the |her |his |their )?(?:allergy list|allergies|list of allergies)\W*$", I)
+
+
 def allergies(text: str) -> list[dict]:
     """[{substance, quote}], each substance once, in the order said."""
     out: dict[str, tuple[str, bool]] = {}
@@ -210,7 +213,9 @@ def allergies(text: str) -> list[dict]:
                     heard(_walk(after[exc.end():]), sent[max(0, m.start() - 40):])
                 continue
             told = sent[max(0, m.start() - 60):]
-            if not re.match(r"\s*(?:,|(?:and|or|for|(?:eye )?drops?|pills?)\b)", after):      # "itching from allergies, ketotifen twice a day" is the treatment
+            if m[0].lower() == "allergy" and re.search(r"\bnew (?:drug )?$", before, I) and after.startswith(","):      # "New allergy, moxifloxacin, rash."
+                heard(_walk(after[1:]), told)
+            elif not re.match(r"\s*(?:,|(?:and|or|for|(?:eye )?drops?|pills?)\b)", after):      # "itching from allergies, ketotifen twice a day" is the treatment
                 heard(_walk(after, skip=bool(re.match(r"\s*(?:to\b|:|includ|are\b)", after))), told)
             if re.match(r"allerg(?:y|ies)|sensitivity|intolerance", m[0], I) or m[0].lower() == "allergic" and not re.match(r" (?:to|conjunctiv|react|rhin|bleph|derm|response|disease|shiner|eye|kerat|\w*itis)", after, I) and not re.match(r"\s*(?:eye )?(?:drops?|pills?)\b", after, I):         # "a sulfa allergy", "penicillin and sulfa allergies"
                 words = _TOKEN.findall(before[-120:])
@@ -224,6 +229,8 @@ def allergies(text: str) -> list[dict]:
         for m in CANNOT.finditer(sent):
             if not KIN.search(sent[max(0, m.start() - 400):m.start()]) and re.match(r"\s+(?:[\w-]+ ?){1,4}(?:[.,;]|$)", sent[m.end():m.end() + 80]):      # not "... for a week before surgery"
                 heard(_walk(sent[m.end():m.end() + 600]), sent[max(0, m.start() - 60):])
+        for m in _ON_THE_LIST.finditer(sent):                                 # "Add brimonidine to the allergy list."
+            heard(_walk(m[1], skip=False), sent[m.start():])
         for m in _NAMED_REACTION.finditer(sent):                              # "Sulfa: anaphylaxis"
             words = _TOKEN.findall(m[1])
             name = _names(words, len(words) - 1)[0]

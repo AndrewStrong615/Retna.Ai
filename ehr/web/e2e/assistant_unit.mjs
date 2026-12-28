@@ -13,6 +13,7 @@ import { scansFor } from '../lib/assistant/records.ts';
 import { fromNote, ofNote, todayHolds } from '../lib/assistant/note.ts';
 import { answered } from '../lib/encounter/answered.ts';
 import { reminder } from '../lib/assistant/remind.ts';
+import { fact, facts } from '../lib/assistant/facts.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
 let n = 0, bad = 0; const eq = (a, b, msg) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.error(`FAILED ${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); } };
 
@@ -666,8 +667,8 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
     eq([f('my OCT plan'), f('Chart, my latanoprost plan', true), f('my step 15 plan', true)], ['OCT', 'latanoprost', 'step 15'], 'by its name'); }
   eq(['Dry-eye', 'dry eyes', 'Sjögren’s', 'step 1.5', 'step 15', 'post-op step 2'].map(planKey), ['dryeye', 'dryeye', 'sjogren', 'step1.5', 'step15', 'postopstep2'], 'the same as key() on the server (tests/test_own_plans.py)');
   { const med = { name: 'Restasis', eye: 'OU', sig: 'twice a day' }, told = ['Order an OCT.', JSON.stringify({ own_plan: '', list: 'medications', ...med }), JSON.stringify({ own_plan: 'ab12cd34', list: 'plan', text: 'Warm compresses.' })], note = (x) => ({ findings: { plan_text: 'Warm compresses. Rest.' }, orders: [], medications: [med], follow_up: null, told, ...x });
-    eq(toldSays(told, note()), 'Told to the assistant and added with a press: Order an OCT. Added from the physician’s own saved plan: Restasis, both eyes: twice a day; Warm compresses.', 'what came from the own plan');
-    eq(toldSays(told, note({ medications: [] })), 'Told to the assistant and added with a press: Order an OCT. Added from the physician’s own saved plan: Warm compresses.', 'a row taken out is not listed');
+    eq(toldSays(told, note()), 'Told to the assistant: Order an OCT. Added from the physician’s own saved plan: Restasis, both eyes: twice a day; Warm compresses.', 'what came from the own plan');
+    eq(toldSays(told, note({ medications: [] })), 'Told to the assistant: Order an OCT. Added from the physician’s own saved plan: Warm compresses.', 'a row taken out is not listed');
     eq([notPutBack(note(), note()), notPutBack(note(), note({ medications: [] })), notPutBack(note({ medications: [{ ...med, eye: 'OD' }] }), note({ medications: [] })), notPutBack(note({ medications: [] }), note({ medications: [] }))], [[], ['Restasis, both eyes: twice a day'], ['Restasis, right eye: twice a day'], []], 'what is not in the new note is named, but not what the doctor took out'); } eq(both('My dry eye plan. Return in 6 weeks.'), [['dry eye||'], 'Return in 6 weeks.'], 'the rest goes on');
   eq(both('Cornea clear. Chart. Do my dry eye plan. Return in 4 weeks.', said), [['dry eye||'], 'Cornea clear. Return in 4 weeks.'], 'dictated: only what follows "chart" is taken out');
   eq(both('My dry eye plan. Cornea clear.', said), [[], 'My dry eye plan. Cornea clear.'], 'without "chart" it stays in the text'); eq(both('chart, my dry eye plan.', { before: 'I reviewed her' }), [[], 'chart, my dry eye plan.'], 'a sentence begun before goes on');
@@ -748,5 +749,21 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   // a breath before the drug, written as a comma by the engine
   for (const t of ['When did she stop, timolol?', 'When did she start, latanoprost?', 'Chart, why did we stop, timolol?']) eq([asksIn(t).length, /,\s*(?:timolol|latanoprost)/.test(asksIn(t)[0]?.words ?? ', timolol'), without(t, asksIn(t))], [1, false, ''], t);
   for (const t of ['When did she stop, timolol or latanoprost?', 'When did she stop, coffee?', 'She did stop, timolol?', 'What is she allergic to, timolol?', 'Pressure is up, she did stop, timolol?']) eq(plainly(t), null, 'stays in the text: ' + t);
+}
+// ---- a fact about the patient is told, not asked (lib/assistant/facts.ts): the same sentences the server reads (backend/tests/test_told_facts.py)
+{
+  const W = JSON.parse(readFileSync(new URL('../../backend/tests/told_facts_wordings.json', import.meta.url)));
+  for (const kind of ['says', 'list', 'maybe', 'target']) for (const s of W[kind]) eq(fact(s)?.kind, kind, s);
+  for (const s of W.asked) eq(fact(s), null, 'asked: ' + s);
+  eq(['target 18', 'Target 15 left eye', 'set the target to 18 OS', 'target 18 both eyes'].map((s) => fact(s).eye), ['OD', 'OS', 'OS', 'OD'], 'whose box');
+  const alone = (s) => !!instructions(s).does.length || !!cannot(s) || heard(s, false).asks.some((q) => q.what !== 'free'), told = (t) => { const x = facts(t, alone); return [x.told.map((f) => f.say), x.rest]; };
+  eq(told('he is allergic to sulfa. sorry, penicillin'), [['He is allergic to sulfa. sorry, penicillin.'], ''], 'a correction belongs to it');
+  eq(told('He is allergic to sulfa. Hives. Last pressure?'), [['He is allergic to sulfa. Hives.'], 'Last pressure?'], 'a question behind it does not');
+  eq(told('he has asthma. she stopped timolol 0.5% herself.'), [['He has asthma.', 'She stopped timolol 0.5% herself.'], ''], 'two facts, a full stop inside a number');
+  eq(told('What was the last pressure? He has asthma.'), [['He has asthma.'], 'What was the last pressure?'], 'a question first');
+  for (const s of [...W.says, ...W.list]) eq(told(s)[0].length, 1, 'neither an order nor something it cannot do: ' + s);
+  for (const s of ['he needs a letter for the DMV', 'she needs a note for work']) eq(told(s)[0], [], 'an instruction: ' + s);
+  // no wording that is answered from the record is taken for a statement
+  for (const f of ['kinds', 'since', 'story', 'exam_beside']) { const all = []; const walk = (x) => typeof x === 'string' ? all.push(x) : x && typeof x === 'object' && Object.values(x).forEach(walk); walk(JSON.parse(readFileSync(new URL(`../../backend/tests/${f}_wordings.json`, import.meta.url)))); for (const s of all) eq(fact(s), null, `asked (${f}): ${s}`); }
 }
 console.log(bad ? `${bad} of ${n} FAILED` : `ok: ${n} checks of the assistant's questions, answers and voice`); process.exit(bad ? 1 : 0);
