@@ -50,14 +50,14 @@ def test_a_list_is_read_to_its_end(words, reads):
 
 
 @pytest.mark.parametrize("entry", ["Family history of asthma", "No asthma", "Rule out asthma", "Asthma ruled out", "Asthma, childhood, resolved", "Asthma in mother", "Asthma, denies", "Asthma denied by patient", "Asthma (no)", "Asthma, no longer", "Asthma?", "Asthma never confirmed", "Rule-out asthma",
-                                   "Family history: diabetes, asthma", "Denies diabetes, asthma", "No diabetes, asthma, or COPD", "Mother: glaucoma, asthma", "Asthma, family history of", "Father, asthma"])
+                                   "Family history: diabetes, asthma", "Denies diabetes, asthma", "No diabetes, asthma, or COPD", "Mother: glaucoma, asthma", "Asthma, family history of", "Father, asthma", "Childhood asthma", "Resolved asthma"])
 def test_an_entry_that_does_not_say_it_of_this_patient_is_not_there_already(entry):
     got = told_facts.look("He has asthma.", {**EMPTY, "problems": [{"description": entry, "code": None, "eye": "NA", "status": "active", "problem_id": 1}]})
     assert [r["label"] for r in got["rows"]] == ["Asthma"] and not got["there"]
     assert labels("He is allergic to sulfa, hives.", {**EMPTY, "allergies": [{"substance": "sulfa", "reaction": "rash, no hives"}]}) == ["Sulfa (hives)"]
 
 
-@pytest.mark.parametrize("entry", ["Asthma, not well controlled", "Mild persistent asthma without exacerbation", "Asthma, no inhaler", "Asthma"])
+@pytest.mark.parametrize("entry", ["Asthma, not well controlled", "Mild persistent asthma without exacerbation", "Asthma, no inhaler", "Asthma", "Asthma, managed by family doctor", "Asthma, wife confirms", "Diabetes, not on insulin, asthma"])
 def test_an_entry_with_more_words_is_there_already(entry):
     got = told_facts.look("He has asthma.", {**EMPTY, "problems": [{"description": entry, "code": None, "eye": "NA", "status": "active", "problem_id": 1}]})
     assert not got["rows"] and got["there"]

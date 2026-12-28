@@ -36,13 +36,13 @@ const TARGET = [re(`^(?:please )?(?:(?:set|make|change|lower|raise|put|new) )?(?
 // because a finding or a correction taken for a question would be lost. The same rule as _OPENS in backend/app/told_facts.py: change both.
 const NO_SUBJECT = "(?!\\w+ly |(?:on|in|at|off|an?|not|no|never|now|also|still|always|long|just|otherwise|already|since|very|really|quite|so|known|allergic|only|barely|hardly|both|and|but) )", GO_ON = "(?:(?!(?:and|but|that|which|who|or)\\b)[\\w'-]+ ){1,3}";
 const AND = "^(?:(?:and|so|ok(?:ay)?) )?", OPENS = [
-  re(`${AND}(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n'?t| not)? (?:he|she|they|it|there|we|you|i|any\\w*|this|that|(?:the )?(?:patient|pt)|(?:mrs?|ms|miss|dr)\\.? [a-z]+)\\b(?<!had it(?= (?:as|when|for|in|before|once|until|years?)\\b))`),
+  re(`${AND}(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n'?t| not)? (?:he|she|they|it|there|we|you|i|any\\w*|this|that|(?:the )?(?:patient|pt)|(?:mrs?|ms|miss|dr)\\.? (?!(?:and|in|with|both|or|on|for|since)\\b)[a-z]+)\\b(?<!had it(?= (?:as|when|for|in|before|once|until|years?)\\b))`),
   re(`${AND}(?:is|are|was|were|does|do|did|can|could) (?:the|his|her|their|my) (?:[\\w'-]+ )+\\w`), re(`${AND}(?:has|have|had) (?:the|his|her|their) (?:[\\w'-]+ ){1,3}(?:been|gone|improved|changed|ever|had|got|come|risen|dropped|progressed|worsened)\\b`),
-  re(`${AND}(?:does|do|did) (?!(?:not|well|fine|poorly|ok|okay|better|great|have|has|use|take|smoke|drive|drink|report|wear|get|feel|deny)\\b)\\w`),
+  re(`${AND}(?:does|do|did) (?!(?:not|well|fine|poorly|ok|okay|better|great|have|has|use|take|smoke|drive|drink|report|wear|get|feel|deny|react|break|wheeze|develop|swell|itch|burn|sting|tolerate|complain|say|want|need|come|go|see|notice|stop|start|miss|try)\\b)\\w`),
   re(`${AND}(?:is|are|was|were) ${NO_SUBJECT}${GO_ON}(?:been|on (?:the|her|his|file)|safe|ok|okay|listed|charted|documented|recorded|contraindicated|allowed|a (?:problem|concern|risk|side effect)|bad for|ever)\\b`),
   re(`${AND}(?:has|have|had) ${NO_SUBJECT}${GO_ON}(?:been|ever|on (?:(?:the|her|his) (?:\\w+ )?(?:list|chart)))\\b`),
   re(`${AND}(?:is|was) ${NO_SUBJECT}[\\w'-]+ (?:allergic|intolerant|asthmatic|diabetic|pregnant|taking|using)\\b`), re(`${AND}(?:can|could) ${NO_SUBJECT}[\\w'-]+ (?:cause|be|trigger|make|hurt|worsen|give|have|take|use|get)\\b`),
-  /^(?:(?:[Aa]nd|[Ss]o|[Oo]k(?:ay)?) )?(?:[Ii]s|[Aa]re|[Cc]an|[Cc]ould) [A-Z][a-z]+ \w/, /^(?:(?:[Aa]nd|[Ss]o|[Oo]k(?:ay)?) )?(?:[Hh]as|[Hh]ad|[Ww]as) [A-Z][a-z]+ (?:been|had|ever|got|any|taken|used|tried|asthma|copd|COPD|glaucoma|diabetes|allergic|seen|diagnosed)\b/];
+  /^(?:(?:[Aa]nd|[Ss]o|[Oo]k(?:ay)?) )?(?:[Ii]s|[Aa]re|[Cc]an|[Cc]ould) (?!(?:Allergic|Asthmatic|Diabetic|On|Not|Now|Also|Known)\b)[A-Z][a-z]+ \w/, /^(?:(?:[Aa]nd|[Ss]o|[Oo]k(?:ay)?) )?(?:[Hh]as|[Hh]ad|[Ww]as) [A-Z][a-z]+ (?:been|had|ever|got|any|taken|used|tried|asthma|copd|COPD|glaucoma|diabetes|allergic|seen|diagnosed)\b/];
 const ASKED = [/\?\s*$/, ...OPENS, /^(?:and |so |ok(?:ay)? )?(?:should|would|will|may|any|what|whats|which|when|where|who|whom|whos|whose|why|how|if|whether|show|list(?!.* as an? )|open|close|find|look|search|check|compare|tell|give|pull|bring|summarize|catch|read|repeat|i (?:want|need)|we (?:want|need))\b/i,
   /\b(?:which(?! (?:gave|gives?|caused?|causes|made|makes)\b)|what|whats|whose|whom|how (?:many|much|often|long|old))\b/i, /\b(?:when|why|where|who|how|last)\W*$/i, /\b(?:or not|yes or no|(?:is|does|has|do|have|are|did|was)n'?t (?:he|she|they|it)|correct|huh)\W*$/i, /,\s*right\W*$|allerg.*\bright\W*$/i,
   /^(?:the |a |that |his |her )?(?:eye )?(?:drops?|drugs?|medicines?|medications?|pills?|antibiotics?) (?:that|which|he|she|they|we)\b/i];
@@ -61,7 +61,10 @@ const surely = (s: string) => /\?\s*$|^(?:and |so |ok(?:ay)? )?(?:any|what|whats
 const TALK = /^\W*(?:(?:ok(?:ay)?|yes|yeah|yep|no|right|good|all right|alright|thanks?|thank you|sorry|wait|never ?mind|not sure|(?:(?:bad|severe|mild|itchy|skin) )?(?:hives|rash|swelling|anaphylaxis))\W*)+$/i;
 /** An allergy or a disease is counted; a sentence that names a part of the eye, a side or a number may be today's finding too ("Swollen disc left eye."): then it is offered for the note as well. */
 const EXAM = /\b(?:right|left|both|od|os|ou|lids?|eyelids?|forehead|discs?|nerves?|cornea\w*|conjunctiv\w*|chamber|papill\w*|follic\w*|macula\w*|retin\w*|iris|lens|cells?|flare|edema|o'clock)\b|\d ?\+/i;
-const toFile = (s: string) => !TALK.test(s) && (!HINT.test(s) || (EXAM.test(s) && !/al+ergic to|allerg(?:y|ies) (?:to|:)|\b(?:has|had|have) .*(?:reaction|allergy) to/i.test(s)));
+/** Only what the drug did: "it gave her red eyes", "both eyes swollen". */
+const DID = /^(?:(?:it|which|that|he|she|with|gets?|got|gave|gives?|makes?|made|caused?|causes|him|her|his|the|an?|bad|severe|mild|both|red|itchy|puffy|swollen|swelled|watery|burning|itching|swelling|eyes?|lids?|eyelids?|lips?|face|and|of|in|rash|hives|are|were)\W*)+$/i;
+const FACTISH = /al+erg|asthma|copd|emphysema|bronchitis|airway disease|bradycard|sick sinus|\bchf|dialysis|\bckd|\besrd|cirrhosis|myasthenia|addison|adrenal|intoleran|anaphyl|hives|tolerat|stevens|\b(?:heart|kidney|renal|liver) (?:failure|disease|block)/i;
+const toFile = (s: string) => !TALK.test(s) && !(DID.test(s) && !/\b(?:eye)?(?:lid|eye)s?\b/i.test(s)) && (!FACTISH.test(s) || (EXAM.test(s) && !/al+ergic to|allerg(?:y|ies) (?:to|:)|\b(?:has|had|have) .*(?:reaction|allergy) to/i.test(s)));
 /** One sentence. null: not surely told. */
 export function fact(sentence: string): Fact | null {
   const s = core(sentence); if (!s || /[\ue000-\uf8ff]/.test(s) || asks(flat(sentence))) return null;
@@ -99,10 +102,8 @@ export function beside(text: string, order: (s: string) => boolean): { told: Fac
   return { told: { kind: "says", say: mine.map((p, i) => (i ? dot(p.raw) : whole(p.raw))).join(" "), also: mine.filter((p) => toFile(p.raw)).map((p) => p.raw), loose: parts.some((p) => !p.mine && !p.order && !p.asked) }, rest: parts.filter((p) => !p.mine || p.kept).map((p) => p.raw).join(" ") };
 }
 const REMEMBER = /^(?:please )?(?:remember|don't forget|keep in mind)\b/i;
-/** Only what the drug did: "it gave her red eyes", "both eyes swollen". */
-const DID = /^(?:(?:it|which|that|he|she|with|gets?|got|gave|gives?|makes?|made|caused?|causes|him|her|his|the|an?|bad|severe|mild|both|red|itchy|puffy|swollen|swelled|watery|burning|itching|swelling|eyes?|lids?|eyelids?|lips?|face|and|of|in|rash|hives|are|were)\W*)+$/i;
 /** More than the fact stands in the same sentence: "He is allergic to sulfa, order an OCT both eyes." */
 export const alsoFiles = (say: string) => sentences(say).some((p) => p.raw.split(/(?:,|;| -| and| so| but| then| please)\s+|\s+(?=with \d)/i).slice(1).some((x) => /\S \S/.test(x) && !TALK.test(x)
-  && (EXAM.test(x) ? !DID.test(x) : !HINT.test(x) && !/^(?:since|for|about|last|it|which|that|as|when|he gets|she gets|with|years?|or)\b/i.test(x))));
+  && (EXAM.test(x) ? !DID.test(x) : !HINT.test(x) && (!/^(?:since|for|about|last|it|which|that|as|when|he gets|she gets|with|years?|or)\b/i.test(x) || /\b(?:use|order|start|refer|pressure|iop|vision)\b/i.test(x)))));
 /** Is this statement about an allergy? Then the page says that the drug checks read none in it. */
 export const ofAllergy = (s: string) => /al+erg|intoleran|anaphyl|tolerate|react(?:s|ed|ion)/i.test(s);

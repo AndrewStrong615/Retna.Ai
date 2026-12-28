@@ -68,23 +68,27 @@ _DIALYSIS = re.compile(rf"{_IS}{_MORE}on (?:hemo|peritoneal )?dialysis", I)
 # all else is told, because a finding or a correction taken for a question would be lost. The same rule: facts.ts, OPENS.
 _NO_SUBJECT = r"(?!\w+ly |(?:on|in|at|off|an?|not|no|never|now|also|still|always|long|just|otherwise|already|since|very|really|quite|so|known|allergic|only|barely|hardly|both|and|but) )"
 _OPENS = [re.compile(p, I) for p in (
-    r"(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n'?t| not)? (?:he|she|they|it|there|we|you|i|any\w*|this|that|(?:the )?(?:patient|pt)|(?:mrs?|ms|miss|dr)\.? [a-z]+)\b(?<!had it(?= (?:as|when|for|in|before|once|until|years?)\b))",
+    r"(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n'?t| not)? (?:he|she|they|it|there|we|you|i|any\w*|this|that|(?:the )?(?:patient|pt)|(?:mrs?|ms|miss|dr)\.? (?!(?:and|in|with|both|or|on|for|since)\b)[a-z]+)\b(?<!had it(?= (?:as|when|for|in|before|once|until|years?)\b))",
     r"(?:is|are|was|were|does|do|did|can|could) (?:the|his|her|their|my) (?:[\w'-]+ )+\w", r"(?:has|have|had) (?:the|his|her|their) (?:[\w'-]+ ){1,3}(?:been|gone|improved|changed|ever|had|got|come|risen|dropped|progressed|worsened)\b",
-    r"(?:does|do|did) (?!(?:not|well|fine|poorly|ok|okay|better|great|have|has|use|take|smoke|drive|drink|report|wear|get|feel|deny)\b)\w",
+    r"(?:does|do|did) (?!(?:not|well|fine|poorly|ok|okay|better|great|have|has|use|take|smoke|drive|drink|report|wear|get|feel|deny|react|break|wheeze|develop|swell|itch|burn|sting|tolerate|complain|say|want|need|come|go|see|notice|stop|start|miss|try)\b)\w",
     rf"(?:is|are|was|were) {_NO_SUBJECT}(?:(?!(?:and|but|that|which|who|or)\b)[\w'-]+ ){{1,3}}(?:been|on (?:the|her|his|file)|safe|ok|okay|listed|charted|documented|recorded|contraindicated|allowed|a (?:problem|concern|risk|side effect)|bad for|ever)\b",
     rf"(?:has|have|had) {_NO_SUBJECT}(?:(?!(?:and|but|that|which|who|or)\b)[\w'-]+ ){{1,3}}(?:been|ever|on (?:(?:the|her|his) (?:\w+ )?(?:list|chart)))\b",
     rf"(?:is|was) {_NO_SUBJECT}[\w'-]+ (?:allergic|intolerant|asthmatic|diabetic|pregnant|taking|using)\b", rf"(?:can|could) {_NO_SUBJECT}[\w'-]+ (?:cause|be|trigger|make|hurt|worsen|give|have|take|use|get)\b",
-    r"(?-i:[Ii]s|[Aa]re|[Cc]an|[Cc]ould) (?-i:[A-Z][a-z]+) \w", r"(?-i:[Hh]as|[Hh]ad|[Ww]as) (?-i:[A-Z][a-z]+) (?:been|had|ever|got|any|taken|used|tried|asthma|copd|glaucoma|diabetes|allergic|seen|diagnosed)\b")]
+    r"(?-i:[Ii]s|[Aa]re|[Cc]an|[Cc]ould) (?!(?:allergic|asthmatic|diabetic|on|not|now|also|known)\b)(?-i:[A-Z][a-z]+) \w", r"(?-i:[Hh]as|[Hh]ad|[Ww]as) (?-i:[A-Z][a-z]+) (?:been|had|ever|got|any|taken|used|tried|asthma|copd|glaucoma|diabetes|allergic|seen|diagnosed)\b")]
 _ELSE_ASKS = re.compile(r"\W*(?:should|would|will|any|what(?! am i)|which|when|where|who(?! knows)|whose|why|how|if|whether)\b|.*\?\s*$"
-                        r"|.*\b(?:or not|yes or no|(?:is|does|has|do|have|are)n'?t (?:he|she|they|it)|correct|huh|right)\W*$", I | re.S)      # "..., isn't he"
+                        r"|.*\b(?:or not|yes or no|(?:is|does|has|do|have|are)n'?t (?:he|she|they|it)|correct|huh)\W*$|.*(?:,\s*|allerg.*\b)right\W*$", I | re.S)      # "..., isn't he"
+
+
+_SENTENCES = re.compile(r"(?<=[.!?;])(?<!\bmr\.)(?<!\bms\.)(?<!\bdr\.)(?<!\bpt\.)(?<!\bmrs\.)\s+|\n+", re.I)
 
 
 def _asks(words: str) -> bool:
+    if len(parts := [x for x in _SENTENCES.split(words.strip()) if x.strip()]) > 1:      # a statement of several sentences is asked only when every one of them is
+        return all(map(_asks, parts))
     w = re.sub(r"^\W+", "", words.replace("\u2019", "'"))
     return bool(_ELSE_ASKS.match(w)) or not re.match(r"did i say\b", w, I) and any(p.match(w) for p in _OPENS)
 
 
-_SENTENCES = re.compile(r"(?<=[.!;])\s+|\n+")
 
 
 class Said(BaseModel):
@@ -116,7 +120,7 @@ def _substances(what: str) -> list[str] | None:
 
 def _reaction(words: str, bad: bool) -> str | None:
     """What it did, in the words said: "it gave him red eyes" = "red eyes". None: a word nobody knows, or it may be what is wrong today ("allergic to sulfa, he has red eyes")."""
-    if re.search(r"^\W*(?:both|all|each)\b(?! (?:eyes|lids|eyelids))|\b(?:with|from|to) both$", words, I):      # "penicillin, sulfa (both rash)"
+    if re.search(r"^\W*(?:both|all|each)\b(?! (?:eyes|lids|eyelids))|\b(?:with|from|to) both$|,\s*both\W*$", words, I):      # "penicillin, sulfa (both rash)"
         return None
     did = bad or _DID.match(words)
     w = re.sub(r"[,;:()\-\u2013](?!johnson)", " ", words.lower()).split()
@@ -203,9 +207,10 @@ def _entries(text: str) -> list[dict]:
     return list({r["label"]: r for r in out}.values())
 
 
-_KIN = r"family|mother|father|mom|dad|parents?|brother|sister|siblings?|son|daughter|wife|husband|spouse|aunt|uncle|cousin|grand\w+|relatives?|child|maternal|paternal"
-_NOT_HIS = re.compile(rf"\b(?:no|not|never|without|den(?:y|ies|ied|ying)|negative|rule[sd]?[- ]?out|r/o|possible|suspected|questionable|risk|{_KIN})\b", I)
-_TAKEN_BACK = re.compile(rf"^\s*\?|^[\s:,(-]*(?:(?:the )?(?:patient|pt) )?(?:no|none|not|never|denie[sd])\s*(?:[),.;]|$)|\b(?:no longer|never (?:confirmed|had|diagnosed|proven)|not (?:confirmed|present|found|proven|asthma)|denie[sd]|ruled? out|r/o|possible|suspected|questionable|unclear|unconfirmed|unlikely|resolved|outgr\w+|childhood|{_KIN})\b", I)
+_KIN = r"(?:(?:in |with )?(?:her |his |the )?(?:family|mother|father|mom|dad|parents?|brother|sister|siblings?|son|daughter|wife|husband|spouse|aunt|uncle|cousin|grand\w+|relatives?|maternal|paternal)\b(?! (?:doctor|physician|practi\w+|confirms|reports|says)))"
+_NO = r"(?:no|not|never|without|den(?:y|ies|ied|ying)|negative(?: for)?|rule[sd]?[- ]?out|r/o|possible|suspected|questionable|risk(?: of| for)?|childhood|resolved|former)"
+_NOT_HIS = re.compile(rf"^\W*(?:{_NO}\b|{_KIN})|\b{_NO}(?: \w+)?\W*$|{_KIN}\W*$|\b{_KIN}(?: history\b|:)", I)
+_TAKEN_BACK = re.compile(rf"^\s*\?|^[\s:,(-]*(?:(?:the )?(?:patient|pt) )?(?:no|none|not|never|denie[sd])\s*(?:[),.;]|$)|^[\s:,(-]*(?:history )?{_KIN}|\bfamily history\b|\b(?:no longer|never (?:confirmed|had|diagnosed|proven)|not (?:confirmed|present|found|proven)|denie[sd]|ruled? out|r/o|possible|suspected|questionable|unclear|unconfirmed|unlikely|resolved|outgr\w+|childhood)\b", I)
 
 
 def _of_today(disease: str, entry: str) -> bool:

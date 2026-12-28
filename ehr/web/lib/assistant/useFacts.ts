@@ -17,7 +17,7 @@ export const listOf = (rows: FactRow[]) => (new Set(rows.map((r) => r.list)).siz
 /** Where the statement stands in a text as sentences of its own, whatever case, spaces or full stop it has there ("Mother: has asthma." is not it). Behind words that were dictated without a full stop a sentence is known by its capital letter. */
 const place = (text: string, say: string) => {
   const it = say.trim().replace(/[.!]+$/, "").split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), end = "(?:[.!]+(?=\\s|$)|(?=\\n|$))";
-  const m = new RegExp(`(^|[.?!;\\n]\\s*)${it}${end}`, "i").exec(text) ?? (/^[A-Z]/.test(say.trim()) ? new RegExp(`((?<!\\b(?:[Nn]o|[Nn]ot|[Dd]enies|[Ww]ithout|[Mm]om|[Mm]other|[Dd]ad|[Ff]ather|[Bb]rother|[Ss]ister))\\s)${it}${end}`).exec(text) : null);
+  const m = new RegExp(`(^|[.?!;\\n]\\s*)${it}${end}`, "i").exec(text) ?? (/^[A-Z]/.test(say.trim()) ? new RegExp(`((?<!\\b(?:[Nn]o|[Nn]ot|[Dd]enies|[Ww]ithout|[Mm]om|[Mm]other|[Dd]ad|[Ff]ather|[Bb]rother|[Ss]ister|[Ss]on|[Dd]aughter|[Ww]ife|[Hh]usband|[Nn]ever))\\s)${it}${end}`).exec(text) : null);
   return m && { at: m.index + m[1].length, end: m.index + m[0].length };
 };
 /** All of its sentences stand there, together or not: an instruction said between them is taken to a line of its own. */
