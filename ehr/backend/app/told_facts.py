@@ -64,12 +64,26 @@ _PROBLEM = [re.compile(p, I) for p in (
 _DIALYSIS = re.compile(rf"{_IS}{_MORE}on (?:hemo|peritoneal )?dialysis", I)
 
 
-# "Is Nora allergic to sulfa" is asked, "Has asthma" and "Is on dialysis" are told: behind the verb stands what the patient has, and nothing goes on behind it. The same rule: facts.ts, TOLD.
-_ILL = r"(?:asthma|copd|emphysema|chf|ckd|esrd|heart (?:block|failure)|(?:kidney|renal|liver) (?:failure|disease)|bradycardia|myasthenia(?: gravis)?|cirrhosis|chronic bronchitis|allerg(?:y|ies)|reactions?|anaphylaxis|hives|rash)"
-_TOLD = (rf"(?:is|are|was) {_MORE}(?:not |no longer )?(?:allergic|intolerant|sensitive|on (?:hemo|peritoneal )?dialysis)\b|(?:has|had) (?:not|never|no) |(?:has|had) (?!(?:he|she|they|it|there|the|this|patient|pt|any\w*|\w+ (?:had|got|been))\b)(?:[\w-]+ ){{0,4}}{_ILL}(?: stage \d)?(?=\s*(?:$|[.,;:(]|(?:and|to|since|from|with|after|on|when|now|too|as)\b))"
-         r"|(?:does|did|do|could|can|is|has)(?: not|n'?t) (?:tolerate|take|use|have|had|react|allergic|on)\b|(?:cannot|can'?t) |could (?:be|have)\b")
-_ASKS = re.compile(rf"\W*(?!{_TOLD}|do(?: not|n'?t) )(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n'?t| not)? \w|\W*(?:should|would|will|any|what|which|when|where|who|whose|why|how|if|whether)\b|.*\?\s*$"
-                   r"|.*\b(?:or not|yes or no|(?:is|does|has|do|have|are)n'?t (?:he|she|they|it)|correct|huh|right)\W*$", I | re.S)      # "..., isn't he"
+# Without a question mark: "Is Nora allergic to sulfa", "Has asthma been ruled out" are asked; "Has asthma for years", "Is asthmatic", "Was ruled out last year" are told. Closed forms of what is ASKED:
+# all else is told, because a finding or a correction taken for a question would be lost. The same rule: facts.ts, OPENS.
+_NO_SUBJECT = r"(?!\w+ly |(?:on|in|at|off|an?|not|no|never|now|also|still|always|long|just|otherwise|already|since|very|really|quite|so|known|allergic|only|barely|hardly|both|and|but) )"
+_OPENS = [re.compile(p, I) for p in (
+    r"(?:is|are|was|were|does|do|did|has|have|had|can|could)(?:n'?t| not)? (?:he|she|they|it|there|we|you|i|any\w*|this|that|(?:the )?(?:patient|pt)|(?:mrs?|ms|miss|dr)\.? [a-z]+)\b(?<!had it(?= (?:as|when|for|in|before|once|until|years?)\b))",
+    r"(?:is|are|was|were|does|do|did|can|could) (?:the|his|her|their|my) (?:[\w'-]+ )+\w", r"(?:has|have|had) (?:the|his|her|their) (?:[\w'-]+ ){1,3}(?:been|gone|improved|changed|ever|had|got|come|risen|dropped|progressed|worsened)\b",
+    r"(?:does|do|did) (?!(?:not|well|fine|poorly|ok|okay|better|great|have|has|use|take|smoke|drive|drink|report|wear|get|feel|deny)\b)\w",
+    rf"(?:is|are|was|were) {_NO_SUBJECT}(?:(?!(?:and|but|that|which|who|or)\b)[\w'-]+ ){{1,3}}(?:been|on (?:the|her|his|file)|safe|ok|okay|listed|charted|documented|recorded|contraindicated|allowed|a (?:problem|concern|risk|side effect)|bad for|ever)\b",
+    rf"(?:has|have|had) {_NO_SUBJECT}(?:(?!(?:and|but|that|which|who|or)\b)[\w'-]+ ){{1,3}}(?:been|ever|on (?:(?:the|her|his) (?:\w+ )?(?:list|chart)))\b",
+    rf"(?:is|was) {_NO_SUBJECT}[\w'-]+ (?:allergic|intolerant|asthmatic|diabetic|pregnant|taking|using)\b", rf"(?:can|could) {_NO_SUBJECT}[\w'-]+ (?:cause|be|trigger|make|hurt|worsen|give|have|take|use|get)\b",
+    r"(?-i:[Ii]s|[Aa]re|[Cc]an|[Cc]ould) (?-i:[A-Z][a-z]+) \w", r"(?-i:[Hh]as|[Hh]ad|[Ww]as) (?-i:[A-Z][a-z]+) (?:been|had|ever|got|any|taken|used|tried|asthma|copd|glaucoma|diabetes|allergic|seen|diagnosed)\b")]
+_ELSE_ASKS = re.compile(r"\W*(?:should|would|will|any|what(?! am i)|which|when|where|who(?! knows)|whose|why|how|if|whether)\b|.*\?\s*$"
+                        r"|.*\b(?:or not|yes or no|(?:is|does|has|do|have|are)n'?t (?:he|she|they|it)|correct|huh|right)\W*$", I | re.S)      # "..., isn't he"
+
+
+def _asks(words: str) -> bool:
+    w = re.sub(r"^\W+", "", words.replace("\u2019", "'"))
+    return bool(_ELSE_ASKS.match(w)) or not re.match(r"did i say\b", w, I) and any(p.match(w) for p in _OPENS)
+
+
 _SENTENCES = re.compile(r"(?<=[.!;])\s+|\n+")
 
 
@@ -102,7 +116,7 @@ def _substances(what: str) -> list[str] | None:
 
 def _reaction(words: str, bad: bool) -> str | None:
     """What it did, in the words said: "it gave him red eyes" = "red eyes". None: a word nobody knows, or it may be what is wrong today ("allergic to sulfa, he has red eyes")."""
-    if re.match(r"\W*(?:both|all|each)\b(?! (?:eyes|lids|eyelids))", words, I):      # "penicillin, sulfa (both rash)"
+    if re.search(r"^\W*(?:both|all|each)\b(?! (?:eyes|lids|eyelids))|\b(?:with|from|to) both$", words, I):      # "penicillin, sulfa (both rash)"
         return None
     did = bad or _DID.match(words)
     w = re.sub(r"[,;:()\-\u2013](?!johnson)", " ", words.lower()).split()
@@ -189,12 +203,23 @@ def _entries(text: str) -> list[dict]:
     return list({r["label"]: r for r in out}.values())
 
 
+_KIN = r"family|mother|father|mom|dad|parents?|brother|sister|siblings?|son|daughter|wife|husband|spouse|aunt|uncle|cousin|grand\w+|relatives?|child|maternal|paternal"
+_NOT_HIS = re.compile(rf"\b(?:no|not|never|without|den(?:y|ies|ied|ying)|negative|rule[sd]?[- ]?out|r/o|possible|suspected|questionable|risk|{_KIN})\b", I)
+_TAKEN_BACK = re.compile(rf"^\s*\?|^[\s:,(-]*(?:(?:the )?(?:patient|pt) )?(?:no|none|not|never|denie[sd])\s*(?:[),.;]|$)|\b(?:no longer|never (?:confirmed|had|diagnosed|proven)|not (?:confirmed|present|found|proven|asthma)|denie[sd]|ruled? out|r/o|possible|suspected|questionable|unclear|unconfirmed|unlikely|resolved|outgr\w+|childhood|{_KIN})\b", I)
+
+
+def _of_today(disease: str, entry: str) -> bool:
+    """The entry says it of this patient and as true: not "Family history: diabetes, asthma", "Asthma, denies", "Asthma?"; but "Asthma, no inhaler" does."""
+    before, _, after = entry.lower().partition(disease.lower())
+    return not _NOT_HIS.search(before) and not _TAKEN_BACK.search(after)
+
+
 def _is_there(r: dict, chart: dict) -> bool:
     """The chart holds it in the same words, and that entry says it of this patient today: "Family history of asthma", "Asthma ruled out" and the reaction "no hives" do not."""
     same = lambda a, b: re.search(rf"(?<![\w-]){re.escape((a or '').lower())}(?![\w-])", (b or "").lower())      # noqa: E731
     if r["list"] == "problems":
         said = "He is on dialysis." if r["description"] == "On dialysis" else f"He has {r['description']}."
-        return any(p.get("status", "active") == "active" and same(r["description"], p["description"]) and not re.search(rf"\b(?:no|not|without|den\w+|family|mother|father|risk)\b[^,;]*{re.escape(r['description'])}|\b(?:ruled? out|r/o|possible|suspected|resolved|childhood|unlikely|not (?:confirmed|present|found))\b|: ?(?:no|none|denied)\b", p["description"], I)
+        return any(p.get("status", "active") == "active" and same(r["description"], p["description"]) and _of_today(r["description"], p["description"])
                    and not risks.not_on_chart({"allergies": [], "problems": [p], "next_time": []}, said)[1] for p in chart["problems"])
     return any((r["substance"].lower() == a["substance"].strip().lower() or [r["substance"]] == _substances(a["substance"]))
                and (not r["reaction"] or same(r["reaction"], a.get("reaction")) and not re.search(r"\b(?:no|not|never|without|den\w+)\b", a["reaction"], I)) for a in chart["allergies"])
@@ -203,7 +228,7 @@ def _is_there(r: dict, chart: dict) -> bool:
 def look(words: str, lists: dict) -> dict:
     """{counts, reads, rows, there} of what was told in one go. `lists` = the chart (chart_lists); notes for the next visit have nothing to do with it."""
     chart, nothing = {**lists, "next_time": []}, {"allergies": [], "problems": [], "next_time": []}
-    if _ASKS.match(words):
+    if _asks(words):
         return {"counts": False, "reads": [], "rows": [], "there": []}
     al, ill = ([x for x in found if not x.get("kin")] for found in risks.not_on_chart(nothing, words if re.search(r"[.!?]\s*$", words) else f"{words}."))
     rows = _entries(words)

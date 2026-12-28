@@ -14,10 +14,10 @@ export type Told = { id: number; visit: string; say: string; /** what the drug c
   /** put there by the assistant, so it can take it back */ mine: boolean; /** dictated: its words in the text are the doctor's */ dictated: boolean; /** what the press entered */ entered: Entry[]; busy?: boolean; err?: string };
 const MISTAKE = "Entered by mistake at the visit assistant";
 export const listOf = (rows: FactRow[]) => (new Set(rows.map((r) => r.list)).size > 1 ? "allergy and problem lists" : rows[0]?.list === "problems" ? "problem list" : "allergy list");
-/** Where the statement stands in a text as sentences of its own, whatever case, spaces or full stop it has there. Behind words that were dictated without a full stop a sentence is known by its capital letter. */
+/** Where the statement stands in a text as sentences of its own, whatever case, spaces or full stop it has there ("Mother: has asthma." is not it). Behind words that were dictated without a full stop a sentence is known by its capital letter. */
 const place = (text: string, say: string) => {
   const it = say.trim().replace(/[.!]+$/, "").split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), end = "(?:[.!]+(?=\\s|$)|(?=\\n|$))";
-  const m = new RegExp(`(^|[.?!;:\\n]\\s*)${it}${end}`, "i").exec(text) ?? (/^[A-Z]/.test(say.trim()) ? new RegExp(`(\\s)${it}${end}`).exec(text) : null);
+  const m = new RegExp(`(^|[.?!;\\n]\\s*)${it}${end}`, "i").exec(text) ?? (/^[A-Z]/.test(say.trim()) ? new RegExp(`((?<!\\b(?:[Nn]o|[Nn]ot|[Dd]enies|[Ww]ithout|[Mm]om|[Mm]other|[Dd]ad|[Ff]ather|[Bb]rother|[Ss]ister))\\s)${it}${end}`).exec(text) : null);
   return m && { at: m.index + m[1].length, end: m.index + m[0].length };
 };
 /** All of its sentences stand there, together or not: an instruction said between them is taken to a line of its own. */

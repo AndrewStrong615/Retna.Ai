@@ -49,17 +49,23 @@ def test_a_list_is_read_to_its_end(words, reads):
     assert told_facts.look(words, EMPTY)["reads"] == reads
 
 
-@pytest.mark.parametrize("entry", ["Family history of asthma", "No asthma", "Rule out asthma", "Asthma ruled out", "Asthma, childhood, resolved", "Asthma in mother"])
+@pytest.mark.parametrize("entry", ["Family history of asthma", "No asthma", "Rule out asthma", "Asthma ruled out", "Asthma, childhood, resolved", "Asthma in mother", "Asthma, denies", "Asthma denied by patient", "Asthma (no)", "Asthma, no longer", "Asthma?", "Asthma never confirmed", "Rule-out asthma",
+                                   "Family history: diabetes, asthma", "Denies diabetes, asthma", "No diabetes, asthma, or COPD", "Mother: glaucoma, asthma", "Asthma, family history of", "Father, asthma"])
 def test_an_entry_that_does_not_say_it_of_this_patient_is_not_there_already(entry):
     got = told_facts.look("He has asthma.", {**EMPTY, "problems": [{"description": entry, "code": None, "eye": "NA", "status": "active", "problem_id": 1}]})
     assert [r["label"] for r in got["rows"]] == ["Asthma"] and not got["there"]
     assert labels("He is allergic to sulfa, hives.", {**EMPTY, "allergies": [{"substance": "sulfa", "reaction": "rash, no hives"}]}) == ["Sulfa (hives)"]
 
 
-@pytest.mark.parametrize("entry", ["Asthma, not well controlled", "Mild persistent asthma without exacerbation", "Asthma"])
+@pytest.mark.parametrize("entry", ["Asthma, not well controlled", "Mild persistent asthma without exacerbation", "Asthma, no inhaler", "Asthma"])
 def test_an_entry_with_more_words_is_there_already(entry):
     got = told_facts.look("He has asthma.", {**EMPTY, "problems": [{"description": entry, "code": None, "eye": "NA", "status": "active", "problem_id": 1}]})
     assert not got["rows"] and got["there"]
+
+
+@pytest.mark.parametrize("words", W["asks"] + W["tells"])
+def test_what_is_asked_without_its_question_mark(words):      # the page has the same rule: assistant_unit.mjs reads the same two lists
+    assert told_facts._asks(words) == (words in W["asks"])
 
 
 def test_only_what_treats_an_allergy_is_no_culprit():

@@ -54,7 +54,22 @@
   "no known drug allergies",
   "PMH asthma",
   "has a latex allergy",
-  "she is alergic to sulfa"
+  "she is alergic to sulfa",
+  "Has adrenal insufficiency.",
+  "Has sick sinus syndrome.",
+  "Has reactive airway disease.",
+  "Has CKD 4.",
+  "Has a slow heart rate.",
+  "Is asthmatic.",
+  "Is in heart failure.",
+  "Is currently on dialysis.",
+  "Is known to be allergic to penicillin.",
+  "Was told she is allergic to latex.",
+  "Has asthma for years.",
+  "Has asthma but uses no inhaler.",
+  "Has asthma so no timolol.",
+  "Has a brimonidine intolerance.",
+  "Had Stevens-Johnson from Bactrim."
  ],
  "list": [
   "note an allergy to timolol",
@@ -69,7 +84,10 @@
  ],
  "maybe": [
   "latex allergy",
-  "Penicillin allergy."
+  "Penicillin allergy.",
+  "Has diabetes.",
+  "Is pregnant.",
+  "Is on Plaquenil."
  ],
  "target": [
   "set the target to 18 in both eyes",
@@ -443,6 +461,25 @@
    [
     "Sulfa"
    ]
+  ],
+  [
+   "Has adrenal insufficiency.",
+   [
+    "Adrenal insufficiency"
+   ]
+  ],
+  [
+   "Has CKD 4.",
+   [
+    "CKD stage 4"
+   ]
+  ],
+  [
+   "New allergy, sulfa and penicillin.",
+   [
+    "Sulfa",
+    "Penicillin"
+   ]
   ]
  ],
  "no_rows": [
@@ -534,7 +571,25 @@
   "Has asthma since childhood",
   "Had anaphylaxis to penicillin",
   "New allergy, gentamicin.",
-  "He had reactions to timolol."
+  "He had reactions to timolol.",
+  "Has asthma for years.",
+  "Has asthma but uses no inhaler.",
+  "Is asthmatic.",
+  "Is in heart failure.",
+  "Is currently on dialysis.",
+  "Is known to be allergic to penicillin.",
+  "Was told she is allergic to latex.",
+  "Has a brimonidine intolerance.",
+  "Patient reports reactions to Keflex.",
+  "Reactions to sulfa in the past.",
+  "Multiple reactions to antibiotics including penicillin.",
+  "Her throat closed up with penicillin as a child.",
+  "Her face swelled up after Bactrim two years ago.",
+  "Her lips swelled on lisinopril.",
+  "Her throat closed from sulfa drugs.",
+  "Her face swelled after fluorescein injection.",
+  "His lips swelled up from latex gloves.",
+  "Her lips swelled up from Pataday."
  ],
  "reads": [
   [
@@ -653,6 +708,232 @@
   [
    "Has asthma been ruled out",
    []
+  ],
+  [
+   "Allergies: penicillin; sulfa and latex.",
+   [
+    "penicillin",
+    "sulfa",
+    "latex"
+   ]
+  ],
+  [
+   "Allergies: codeine, nausea; penicillin, hives; latex.",
+   [
+    "codeine",
+    "penicillin",
+    "latex"
+   ]
+  ],
+  [
+   "Allergies: shellfish; latex.",
+   [
+    "latex"
+   ]
+  ],
+  [
+   "Allergic to penicillin; also latex and iodine.",
+   [
+    "penicillin",
+    "latex",
+    "iodine"
+   ]
+  ],
+  [
+   "Allergic to codeine. Sorry, Keflex.",
+   [
+    "codeine",
+    "keflex"
+   ]
+  ],
+  [
+   "Allergic to codeine. No, aspirin.",
+   [
+    "codeine",
+    "aspirin"
+   ]
+  ],
+  [
+   "Allergic to sulfa. Also aspirin.",
+   [
+    "sulfa",
+    "aspirin"
+   ]
+  ],
+  [
+   "Allergies: sulfa. Bactrim.",
+   [
+    "sulfa",
+    "bactrim"
+   ]
+  ],
+  [
+   "Allergies: penicillin. Keflex, hives.",
+   [
+    "penicillin",
+    "keflex"
+   ]
+  ],
+  [
+   "New allergy, sulfa, penicillin.",
+   [
+    "sulfa",
+    "penicillin"
+   ]
+  ],
+  [
+   "New allergy, neomycin, lid swelling.",
+   [
+    "neomycin"
+   ]
+  ],
+  [
+   "New allergy, brimonidine, stop it.",
+   [
+    "brimonidine"
+   ]
+  ],
+  [
+   "New allergy, Travatan Z.",
+   [
+    "travatan"
+   ]
+  ],
+  [
+   "Allergies: PCN. No sulfa.",
+   [
+    "penicillin"
+   ]
+  ],
+  [
+   "Allergies: penicillin. Vigamox (four times a day).",
+   [
+    "penicillin"
+   ]
+  ],
+  [
+   "Allergies: sulfa. Keflex (tolerated).",
+   [
+    "sulfa"
+   ]
+  ],
+  [
+   "Allergic to penicillin; Vigamox started.",
+   [
+    "penicillin"
+   ]
+  ],
+  [
+   "Allergies: penicillin; latanoprost OU.",
+   [
+    "penicillin"
+   ]
+  ],
+  [
+   "Allergies: penicillin; Eylea today.",
+   [
+    "penicillin"
+   ]
+  ],
+  [
+   "Allergic to cats; Pataday.",
+   []
+  ],
+  [
+   "Allergies: seasonal; olopatadine.",
+   []
+  ],
+  [
+   "Allergies: sulfa; meds: timolol.",
+   [
+    "sulfa"
+   ]
+  ],
+  [
+   "Allergic to penicillin. Doxycycline.",
+   [
+    "penicillin"
+   ]
+  ],
+  [
+   "Allergies: penicillin. Timolol. Latanoprost.",
+   [
+    "penicillin"
+   ]
+  ],
+  [
+   "She has had no reactions to Eylea.",
+   []
+  ],
+  [
+   "She had good reactions to Eylea.",
+   []
+  ],
+  [
+   "Discussed possible reactions to brimonidine.",
+   []
+  ],
+  [
+   "Reactions to latanoprost are rare.",
+   []
+  ],
+  [
+   "Some people have reactions to brimonidine.",
+   []
+  ],
+  [
+   "Her face was swollen after Keflex was stopped.",
+   []
+  ],
+  [
+   "Her face swelled from prednisone.",
+   []
+  ],
+  [
+   "Allergic to sulfa. Latanoprost (stings).",
+   [
+    "sulfa",
+    "latanoprost"
+   ]
   ]
+ ],
+ "asks": [
+  "Is Nora allergic to sulfa",
+  "Is Diamox ok with sulfa allergy",
+  "Has asthma been ruled out",
+  "Is asthma on the problem list",
+  "Is Mrs. Field allergic to penicillin",
+  "Has his kidney disease progressed",
+  "Has he had asthma for long",
+  "Did brimonidine give her hives",
+  "Can timolol be used with asthma",
+  "Was the asthma ever confirmed",
+  "Does Diamox contain sulfa",
+  "Is that right",
+  "Had she reacted to latex",
+  "Is he allergic, or not"
+ ],
+ "tells": [
+  "Was ruled out last year.",
+  "Was penicillin, sorry.",
+  "Is actually his brother.",
+  "Has outgrown it.",
+  "Had it as a child.",
+  "May be penicillin.",
+  "What am I saying, penicillin.",
+  "Did I say sulfa, I meant penicillin.",
+  "Who knows.",
+  "Was only bronchitis.",
+  "Has a corneal ulcer left eye.",
+  "Has 2+ cell right eye.",
+  "Can see hand motions only left eye.",
+  "Had LASIK in 2010.",
+  "Is on Plaquenil.",
+  "Has a retinal tear at 10 o'clock.",
+  "Did well with the drops.",
+  "Has not been using his drops.",
+  "Was seen in the ER yesterday.",
+  "Is 20/40 right eye.",
+  "There is a retinal tear."
  ]
 }
