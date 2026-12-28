@@ -39,6 +39,7 @@ def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path):  # noq
                  (doc, f"/encounters/{eid}/whose", {"text": "This is Mrs. Garcia, 45 years old."}),
                  (doc, f"/encounters/{eid}/move-words", {"text": "This is Mrs. Garcia, 45 years old."}),
                  (doc, f"/encounters/{eid}/fact", {"words": "He is allergic to brimonidine."}),
+                 (doc, f"/encounters/{eid}/said-meds", {"transcript": "He stopped the latanoprost. He takes tamsulosin."}),
                  (doc, f"/encounters/{eid}/keep-plan", {"plan_text": "Lid scrubs."}),
                  (doc, f"/encounters/{eid}/use-plan", {"plan_id": plan, "plan_text": "Lid scrubs."}),
                  (doc, f"/encounters/{eid}/correct", {"words": "Cancel the OCT.", "note": {"findings": {"plan_text": "Order OCT macula right eye."}, "billing": {"visit_code": {"code": "99213", "description": "", "modifiers": []}, "procedures": [], "diagnostics": [], "icd10_codes": [], "ncci_flags": []}}}),

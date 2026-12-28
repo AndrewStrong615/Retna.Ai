@@ -7,7 +7,7 @@ Also `at_hand`: when nothing in the record holds the words of a question, the pr
 import datetime as dt
 import re
 
-from . import cds, look_up, redness, story, urgent, who
+from . import cds, look_up, redness, story, told_meds, urgent, who
 
 I = re.I      # noqa: E741
 _SHE, _HER, _ONE = r"(?:she|he|they|the patient|this patient)", r"(?:her|him|them|the patient|this patient)", r"(?:she|he|the patient|this patient)"
@@ -448,5 +448,5 @@ def at_hand(chart: dict) -> dict:
     """What stands on the lists now, whole: for a question whose words are nowhere in the record."""
     side = lambda x: f" ({look_up.EYES[x['eye']]})" if x.get("eye") in look_up.EYES and look_up.EYES[x["eye"]] not in x.get("description", x.get("name", "")).lower() else ""      # noqa: E731
     return {"problems": sorted(f"{p['description']}{side(p)}" for p in chart["problems"] if p["status"] == "active"),
-            "medicines": sorted(f"{m['name']}{', ' + m['sig'] if m['sig'] else ''}{side(m)}" for m in chart["medications"] if m["status"] == "active" and not m.get("mistake")),
+            "medicines": sorted(f"{m['name']}{', ' + m['sig'] if m['sig'] else ''}{side(m)}{'. ' + told_meds.used(m) if m.get('use_kind') else ''}" for m in chart["medications"] if m["status"] == "active" and not m.get("mistake")),
             "allergies": story.allergies(chart)}

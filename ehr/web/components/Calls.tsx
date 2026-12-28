@@ -11,7 +11,7 @@ import { AskChart } from "./encounter/AskChart";
 import { LanguageChip } from "./Language";
 import { TryAgain } from "@/components/TryAgain";
 
-type Med = { med_id: string; line: string; alerts: { severity: string; message: string }[] };
+type Med = { med_id: string; line: string; use?: string; alerts: { severity: string; message: string }[] };
 type Call = { given?: string[]; call_id: string; patient_id: string; first_name: string; last_name: string; said: string; words: string[]; urgent: boolean; first: boolean; state: string; taken_at: string; taken_by_name: string; call_back: string | null; whose: string | null; mine: boolean;
   ordered: { med_id: string; line: string; sent: boolean }[]; starts_at: string | null; booking: string | null; came: boolean; answer_id: string | null; answer: string | null; doctor: string | null; answered_by: string | null; answered_at: string | null; answer_words: string | null; not_told: string | null;
   beside?: { visit: { date_of_service: string; doctor: string; assessment: string | null } | null; next: { starts_at: string; reason: string | null; doctor: string } | null; treatments: { name: string; drug: string | null; eye: string; ago: string }[]; medicines: Med[]; allergies: string[]; problems: string[] } };
@@ -309,14 +309,14 @@ function Card({ c, was, unsure, keep, chart, twin, text, at: working, lostIds, d
       {b && <dl className="beside">
         <div><dt>Last visit</dt><dd>{b.visit ? <>{dateWords(b.visit.date_of_service)}, {b.visit.doctor}{b.visit.assessment ? `: ${b.visit.assessment}` : ""}</> : "none signed here"}</dd></div>
         {b.treatments.length > 0 && <div><dt>Last treated</dt><dd>{b.treatments.map((t, n) => <span key={n}>{n > 0 && "; "}<b>{t.ago}</b>: {t.name}{t.drug ? `, ${t.drug}` : ""} {t.eye}</span>)}</dd></div>}
-        <div><dt>Medicines</dt><dd>{listed.map((m) => m.line).join("; ") || "none on the list"}</dd></div>
+        <div><dt>Medicines</dt><dd>{listed.map((m) => m.line + (m.use ? ` (${m.use})` : "")).join("; ") || "none on the list"}</dd></div>
         <div><dt>Allergies</dt><dd>{b.allergies.join(", ") || "none on the list"}</dd></div>
         {b.next && <div><dt>Next booking</dt><dd>{at(b.next.starts_at)}{b.next.reason ? `, ${b.next.reason}` : ""}</dd></div>}
       </dl>}
       {c.ordered?.length > 0 && <ul className="ordered" data-testid="ordered">{c.ordered.map((o) => <li key={o.med_id}><span>Refill ordered: <b>{o.line}</b>{o.sent ? ", called in" : ", not called in yet"}</span> <button className="mini" disabled={!!busy} aria-label={`Take it back: ${o.line}, ${name}`} onClick={() => void back(o.med_id)}>{busy === o.med_id ? "Sending…" : "Take it back"}</button>
         {!o.sent && listed.filter((m) => m.med_id === o.med_id || m.line === o.line).flatMap(stops).map((a) => <p key={a} className="bad">{a}</p>)}</li>)}</ul>}
       <label className="line">A line for the patient, if you like<input value={words} maxLength={500} disabled={!!busy} autoComplete="off" onChange={(e) => { setWords(e.target.value); text[c.call_id] = e.target.value; }} /></label>
-      {pick && <fieldset className="refill"><legend>Refill, exactly as listed</legend>{meds.map((m) => <div key={m.med_id}><label className="row"><input type="checkbox" disabled={!!busy} checked={pick.includes(m.med_id)} onChange={(e) => choose(e.target.checked ? [...pick, m.med_id] : pick.filter((x) => x !== m.med_id))} /> <span>{m.line}</span></label>
+      {pick && <fieldset className="refill"><legend>Refill, exactly as listed</legend>{meds.map((m) => <div key={m.med_id}><label className="row"><input type="checkbox" disabled={!!busy} checked={pick.includes(m.med_id)} onChange={(e) => choose(e.target.checked ? [...pick, m.med_id] : pick.filter((x) => x !== m.med_id))} /> <span>{m.line}{m.use && <span className="warn small"> · {m.use}</span>}</span></label>
         {m.alerts.map((a) => <p key={a.message} className={a.severity === "stop" ? "bad" : "m"}>{a.message}</p>)}</div>)}</fieldset>}
       <div className="acts">
         {pick ? <>{/* only a button that names the refill orders one */}

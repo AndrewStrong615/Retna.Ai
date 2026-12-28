@@ -92,7 +92,7 @@ function dueNow(w: E): Due[] {
   return [...out.values()];
 }
 
-export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrite }: { w: E; /** its own way to the microphone: not where the one button stands in sight anyway */ mic: boolean; /** the assistant's line stands there: before there is a note this bar has nothing to add */ joined: boolean; reminders: Reminder[]; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
+export function ActionBar({ w, mic, joined, facts, reminders, medsLeft, onOpenNext, onWrite }: { w: E; /** its own way to the microphone: not where the one button stands in sight anyway */ mic: boolean; /** the assistant's line stands there: before there is a note this bar has nothing to add */ joined: boolean; reminders: Reminder[]; /** "Not needed" pressed on what the patient takes (useTakes.ts) */ medsLeft: string[]; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
   const [dlg, setDlgState] = useState(false);
   // Injections without a drug when the dialog opened: they stay in the questions after the answer, so a wrong press can be put right there.
   const [drugAsks, setDrugAsks] = useState<number[]>([]), [answered, setAnswered] = useState(false), [words, setWords] = useState(false);
@@ -115,17 +115,18 @@ export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrit
     list.then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setPapersOn(Object.fromEntries((x.papers ?? []).filter((p) => !p.off).map((p) => [p.key, { key: p.key }]))); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const unasked = (l: MedList) => (l.check ?? []).filter((x) => !medsLeft.includes(x.id));      // what he takes, said and pressed nowhere (Takes.tsx)
   const signNow = () => {
     if (sent.current) return;   // one signature per dialog
     // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
     if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
     sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, unclear_settled: settled, answers: [...ml.questions, ...(ml.unclear.length ? ml.others : [])].filter((q) => q.med_id in ans).map((q) => {
-      const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined, ml?.letters && { shown: ml.letters.map((l) => l.key), on: lettersOn }, ml?.glasses ? { od: ml.glasses.od, os: ml.glasses.os, on: glassesOn } : undefined, ml?.papers && { shown: ml.papers.map((p) => p.key), on: Object.values(papersOn) });
+      const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined, ml?.letters && { shown: ml.letters.map((l) => l.key), on: lettersOn }, ml?.glasses ? { od: ml.glasses.od, os: ml.glasses.os, on: glassesOn } : undefined, ml?.papers && { shown: ml.papers.map((p) => p.key), on: Object.values(papersOn) }, medsLeft);
   };
   // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !told.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + (ml.refills?.length ?? 0) + ml.unclear.length + (ml.not_prescribed?.length ?? 0)) && !ml.glasses && !ml.cannotBe?.length && !differs.some((f) => f.kind !== "leaving") && !ml.letters?.some((l) => l.off || l.why !== "note") && !ml.papers?.some((p) => p.off || p.need || p.blocked || p.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, and a paper without its days or eye, is seen first
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !told.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + (ml.refills?.length ?? 0) + ml.unclear.length + (ml.not_prescribed?.length ?? 0) + unasked(ml).length) && !ml.glasses && !ml.cannotBe?.length && !differs.some((f) => f.kind !== "leaving") && !ml.letters?.some((l) => l.off || l.why !== "note") && !ml.papers?.some((p) => p.off || p.need || p.blocked || p.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, and a paper without its days or eye, is seen first
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
@@ -239,13 +240,14 @@ export function ActionBar({ w, mic, joined, facts, reminders, onOpenNext, onWrit
             {([["Differs from the chart", "sum-facts", differs.filter((f) => f.kind !== "leaving")], [LEAVING, "sum-leaving", differs.filter((f) => f.kind === "leaving")]] as const).map(([title, id, all]) => all.length > 0 && <Fragment key={id}><dt>{title}</dt><dd data-testid={id}>{all.map((f) => <div key={f.id}><FactLine f={f} /></div>)}</dd></Fragment>)}
             <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
             {rows.length > (asks ? drugs.length : 0) && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !(asks && drugs.includes(i)) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}
-            {(n.medications.length > 0 || mlErr || ml && ml.changes.length + ml.same.length + (ml.refills?.length ?? 0) + (ml.not_prescribed?.length ?? 0) > 0) && <><dt>Medications</dt><dd data-testid="sum-meds">
+            {(n.medications.length > 0 || mlErr || ml && ml.changes.length + ml.same.length + (ml.refills?.length ?? 0) + (ml.not_prescribed?.length ?? 0) + unasked(ml).length > 0) && <><dt>Medications</dt><dd data-testid="sum-meds">
               {!ml && n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}
-              {mlErr && <span className="warn">The medication list could not be checked. The prescriptions are added to it; staff will be asked about lines they may replace and about anything the plan stops.</span>}
+              {mlErr && <span className="warn">The medication list could not be checked. The prescriptions are added to it; staff will be asked about lines they may replace, about anything the plan stops and about what was said that the patient takes.</span>}
               {ml?.changes.map((c, i) => <div key={i}>{c.from ? <><s>{c.from}</s> → <b>{c.to}</b></> : <>New: <b>{c.to}</b></>}</div>)}
               {ml?.refills?.map((x) => <div key={x} data-testid="med-refill">Refill: <b>{x}</b></div>)}
               {ml && ml.same.length > 0 && <div className="muted" data-testid="med-same">Already on the list, nothing sent to the pharmacy: {ml.same.map((x, i) => <span key={i}>{i > 0 && "; "}{ml.questions.some((q) => q.label === x && ans[q.med_id] === "all") ? <s>{x}</s> : x}</span>)}</div>}
               {ml?.not_prescribed?.map((x, i, all) => <div key={i} data-testid="not-prescribed" data-tablast>In the plan, not prescribed: {all.some((y, j) => j !== i && y.words === x.words) && <b>{x.name} </b>}“{x.words}” <button className="link" onClick={() => { setDlg(false); onWrite(x); }} aria-label={`Write the prescription for ${x.name}: ${x.words}`}>Write it</button></div>)}
+              {ml && unasked(ml).length > 0 && <div data-testid="meds-check">Said about what the patient takes, the list not changed; the technician is asked to check it: {[...new Set(unasked(ml).map((x) => `“${x.said}”`))].join(" ")}</div>}
             </dd></>}
             {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
             <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{ml?.cannotBe?.map((x) => <div key={x} className="warn" data-testid="sum-away">{x}</div>)}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>

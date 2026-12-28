@@ -29,7 +29,7 @@ from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import audit, auth, coding, config, db, glasses, imaging, join_charts, letters, logsafe, med_list, pressure, said_risks, storage
+from . import audit, auth, coding, config, db, glasses, imaging, join_charts, letters, logsafe, med_list, pressure, said_risks, storage, told_meds, told_meds_routes
 from .main import FRONT, _chart, app, conn_for
 from .textcheck import required_text
 
@@ -53,7 +53,7 @@ def _loose(conn, pid) -> dict:
     """What was said at a visit and nobody has settled yet (open tasks of signing, also once "not done" sent them on to the physicians): a list that said nothing about it would read as "no allergy", or
     as "keep taking it". An allergy is said for as long as its task is open: "nausea" on the chart does not answer "hives". A stop is over when no line of that medicine is left, nor one typed when
     the staff took it off: a correction ("PF" to "Pred Forte") is a new line, and the old one is stopped."""
-    out = {"allergies": [], "problems": [], "stops": []}
+    out = {"allergies": [], "problems": [], "stops": [], "taken": [words for _, words in told_meds_routes.unchecked(conn, pid)]}
     kinds = {said_risks.ALLERGY_TASK: "allergies", said_risks.DISEASE_TASK: "problems", OPEN_STOP: "stops"}
     asked = audit.read(conn, "tasks", conn.execute("SELECT task_id, title, created_at FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE ANY(%s) ORDER BY created_at",
                                                    (pid, [f"{x}{t}%" for x in ("", "Not done: ") for t in kinds])).fetchall(), "task_id")
@@ -399,8 +399,9 @@ def write(d: dict, paper: bool, keep):
         _section("Allergies", _lines(" ".join(x for x in (a["substance"], a["reaction"] and f"({a['reaction']})", a["severity"]) if x) for a in d["allergies"]) if d["allergies"]
                  else "" if d["said"]["allergies"] else f"<p>{'The patient said that there are none.' if none else 'None are written down.'}</p>",
                  d["said"]["allergies"] and "<p><b>Spoken about at a visit, and not settled yet whether it belongs on this list. Tell the clinic if you know:</b></p>" + _lines(d["said"]["allergies"])),
-        _section("Medicines", _table(("Medicine", "Eye", "How to use it", "On the list since"), [(m["name"], on_eye(m), m["sig"], day(of_day(m["recorded_at"]))) for m in d["medications"]]) if d["medications"] else "<p>None are on the list.</p>",
+        _section("Medicines", _table(("Medicine", "Eye", "How to use it", "On the list since"), [(m["name"], on_eye(m), ". ".join(x for x in ((m["sig"] or "").rstrip("."), told_meds.used(m)) if x), day(of_day(m["recorded_at"]))) for m in d["medications"]]) if d["medications"] else "<p>None are on the list.</p>",
                  d["said"]["stops"] and "<p><b>Not settled yet: a doctor's plan may have stopped or changed one of these. Ask the clinic before you go on with it:</b></p>" + _lines(d["said"]["stops"]),
+                 d["said"]["taken"] and "<p><b>Said about the medicines at a visit, and the list was not checked with you since. Tell the clinic what is right:</b></p>" + _lines(f"\u201c{x}\u201d" for x in d["said"]["taken"]),
                  "<h3>Earlier medicines</h3>" + _table(("Medicine", "Eye", "How it was used", "On the list from", "until", "Why it was taken off"), [(m["name"], on_eye(m), m["sig"], day(of_day(m["recorded_at"])), day(of_day(m["stopped_at"])), m["stopped_reason"]) for m in d["earlier"]]) if d["earlier"] else "",
                  d["slips"] and f"<p>{'One medicine' if d['slips'] == 1 else f'{d['slips']} medicines'} that had been put on this list by mistake {'is' if d['slips'] == 1 else 'are'} not shown.</p>"),
         _section("Problems", _table(("Problem", "Eye", "Code", "On the list since"), [(x["description"], on_eye(x), x["code"], day(of_day(x["recorded_at"]))) for x in d["problems"]]) if d["problems"] else "<p>None are on the list.</p>",
@@ -469,6 +470,8 @@ def record_copies(patient_id: UUID, user=Depends(auth.require_role(*FRONT)), con
         tell.append("An allergy that was mentioned at a visit is not on the chart yet. The copy says so. Better: have a technician settle it first.")
     if loose["stops"]:
         tell.append("Nobody has settled yet whether the doctor's plan stopped one of the medicines. The copy says so. Better: have a technician settle it first.")
+    if loose["taken"]:
+        tell.append("Something was said about the medicines that is not on the list yet. The copy says so. Better: have a technician check the list with the patient first.")
     if join_charts.mixed_up(conn, patient_id, user["role"]):
         tell.insert(0, "This chart was joined with another person's by mistake, and nobody has gone through it since. Have that done first: the copy could hold something of the other person.")
     if join_charts.others(conn, p, user["role"]):

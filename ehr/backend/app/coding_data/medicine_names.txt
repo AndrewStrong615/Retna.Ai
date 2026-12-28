@@ -1,0 +1,290 @@
+# Medicines for the rest of the body, as patients and doctors call them: "generic: brand or other name, ...". Only names, no warnings: told_meds.py needs to know that a word is a medicine,
+# and that two names are one. The drugs of the eye clinic stand in drug_labels.py. Generic names are written the usual way; add a line when an ordinary medicine is not understood.
+abatacept: orencia
+acamprosate: campral
+adalimumab: humira, hadlima, hyrimoz, cyltezo, amjevita, yusimry
+albuterol: proair, ventolin, proventil, salbutamol
+alendronate: fosamax
+alfuzosin: uroxatral
+allopurinol: zyloprim
+alprazolam: xanax
+amiodarone: pacerone, cordarone
+amitriptyline: elavil
+amlodipine: norvasc
+amoxicillin
+anastrozole: arimidex
+apixaban: eliquis
+aripiprazole: abilify
+aspirin: baby aspirin, asa, ecotrin, bayer
+atenolol: tenormin
+atorvastatin: lipitor
+azathioprine: imuran
+baclofen
+benazepril: lotensin
+benztropine: cogentin
+bisoprolol
+budesonide and formoterol: symbicort
+bumetanide: bumex
+buprenorphine: suboxone, subutex
+bupropion: wellbutrin
+buspirone: buspar
+candesartan: atacand
+carbamazepine: tegretol
+carbidopa and levodopa: sinemet, carbidopa levodopa, levodopa
+carvedilol: coreg
+cetirizine: zyrtec
+chlorpromazine: thorazine
+chlorthalidone
+cilostazol: pletal
+cinacalcet: sensipar
+citalopram: celexa
+clonazepam: klonopin
+clonidine: catapres
+clopidogrel: plavix
+clozapine: clozaril
+colchicine: colcrys
+cyclobenzaprine: flexeril
+cyclophosphamide: cytoxan
+dabigatran: pradaxa
+dapagliflozin: farxiga
+deferoxamine: desferal
+denosumab: prolia
+desvenlafaxine: pristiq
+diazepam: valium
+diclofenac: voltaren
+digoxin: lanoxin
+diltiazem: cardizem
+diphenhydramine: benadryl
+donepezil: aricept
+doxazosin: cardura
+dulaglutide: trulicity
+duloxetine: cymbalta
+dupilumab: dupixent
+dutasteride: avodart
+edoxaban: savaysa
+empagliflozin: jardiance
+enalapril: vasotec
+enoxaparin: lovenox
+escitalopram: lexapro
+esomeprazole: nexium
+estradiol: estrogen
+eszopiclone: lunesta
+etanercept: enbrel
+ethambutol: myambutol
+ezetimibe: zetia
+famotidine: pepcid
+fenofibrate: tricor
+ferrous sulfate: iron, iron pills
+fexofenadine: allegra
+finasteride: proscar, propecia
+fingolimod: gilenya
+flecainide
+fluoxetine: prozac
+fluticasone: flonase, flovent
+fluticasone and salmeterol: advair
+folic acid: folate
+furosemide: lasix
+gabapentin: neurontin
+gemfibrozil: lopid
+glimepiride: amaryl
+glipizide: glucotrol
+glyburide
+guaifenesin: mucinex
+haloperidol: haldol
+hydralazine
+hydrochlorothiazide: hctz
+hydrocodone: norco, vicodin
+hydrocortisone
+hydroxychloroquine: plaquenil
+hydroxyzine: atarax, vistaril
+ibuprofen: advil, motrin
+infliximab: remicade, inflectra
+insulin: lantus, humalog, novolog, basaglar, tresiba, levemir, toujeo, insulin glargine, insulin lispro
+irbesartan: avapro
+isoniazid: inh
+isosorbide: imdur
+isotretinoin: accutane, absorica, claravis
+ketoconazole
+labetalol
+lamotrigine: lamictal
+leflunomide: arava
+letrozole: femara
+leucovorin
+levetiracetam: keppra
+levothyroxine: synthroid, levoxyl
+linagliptin: tradjenta
+liraglutide: victoza, saxenda
+lisinopril: zestril, prinivil
+lithium
+loratadine: claritin
+lorazepam: ativan
+losartan: cozaar
+lovastatin
+magnesium
+meclizine: antivert
+melatonin
+meloxicam: mobic
+memantine: namenda
+metformin: glucophage
+methadone
+methimazole: tapazole
+methotrexate: trexall
+methylphenidate: ritalin, concerta
+methylprednisolone: medrol
+metoclopramide: reglan
+metolazone
+metoprolol: lopressor, toprol, toprol xl
+mirabegron: myrbetriq
+mirtazapine: remeron
+montelukast: singulair
+morphine
+naproxen: aleve, naprosyn
+niacin
+nifedipine: procardia
+nitrofurantoin: macrobid
+nitroglycerin
+nortriptyline: pamelor
+ocrelizumab: ocrevus
+olanzapine: zyprexa
+olmesartan: benicar
+omeprazole: prilosec
+ondansetron: zofran
+oxybutynin: ditropan
+oxycodone: percocet, oxycontin
+pantoprazole: protonix
+paroxetine: paxil
+phenelzine: nardil
+phentermine: adipex
+phenytoin: dilantin
+pioglitazone: actos
+potassium: potassium chloride
+pramipexole: mirapex
+prasugrel: effient
+pravastatin: pravachol
+prazosin: minipress
+prednisone: deltasone, rayos
+pregabalin: lyrica
+propranolol: inderal
+pseudoephedrine: sudafed
+pyridostigmine: mestinon
+quetiapine: seroquel
+quinapril: accupril
+raloxifene: evista
+ramipril: altace
+ranolazine: ranexa
+rasagiline: azilect
+rifampin: rifadin
+risperidone: risperdal
+rituximab: rituxan
+rivaroxaban: xarelto
+rizatriptan: maxalt
+ropinirole: requip
+rosuvastatin: crestor
+sacubitril and valsartan: entresto
+selegiline: emsam, eldepryl
+semaglutide: ozempic, wegovy, rybelsus
+sertraline: zoloft
+sildenafil: viagra, revatio
+silodosin: rapaflo
+simvastatin: zocor
+sitagliptin: januvia
+solifenacin: vesicare
+sotalol: betapace
+spironolactone: aldactone
+sulfasalazine: azulfidine
+sumatriptan: imitrex
+tadalafil: cialis
+tamoxifen: nolvadex
+tamsulosin: flomax
+telmisartan: micardis
+terazosin: hytrin
+testosterone
+ticagrelor: brilinta
+tiotropium: spiriva
+tirzepatide: mounjaro, zepbound
+tizanidine: zanaflex
+tocilizumab: actemra
+tofacitinib: xeljanz
+tolterodine: detrol
+topiramate: topamax
+torsemide: demadex
+tramadol: ultram
+tranylcypromine: parnate
+trazodone: desyrel
+triamterene
+ustekinumab: stelara
+valproate: depakote, valproic acid, divalproex
+valsartan: diovan
+vardenafil: levitra
+venlafaxine: effexor
+verapamil: calan
+vigabatrin: sabril
+pentosan: elmiron, pentosan polysulfate
+warfarin: coumadin, jantoven
+zolpidem: ambien
+acetaminophen: tylenol, paracetamol
+biotin
+calcium
+cannabis: marijuana, medical marijuana, thc
+cbd oil: cbd
+coenzyme q10: coq10, co q10
+echinacea
+eye vitamins: areds, areds 2, areds2, preservision, ocuvite, icaps
+fish oil: omega 3, omega 3s, omega three, krill oil, flaxseed oil
+ginkgo: ginkgo biloba, gingko
+ginseng
+multivitamin: prenatal vitamin, prenatal vitamins, multivitamins, a multivitamin
+st john's wort: st. john's wort, st johns wort, saint john's wort
+turmeric: curcumin
+vitamin a
+vitamin b12: b12, vitamin b 12
+vitamin c
+vitamin d: vitamin d3
+vitamin e
+zinc
+naphazoline and pheniramine: visine a, naphcon a, opcon a
+visine: clear eyes, redness drops
+amphetamine: adderall, vyvanse, lisdexamfetamine
+azelaic acid: azelex, finacea
+evolocumab: repatha
+ipratropium: atrovent, ipratropium nebulizer
+lecanemab: leqembi
+saw palmetto:
+teprotumumab: tepezza
+varenicline: chantix
+mirvaso:
+= classes: the medicine itself was not named
+MAO inhibitor: maoi, maois, mao inhibitors, mao b inhibitor, mao b inhibitors, monoamine oxidase inhibitor
+blood thinner: blood thinners, anticoagulant, anticoagulants, anticoagulation
+blood pressure medicine: blood pressure medicines, blood pressure medication, blood pressure medications, blood pressure pill, blood pressure pills, blood pressure meds
+water pill: water pills, diuretic, diuretics
+beta blocker: beta blockers
+alpha blocker: alpha blockers
+statin: statins, cholesterol pill, cholesterol medicine, cholesterol medication
+steroid: steroids, oral steroids, a steroid inhaler, steroid inhaler, steroid cream, steroid nasal spray
+antidepressant: antidepressants, ssri, an ssri
+birth control pill: birth control pills, birth control, oral contraceptives, oral contraceptive
+sleeping pill: sleeping pills, sleep aid
+antihistamine: antihistamines, allergy pill, allergy pills
+inhaler: inhalers, an inhaler
+diabetes medicine: diabetes medicines, diabetes pill, diabetes pills, diabetes medication
+prostate medicine: prostate pill, prostate medication, prostate pills
+chemotherapy: chemo
+immunosuppressant: immunosuppressants
+antibiotic: antibiotics
+= kinds: what is of such a kind, so that "a blood thinner" is not a second medicine beside a listed Eliquis
+MAO inhibitor: phenelzine, tranylcypromine, isocarboxazid, selegiline, rasagiline, linezolid
+blood thinner: warfarin, apixaban, rivaroxaban, dabigatran, edoxaban, clopidogrel, prasugrel, ticagrelor, aspirin, enoxaparin
+blood pressure medicine: lisinopril, losartan, valsartan, amlodipine, metoprolol, atenolol, carvedilol, propranolol, hydrochlorothiazide, chlorthalidone, benazepril, olmesartan, diltiazem, verapamil, clonidine, enalapril, ramipril, nifedipine, hydralazine, irbesartan, telmisartan, candesartan, furosemide, spironolactone, bisoprolol, nadolol, nebivolol, labetalol
+water pill: hydrochlorothiazide, furosemide, chlorthalidone, spironolactone, torsemide, bumetanide, triamterene
+beta blocker: metoprolol, atenolol, carvedilol, propranolol, bisoprolol, nadolol, nebivolol, labetalol, timolol
+alpha blocker: tamsulosin, alfuzosin, silodosin, doxazosin, terazosin, prazosin
+statin: atorvastatin, rosuvastatin, simvastatin, pravastatin, lovastatin, pitavastatin
+steroid: prednisone, methylprednisolone, dexamethasone, hydrocortisone, fluticasone, budesonide, mometasone, triamcinolone, prednisolone
+antidepressant: sertraline, fluoxetine, escitalopram, citalopram, paroxetine, venlafaxine, duloxetine, bupropion, trazodone, amitriptyline, nortriptyline, mirtazapine, desvenlafaxine
+sleeping pill: zolpidem, eszopiclone, trazodone, melatonin, temazepam
+antihistamine: cetirizine, loratadine, fexofenadine, diphenhydramine, hydroxyzine, levocetirizine
+inhaler: albuterol, fluticasone, budesonide, tiotropium
+diabetes medicine: metformin, insulin, semaglutide, glipizide, empagliflozin, dapagliflozin, sitagliptin, glimepiride, dulaglutide, tirzepatide, liraglutide, pioglitazone, glyburide
+prostate medicine: tamsulosin, alfuzosin, silodosin, doxazosin, terazosin, finasteride, dutasteride
+immunosuppressant: methotrexate, azathioprine, mycophenolate, cyclosporine, tacrolimus, adalimumab, infliximab, etanercept

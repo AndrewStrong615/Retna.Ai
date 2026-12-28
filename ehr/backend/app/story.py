@@ -108,7 +108,8 @@ def _stands(run: dict) -> str:
             first = min(x["since"] for x in more)
         return first if first != str(run["since"]) and all(x["known"] for x in chain) else None
     sigs = list(dict.fromkeys(line["sig"] + (f" (since {_on(day)})" if (day := new(line)) else "") for line in run["lines"] if not line["until"] and line["sig"]))
-    return f"{run['name']}{run.get('side', '')}{', ' + ' / '.join(sigs) if sigs else ''}. {'On the list since ' + _on(run['since']) if run['known'] else OLD[0].upper() + OLD[1:]}"
+    use = "".join(f". {x}" for x in dict.fromkeys(line.get("use") for line in run["lines"] if line.get("use")))
+    return f"{run['name']}{run.get('side', '')}{', ' + ' / '.join(sigs) if sigs else ''}. {'On the list since ' + _on(run['since']) if run['known'] else OLD[0].upper() + OLD[1:]}{use}"
 
 
 def _changed(run: dict) -> list[dict]:

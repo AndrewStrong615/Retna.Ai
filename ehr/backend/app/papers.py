@@ -20,7 +20,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, coding, coverage, db, diagnoses, imaging, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, said_findings, scribe_review as sr, told
+from . import audit, auth, cds, coding, coverage, db, diagnoses, imaging, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, said_findings, scribe_review as sr, told, told_meds
 from .main import FRONT, _task, app, conn_for
 
 log = logging.getLogger("ehr.papers")
@@ -431,7 +431,7 @@ def facts(conn, p) -> dict:
     amended = [(v["day"], n) for v in visits for n in notes if n["encounter_id"] == v["encounter_id"] and n["kind"] == "amendment"]
     corrected = {n["encounter_id"] for _, n in amended}
     given = audit.read(conn, "treatments", conn.execute("SELECT treatment_id, name, eye, drug, done_on FROM treatments WHERE patient_id = %s AND removed_at IS NULL AND done_on <= %s ORDER BY done_on, name, eye", (pid, as_of)).fetchall(), "treatment_id")
-    listed = audit.read(conn, "medications", conn.execute("SELECT med_id, name, eye, sig, source, recorded_at::date AS since, stopped_at::date AS until, stopped_reason FROM medications WHERE patient_id = %s AND NOT coalesce(mistake, false) AND recorded_at::date <= %s "
+    listed = audit.read(conn, "medications", conn.execute("SELECT med_id, name, eye, sig, source, recorded_at::date AS since, stopped_at::date AS until, stopped_reason, use_kind, use_words, use_on FROM medications WHERE patient_id = %s AND NOT coalesce(mistake, false) AND recorded_at::date <= %s "
                                                           "ORDER BY recorded_at, name, eye", (pid, as_of)).fetchall(), "med_id")
     scans = imaging.studies(conn, "s.patient_id = %s AND s.kind <> 'outside_report' AND (s.encounter_id IS NULL OR e.status IN ('signed', 'billed') AND e.date_of_service <= %s)", (pid, e["date_of_service"]))
     purpose, codes = _purpose(p["drug"]), coding.resource(e["date_of_service"])
@@ -470,7 +470,7 @@ def facts(conn, p) -> dict:
         treated = [{"day": str(t["done_on"]), "text": t["name"] + (f": {t['drug']}" if t["drug"] else ", drug not recorded" if t["name"].lower().startswith("intravitreal injection") else "") + which(t)} for t in given if mine(t)]
         medicines = [m for m in listed if mine(m) and (_members(m["name"]) & purpose[1] if purpose else cds.read(m["name"]).ingredients & asked)]
         tried = [{"text": m["name"] + (f": {letters._words(m['sig'])}" if m["sig"] else "") + (which(m) if m["eye"] != "NA" else ""), "first": str(m["since"]), "first_known": m["source"] != "old system",
-                  "last": str(m["until"]) if m["until"] and m["until"] <= as_of else None, "why": letters._words(m["stopped_reason"]) or None if m["until"] and m["until"] <= as_of else None} for m in medicines]
+                  "last": str(m["until"]) if m["until"] and m["until"] <= as_of else None, "why": letters._words(m["stopped_reason"]) or None if m["until"] and m["until"] <= as_of else told_meds.used(m) if m["use_kind"] and m["use_on"] <= as_of else None} for m in medicines]
         missing += [f"No reason is written for stopping {m['name']}{'' if m['eye'] == 'NA' else ', ' + EYES.get(m['eye'], 'eye not recorded')} ({_short(m['until'])})."
                     for m in medicines if m["until"] and m["until"] <= as_of and not (m["stopped_reason"] or "").strip()]
         before: dict = {}                                        # by the name on file: Eylea and Pavblu are two medicines to an insurer, Eylea and Eylea HD, too

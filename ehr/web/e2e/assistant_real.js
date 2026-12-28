@@ -119,7 +119,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     await silence(1500); await page.evaluate(() => window.__say('close')); await page.waitForFunction(() => !document.querySelector('[data-testid=record-sheet]'), null, { timeout: 30000 }); check(true, 'and closes it');
     await stopped(); let now = await text(); check(!/chart|show me|close/i.test(now), 'no question in the text: ' + now);
     await assistantOpen(page); await page.getByTestId('not-asked').first().click(); check(/char/i.test(await text()), 'what was no question goes back into the text');
-    check(!writes.some((x) => !/listen$|\/whose$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'it wrote nothing: ' + [...new Set(writes)].join(', '));
+    check(!writes.some((x) => !/listen$|said-meds$|\/whose$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'it wrote nothing: ' + [...new Set(writes)].join(', '));
 
     // an eye on its own after a question about both: it may be the heading of the next finding, so it stays; what is said right after the voice is written, not marked
     page.on('dialog', (d) => d.accept()); await visit(); await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 15000 }); await page.fill('#tx', '');   // the words of before had been kept

@@ -11,7 +11,7 @@ import { aboutIt, alsoFiles, FACTISH, holds, stillSaid, takesBack, type Fact } f
 
 type Entry = { row: FactRow; /** how it is taken off again */ path: string; body: object; /** the other drugs that may have been meant */ others?: FactRow[] };
 export type Told = { id: number; visit: string; say: string; /** what the drug checks look for because of it */ reads: string[]; /** an allergy in it that they cannot read */ unread: string[]; /** not on the lists yet */ rows: FactRow[]; /** a question or a fact ("Latex allergy"): it counts only once it is pressed */ loose: boolean;
-  /** put there by the assistant, so it can take it back */ mine: boolean; /** dictated: its words in the text are the doctor's */ dictated: boolean; /** what the press entered */ entered: Entry[]; busy?: boolean; err?: string };
+  /** put there by the assistant, so it can take it back */ mine: boolean; /** dictated: its words in the text are the doctor's */ dictated: boolean; /** what the press entered */ entered: Entry[]; /** about his medicines only: it stands in the box "What the patient takes" (Takes.tsx), not here */ meds?: boolean; busy?: boolean; err?: string };
 /** An entry of the chart that words were about: only a press and a reason take it off. */
 export type OnList = { id: string; visit: string; list: "allergies" | "problems"; label: string; busy?: boolean; err?: string };
 const MISTAKE = "Entered by mistake at the visit assistant";
@@ -51,6 +51,13 @@ export function useFacts(w: ReturnType<typeof useEncounter>, on: boolean, page: 
       const id = ++ids.current; setLooking((a) => [...a, { id, visit, say: f.say }]);
       factOf(visit, f.say).then((l) => {
         const { w, page } = now.current; if (w.enc?.encounter_id !== visit) return;
+        if (l.meds && !l.counts) {      // what he takes: compared with the list where the words count, so they are put there at once
+          if (written) return; if (!l.meds.length) return f.kind === "maybe" ? undefined : page.tell("The medication list says so already. Nothing was changed.");
+          if (f.kind === "maybe") return page.ready(f.say, "Is this new? Once it is added it is compared with the medication list.");
+          const at = spot(f.say), had = at.box || at.made || at.note; if (!had && !put(f.say)) return page.ready(f.say);
+          if (turn.current === mine) latest.current = { id, at: Date.now(), text: words() };      // "That was wrong."
+          return setAll((a) => [...a, { id, visit, say: f.say, reads: [], unread: [], rows: [], entered: [], loose: false, mine: !had, dictated: at.box, meds: true }]);
+        }
         const doubt = !!unsure(w.enc) || !!f.loose, rows = doubt ? [] : l.rows, there = doubt ? [] : l.there, unread = l.unread ?? [], line = { id, visit, say: f.say, reads: l.reads, unread, rows, entered: [] };      // whose list? Its words count all the same
         if (f.kind === "maybe") { if (rows.length) setAll((a) => [...a, { ...line, loose: true, mine: false, dictated: false }]); else if (l.counts && !there.length && !written) page.ready(f.say, "Is this new? Today’s drug checks look for it once it is added."); return; }
         if (!rows.length && there.length) return page.tell(`${there.join(". ")}. Nothing was added.`);
@@ -133,5 +140,5 @@ export function useFacts(w: ReturnType<typeof useEncounter>, on: boolean, page: 
     try { for (const e of t.entered) { await api(e.path, { body: e.body }); entered = entered.filter((x) => x !== e); rows = [...rows, e.row, ...(e.others ?? [])]; } } catch (x) { err = `Still on the list: ${errText(x)}`; }
     patch(id, { busy: false, err, entered, rows }); if (now.current.w.enc?.encounter_id === t.visit) void now.current.w.refreshChart();
   };
-  return { list: on ? all.filter((t) => t.visit === visit) : [], /** being checked: nothing is signed meanwhile */ waits: looking.find((x) => x.visit === visit)?.say ?? "", take, enter, undo, takeBack, canTake, close, takeOff, /** something else was asked or told since */ past: () => { latest.current = null; turn.current++; }, listed: on ? listed.filter((e) => e.visit === visit) : [], strike, leave };
+  return { list: on ? all.filter((t) => t.visit === visit && !t.meds) : [], meds: on ? all.filter((t) => t.visit === visit && t.meds) : [], /** being checked: nothing is signed meanwhile */ waits: looking.find((x) => x.visit === visit)?.say ?? "", take, enter, undo, takeBack, canTake, close, takeOff, /** something else was asked or told since */ past: () => { latest.current = null; turn.current++; }, listed: on ? listed.filter((e) => e.visit === visit) : [], strike, leave };
 }

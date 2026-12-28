@@ -650,9 +650,16 @@ def file(r: scribe.ScribeResult, told: list[str]) -> scribe.ScribeResult:
     return r
 
 
+class Said(str):
+    """The text of said(). `dictated`: how much of it is the dictation. What was told stands behind the plan, and belongs to no plan."""
+    dictated: int
+
+
 def said(masked: str, *lists) -> str:
     """The dictation and the pressed sentences, for the drug check: an allergy or a disease named in either counts."""
-    return "\n".join([masked, *dict.fromkeys(s for told in lists for s in told or [] if not own_row(s))])
+    out = Said("\n".join([masked, *dict.fromkeys(s for told in lists for s in told or [] if not own_row(s))]))
+    out.dictated = len(masked)
+    return out
 
 
 def of(drafted, mine) -> list[str]:

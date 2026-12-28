@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceTime, KINDS, when } from "@/components/Imaging";
 import { api, claim, DEMO, errText, leaveTo } from "@/lib/api";
 import { askBeforeLeaving, dialogOpen } from "@/lib/keys";
-import { getImaging, keepNext, lookUp, overTime, pressNext, told as whatItFiles, type Look, type NextTime, type SaidToday } from "@/lib/encounter/adapter";
+import { getImaging, keepNext, lookUp, overTime, pressNext, told as whatItFiles, type Look, type NextTime, type SaidToday, type TakesRow } from "@/lib/encounter/adapter";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 import { lately, todaysLine, type Over, type Measure } from "@/lib/encounter/overTime";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -92,18 +92,25 @@ const TAKEN = "Taken back. Nothing was written down.";
 const NOT_KEPT = "Taken back. Nothing is kept for the next visit.";
 export const takenOn = (s: Scan["s"]) => when(s.study_at) ?? deviceTime(s.study_local) ?? "date not recorded";
 /** An instruction that was understood. `typed`: it stands nowhere else yet and waits for its press. Otherwise it was dictated, stands in the text already, and only its eye is missing. */
-export type Prepared = Doing & { id: number; visit: string; typed: boolean; /** what the press files, in the server's words */ files?: string; busy?: boolean; /** next: the number under which it is kept */ key?: string; /** a press got no answer: it may be stored */ tried?: boolean; tip?: string };
+export type Prepared = Doing & { id: number; visit: string; typed: boolean; /** what the press files, in the server's words */ files?: string; busy?: boolean; /** next: the number under which it is kept */ key?: string; /** told about the patient, only words: the next one joins it */ fact?: boolean; /** a press got no answer: it may be stored */ tried?: boolean; tip?: string };
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export const titleOf = (x: Scan) => `${KINDS[x.s.kind] ?? x.s.kind}, ${EYE[x.eye]}, ${takenOn(x.s)}`;
 
 const notKept = (text: string) => `Reminder: “${text}”. This visit was closed in another window: it stands on this page only, and is gone when you leave it.`;
 
 const SILENT = "The microphone hears the assistant's voice, so it is silent for the rest of this visit. An earbud solves that. Answers stay on the screen.";
-export function useAssistant(w: ReturnType<typeof useEncounter>) {
+/** What was said today about his medicines and is not so on the list (useTakes.ts), for a question about them: "Is he on tamsulosin?", "What is he taking?" */
+const saidOf = (rows: TakesRow[], q: { what: Ask["what"]; words: string }) => {
+  const every = q.what === "medicines" || (q.what === "free" && /\b(?:taking|medicines?|medications?|meds|drops|drugs|pills)\b/i.test(q.words)), names = (r: TakesRow) => (r.name ?? r.label).toLowerCase().split(/[^a-z]+/).filter((x) => x.length > 4 && !["right", "both", "eyes"].includes(x));
+  return [...new Set(rows.filter((r) => every || (q.what === "free" && names(r).some((x) => q.words.toLowerCase().includes(x)))).map((r) => `Said today, ${r.kind === "add" ? "not on the list yet" : "the list is not changed yet"}: “${r.said}”`))];
+};
+export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow[] = []) {
   const can = ASSISTANT_ENABLED && w.open && w.provider && !w.fromRecording;
   const [mode, setModeState] = useState<Mode>("off");
   useEffect(() => { setModeState(modeOf()); }, []);
   const [asked, setAsked] = useState<Asked[]>([]), [left, setLeft] = useState<Left>(null), [sheet, setSheet] = useState<Sheet>(null), [note, setNote] = useState(""), [said, setSaid] = useState("");
+  // put on the list or taken back meanwhile: an answer that still stands on the page does not go on saying so
+  useEffect(() => { const so = saidOf(takes, { what: "medicines", words: "" }), over = (l: string) => /^Said today, (?:not on the list yet|the list is not changed yet): /.test(l) && !so.includes(l); setAsked((a) => (a.some((x) => x.today?.some(over)) ? a.map((x) => { const t = x.today?.filter((l) => !over(l)); return { ...x, today: t?.length ? t : undefined }; }) : a)); }, [takes]);
   const kept = useKept(w.enc?.encounter_id, ASSISTANT_ENABLED && w.open && w.provider && w.enc?.provider_id === claim("sub"));      // also while it is turned off: a promise still stands
   // the server says so only when the first one is sent: what was promised a moment ago is taken back
   useEffect(() => { if (kept.closed) setAsked((a) => a.map((x) => (x.what === "remind" && x.lines[0]?.startsWith("Reminder: “") ? { ...x, lines: [notKept(x.lines[0].slice(11, x.lines[0].indexOf("”")))] } : x))); }, [kept.closed]);
@@ -136,7 +143,11 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     return old.map((d) => d.say);
   };
   // A fact about the patient is told, not asked (facts.ts)
-  const statements = useFacts(w, can && mode !== "off", { tell: (s) => tell(s), ready: (say, tip) => setReady((all) => (all.some((x) => x.visit === now.current.w.enc?.encounter_id && same(x.say, say)) ? all : [...all, { say, eye: "none", id: ++ids.current, visit: now.current.w.enc.encounter_id, typed: true, ...((tip || ofAllergy(say)) && { tip: tip ?? "The drug checks read no allergy in these words, and no list is changed." }) }])),
+  const statements = useFacts(w, can && mode !== "off", { tell: (s) => tell(s), ready: (say, tip) => setReady((all) => {      // several told in a row that only add words are ONE line with one press
+      const visit = now.current.w.enc?.encounter_id, here = all.filter((x) => x.visit === visit), why = tip ?? (ofAllergy(say) ? "The drug checks read no allergy in these words, and no list is changed." : ""), line = here.find((x) => x.fact && !x.busy);
+      if (!visit || here.some((x) => same(x.say, say) || (x.fact && ` ${x.say}`.toLowerCase().includes(` ${say.toLowerCase()}`)))) return all;
+      return line ? all.map((x) => (x === line ? { ...x, say: `${x.say}${/[.!?]$/.test(x.say) ? "" : "."} ${say}`, ...(why && !x.tip?.includes(why) && { tip: [x.tip, why].filter(Boolean).join(" ") }) } : x))
+        : [...all, { say, eye: "none", id: ++ids.current, visit, typed: true, fact: true, ...(why && { tip: why }) }]; }),
     refuse: (say) => setAsked((a) => [...a, { id: ++ids.current, words: say, what: "free", lines: ["Not understood as one entry. Please add it at the list itself."], pressed: true }]) });
   const heardToday = useRef<() => SaidToday | null>(() => null);      // allergies and diseases said today and not on the lists (listen.py)
   const orders = (s: string) => !!instructions(bare(s)).does.length;
@@ -156,7 +167,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   /** Whatever is still being looked for is not wanted any more: a late answer would open a record, or the patient's page, by itself. */
   const drop = () => { seq.current++; setAsked((a) => a.map((x) => (x.lines.at(-1) === LOOKING ? { ...x, lines: [...x.lines.slice(0, -1), "Not opened."] } : x))); };
   const voice = useRef<Voice | null>(null), muted = useRef(false), seq = useRef(0), ids = useRef(0), at = useRef(0), last = useRef<(Found & { id: number; back?: boolean; voice?: boolean; plain?: boolean }) | null>(null), sided = useRef<Ask["what"] | null>(null), sidedFace = useRef(false), told = useRef<{ id: number; q: Found } | null>(null), free = useRef(() => false), pressed = useRef(false);
-  const now = useRef({ w, mode, can }); now.current = { w, mode, can };
+  const now = useRef({ w, mode, can, takes }); now.current = { w, mode, can, takes };
   const aloud = () => now.current.can && now.current.mode === "aloud" && !muted.current;
 
   const change = (id: number, lines: string[]) => setAsked((a) => a.map((x) => (x.id === id ? { ...x, lines } : x)));
@@ -298,7 +309,8 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     const mine = kind && fromNote(kind, t);
     if (mine) speak(["on_screen"], fresh);
     if (mine?.only) { drop(); setSheet(null); return { id, words: q.words, what: "today", lines: [...mine.lines, ...(forgot ? answer({ what: "missing", eye: null }, w.enc, heardSoFar(`${w.transcript} ${before}`, w.note), dateWords).lines.filter((l) => l.startsWith("Not heard yet")) : [])] }; }
-    return { id, words: q.words, what: ask.what, ...(mine && { today: mine.lines }), lines: reply(ask, fresh && !mine, id, before, q.what === "repeat") };
+    const meds = mine || !w.enc.encounter_id ? [] : saidOf(now.current.takes, ask);
+    return { id, words: q.words, what: ask.what, ...((mine || meds.length > 0) && { today: mine?.lines ?? meds }), lines: reply(ask, fresh && !mine, id, before, q.what === "repeat") };
   };
   /** Public demo: a question that is pressed, for visitors without a microphone. While somebody dictates it is answered like a spoken one: aloud only when nobody speaks. */
   const press = (words: string, live: boolean) => {

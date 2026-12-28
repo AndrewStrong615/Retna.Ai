@@ -115,7 +115,8 @@ async function apiLogin(seeded) {
     await tell('take out the brimonidine'); await t('fix-press').first().click(); await until(() => !copy().medications.length, 'the drop is taken off the note'); check(!/brimonidine/i.test(await flat(page.getByTestId('review-item'))), 'without the drop nothing is asked');
 
     // ---- 4. a statement for the note
-    await tell('she stopped the drops herself'); check(await line.count() === 0 && /^She stopped the drops herself\. Add to the note/.test(await flat(t('ready'))), 'a statement waits for its press: ' + await flat(t('ready'))); await t('ready-away').click();
+    await tell('she stopped the drops herself'); await t('takes').getByText('She stopped the drops herself').waitFor(); check(await line.count() === 0 && await t('ready').count() === 0 && (copy().told ?? []).includes('She stopped the drops herself.'), 'what she does with her medicines counts at once and stands in its own box (told_meds.py)');
+    await tell('she had cataract surgery last year in Florida'); check(await line.count() === 0 && /^She had cataract surgery last year in Florida\. Add to the note/.test(await flat(t('ready'))), 'a statement waits for its press: ' + await flat(t('ready'))); await t('ready-away').click();
     check(errs.length === 0, 'no page errors ' + errs.join(' | '));
     await page.goto(`${WEB}/patient?id=${P}`); await t('ask-chart-box').fill('he is allergic to penicillin'); await t('ask-chart-box').press('Enter'); await page.getByTestId('ask-chart-line').filter({ hasText: 'That belongs to an open visit. Nothing was written' }).waitFor(); check(!/penicillin/.test(list()), 'outside a visit nothing is written, and it says so');
     console.log('told a fact about the patient: all checks passed');

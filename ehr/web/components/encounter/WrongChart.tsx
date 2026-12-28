@@ -12,7 +12,7 @@ import { link } from "@/lib/api";
 import { TryAgain } from "../TryAgain";
 
 type E = ReturnType<typeof useEncounter>;
-const WHAT: Record<Entered["kind"], string> = { allergies: "Allergy: ", problems: "Problem: ", medications: "Medicine: ", "next-time": "For the next visit: ", treatments: "Treatment: ", target: "", read: "", asked: "", off: "", reminder: "Reminder: ", lenses: "" };
+const WHAT: Record<Entered["kind"], string> = { allergies: "Allergy: ", problems: "Problem: ", medications: "Medicine: ", "next-time": "For the next visit: ", treatments: "Treatment: ", target: "", read: "", asked: "", off: "", reminder: "Reminder: ", lenses: "", use: "On the medication list: " };
 /** What cannot be undone here: where it is. */
 const THERE: Partial<Record<Entered["kind"], string>> = { target: "change it below the pressure", read: "read the scan again there", asked: "go through the list again with this patient", off: "enter it again if it was right", lenses: "there is no button for it: tell your administrator" };
 const quoted = (all: Mark[]) => all.map((m) => `“${m.quote.replace(/[.,;:!?]+$/, "")}”`).join(all.length === 2 ? " and " : ", ");

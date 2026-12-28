@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from . import coverage as cov
-from . import med_list, refill_directions, returns
+from . import med_list, refill_directions, returns, told_meds
 from . import scribe_review as sr
 
 I = re.I
@@ -630,7 +630,7 @@ def judge(text: str, findings, orders, medications, follow_up, active, file: dic
             out.append({"label": label, "why": why})
             continue
         body, day = r["eye"] == "NA", file["ordered"].get(k) or file["ordered"].get(label.lower())
-        off = (f"already ordered on {day}, not called in yet" if day else "not an eye drop" if body else "a course with an end" if _COURSE.search(r["sig"] or "") else "refilled last time" if not everything and r not in [x for c in named.values() for x in c] else None)
+        off = (f"already ordered on {day}, not called in yet" if day else (told_meds.used(r)[:1].lower() + told_meds.used(r)[1:]) if r.get("use_kind") else "not an eye drop" if body else "a course with an end" if _COURSE.search(r["sig"] or "") else "refilled last time" if not everything and r not in [x for c in named.values() for x in c] else None)
         rows.append({"kind": "refill", "label": f"Refill {label}", "on": off is None, "why": off, "med": {"name": r["name"], "eye": r["eye"], "sig": r["sig"] or "", "refill": True}, "_r": r})
     out += [{"label": x[:1].upper() + x[1:], "why": "not on the medication list"} for x in dict.fromkeys(unknown)]
     rows.sort(key=lambda x: bool(x["why"]))              # what the press files stands first

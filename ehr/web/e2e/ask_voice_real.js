@@ -128,7 +128,7 @@ async function apiLogin(seeded) {
     await button.click(); await state('hearing'); await page.getByTestId('ask-never').click(); check(await open() === 0 && !(await asking()), 'never mind closes the microphone');
     await page.evaluate(() => { window.__denied = true; }); await button.click(); await page.waitForFunction(() => /permission was denied/.test(document.querySelector('[data-testid=assistant-note]')?.textContent)); check(await phase() === 'ready' && (await menuItems(page, 'assistant-menu')).some((x) => x.id === 'ask-voice' && !x.off), 'a refused microphone is said, and typing still works');
     for (const [w, h] of [[834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits a screen ${w} wide`); await shot(`ask_voice_${w}`); }
-    check(!writes.some((x) => !/look-up$|listen$|\/whose$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
+    check(!writes.some((x) => !/look-up$|listen$|said-meds$|\/whose$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
     check(!errs.length, 'no page errors ' + errs.join('; ')); console.log('ALL PASSED');
   } catch (e) { await shot('ask_voice_failed'); throw e; } finally { await browser.close(); }
 })().catch((e) => { console.error(e.message); process.exit(1); });

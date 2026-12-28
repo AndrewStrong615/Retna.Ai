@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import audit, auth, cds, coding, db, glasses, letters, logsafe, med_list, own_words, treatments
+from . import audit, auth, cds, coding, db, glasses, letters, logsafe, med_list, own_words, told_meds, treatments
 from .main import FRONT, _task, app, conn_for
 from .textcheck import required_text, trim
 
@@ -345,6 +345,9 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], fixes: list[str
         elif question:
             line(r, "Ask us", how="Is it stopped? The answer is known now: ask us.")
             tell.append(f"{label}: the question whether it is stopped was closed with \u201c{question[1]}\u201d, and it is still on the list. Tell the patient, and write it on the paper.")
+        elif r.get("use_kind") == "not using" and r["med_id"] not in signed and not (about and all(_goes_on(x, r) for x in about)):   # the list says "at bedtime", the patient said that they stopped: the paper must not say either as if it were settled
+            line(r, "Ask us", was=f"on your list: {listed}" if listed else None, how=f"You told us that you do not use this now. {ask} whether to go on with it.")
+            tell.append(f"{label}: {told_meds.used(r)}. Ask the physician whether it goes on, before the patient leaves.")
         elif r["med_id"] not in signed and any(says(a) != says(r) or a["eye"] != r["eye"] for a in twins):
             line(r, "Ask us", was=f"on your list: {listed}" if listed else None, how=f"This medicine is on your list more than once. {ask} which one counts.")
             tell.append(f"{name} is on the list more than once for the same eye. Ask the physician which one counts, and take the other one off the list.")
@@ -514,6 +517,10 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     if more:
         tell.append(f"The plan also says: \u201c{' '.join(x.rstrip('.') + '.' for x in more)}\u201d Make sure the patient knows which medicine is meant.")
     tell += missing
+    if meds or other:
+        tell += [f"{m['name']}: {told_meds.used(m)}. The page prints what the list says: ask the physician which is right, before the patient leaves." for m in rows if m["status"] == "active" and m["use_kind"] == "differently" and (m["name"], m["eye"], m["sig"] or "") not in days[eid]]
+    if not newer and (open_ := get("tasks", "task_id", "SELECT task_id, title, detail, status, created_at FROM tasks WHERE patient_id = %(p)s AND status = 'open' AND title = ANY(%(t)s) ORDER BY created_at", t=[told_meds.TASK, told_meds.NOT_DONE])):
+        tell += [f"Said about the medicines, and nobody has checked the list since: \u201c{x}\u201d The page follows the list. Ask the physician or the technician before the patient leaves." for _, x in told_meds.unchecked(open_)]
     if calls:
         tell.append("Not at the pharmacy yet: " + "; ".join(re.sub(r"^Prescription not sent electronically: (?:\(sending failed\) )?", "", t["title"]) for t in calls) + ". See the technician's tasks.")
     if due:

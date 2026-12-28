@@ -20,7 +20,10 @@ export type FiledRow = { list: "orders"; kind: string; title: string; eye: strin
 export type ToldRow = { label: string; there: boolean } & FiledRow;
 /** A fact about the patient (backend/app/told_facts.py): does the drug check read it, what a press would put on a list, and what stands there already. Stores nothing. */
 export type FactRow = { list: "allergies"; substance: string; reaction: string | null; label: string; /** as it was misspelled */ written?: string; /** nobody can be sure which drug was meant: a button of its own */ ask?: boolean } | { list: "problems"; description: string; label: string };
-export const factOf = (id: string, words: string) => api<{ counts: boolean; /** the names today's drug checks look for because of these words */ reads: string[]; rows: FactRow[]; there: string[]; /** an allergy in it that the drug checks cannot read */ unread?: string[] }>(`/encounters/${id}/fact`, { body: { words } });
+export const factOf = (id: string, words: string) => api<{ counts: boolean; /** the names today's drug checks look for because of these words */ reads: string[]; rows: FactRow[]; there: string[]; /** an allergy in it that the drug checks cannot read */ unread?: string[]; /** about his medicines and nothing else: the lines of the box "What he takes" it makes (backend/app/told_meds.py) */ meds?: string[] | null }>(`/encounters/${id}/fact`, { body: { words } });
+// What the patient really takes, against the medication list (backend/app/told_meds.py; components/encounter/Takes.tsx). It stores nothing.
+export type TakesRow = { id: string; kind: "add" | "off" | "use" | "again" | "named"; said: string; label: string; why: string; med_id: string | null; name: string | null; eye: string | null; sig: string | null; ask_eye: boolean; take_off: boolean; task: boolean; by?: "said" | "plan"; warn?: string[] };
+export const saidMeds = (id: string, body: string) => api<{ lines: TakesRow[] }>(`/encounters/${id}/said-meds`, { body: JSON.parse(body) });
 export const told = (id: string, words: string, note: Note | null, said_after = "") => api<{ rows: ToldRow[] }>(`/encounters/${id}/told`, { body: { words, said_after, ...(note && { medications: note.medications, orders: note.orders, follow_up: note.follow_up, plan_text: note.findings.plan_text ?? null }) } });
 // A doctor's own plans (backend/app/own_plans.py; lib/assistant/useOwnPlans.ts is the only caller). Keep and use store nothing: only save, rename and remove do.
 const ofNote = (n: Note | null) => (n ? { medications: n.medications, orders: n.orders, follow_up: n.follow_up, plan_text: n.findings.plan_text ?? null, assessment_text: n.findings.assessment_text ?? null } : {});
@@ -58,13 +61,13 @@ export type Mark = { id: string; kind: "name" | "age" | "birthday" | "said" | /*
 export type Whither = { visits: { encounter_id: string; first_name: string; last_name: string; dob: string; age: number; chief_complaint: string | null; note_started: boolean; recorded: boolean; signed: boolean; named: boolean }[];
   /** the name that was said, when none of these visits is theirs */ missing: string | null; marks: Mark[]; note: boolean; /** what becomes of that note when the words from `at` on are moved; only = its sentences that stand in the box no more, both = its findings that are moved as well */ whose_note: WhoseNote[]; recorded: boolean; /** what this physician did on this chart since the visit was opened */ entered: Entered[]; /** sentences told to the note alone: they stand in no dictation */ pressed: string[] };
 export type WhoseNote = { at: number; note: "goes" | "stays" | "ask"; only: string; both: string };
-export type Entered = { kind: "allergies" | "problems" | "medications" | "next-time" | "treatments" | "target" | "read" | "asked" | "off" | "lenses" | "reminder"; id: string; text: string };
+export type Entered = { kind: "allergies" | "problems" | "medications" | "next-time" | "treatments" | "target" | "read" | "asked" | "off" | "lenses" | "reminder" | "use"; id: string; text: string; /** use: the words on the line of the medication list */ words?: string };
 export const whose = (id: string, text: string, known?: number) => api<{ marks: Mark[] }>(`/encounters/${id}/whose`, { body: { text, known }, background: true, once: true });
 export const whereTo = (id: string, text: string, named = "", known?: number) => api<Whither>(`/encounters/${id}/move-words`, { body: { text, known, ...(named && { named }) } });
 export const moveWords = (id: string, body: { text: string; start: number; to: string; expected_revision: number; draft_version: number; known?: number; note: "stays" | "goes" | null; leave_out: boolean }) => api<{ to: string; words: string; note_gone: boolean }>(`/encounters/${id}/move`, { body });
 const WRONG = "Entered in the wrong chart";
 export const takeOff = (x: Entered, encounter_id: string): Promise<unknown> => (x.kind === "next-time" ? pressNext(x.id, "take back", encounter_id) : x.kind === "reminder" ? keepThing(encounter_id, { kind: "reminder", item: x.id, done: true })
-  : x.kind === "problems" ? api(`/problems/${x.id}/end`, { body: { outcome: "mistake", reason: WRONG } }) : x.kind === "medications" ? api(`/medications/${x.id}/stop`, { body: { reason: WRONG, mistake: true } }) : api(`/${x.kind}/${x.id}/remove`, { body: { reason: WRONG } }));
+  : x.kind === "problems" ? api(`/problems/${x.id}/end`, { body: { outcome: "mistake", reason: WRONG } }) : x.kind === "medications" ? api(`/medications/${x.id}/stop`, { body: { reason: WRONG, mistake: true } }) : x.kind === "use" ? api(`/medications/${x.id}/use`, { body: { kind: null, words: null, seen: x.words, encounter_id } }) : api(`/${x.kind}/${x.id}/remove`, { body: { reason: WRONG } }));
 // What the visit assistant keeps for an open visit (backend/app/assistant_kept.py; lib/assistant/useKept.ts is the only caller)
 export type Thing = { kind: "reminder"; item: string; text: string; done?: false } | { kind: "reminder"; item: string; done: true } | { kind: "seen"; item: string };
 /** Kept for the patient's next visit, word for word (backend/app/next_time.py). `place`, on a visit's page: said or put off earlier | said here | put off here | ended here. */
@@ -118,7 +121,7 @@ export const checkMeds = (id: string, n: Note) => api<Note["alerts"]>(`/encounte
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
   same: string[]; refills?: string[] /* lines of the list ordered once more from the pharmacy */; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[]; papers?: Paper[]; glasses?: GlassesOffer | null;
   returns?: { due_on: string; late_after: string }[]; cannotBe?: string[];   // the return visits signing books; what is wrong with them while the patient is still here
-  not_prescribed?: Write[] };   // drugs the plan tells the patient to use and nothing prescribes
+  not_prescribed?: Write[]; check?: TakesRow[] };   // drugs the plan tells the patient to use and nothing prescribes
 // The glasses numbers signing can make a prescription of (backend/app/glasses.py), and the eyes whose number only the technician has written. null: none for both eyes.
 export type GlassesOffer = { od: string; os: string; technician: string[] };
 export type GlassesSeen = { od: string; os: string; on: boolean | null };      // on: write it, none today, not answered
@@ -130,7 +133,7 @@ export type Paper = { key: string; label: string; says: string | null; said: str
 export type PaperChoice = { key: string; days?: "dates" | "visit only"; starts?: string; ends?: string; eye?: "OD" | "OS" | "OU" };
 export type PapersSeen = { shown: string[]; on: PaperChoice[] };
 export type MedListSeen = { shown: string[]; answers: { med_id: string; stop: boolean; eye: "OD" | "OS" | null }[]; unclear_settled: boolean };
-const medLines = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null, follow_up: n.follow_up ?? null, orders: n.orders, refraction_od: n.findings.refraction_od || null, refraction_os: n.findings.refraction_os || null } });
+const medLines = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null, follow_up: n.follow_up ?? null, orders: n.orders, refraction_od: n.findings.refraction_od || null, refraction_os: n.findings.refraction_os || null, ...(n.told?.length && { told: n.told }) } });
 // With it: is the clinic closed, or this physician away, when the patient is wanted back? Looked up beside it and never waited for longer than 3 seconds.
 export async function medList(id: string, n: Note, me: string): Promise<MedList> {
   const soon = <T,>(path: string) => Promise.race([api<T>(path), new Promise<null>((r) => setTimeout(() => r(null), 3000))]).catch(() => null);

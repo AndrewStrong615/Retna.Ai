@@ -25,7 +25,10 @@ const SAYS = [
 ];
 const NOTE = "^(?:please )?(?:note|record|write down|put down|put in|add|enter|document)";
 const LIST = [re(`${NOTE} (?:an? |the |her |his |their )?(?:new )?(?:drug )?allergy(?: to|,|:| for|) ?\\S`), re(`${NOTE} an? (?:new )?(?:[\\w-]+ ){1,2}allergy$`), re("^(?:please )?(?:note|record|mark|list|enter|add) .+ as an? (?:new |drug )?allergy$"),
-  re("^(?:please )?(?:put|add|enter|note|record|write) .+ (?:to|on|onto|in) (?:the |her |his |their )?(?:allergy list|allergies|list of allergies|problem list|problems|list of problems)$")];
+  re("^(?:please )?(?:put|add|enter|note|record|write) .+ (?:to|on|onto|in) (?:the |her |his |their )?(?:allergy list|allergies|list of allergies|problem list|problems|list of problems)$"),
+  // the medication list: compared with it, and changed by a press only (backend/app/told_meds.py)
+  re("^(?:please )?(?:put|add|enter|note|record|write) .+ (?:to|on|onto|in) (?:(?:the|her|his|their) (?:med(?:ication|icine)?s?|drug) list|(?:her|his|their) (?:list|med(?:ication|icine)?s)|list of med(?:ication|icine)s)$"),
+  re("^(?:please )?(?:take|remove|delete|drop) .+ (?:off|from) (?:(?:the|her|his|their) (?:med(?:ication|icine)?s?|drug) list|(?:her|his|their) (?:list|med(?:ication|icine)?s)|list of med(?:ication|icine)s)$")];
 const MAYBE = re("^(?:(?:new|known|severe|bad) )*(?!(?:any|other|no|food|drug|all|the|her|his|their|eye|seasonal|family|more|which|what)\\b)[a-z][\\w-]+(?: (?!and\\b|or\\b)[a-z][\\w-]+)? allergy$");
 const EYES = "(?:,? (?:in |for )?(?:the )?(right|left|both)(?: eyes?)?|,? (od|os|ou|o\\.d\\.|o\\.s\\.|o\\.u\\.))", N = "\\d{1,2}(?: ?(?:mm ?hg|or (?:less|lower|below)))?";
 const TARGET = [re(`^(?:please )?(?:(?:set|make|change|lower|raise|put|new) )?(?:(?:the|his|her|their|new) )*(?:target|goal)(?: (?:eye )?pressure| iop)?${EYES}?(?: (?:is|to|of|at|now)|:|,)* ?${N}${EYES}?$`),

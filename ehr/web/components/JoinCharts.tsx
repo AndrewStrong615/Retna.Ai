@@ -1,5 +1,6 @@
 "use client";
 // Two charts of one person (backend/app/join_charts.py): the quiet line until somebody joins them, and on a chart that took another one in, what it was and the way back.
+import { UseWords } from "@/components/UseWords";
 import { useRef, useState } from "react";
 import { api, DEMO, errText, link, role } from "@/lib/api";
 import { born } from "@/lib/people";
@@ -24,7 +25,7 @@ export function OtherChart({ pid, rows, mixed, short }: { pid: string; rows?: an
       o.allergies.length > 0 && <b>allergy to {list(o.allergies, (a) => a.substance + (a.reaction ? ` (${a.reaction})` : ""))}</b>,
       o.mentioned?.length > 0 && <b>an allergy was mentioned there, not confirmed: {o.mentioned.join(", ")}</b>,
       o.problems?.length > 0 && <>problems {list(o.problems, (x) => <>{x.description}{eye(x)}</>)}</>,
-      o.medications.length > 0 && <>takes {list(o.medications, (m) => <>{m.name}{eye(m)}{m.sig ? ` ${m.sig}` : ""}</>)}</>,
+      o.medications.length > 0 && <>takes {list(o.medications, (m) => <>{m.name}{eye(m)}{m.sig ? ` ${m.sig}` : ""}<UseWords m={m} /></>)}</>,
       o.stopped?.length > 0 && <>stopped {list(o.stopped, (m) => <>{m.name}{eye(m)} ({m.reason})</>)}</>,
       o.last_visit && !short && <>last signed visit {dateWords(o.last_visit)}</>].filter(Boolean);
       return <div key={o.patient_id} className="alert warn" data-testid="other-chart">

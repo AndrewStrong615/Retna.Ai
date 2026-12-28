@@ -11,6 +11,7 @@ import { Shell } from "@/components/Shell";
 import { Header } from "./Header";
 import { Context } from "./Context";
 import { NoteColumn, NoteReview } from "./Note";
+import { useTakes } from "@/lib/encounter/useTakes";
 import { useAssistant } from "@/lib/assistant/useAssistant";
 import { AskChart } from "./AskChart";
 import { Assistant, Reminders } from "./Assistant";
@@ -64,7 +65,7 @@ function ConflictBanner({ w }: { w: ReturnType<typeof useEncounter> }) {
 
 function Inner({ id }: { id: string }) {
   const w = useEncounter(id);
-  const helper = useAssistant(w), dict = useDictation(w.onCommit, helper.can ? helper.assist : undefined);
+  const takes = useTakes(w), helper = useAssistant(w, takes.heard), dict = useDictation(w.onCommit, helper.can ? helper.assist : undefined);
   const [cancelling, setCancelling] = useState(false);
   const [finishing, setFinishing] = useState<false | "make" | "add" | "auto" | "said">(false);   // what happens once the last words are written down
   // Ambient conversation capture (flag + server capability). Its blockers join the ONE readiness answer, listed first.
@@ -139,7 +140,7 @@ function Inner({ id }: { id: string }) {
   const fixes = w.open && w.note && !ambientOn && <Corrections w={w} off={dict.pending ? live ? "You are dictating. Stop, then press." : "Your last words are still being written down." : phase === "processing" || w.sign.status === "submitting" || unclear} />;
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
-      <Dictation chart={<WrongChart w={w} live={dict.pending} stop={() => { setFinishing(false); if (live) stop(); }} on={(what) => what && setFinishing(what)} />} w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} panel={joined} />{!joined && fixes}</>;
+      <Dictation chart={<WrongChart w={w} live={dict.pending} stop={() => { setFinishing(false); if (live) stop(); }} on={(what) => what && setFinishing(what)} />} w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} takes={takes} panel={joined} />{!joined && fixes}</>;
   const side = w.open && (joined ? draft || amb.phase !== "off" : w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const review = <NoteReview w={w} writing={writing} setWriting={setWriting} answers={helper.answers} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
@@ -189,7 +190,7 @@ function Inner({ id }: { id: string }) {
         </div>
         {helper.shield && <div className="shield" />}{helper.facing && <ForPatient key={helper.facing.n} a={helper} enc={enc} f={helper.facing} />}
         {w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={waits} shown={cancelling} onClose={() => setCancelling(false)} />}
-        <ActionBar w={w} joined={joined} mic={!joined || (helper.mode === "off" && (live || !!w.note || !!w.transcript.trim()))} facts={helper.current} reminders={helper.reminders} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
+        <ActionBar w={w} joined={joined} mic={!joined || (helper.mode === "off" && (live || !!w.note || !!w.transcript.trim()))} facts={helper.current} reminders={helper.reminders} medsLeft={takes.left} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>
   );

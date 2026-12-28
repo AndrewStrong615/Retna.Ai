@@ -76,10 +76,11 @@ async function apiLogin(seeded) {
   await page.waitForTimeout(500);
 
   // 2. right behind the last word: the server refuses, the page asks, and "Yes" makes the note that was wanted, once and for good
-  await open(otto); await box.fill('She is a 45 year old woman. ' + OWN); const refused = made(); await t('structure').click();
+  await open(otto); await box.fill('She is a 45 year old woman. She takes tamsulosin. ' + OWN); const refused = made(); await t('structure').click();
   check((await refused).status() === 409 && notes(otto) === '', 'pressed before the page had asked: the server makes no note'); await card.waitFor();
-  check((await t('gen-failed').count()) === 0, 'that is a question, not a failure'); const again = made(); await t('chart-yes').click(); check((await again).status() === 200, 'after "Yes, this is Otto" the note is made by itself');
-  await card.waitFor({ state: 'detached' }); await page.waitForTimeout(500); await page.reload(); await t('dictation').waitFor(); check(await quiet(2500), 'and it is not asked again after a reload');
+  check((await t('gen-failed').count()) === 0, 'that is a question, not a failure');
+  await page.waitForTimeout(2500); check((await t('takes').count()) === 0, 'nothing of these words is offered for this chart’s medication list while it is open'); const again = made(); await t('chart-yes').click(); check((await again).status() === 200, 'after "Yes, this is Otto" the note is made by itself');
+  await card.waitFor({ state: 'detached' }); await t('takes-row').waitFor(); check(true, 'afterwards it is'); await page.waitForTimeout(500); await page.reload(); await t('dictation').waitFor(); check(await quiet(2500), 'and it is not asked again after a reload');
 
   // 3. a note was made already, something was entered meanwhile: named, never touched, one press each
   const ann = await visit('Anna', 'Berg' + tag, '1950-01-01'); await open(ann); await box.fill(SAID.replace(`Mrs. ${G}, a 45 year old woman with keratoconus`, 'a patient')); const m = made(); await t('structure').click(); check((await m).status() === 200, 'a note is made in the wrong chart');

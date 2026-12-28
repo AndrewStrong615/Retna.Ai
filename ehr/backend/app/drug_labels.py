@@ -407,3 +407,6 @@ TWICE = [
 ]
 # kind | under this age in years | stop or info | what the label says | label
 AGES = [("brimonidine", 2, "stop", "the label rules it out under 2 years of age: it can slow or stop a baby's breathing", _L + "alphagan-p.html")]
+# Said once when cataract surgery is planned (drug_check._floppy_iris): the medicines, what every one of their labels warns of, one label
+FLOPPY_IRIS = (("tamsulosin", "alfuzosin", "silodosin", "doxazosin", "terazosin", "prazosin", "alpha blocker"),
+               "the label warns of a floppy iris during cataract surgery, tell the surgeon", _L + "flomax.html")

@@ -28,6 +28,7 @@ TIMED=(tests/test_unchanged.py::test_long_and_odd_input_is_quick
   tests/test_calls.py::test_odd_input_is_quick
   tests/test_plan_lines.py::test_long_and_odd_input_is_quick
   tests/test_papers.py::test_long_and_odd_input_is_quick
+  tests/test_told_meds.py::test_long_and_odd_input_is_quick
   tests/test_bring_over.py::test_ten_thousand_patients_are_quick
   tests/ambient/test_review_round12.py::test_ingest_cost_does_not_grow_with_the_length_of_the_visit
   tests/ambient/test_review_round12.py::test_a_draft_with_nothing_new_is_served_from_the_last_one

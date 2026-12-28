@@ -925,8 +925,10 @@ def test_everything_done_on_this_chart_is_named(env, h):
     assert c.post(f"/medications/{old}/stop", headers=P, json={"reason": "stopped, burning"}).status_code == 200
     assert c.post(f"/patients/{p}/asked", headers=P, json={"list": "allergies", "shown": []}).status_code == 201
     assert c.post(f"/encounters/{a}/prescriptions", headers=P, json={"kind": "contacts", "od": (cl := {"sph": -2.0, "bc": 8.6, "dia": 14.2}), "os": cl}).status_code == 201
+    drop = c.post(f"/patients/{p}/medications", headers=h["technician"], json={"name": "latanoprost 0.005%", "eye": "OU", "sig": "at bedtime"}).json()["med_id"]
+    assert c.post(f"/medications/{drop}/use", headers=P, json={"kind": "not using", "words": "He stopped latanoprost himself", "seen": None, "encounter_id": a}).status_code == 200
     got = where(c, h, a, GARCIA)["entered"]
-    assert {(x["kind"], x["text"]) for x in got} == {("lenses", "a contact lens prescription"), ("reminder", "check the angle"), ("off", "timolol 0.5% stopped"), ("asked", "allergies gone through with the patient")}
+    assert {(x["kind"], x["text"]) for x in got} == {("use", "latanoprost 0.005%: \u201cHe stopped latanoprost himself\u201d"), ("lenses", "a contact lens prescription"), ("reminder", "check the angle"), ("off", "timolol 0.5% stopped"), ("asked", "allergies gone through with the patient")}
 
 
 def test_words_that_were_moved_say_nothing_about_this_patient(env, h):

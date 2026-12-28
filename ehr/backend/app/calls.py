@@ -19,7 +19,7 @@ from fastapi import Depends, HTTPException, Query
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db, drug_check, med_list, said_risks, scribe_review, treatments
+from . import audit, auth, db, drug_check, med_list, said_risks, scribe_review, told_meds, treatments
 from .call_words import AFTER_TREATMENT, ordinary, worrying
 from .main import FRONT, _patient_exists, _send_rx, _task, app, chart_lists, conn_for
 from .textcheck import required_text, trim
@@ -178,7 +178,7 @@ def _beside(conn, r: dict) -> dict:
         "SELECT a.appointment_id, a.starts_at, a.reason, u.full_name AS doctor FROM appointments a JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status = 'scheduled' AND a.starts_at::date >= current_date ORDER BY a.starts_at LIMIT 1", (pid,)).fetchall(), "appointment_id")
     return {"visit": visit[0] if visit else None, "next": nxt[0] if nxt else None,
             "treatments": [{"name": t["name"], "drug": t["drug"], "eye": t["eye"], "done_on": t["done_on"], "ago": _ago((today - t["done_on"]).days)} for t in given if given and t["done_on"] == given[0]["done_on"]],
-            "medicines": [{"med_id": m["med_id"], "line": med_list.label(m), "alerts": _alerts(lists, m, r["dob"], today, r["said"])} for m in lists["medications"]],
+            "medicines": [{"med_id": m["med_id"], "line": med_list.label(m), "use": told_meds.used(m), "alerts": _alerts(lists, m, r["dob"], today, r["said"])} for m in lists["medications"]],
             "allergies": [a["substance"] for a in lists["allergies"]], "problems": [f"{x['description']}{'' if x['eye'] in (None, 'NA') else ' ' + x['eye']}" for x in lists["problems"]]}
 
 
@@ -349,6 +349,8 @@ def answer_call(call_id: UUID, body: Answer, user=Depends(auth.require_role("pro
     _off_the_desk(conn, user, call_id, "the doctor has answered this call again")
     who = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"]
     called = f"The patient called on {_day(conn, c['taken_at'])}: \u201c{c['said']}\u201d"
+    # refilled exactly as it is written: "he does not use it now" is over (as in main.used_as_written)
+    conn.execute("UPDATE medications SET use_kind = NULL, use_words = NULL, use_on = NULL, use_by = NULL, use_encounter = NULL WHERE med_id = ANY(%s) AND use_kind = 'not using'", ([r["med_id"] for r in refills],))
     for r in refills:
         if not _ordered_already(conn, c, r["med_id"]) and _send_rx(user, r["med"]) != "sent":
             t = _task(conn, c["patient_id"], None, "rx", med_list.refill_title(r["med"]), r["med"]["eye"], "technician",

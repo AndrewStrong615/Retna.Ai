@@ -17,7 +17,7 @@ from fastapi import Depends, Query
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import audit, auth, cds, db, join_charts, look_up_names, main, may_have, scan_orders, treatments, watching
+from . import audit, auth, cds, db, join_charts, look_up_names, main, may_have, scan_orders, told_meds, treatments, watching
 from .main import app, conn_for
 
 CAP = 200                       # names in one answer; the count is always complete
@@ -243,9 +243,9 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
     if a.drug:
         injected = bool(treatments.heard(a.drug))      # "on Eylea" is said of drugs that stand on no medication list
         meds = [m for m in get("meds") if holds(a.drug, m["name"])]
-        off = lambda m: _OFF.search(m["name"]) or _OVER.search(m["sig"] or "")      # noqa: E731
-        found = by([m for m in meds if not off(m)], lambda m: (" ".join(filter(None, (m["name"], EYE.get(m["eye"]), m["sig"]))), "medications", m["med_id"], None, None))
-        over = by([m for m in meds if off(m)], lambda m: (" ".join(filter(None, (m["name"], m["sig"]))), "medications", m["med_id"], None, None))
+        off = lambda m: _OFF.search(m["name"]) or _OVER.search(m["sig"] or "") or m.get("use_kind") == "not using"      # noqa: E731
+        found = by([m for m in meds if not off(m)], lambda m: (" ".join(filter(None, (m["name"], EYE.get(m["eye"]), m["sig"], told_meds.used(m)))), "medications", m["med_id"], None, None))
+        over = by([m for m in meds if off(m)], lambda m: (" ".join(filter(None, (m["name"], m["sig"], told_meds.used(m)))), "medications", m["med_id"], None, None))
         if injected:
             year = span("1 year", today)[0]
             given = sorted((t for t in get("treatments", since=year) if t["done_on"] and year <= t["done_on"] <= today and t["drug"]), key=lambda t: (t["done_on"], str(t["treatment_id"])), reverse=True)
@@ -505,7 +505,7 @@ _BOXES = ", ".join(f"f.{b}_{s}" for b in watching.BEHIND for s in ("od", "os"))
 _KEPT = "AND patient_id IN (SELECT patient_id FROM patients)"
 SQL = {
     "problems": f"SELECT problem_id, patient_id, code, description FROM problems WHERE status = 'active' {_KEPT} ORDER BY recorded_at, problem_id",
-    "meds": f"SELECT med_id, patient_id, name, eye, sig FROM medications WHERE status = 'active' {_KEPT} ORDER BY recorded_at, med_id",
+    "meds": f"SELECT med_id, patient_id, name, eye, sig, use_kind, use_words, use_on FROM medications WHERE status = 'active' {_KEPT} ORDER BY recorded_at, med_id",
     "allergies": f"SELECT allergy_id, patient_id, substance, reaction FROM allergies WHERE removed_at IS NULL {_KEPT} ORDER BY recorded_at, allergy_id",
     "iops": f"SELECT e.patient_id, e.encounter_id, e.date_of_service AS on, e.created_at AS at, f.iop_od AS od, f.iop_os AS os, {SIGNED} AS signed, {CORRECTED} AS corrected FROM encounters e JOIN clinical_findings f USING (encounter_id) "
             f"WHERE e.status <> 'cancelled' AND (f.iop_od IS NOT NULL OR f.iop_os IS NOT NULL) AND e.date_of_service >= %(since)s",

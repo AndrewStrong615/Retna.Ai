@@ -1,5 +1,6 @@
 "use client";
 // Two charts of one person become one: side by side, which one stays, why, one press (backend/app/join_charts.py). What speaks against one person needs its own yes.
+import { UseWords } from "@/components/UseWords";
 import { useEffect, useRef, useState } from "react";
 import { api, errText, go, link, qs } from "@/lib/api";
 import { askBeforeLeaving, leaveAnyway } from "@/lib/keys";
@@ -100,7 +101,7 @@ export default function JoinPage() {
             {row("Born", (c) => born(c.dob), (c) => c.dob)}
             {row("Sex", (c) => c === x.kept && x.filled.sex ? <><span className="muted">will be </span>{SEX[x.filled.sex]}</> : SEX[c.sex ?? "U"], (c) => ((c.sex ?? "U") === "U" ? null : c.sex))}
             {row("Allergies", (c) => list(c.allergies, (a) => <><b>{a.substance}</b>{a.reaction ? ` (${a.reaction})` : ""}</>))}
-            {row("Medicines", (c) => list(c.medications, (m) => <>{m.name} {EYE(m.eye)} {m.sig}</>))}
+            {row("Medicines", (c) => list(c.medications, (m) => <>{m.name} {EYE(m.eye)} {m.sig}<UseWords m={m} /></>))}
             {x.kept.problems && row("Problems", (c) => list(c.problems, (p) => <>{p.description} {p.eye !== "NA" && EYE(p.eye)}</>))}
             {row("Visits", (c) => list(c.visits.slice(0, 6), (v) => <>{dateWords(v.date_of_service)} · {v.provider} <span className="pill">{v.status}</span></>))}
             {sides.some((c) => c.visits.length > 6) && row("", (c) => c.visits.length > 6 ? <span className="muted">and {c.visits.length - 6} more</span> : null)}

@@ -18,7 +18,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, db, diagnoses, letters, logsafe, own_words, redness, test_results
+from . import audit, auth, cds, db, diagnoses, letters, logsafe, own_words, redness, test_results, told_meds
 from . import main
 from .look_up_names import SAME, THEMSELVES
 from .told import MOST as MOST_TOLD, Sentence
@@ -416,6 +416,8 @@ def _of_chart(chart: dict, today: dt.date) -> list[Entry]:
             text += f". {'Changed' if m.get('replaced_by') else 'Stopped'}{f' on {_on(off)}' if off else ''}"
             text += f" to {changed[str(m['replaced_by'])]}" if str(m.get("replaced_by")) in changed else ""
             text += f": {m['stopped_reason']}" if m.get("stopped_reason") else ""
+        elif said := told_meds.used(m):
+            text += f". {said}"
         out.append(Entry("Medication list" if m["status"] == "active" else "Medication list, not taken any more", text, since, off, m["eye"], lasts=True))
     for p in chart["problems"]:
         if p["status"] == "mistake":
@@ -440,6 +442,7 @@ def _of_chart(chart: dict, today: dt.date) -> list[Entry]:
         said = [a["words"] for a in c["answers"] if a["words"]]
         if not any(a["answer"] == "mistake" for a in c["answers"]):
             out.append(Entry("Reason of a booking" if c.get("appointment_id") else "Phone call", f"{c['said']}{'. Answered: ' + '; '.join(said) if said else ''}", _day(c["taken_at"])))
+    out += [Entry("Said at a visit, the medication list is not checked yet", words, day) for day, words in told_meds.unchecked(chart["tasks"])]
     for t in chart["tasks"]:      # what became of an order often stands here only
         if t["kind"] in ("order", "referral") and t["status"] != "open" and t.get("resolution") and not t["resolution"].startswith("out of date: "):
             out.append(Entry("Order" if t["kind"] == "order" else "Referral", f"{t['title']}: {'done' if t['status'] == 'done' else 'not done'}, {t['resolution']}", _day(t["done_at"]), eye=t.get("eye")))
