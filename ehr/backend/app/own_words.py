@@ -14,6 +14,7 @@ Rules:
 """
 from __future__ import annotations
 
+import datetime as dt
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -628,6 +629,20 @@ def by_name(n: str):
 _ELSEWHERE = re.compile(rf"\W*(?:the )?(?:\w+ ){{1,3}}(?:is |are )?(?:up |high )?(?:in |of )?(?:the )?(?P<eye>{_EYE})\W*", I)
 
 
+def _without_papers(said: list[str], rx, eye: str) -> list[str]:
+    """The same sentences without a work note or an insurer's paper that is asked for: "Work note for two days." says nothing about the drug beside it (as with a letter). Only what paper_words
+    understood goes; a paper about this very drug for another eye stays, and so does whatever else is said."""
+    from . import paper_words
+    text = "\n".join(said)
+    if not text:
+        return []
+    for p in paper_words.read(text, dt.date(2026, 1, 5)):        # which day it is matters only for the length of the note
+        if not (p["drug"] and rx.search(p["said"]) and p["eye"] not in (None, eye)):
+            for a, b in p["spans"]:
+                text = text[:a] + " " * (b - a) + text[b:]
+    return [new for old, new in zip(said, text.split("\n"), strict=True) if new == old or re.search(r"\w", new)]
+
+
 def prescription(n: str, sent: str, text: str, *, ask: bool = False) -> dict | None:
     """The line one press may put on the medication list for this lost drug, or None. sent: a sentence of text (the physician's words).
     ask: only enough to ask about it; what is said later may then hold words this does not know, but no correction and not the drug itself."""
@@ -669,6 +684,7 @@ def prescription(n: str, sent: str, text: str, *, ask: bool = False) -> dict | N
     first = next((j for j in range(k0 - 1, -1, -1) if _HEADING.search(spans[j])), max(0, k0 - 2))
     prior = [] if heads else spans[first:k0]
     later = spans[k + 1:]
+    prior, later = (_without_papers(xs, rx, line["eye"]) for xs in (prior, later))
     if ask:
         from . import coverage as cov
         if any(rx.search(t) for t in later) or any(sr.CORRECTION.search(t) or cov.TAKEN_BACK.search(t) for t in later[:2]):

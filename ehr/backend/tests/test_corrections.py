@@ -322,3 +322,50 @@ def test_taking_an_order_out_names_the_question_it_answers(title, eye, stays, se
     n.orders = [scribe.Order(kind="imaging", title=t, eye=e) for t, e in [(title, eye), *((x, "NA") for x in stays)]]
     n.findings.plan_text = None
     assert only("Cancel the " + {"OCT of the macula": "OCT", "Refer to retina": "referral to retina"}.get(title, "visual field") + ".", n)["settles"] == settles
+
+
+# ---------- a note for work or school, an insurer's paper ----------
+
+PAPERS = "Continue timolol twice a day both eyes. Work note for two days, no lifting. Prior auth for Eylea right eye. Return in 4 months."
+
+
+@pytest.mark.parametrize("words, was, now, plan", [
+    ("Cancel the work note.", "Note for work", None, "Continue timolol twice a day both eyes. Prior auth for Eylea right eye. Return in 4 months."),
+    ("No work note.", "Note for work", None, "Continue timolol twice a day both eyes. Prior auth for Eylea right eye. Return in 4 months."),
+    ("Take out the prior auth.", "Facts for the insurer: Eylea, right eye", None, "Continue timolol twice a day both eyes. Work note for two days, no lifting. Return in 4 months."),
+    ("No prior authorization for Eylea.", "Facts for the insurer: Eylea, right eye", None, "Continue timolol twice a day both eyes. Work note for two days, no lifting. Return in 4 months."),
+    ("Make it until Monday.", "Note for work", "Note for work until Monday", PAPERS.replace("for two days", "until Monday")),
+    ("Make the work note three days.", "Note for work", "Note for work for three days", PAPERS.replace("two", "three")),
+    ("Work note through Friday instead.", "Note for work", "Note for work through Friday", PAPERS.replace("for two days", "through Friday")),
+])
+def test_a_paper_is_taken_out_or_made_longer(words, was, now, plan):
+    r = only(words, note({"plan_text": PAPERS}))
+    assert (r["was"], r["now"]) == (was, now) and r["set"] == {"findings": {"plan_text": plan}}
+    left = {p["said"] for p in co.paper_words.read(plan, co.paper_words.ANY_DAY)}
+    assert len(left) == (1 if now is None else 2)
+
+
+@pytest.mark.parametrize("words", ["Make it three days.", "Cancel it.", "Cancel the letter.", "Cancel the note.", "Cancel the school note.", "Cancel the prior auth for Avastin.", "Make the school note until Friday.", "Cancel the prior auth for Eylea left eye.",
+                                   "Cancel the work note if she feels fine.", "Work note.", "Work note for three days."])
+def test_no_row_for_a_paper_that_is_not_surely_meant(words):
+    assert rows(words, note({"plan_text": PAPERS})) == []
+
+
+def test_two_notes_and_nobody_says_which():
+    n = note({"plan_text": "Work note for two days. School note for today. Return in 4 months."})
+    assert rows("Make it until Friday.", n) == [] and rows("Make the note until Friday.", n) == []
+    assert only("Cancel the school note.", n)["set"]["findings"]["plan_text"] == "Work note for two days. Return in 4 months."
+
+
+def test_a_paper_in_the_middle_of_a_sentence_leaves_the_rest_of_it():
+    n = note({"plan_text": "Order OCT macula and write a work note for two days. Return in 4 weeks."})
+    assert only("Cancel the work note.", n)["set"]["findings"]["plan_text"] == "Order OCT macula. Return in 4 weeks."
+
+
+def test_a_last_day_that_is_not_clear_is_said_in_the_row():
+    assert any("last one" in x for x in only("Make it until Monday.", note({"plan_text": PAPERS}))["notes"])
+    assert only("Make the work note one week.", note({"plan_text": PAPERS}))["notes"] == []
+
+
+def test_a_length_that_belongs_to_light_duty_is_not_touched():
+    assert rows("Make it until Friday.", note({"plan_text": "Work note for today, light duty for one week. Return in 4 weeks."})) == []

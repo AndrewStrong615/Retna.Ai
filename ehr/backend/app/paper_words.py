@@ -312,6 +312,11 @@ def _one_work(raw: str, s: str, at: int, stop: int, day: dt.date) -> dict | None
             return None                                          # "letter to the school about her drops", "school note for large print": something else has to be written
         if how == "clear" and b["span"] and _FIX_BEHIND.match(s, b["end"]):
             how, more = "open", 0                                # "for two days, actually three days"
+        behind, more_limits = b["end"] + len(first), []
+        while how == "open" and first and (i := _BETWEEN.match(s, behind).end()) > behind and (x := _LIMITS.match(s, i)):
+            more_limits.append(x.span())                         # "until Friday, no lifting": the day is asked for, the limit was said
+            behind = x.end()
+        b["limits"] += more_limits
         days, starts, ends = b["span"] if how == "clear" and b["span"] else (None, None, None)
         limits, sure = [raw[x:y] for x, y in b["limits"]], how == "clear" and not b["clash"]
         duties = [x for x in limits if _AT_WORK.match(x)]
@@ -327,7 +332,7 @@ def _one_work(raw: str, s: str, at: int, stop: int, day: dt.date) -> dict | None
         if b["today"] and how == "clear" and not b["span"] and not b["clash"]:
             limits, days, sure = [BACK_TODAY, *limits], "visit only", True
         return {"kind": "work", "whom": whom, "days": days, "starts": starts, "ends": ends, "limits": limits, "drug": None, "eye": None,
-                "sure": sure and not m.groupdict().get("asks"), "at": (at, b["end"] + (len(first) if how == "open" else more))}      # "for 2 to 3 days" belongs to it, whatever it means: it is no visit of ours
+                "sure": sure and not m.groupdict().get("asks"), "at": (at, behind if how == "open" else b["end"] + more)}      # "for 2 to 3 days" belongs to it, whatever it means: it is no visit of ours
     return None
 
 

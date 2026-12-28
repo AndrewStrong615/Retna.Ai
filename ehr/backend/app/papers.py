@@ -20,7 +20,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, coding, coverage, db, imaging, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, scribe_review as sr, told
+from . import audit, auth, cds, coding, coverage, db, diagnoses, imaging, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, said_findings, scribe_review as sr, told
 from .main import FRONT, _task, app, conn_for
 
 log = logging.getLogger("ehr.papers")
@@ -112,7 +112,7 @@ _GOES_ON = re.compile(rf"\W*(?:continue|keep(?: using)?|refill)\b (?P<what>[\w' 
 
 def _calm_part(p: dict, part: str, after_drug: bool) -> bool | None:
     """One part of a sentence between commas and "and". True only if every word of it is understood: "Return Friday" is, "he can go back then" is not."""
-    s = re.sub(r"\s+(?:if (?:no|not) (?:better|improved|improving)|if needed|as needed|prn)$", "", part.strip(" .,;:"), flags=re.I)
+    s = re.sub(r"\s+(?:if (?:no|not) (?:better|improved|improving)(?: (?:in|after) \w+ (?:days?|weeks?))?|if needed|as needed|prn)$", "", part.strip(" .,;:"), flags=re.I)
     if not re.search(r"\w", s) or _SOONER.fullmatch(s) or _SAID_ALSO.fullmatch(s):
         return True
     drugs, sides = cds.read(s).ingredients, sr.sides(s)
@@ -151,12 +151,74 @@ def _without_drugs(s: str) -> str:
     return s
 
 
+# ---------- a sentence that only describes an eye ----------
+# What names a part of the eye, a finding, a complaint, a measurement or a test ...
+_AN_EXAM = frozenset("""lid lids lash lashes conjunctiva conj sclera cornea corneas chamber chambers iris lens lenses vitreous macula maculas nerve nerves disc discs disk vessels vessel periphery peripheries pupil pupils angle angles capsule retina gonioscopy
+    vision va acuity pressure pressures pressure's iop oct topography pachymetry thickness field fields motility drusen edema fluid hemorrhage hemorrhages flare cell cells hypopyon hyphema kp abrasion ulcer infiltrate chalazion scar tear tears hole holes microaneurysms
+    neovascularization retinopathy wrinkling guttata synechiae apd rapd cup cups cupping implant iol cystic opacity foreign wound rust telangiectasia bump injection pain headaches headache distortion burning redness floaters flashes blurry gritty glare asthma a1c sugars sugar
+    membrane lattice detachment precipitates complications complication cataract cataracts laser optic sensitivity complaints allergic glaucoma keratoconus wearer steroid
+    yag capsulotomy slt lpi prp panretinal iridotomy amd occlusion""".split())
+# ... and the words that may stand beside it. Every word of the sentence must be one of these: an unknown one ("drive", "home", "back", "it", "he can") leaves the paper open as before.
+_BESIDE_EXAM = said_findings.KNOWN | _AN_EXAM | frozenset("""is are was looks has have shows show showed done performed today now still here also there the a an her his he she's of in on at to from by as about than but very more few some small large trace slight
+    right left both eyes eye od os ou normal clear quiet deep flat dry white healthy pink sharp good fine better worse stable unchanged same improved improving improvement resolved resolving nearly almost new old mild moderate severe intermediate early late dense she he patient so full narrow
+    anterior superior inferior nasal temporal superiorly inferiorly nasally temporally superotemporally inferotemporally superonasally inferonasally central peripheral subretinal intraretinal epiretinal retinal vitreoretinal cortical nuclear sclerosis arcuate
+    nonproliferative proliferative diabetic macular posterior detached change changes compared last visit time year millimeters mm microns o'clock seconds breakup spots pointed firm swollen red painful complaints visual problems mother father has glaucoma suspect
+    without tolerated tolerating well went smoothly smooth lasers yag capsulotomy slt lpi prp panretinal iridotomy injected needle burr removed slit lamp success successfully implant size layer fiber because body band confirms only down up less center inside
+    evening morning worse since yesterday light rays halos doing great comfortable slept treatment under control controlled uncontrolled wet amd equal reactive response steroid dilated photos scan results minimally slightly much metal feeling none there have been okay gone complaints contact wearing slept so use used visual pocket scleral completed post lesion allergic allergy heart block keratoconus takes confirmed sulfa penicillin latex we performed assessment impression branch central vein ocular milligrams defect superior post intravitreal trabeculoplasty""".split()) - frozenset("back home off out".split())
+# What is told of earlier says nothing about the days of a note written today. "One week" and "four days" alone may.
+_EARLIER = re.compile(rf"\b(?:(?:{paper_words._NUM}|a few|several) (?:days?|weeks?|months?|years?) ago|(?:since|than|from|like|as)(?: her| his| the)? (?:yesterday|last (?:visit|time|week|month|year|exam))|last (?:visit|time|exam)|(?:post[ -]?op )?day (?:one|1)\b(?! off)|(?:one|an|\d) hours? (?:later|after))\b", re.I)
+_NUMBER = re.compile(r"\d+(?:\.\d+)?[+%]?|\d+/\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|over|plus", re.I)
+_WENT_WELL = re.compile(r"\W*(?:(?:this |it |the \w+ )?went (?:smoothly|well|fine)|(?:no|done without|without)(?: any)? (?:complications?|problems?)|(?:she |he |patient |both )?(?:is )?tolerat(?:ed|ing) (?:it |them |the \w+ )?(?:very )?well|(?:it is |pain is )?(?:nearly |almost |much |slowly )?(?:gone|improving|improved|resolved|resolving|responding|regressing)|"
+                        r"stable(?: on (?:treatment|drops))?|(?:un)?controlled|severe|mild|moderate|assessment|(?:she |he |patient )?slept well|(?:good|poor) sugar control|medications? reviewed|new glasses prescription given|no surgery for now|(?:she is |he is |patient is )?doing (?:well|great|fine)(?: on (?:drops|treatment|day one))?|less than last time|follow[ -]?up (?:only )?(?:as needed|(?:only )?if it (?:comes back|recurs))|"
+                        r"keep the a ?1 ?c under \w+|with steroid response|(?:urgently |sooner )?if new symptoms|(?:message|letter) to (?:her |his |the )?(?:primary care|referring)(?: doctor| physician)?)\W*", re.I)
+# "See me in six months with a visual field.", "We'll see her back in eight weeks for another injection.": ours, whatever its days. "Back in six weeks." by itself may be work or school.
+_COMES_BACK = re.compile(rf"\W*(?:(?:and|then|please|we'll|we will|i'll|i will|let's) )*(?P<verb>(?:see|bring) (?:me|you|us|her|him|them|(?:the )?patient|pt)|return|rtc|come back|back|follow[ -]?up|recheck|pressure check|(?<=then )(?=in ))(?: back| again)*(?P<what> for [\w -]+?)? ?in (?:about )?{paper_words._NUM}(?: (?:to|or) {paper_words._NUM})? (?:day|week|month|year)s?(?P<more> (?:for|with|to) [\w -]+)?\W*", re.I)
+_COMES_FOR = told._VISIT_WORDS | frozenset("visual and another results result go over preop pre-op it if again next".split())
+# how often a drop is taken, the next step of a taper
+_HOW_OFTEN = re.compile(rf"\W*(?:(?:and|then) )*(?:once|twice|{paper_words._NUM} times) (?:a day|daily)(?: for (?:the next )?{paper_words._NUM} (?:day|week|month)s?)?(?:,? (?:and )?then stop)?\W*", re.I)
+
+
+def _comes_back(p: dict, sentence: str) -> bool:
+    m = _COMES_BACK.fullmatch(sentence.replace("\u2019", "'"))
+    more = m and f"{m['what'] or ''} {m['more'] or ''}".split()
+    return bool(m) and all(w.lower().strip("-") in _COMES_FOR for w in more) and not (p["kind"] == "insurer" and sr.sides(sentence)) and (bool(more) or bool(re.match(r"see|bring|return|rtc|follow|recheck|pressure", m["verb"] or "", re.I)))
+
+
+def _only_an_exam(p: dict, sentence: str) -> bool:
+    """"Macula OS normal.", "Pressure is 24 on the right and 16 on the left.", "SLT performed left eye today, no complications." behind a paper. An insurer's paper is about one drug and one eye: the disease
+    of the other eye ("Wet AMD left eye."), an eye by itself ("Left eye.") and a treatment given to it still leave it open."""
+    if _WENT_WELL.fullmatch(sentence):
+        return True
+    s = _EARLIER.sub(" ", sentence)
+    mine = cds.read(p["drug"] or "").ingredients
+    related = mine | next((m for _, m in PURPOSES if mine & m), frozenset())
+    drug = False
+    if p["kind"] == "work" or not cds.read(s).ingredients & related:
+        t = " ".join(w for w in _without_drugs(s).split() if w.lower().strip(".,;") not in cds.NAMES)      # "Avastin injected in the right eye today."
+        s, drug = t, re.findall(r"\w+", t) != re.findall(r"\w+", s)
+    words = [w.strip("-'") for w in re.findall(r"[\w'./+%-]+", re.sub(r"\b(\d+)(?:st|nd|rd|th)\b", r"\1", s.lower().replace("\u2019", "'").replace("o'clock", "oclock"))) if w.strip("-'.")]
+    words = [w.strip(".") for w in words]
+    if not (drug or any(w in _AN_EXAM for w in words)) or not all(w in _BESIDE_EXAM or w == "oclock" or _NUMBER.fullmatch(w) for x in words for w in x.split("-") if w):
+        return False
+    if re.search(rf"\b{paper_words._NUM} (?:to {paper_words._NUM} )?(?:days?|weeks?|months?|years?|hours?)\b", s, re.I):
+        return False
+    if p["kind"] == "work" or not sr.sides(sentence) - {p["eye"]}:
+        return True
+    if re.search(rf"\binject|\b{re.escape((p['drug'] or '').split(' ')[0])}\b|\b(?:assessment|impression)\b", s, re.I):
+        return False
+    # "Fluid is in the left eye." may say which eye the paper is for; "Macula OS fluid." and "Pressure 16 left." are the exam
+    return bool(said_findings.STRUCTURE.search(s) or re.search(r"^\W*no\b|\b(?:pressures?|iop|vision|va|acuity|oct|slt|yag|lpi|prp|laser)\b", s, re.I))
+
+
 def _calm(p: dict, sentence: str) -> bool | None:
     """Is this, said behind a paper, surely about something else (True), about the paper (False), or is that not known (None)? "Start Monday." may be the note's; "Start timolol, left eye." is not.
     A sentence that begins like a visit or a prescription may end with the paper ("Return Friday, he can go back then."), so every part of it has to be a known kind in every word."""
+    if p["kind"] == "insurer" and paper_words._LIMITS.fullmatch(sentence.strip(" .")):
+        return True                                              # "No heavy lifting for a week.": nothing an insurer is told
     if _ITSELF.search(sentence):
         return False
-    if _SAID_ALSO.fullmatch(sentence.strip()):
+    sentence = re.sub(r"(?<=\d) percent\b", "%", sentence)
+    if _SAID_ALSO.fullmatch(sentence.strip()) or _HOW_OFTEN.fullmatch(sentence) or _comes_back(p, sentence) or _only_an_exam(p, sentence):
         return True
     if re.search(r"\b(?:only|but) (?:if|when|once|after)\b", sentence, re.I):
         return False
