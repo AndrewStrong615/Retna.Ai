@@ -600,9 +600,9 @@ def test_a_fact_told_to_the_assistant(both):
         words = "Cornea clear both eyes. Assessment: dry eye both eyes. Plan: warm compresses. Return in 6 weeks."
         pid, eid = new_visit(a, {"allergies": ["sulfa"]})
         note = ok(a("provider", "POST", f"/encounters/{eid}/process", {"transcript": words}))
-        out = [a("provider", "POST", f"/encounters/{eid}/fact", {"words": w}) for w in ("He is allergic to brimonidine, red eyes.", "He is allergic to sulfa.", "He has asthma.", "His mother has asthma.", "Is he allergic to penicillin?")]
+        out = [a("provider", "POST", f"/encounters/{eid}/fact", {"words": w}) for w in ("He is allergic to brimonidine, it gave him red eyes.", "He is allergic to sulfa.", "He has asthma.", "His mother has asthma.", "Is he allergic to penicillin?")]
         assert [len(ok(x)["rows"]) for x in out] == [1, 0, 1, 0, 0]
-        said = "He is allergic to brimonidine, red eyes."
+        said = "He is allergic to brimonidine, it gave him red eyes."
         out.append(a("provider", "POST", f"/encounters/{eid}/check-meds", {"medications": [{"name": "brimonidine", "eye": "OD", "sig": "twice a day"}], "told": [said]}))
         assert any(x["severity"] == "stop" for x in ok(out[-1]))
         out.append(a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, "source_draft_version": 1, "content": {**{k: note[k] for k in NOTE[1:]}, "told": [said]}, "review_decisions": [], "request_id": str(uuid.uuid4())}))
