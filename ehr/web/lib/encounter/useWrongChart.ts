@@ -41,14 +41,14 @@ export function useWrongChart({ id, on, text, words, version, chart }: { /** the
   useEffect(() => { if (list && list.text !== text && !busy && !unsure && !gone) { const t = setTimeout(() => void look(), 300); return () => clearTimeout(t); } }, [open, text, busy]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const arrived = (at: { to: string; name: string }) => { setUnsure(false); setList(null); setGone(at); };
-  const move = async (to: string, name: string, start: number, leave_out = false) => {
+  const move = async (to: string, name: string, start: number, note: "stays" | "goes" | null = null, leave_out = false) => {
     if (busy || !list?.v || list.text !== now.current.text) return;
     const mine = list.text; setBusy(to); setErr("");
     const rev = await now.current.words.still();
     if (!alive.current) return;
     if (rev === null || now.current.text !== mine) { if (rev !== null) now.current.words.goOn(); setErr(rev === null ? "Newer words of this visit stand in another window. Bring them in first." : ""); return setBusy(""); }
     const before = sentTo.current; sentTo.current = { to, name };
-    try { await moveWords(id, { text: mine, start, to, expected_revision: rev, draft_version: now.current.version, known: now.current.words.known(), leave_out }); if (alive.current) arrived({ to, name }); }
+    try { await moveWords(id, { text: mine, start, to, expected_revision: rev, draft_version: now.current.version, known: now.current.words.known(), note, leave_out }); if (alive.current) arrived({ to, name }); }
     catch (x: any) {
       if (!alive.current) return;
       const d = x?.detail;

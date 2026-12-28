@@ -101,10 +101,10 @@ def draft(c, h, eid):
     return next((n["transcript"] for n in reversed(notes) if n["kind"] == "ai_draft"), "")
 
 
-def go(c, h, a, b, text, start=0, rev=None, known=None, leave_out=False, **headers):
+def go(c, h, a, b, text, start=0, rev=None, known=None, leave_out=False, whose_note=None, **headers):
     """rev: what that window knows of the kept words; known: how old its text is (a window that was opened just now: neither is old)."""
     rev = kept(c, h, a)["revision"] if rev is None else rev
-    return c.post(f"/encounters/{a}/move", headers=h["provider"] | headers, json={"text": text, "start": start, "to": b, "expected_revision": rev, "known": rev if known is None else known, "leave_out": leave_out})
+    return c.post(f"/encounters/{a}/move", headers=h["provider"] | headers, json={"text": text, "start": start, "to": b, "expected_revision": rev, "known": rev if known is None else known, "leave_out": leave_out, "note": whose_note})
 
 
 def test_no_note_while_it_is_asked(env, h, monkeypatch):
@@ -548,31 +548,66 @@ def test_a_note_that_had_been_replaced_never_comes_back(env, h, v1, v2):
     assert r["note_gone"] and draft(c, h, a) == OTTO and kept(c, h, a)["words"] == ""
 
 
-def test_his_own_note_stays_or_its_words_do(env, h):
+def of_note(c, h, a, text, start=0):
+    return next(w for w in where(c, h, a, text)["whose_note"] if w["at"] == start)
+
+
+HIS = "Vision 20/30 right eye, 20/60 left eye. Lens left eye 2+ nuclear sclerosis. Assessment: cataract left eye. Plan: cataract surgery left eye, return in one month."
+
+
+@pytest.mark.parametrize("her", ["Discs 0.8. Assessment: glaucoma OU. Plan: latanoprost OU.", "Corneal ulcer right eye. Start moxifloxacin hourly.", "Allergic to penicillin. Macular hole right eye. Refer to retina."])
+@pytest.mark.parametrize("order", ["{her} {his}", "{his} {her}", "Lids normal both eyes. {her} {his}"])
+def test_whose_the_note_is_is_asked_and_never_guessed(env, h, her, order):
+    """One note of both people, and his words cut out of the box so that only hers are moved. Whatever share of the note is hers, no rule decides: nothing is moved before the physician said it."""
     c = env["client"]
-    his = f"Vision 20/30 right eye, 20/60 left eye. {NORMAL}New horseshoe tear left eye at 2 o'clock. Assessment: retinal tear left eye. Plan: laser left eye today, return in 1 week."
-    her = f"Vision 20/20 both eyes. {NORMAL}Assessment: dry eye. Plan: artificial tears."
+    made = order.format(his=HIS, her=her)
+    a, b = pair(c, h)
+    note(c, h, a, made, [])
+    w = of_note(c, h, a, her)
+    assert w["note"] == "ask" and w["both"] == her and HIS in w["only"] and not set(her.split(". ")) & set(w["only"].split(". "))
+    r = go(c, h, a, b, her)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "whose_note" and draft(c, h, a) == made and kept(c, h, b)["words"] == ""
+    assert go(c, h, a, b, her, whose_note="goes").json()["note_gone"] and draft(c, h, a) == "" and kept(c, h, a)["words"] == w["only"] and kept(c, h, b)["words"] == her
+    a, b = pair(c, h)                                           # all of it is hers
+    note(c, h, a, made, [])
+    r = go(c, h, a, b, her, whose_note="goes", leave_out=True).json()
+    assert r["note_gone"] and r["words"] == "" == draft(c, h, a) == kept(c, h, a)["words"]
+
+
+@pytest.mark.parametrize("his, hers", [("Allergic to sulfa.", "Allergic to penicillin."), ("Cataract surgery left eye.", "Cataract surgery right eye."), ("No macular edema right eye.", "Macular edema right eye."),
+                                       ("Start timolol both eyes.", "Start latanoprost both eyes."), ("Retinal detachment left eye.", "No retinal detachment left eye."), ("Vision 20/20 both eyes.", "Vision 20/25 both eyes.")])
+def test_what_differs_between_two_patients_is_no_correction(env, h, his, hers):
+    c = env["client"]
+    a, b = pair(c, h)
+    note(c, h, a, f"{his} {GLAUCOMA}", [])
+    text = f"{GLAUCOMA} {hers}"
+    assert of_note(c, h, a, text)["only"] == his
+    assert go(c, h, a, b, text, whose_note="goes").json()["words"] == his == kept(c, h, a)["words"]
+
+
+def test_two_patients_with_the_same_disease(env, h):
+    """The box was emptied for the next patient. His note may be hers just as well: asked, with what both hold."""
+    c = env["client"]
+    his = f"Vision 20/30 right eye. {NORMAL}Assessment: glaucoma both eyes. Plan: start timolol both eyes at bedtime, return in 6 months. Allergic to sulfa."
+    her = f"Vision 20/20 right eye. {NORMAL}Assessment: glaucoma both eyes. Plan: start latanoprost both eyes at bedtime, return in 6 months. Allergic to penicillin."
     a, b = pair(c, h)
     note(c, h, a, his, [])
-    r = go(c, h, a, b, her).json()                              # the box had been emptied for the next patient
-    assert not r["note_gone"] and draft(c, h, a) == his and kept(c, h, b)["words"] == her
-    a, b = pair(c, h)                                           # one note of both, and his words cut out of the box, so that only hers are moved
-    note(c, h, a, f"{his} {her}", [])
-    r = go(c, h, a, b, her).json()
-    assert r["note_gone"] and "horseshoe tear" in kept(c, h, a)["words"] and "dry eye" not in kept(c, h, a)["words"] and kept(c, h, b)["words"] == her
-    a, b = pair(c, h)                                           # a corrected value does not stand beside its old one
-    note(c, h, a, her, [])
-    now = her.replace("20/20", "20/25")                         # his old value or hers? nobody can know: it is named before the press, and stays unless it is left out
-    assert where(c, h, a, now)["note_only"] == "Vision 20/20 both eyes."
-    r = go(c, h, a, b, now, leave_out=True).json()
-    assert r["note_gone"] and r["words"] == ""
+    w = of_note(c, h, a, her)
+    assert w["note"] == "ask" and w["both"] == "Assessment: glaucoma both eyes." and "timolol" in w["only"] and "sulfa" in w["only"]
+    r = go(c, h, a, b, her, whose_note="stays").json()
+    assert not r["note_gone"] and draft(c, h, a) == his and kept(c, h, a)["words"] == "" and kept(c, h, b)["words"] == her
+    # nothing in common: it stays without a question
+    a, b = pair(c, h)
+    note(c, h, a, HIS, [])
+    assert of_note(c, h, a, "Corneal ulcer right eye. Start moxifloxacin hourly.")["note"] == "stays"
+    assert not go(c, h, a, b, "Corneal ulcer right eye. Start moxifloxacin hourly.").json()["note_gone"] and draft(c, h, a) == HIS
 
 
 def test_the_page_says_whether_the_note_goes_along(env, h):
     c = env["client"]
     a, b = pair(c, h)
     note(c, h, a, GLAUCOMA, [])
-    assert [(x["note"], x["note_goes"]) for x in (where(c, h, a, GLAUCOMA), where(c, h, a, "Wrong chart."))] == [(True, True), (True, False)]
+    assert [(x["note"], x["whose_note"][0]["note"]) for x in (where(c, h, a, GLAUCOMA), where(c, h, a, "Wrong chart."))] == [(True, "goes"), (True, "stays")]
     assert not go(c, h, a, b, "Wrong chart.").json()["note_gone"]
 
 
@@ -634,13 +669,18 @@ def test_words_cleared_and_put_back_with_undo_are_asked_about(env, h):
     assert put(c, h, a, GLAUCOMA, known=new).status_code == 200               # said anew, on a page that was opened since
 
 
-def test_a_note_of_a_normal_exam_goes_with_its_words(env, h):
+def test_a_note_of_a_normal_exam(env, h):
+    """Every patient's normal exam sounds the same. It goes without a question only while the box still begins with it."""
     c = env["client"]
     normal = "Lids normal both eyes. Cornea clear both eyes. Lens clear both eyes. Macula flat both eyes. Periphery attached both eyes."
+    a, b = pair(c, h)
+    note(c, h, a, normal, [])
+    assert go(c, h, a, b, normal + " Assessment: dry eye.").json()["note_gone"] and draft(c, h, a) == ""
     for now in (f"Vision 20/20 both eyes. {normal} Assessment: dry eye.", f"Vision 20/20. {normal.replace('Lids normal', 'Lids mild blepharitis')} Assessment: dry eye."):
         a, b = pair(c, h)
         note(c, h, a, normal, [])
-        assert where(c, h, a, now)["note_goes"] and go(c, h, a, b, now).json()["note_gone"] and draft(c, h, a) == ""
+        assert of_note(c, h, a, now)["note"] == "ask" and go(c, h, a, b, now).status_code == 409
+        assert go(c, h, a, b, now, whose_note="stays").status_code == 200 and draft(c, h, a) == normal
 
 
 @pytest.mark.parametrize("before, said", [("No evidence of macular edema right eye.", "Macular edema right eye."), ("Last visit: glaucoma both eyes, worse.", "Glaucoma both eyes."),
@@ -660,8 +700,8 @@ def test_a_sentence_only_the_note_holds_is_never_lost(env, h, own, at):
     parts = ["Vision 20/50 right eye.", "Lens clear both eyes.", "Discs OU cup to disc 0.8.", "Assessment: glaucoma both eyes.", "Plan: latanoprost at bedtime both eyes."]
     note(c, h, a, " ".join([*parts[:at], own, *parts[at:]]), [])
     her = " ".join(parts)
-    assert where(c, h, a, her)["note_only"] == own
-    r = go(c, h, a, b, her).json()
+    assert of_note(c, h, a, her)["only"] == own
+    r = go(c, h, a, b, her, whose_note="goes").json()
     assert r["note_gone"] and r["words"] == own == kept(c, h, a)["words"] and kept(c, h, b)["words"] == her
 
 
@@ -688,7 +728,7 @@ def test_many_moves_later_the_first_one_still_counts(env, h):
 @pytest.mark.parametrize("text", ["OU OD. " * 2900, "eye " * 5000, "Lids normal both eyes. Cornea clear both eyes. " * 430, "no no. " * 14000])
 def test_an_engine_that_repeats_itself_does_not_hold_the_visit(text):
     t0 = time.perf_counter()
-    wrong_chart._made_of(text, text + " Next.", ""), wrong_chart._only_there(text, text[: len(text) // 2]), wrong_chart._without(text, text[7:]), wrong_chart._not_there(text, "Lids. " + text, [text[:9000]])
+    wrong_chart._made_of(text, text + " Next.", ""), wrong_chart._whose_note(text, "Pupils round. " + text[: len(text) // 2], 9), wrong_chart._without(text, text[7:]), wrong_chart._not_there(text, "Lids. " + text, [text[:9000]])
     assert time.perf_counter() - t0 < 1.5
 
 
@@ -715,9 +755,7 @@ class Window:
 
             def done(r):
                 if r.status_code == 200:
-                    self.rev = r.json()["revision"]
-                    if body["words"] or not text:
-                        self.known = self.rev
+                    self.rev = r.json()["revision"]                   # `known` stays as it was when the page was loaded
                 elif r.json()["detail"]["code"] == "newer_words" and not r.json()["detail"]["kept"]["words"]:
                     self.rev = r.json()["detail"]["kept"]["revision"]
             return lambda: self.c.put(f"/encounters/{self.eid}/spoken-words", headers=P, json=body), done
@@ -771,7 +809,7 @@ def test_two_windows_and_late_answers_never_leave_them_in_two_charts(env, h, see
         elif what in ("move", "part") and w.text:
             starts = [m.start() for m in re.finditer("Finding", w.text)]
             to, at = r.choice([e for e in eids if e != w.eid]), 0 if what == "move" else r.choice(starts)
-            x = c.post(f"/encounters/{w.eid}/move", headers=h["provider"], json={"text": w.text, "start": at, "to": to, "expected_revision": w.rev, "known": w.known, "draft_version": w.ver})
+            x = c.post(f"/encounters/{w.eid}/move", headers=h["provider"], json={"text": w.text, "start": at, "to": to, "expected_revision": w.rev, "known": w.known, "draft_version": w.ver, "note": "goes"})
             assert x.status_code in (200, 409), x.text
             if x.status_code == 200:
                 had.update(found(w.text))
@@ -797,7 +835,8 @@ def test_a_corrected_text_leaves_no_note_of_both_people(env, h, change):
     text = f"{EXAM} Next patient. {GLAUCOMA}"
     assert note(c, h, a, text).status_code == 200
     now = text.replace(*change)
-    r = go(c, h, a, b, now, now.index("Next patient")).json()
+    assert of_note(c, h, a, now, now.index("Next patient"))["note"] == "ask"      # the box does not begin with the note's words any more
+    r = go(c, h, a, b, now, now.index("Next patient"), whose_note="goes").json()
     assert r["note_gone"] and draft(c, h, a) == "" and "glaucoma" not in json.dumps(c.get(f"/encounters/{a}", headers=h["provider"]).json()).lower()
     # and a note of his own part alone stays, although a word of it was corrected since
     a, b = pair(c, h)

@@ -131,8 +131,9 @@ async function apiLogin(seeded) {
   await row(nora).click(); await at(nora); check((await kept(nora)).words.includes('Pupils round.') && notes(gina) === 'moved', 'and all of them go together, with the note');
   // 8. this patient's own sentence was cut out of the box and stands in the note alone: it is named before the press and stays here
   const hugo = await visit('Hugo', 'Iser' + tag, '1959-05-05'), HERS = 'Discs OU cup to disc 0.8. Assessment: glaucoma both eyes.'; await open(hugo); await box.fill('Allergic to sulfa. ' + HERS); const u = made(); await t('structure').click(); check((await u).status() === 200, 'a note of both people');
-  await page.waitForTimeout(500); await box.fill(HERS + ' This is the wrong patient.'); await card.waitFor(); await t('chart-move').click(); await t('chart-note-only').waitFor(); check((await flat(t('chart-note-only'))).includes('Allergic to sulfa.'), 'what only the note holds is named'); await shot('9_only_in_the_note');
-  if (await t('chart-all').count()) await t('chart-all').click();
+  await page.waitForTimeout(500); await box.fill(HERS + ' This is the wrong patient.'); await card.waitFor(); await t('chart-move').click(); await t('chart-visits').waitFor(); if (await t('chart-all').count()) await t('chart-all').click();
+  await t('chart-whose-note').waitFor(); { const q = await flat(t('chart-whose-note')); check(q.includes('Only in the note: “Allergic to sulfa.”') && q.includes('glaucoma both eyes') && await row(nora).isDisabled(), 'whose the note is, is asked with what only it holds; nothing can be moved before'); }
+  await shot('9_whose_note'); await t('chart-note-mine').click(); check(!(await t('chart-note').count()) && await row(nora).isEnabled(), 'his: it stays'); await t('chart-note-both').click(); await t('chart-note').waitFor(); await shot('10_both');
   await row(nora).click(); await at(nora); check((await kept(hugo)).words === 'Allergic to sulfa.' && (await kept(nora)).words.includes(HERS), 'it stays here as words, the others went');
   check(errs.length === 0, `no script errors ${errs.join(' | ')}`);
   await browser.close(); console.log('wrong_chart_real: all passed');

@@ -15,6 +15,7 @@ import functools
 import hashlib
 import itertools
 import re
+from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends
@@ -385,7 +386,8 @@ class Move(BaseModel):
     expected_revision: int = Field(0, ge=0)      # of the words kept for this visit, as in spoken_words.py
     draft_version: int | None = Field(None, ge=0)      # the note that stood on that screen, 0 = none: one that was made in another window since is not moved unseen
     known: int | None = Field(None, ge=0)         # spoken_words.Words.known: how old the text on that screen is
-    leave_out: bool = False                      # what only the note holds (`note_only` of the list) does not stay here as words: the physician saw it and does not want it
+    note: Literal["stays", "goes"] | None = None      # whose the note here is, when that cannot be known (`whose_note` of the list says "ask")
+    leave_out: bool = False                      # what only the note holds does not stay here as words: the physician saw it, and it is the other patient's, too
 
 
 def _names(e) -> list[tuple[str, str]]:
@@ -523,8 +525,9 @@ def where_to(encounter_id: UUID, body: Where, user=Depends(auth.require_role("pr
     audit.read(conn, "encounters", out, "encounter_id")
     recorded, note = conn.execute("SELECT 1 FROM ambient_sessions WHERE encounter_id = %s", (encounter_id,)).fetchone(), pd._latest_ai(conn, encounter_id)
     who = body.named.strip() if asked else next((m["quote"] if m["kind"] == "name" else m["name"] for m in found if m["kind"] == "name" or m["name"]), None)
-    return {"visits": out, "missing": None if any(v["named"] for v in out) else who, "marks": [_out(m) for m in found], "note": bool(note), "note_goes": bool(note) and _made_of(note["transcript"] or "", body.text, ""), "recorded": bool(recorded), "entered": _entered(conn, e, user),
-            "pressed": _pressed(conn, encounter_id, body.text), "note_only": _only_there(note["transcript"] or "", body.text) if note else ""}
+    return {"visits": out, "missing": None if any(v["named"] for v in out) else who, "marks": [_out(m) for m in found], "note": bool(note), "recorded": bool(recorded), "entered": _entered(conn, e, user),
+            "pressed": _pressed(conn, encounter_id, body.text),
+            "whose_note": [_whose_note(note["transcript"] or "", body.text, at) for at in sorted({0, *(m["at"] for m in found)})] if note else []}      # for all of the words, and from each mark on
 
 
 def _entered(conn, e, user) -> list[dict]:
@@ -581,19 +584,35 @@ def _made_of(transcript: str, moved: str, rest: str) -> bool:
     return sum(in_moved) > 0 and (longest >= 12 or sum(in_moved) * 2 >= sum(left))
 
 
-def _only_there(transcript: str, box: str) -> str:
-    """The note goes. The sentences of its dictation that do not stand in the box any more are nowhere else then: the physician may have cut this patient's own words out so that only the others are
-    moved. Not one that was merely corrected: the same numbers, and nearly the same words, in a sentence of the box that the note does not have."""
-    said, now = [transcript[a:b].strip() for a, b in _sentences(transcript)], _plain_sentences(box)
-    had, new = set(map(_flat, said)), set(now)
-    longer = " ".join(f"\n{x}" for x in now if x not in had)      # "Cataract right eye" goes on now: "Cataract right eye and a macular hole."
-    changed = [set(x.split()) for x in now if x not in had][:200]
-    numbers = lambda words: {w for w in words if re.search(r"\d", w)}  # noqa: E731
+def _whose_note(transcript: str, text: str, start: int) -> dict:
+    """What becomes of the note when text[start:] is moved. "goes": the box still begins with its words, and some of them are moved. "stays": all its words stay, or it has nothing in common with
+    what goes. Everything else is asked ("ask"): after the box was emptied or changed, nothing in the words tells a note of the other patient from that of one with the same disease. Three
+    reviewers each broke the rule that guessed it. only = its sentences that stand in the box no more: they would be gone with it; both = its findings that are moved as well."""
+    said, box, rest, gone = _written(transcript), _written(text), text[:start], text[start:]
+    stays = {"at": start, "note": "stays", "only": "", "both": ""}
+    if not said or not gone.strip() or _stands(transcript, rest):
+        return stays
+    if box[:len(said)] == said:
+        return {**stays, "note": "goes" if len(said) > len(_written(rest)) else "stays"}
+    lines = [transcript[a:b].strip() for a, b in _sentences(transcript)]
+    here, there = set(_plain_sentences(rest)), set(_plain_sentences(gone))
+    both = [x for x in lines if _flat(x) in there and _flat(x) not in here]
+    more = [x for x in both if not set(_tokens(x)) <= _NORMAL]
+    if not (more or both and not rest.strip() or _in_a_row(transcript, gone, rest)):
+        return stays
+    return {**stays, "note": "ask", "only": " ".join(x for x in lines if _flat(x) not in here | there), "both": " ".join(more or both)}
 
-    def corrected(x: str) -> bool:
-        a = set(_flat(x).split())
-        return any(numbers(a) == numbers(b) and len(a & b) * 3 >= max(len(a), len(b)) * 2 for b in changed)
-    return " ".join(x for x in said if _flat(x) not in new and f"\n{_flat(x)} " not in longer and not corrected(x))
+
+def _in_a_row(transcript: str, gone: str, rest: str) -> bool:
+    """Do five words in a row of its findings stand among what goes, and not among what stays? (A long sentence that was changed at one place.)"""
+    said = _own_words(transcript)
+    stay = _covered(said, _tokens(rest), 3)
+    return any(_covered([f"\0{i}" if k else w for i, (w, k) in enumerate(zip(said, stay, strict=True))], _tokens(gone), 5))
+
+
+def _written(text: str) -> list[str]:
+    """Its words as they are written, without capitals and the signs around them ("-2.00" is not "+2.00")."""
+    return [w for x in text.casefold().split() if (w := x.strip(".,;:!?"))]
 
 
 def _flat(sentence: str) -> str:
@@ -629,9 +648,9 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
     before, version = (there["words"], there["draft_version"]) if there["words"] else (note["transcript"], note["version"]) if note else ("", 0)
     earlier = [w for w, *_ in brought_back(conn, encounter_id, gone, body.known)]
     if lost := [w for w in earlier if w["to"] != str(body.to) or not _stands(w["words"], before)] + [w for w, *_ in brought_back(conn, encounter_id, rest, body.known)]:
-        whose_ = conn.execute("SELECT p.patient_id, p.first_name, p.last_name FROM encounters e JOIN patients p USING (patient_id, clinic_id) WHERE e.encounter_id = %s", (lost[0]["to"],)).fetchall()
-        audit.read(conn, "patients", whose_, "patient_id")
-        raise pd._err(409, "already_moved", "Nothing was moved: words that stand here were moved to " + (f"{whose_[0]['first_name']} {whose_[0]['last_name']}’s visit" if whose_ else "another patient’s visit")
+        whom = conn.execute("SELECT p.patient_id, p.first_name, p.last_name FROM encounters e JOIN patients p USING (patient_id, clinic_id) WHERE e.encounter_id = %s", (lost[0]["to"],)).fetchall()
+        audit.read(conn, "patients", whom, "patient_id")
+        raise pd._err(409, "already_moved", "Nothing was moved: words that stand here were moved to " + (f"{whom[0]['first_name']} {whom[0]['last_name']}’s visit" if whom else "another patient’s visit")
                       + " before, from another window. Take those words out of the text here first; what else stands here stays.")
     if kept["revision"] != body.expected_revision and kept["words"] and spoken_words._flat(kept["words"]) not in spoken_words._flat(body.text):
         raise pd._err(409, "newer_words", "Other words were dictated for this visit in another window. Nothing was moved.", kept=kept)
@@ -640,10 +659,14 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
     if body.draft_version is not None and body.draft_version != ((pd._latest_ai(conn, encounter_id) or {}).get("version") or 0):
         raise pd._err(409, "newer_note", "Another note was made for this visit in another window. Nothing was moved: open the visit again and look at it first.")
     drafts = conn.execute("SELECT version, transcript FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version", (encounter_id,)).fetchall()
-    theirs = [d["version"] for d in drafts if _made_of(d["transcript"] or "", gone, rest)]
     last, back = drafts[-1] if drafts else None, []
-    if last and last["version"] in theirs:                 # the note on the screen goes
-        back = [] if body.leave_out else [_only_there(last["transcript"] or "", body.text)]
+    whose_ = _whose_note(last["transcript"] or "", body.text, body.start) if last else None
+    if whose_ and whose_["note"] == "ask" and body.note is None:
+        raise pd._err(409, "whose_note", "Nothing was moved: it is not clear whose the note here is.", whose_note=whose_)
+    goes = bool(whose_) and (body.note or "goes" if whose_["note"] == "ask" else whose_["note"]) == "goes"
+    theirs = [d["version"] for d in drafts[:-1] if _made_of(d["transcript"] or "", gone, rest)] + ([last["version"]] if goes else [])
+    if goes:                                               # the note on the screen goes
+        back = [] if body.leave_out else [whose_["only"]]
         own = next((d for d in reversed(drafts) if d["version"] not in theirs), None)
         if own and not spoken_words._in(own["transcript"], rest):
             # An older note never comes back as the note: it had been replaced. Were its words not corrected into the later one but simply gone from the box, they stand in the box again: nobody but the physician knows whose they are.
