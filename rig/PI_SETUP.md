@@ -104,7 +104,9 @@ python rig/focus_live.py --name F1             # F1 = the print in the model eye
 Open the page on a laptop or phone on the same Wi-Fi, switch **Sound** on, dim the room, and move the lens slowly. Go
 through the sharpest point once and out the other side (only then can it know which point was the best), then come back
 until it says **IN FOCUS: hold still** and the beeps run together. **Take it for me** shoots by itself at that moment.
-**Fine-tune camera**: hold the lens still and the camera corrects the last bit. Photos, `rig_settings.json` and the light
+The live view zooms in on the retina once it is near the middle (**Zoom** shows everything again), and each photo also gets
+a retina-only copy in `frames/live/retina/`: full resolution, upright, black around it. A black paper tube between lens and
+camera and a dark room keep other things out of the picture. **Fine-tune camera**: hold the lens still and the camera corrects the last bit. Photos, `rig_settings.json` and the light
 log land in `frames/live/`.
 
 | Start from (calculated, not measured) | Model eye to lens | Lens to camera | Print width |

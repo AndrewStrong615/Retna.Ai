@@ -26,6 +26,11 @@ What "best photo" means here (all must hold for half a second; the limits are ed
     shape   round (a bitten-off circle = the light or the lens is off to one side)      still   the circle is not moving
 It judges the picture, not the eye: it says nothing about disease.
 
+Only the retina: the camera cannot focus nearer than ~10 cm, so from there the retina fills only about half the
+picture's height. Once the circle is in place the live view therefore zooms in on it and blacks out the rest, and every
+photo is saved twice: the whole frame (`--out`, what rig/crop.py and pi_screen.py read) and, in `--out`/retina, the retina alone,
+cut out at full resolution and turned the right way up. Button "Zoom" shows the whole picture.
+
 Buttons: Take photo (full-size PNG, `--out`), "Take it for me" (one photo by itself when everything is right: your hands
 stay on the lens), Fine-tune camera (hold the lens still: the camera's own focus searches a little to each side), Start
 over (new print), Light on/off. The first photo also measures and locks exposure and colour, and writes rig_settings.json
@@ -62,7 +67,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import capture                                                              # noqa: E402
 import light_safety                                                         # noqa: E402
-from crop import erode, fill_rows, largest_component, otsu_threshold       # noqa: E402
+from crop import (crop_circle, erode, fill_rows, find_circle, largest_component,     # noqa: E402
+                  otsu_threshold)
 
 LIVE = (1280, 720)              # the measured stream: twice aim.py's, because fine detail is what focus is about
 FIND_W = 160                    # the circle is found on a small copy
@@ -182,6 +188,38 @@ def measure(y):
     out["glare"] = float((part >= 250).mean())
     out["sharp"] = float(lap[inside].var() / max(level, 1.0) ** 2 * 1e4)
     return out
+
+
+def zoom_view(y, rgb, m):
+    """
+    The part of the frame around the circle (16:9, the circle fills 87% of its height), black outside the circle.
+    Colour comes from the half-size picture, fine detail from the full-size brightness y.
+    Returns (picture, the circle's centre x, y and radius in shares of the new picture's height).
+    """
+    H, W = y.shape
+    cx, cy, R = W / 2 + m["dx"] * H, H / 2 + m["dy"] * H, m["r"] * H
+    hh = max(8, int(1.15 * R / 2))                              # half the new height, in half-size pixels
+    ww = int(hh * W / H)
+    x2, y2 = int(cx / 2) - ww, int(cy / 2) - hh                 # top left corner, in half-size pixels
+    box = (x2, y2, x2 + 2 * ww, y2 + 2 * hh)                    # Pillow's crop fills what lies outside with black
+    size = (4 * ww, 4 * hh)
+    colour = np.asarray(Image.fromarray(rgb).crop(box).resize(size, Image.Resampling.BILINEAR), dtype=np.float32)
+    detail = np.asarray(Image.fromarray(y).crop(tuple(2 * v for v in box)), dtype=np.float32) - capture.to_gray(colour)
+    px, py = cx - 2 * x2, cy - 2 * y2
+    yy, xx = np.ogrid[:size[1], :size[0]]
+    out = np.clip(colour + detail[..., None], 0, 255) * ((xx - px) ** 2 + (yy - py) ** 2 <= (1.04 * R) ** 2)[..., None]
+    return Image.fromarray(out.astype(np.uint8)), [px / size[1], py / size[1], R / size[1]]
+
+
+def retina_only(img):
+    """The retina cut out of a full photo at full resolution, upright (rig/crop.py), or None if no clear circle."""
+    try:
+        c = find_circle(img)
+    except ValueError:
+        return None
+    if c["roundness"] < LIMITS["round"] or not 0.01 < c["share_of_frame"] < 0.6:
+        return None
+    return crop_circle(img, c["center"], c["radius"])
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -309,6 +347,7 @@ class Session:
         self.coach, self.keys, self.lock = Coach(), queue.Queue(), threading.Lock()
         self.auto, self.auto_done, self.note = False, False, ""
         self.lit_at, self.pressed_at = None, clock()
+        self.zoom, self.zoomed, self.placed_at = True, False, None      # asked for / on now / circle in place since
         self.locked = False                        # exposure and colour measured for the photos
         self.ev, self.n, self.last_photo = 0.0, 0, None
         self.jpeg, self.state = b"", dict(cue="search", word="Starting", sub="", focus=None, score=0, good=False)
@@ -362,6 +401,8 @@ class Session:
             self.auto_done, self.note = False, "Started over"
         elif key == "auto":
             self.auto, self.auto_done = not self.auto, False
+        elif key == "zoom":
+            self.zoom = not self.zoom
         elif key == "photo":
             self.photo()
         elif key == "tune":
@@ -384,9 +425,19 @@ class Session:
             path = capture.do_shoot(self.cam, self.lights, self.settings, self.out, f"{self.name}_{i:02d}",
                                     subject=self.name)[0]
             with Image.open(path) as img:
-                buf = io.BytesIO()
-                img.convert("RGB").resize((1152, round(1152 * img.height / img.width))).save(buf, "JPEG", quality=88)
-            self.last_photo, self.note = buf.getvalue(), f"Saved {path}"
+                shown = img.convert("RGB")
+            self.note = f"Saved {path}. No clear circle in it, so no retina-only copy"
+            cut = retina_only(shown)
+            if cut is not None:
+                # its own folder: rig/crop.py and pi_screen.py read every picture in `out` as a whole frame
+                os.makedirs(os.path.join(self.out, "retina"), exist_ok=True)
+                small = os.path.join(self.out, "retina", os.path.basename(path))
+                cut.save(small, compress_level=1)
+                shown, self.note = cut, f"Saved the retina: {small} (whole picture: {path})"
+            buf = io.BytesIO()
+            shown.thumbnail((1152, 1152))
+            shown.save(buf, "JPEG", quality=88)
+            self.last_photo = buf.getvalue()
         except light_safety.LightRefused as e:
             self.note = f"No photo. LIGHT SAFETY: {e}"
         finally:
@@ -441,10 +492,20 @@ class Session:
         s = self.coach.update(m, self.clock())
         if self.auto and not s["good"] and s["cue"] in ("search", "room"):
             self.auto_done = False                      # the print was taken out: ready for the next one
+        # Zoom once the circle has sat near the middle for half a second. Zoomed out again when it is lost or drifts well
+        # away (twice the limit, so the view does not flip back and forth), to show where it went.
+        far = math.hypot(m["dx"], m["dy"])
+        placed = m["found"] and m["r"] >= LIMITS["radius"] and far <= LIMITS["offset"] * (2 if self.zoomed else 1)
+        self.placed_at = (now if self.placed_at is None else self.placed_at) if placed else None
+        self.zoomed = self.zoom and placed and now - self.placed_at >= 0.5
+        circle = [0.5 * W_H + m["dx"], 0.5 + m["dy"], m["r"]] if m["found"] else None
+        view = Image.fromarray(rgb)
+        if self.zoomed:
+            view, circle = zoom_view(y, rgb, m)
         buf = io.BytesIO()
-        Image.fromarray(rgb).save(buf, "JPEG", quality=75)
+        view.save(buf, "JPEG", quality=75)
         s.update(auto=self.auto, light=True, note=self.note, n=self.n, photo=self.last_photo is not None,
-                 circle=[0.5 * W_H + m["dx"], 0.5 + m["dy"], m["r"]] if m["found"] else None)
+                 circle=circle, zoom=self.zoom, zoomed=self.zoomed)
         with self.lock:
             self.jpeg, self.state = buf.getvalue(), s
         if self.auto and s["good"] and not self.auto_done:
@@ -475,11 +536,12 @@ button.main{background:#1f6fb2}button[aria-pressed=true]{background:#0f7a43}butt
 #note{color:#b6c0ca;min-height:1.4em;overflow-wrap:anywhere}#shot{max-width:100%;border-radius:10px;margin-top:10px}
 </style><main><div id=say role=status><div id=word>Connecting</div><div id=sub></div></div>
 <div id=view><img id=pic alt="Live camera picture"><svg id=svg viewBox="0 0 1.7778 1" aria-hidden=true>
-<circle cx=.8889 cy=.5 r=.03 fill=none stroke=#fff stroke-width=.004 opacity=.6 />
+<circle id=mid cx=.8889 cy=.5 r=.03 fill=none stroke=#fff stroke-width=.004 opacity=.6 />
 <circle id=c fill=none stroke=#fff stroke-width=.006 /><line id=a stroke=#ffb347 stroke-width=.02 stroke-linecap=round marker-end="url(#h)" />
 <defs><marker id=h viewBox="0 0 10 10" refX=6 refY=5 markerWidth=4 markerHeight=4 orient=auto><path d="M0 0 10 5 0 10z" fill=#ffb347 /></marker></defs></svg></div>
 <div id=row><b>Focus</b><div id=bar><div id=fill></div></div><span id=num></span></div>
 <div id=buttons><button class=main data-k=photo>Take photo</button><button id=auto data-k=auto aria-pressed=false>Take it for me</button>
+<button id=zoom data-k=zoom aria-pressed=true>Zoom</button>
 <button id=sound aria-pressed=false>Sound</button><button data-k=tune>Fine-tune camera</button><button data-k=reset>Start over</button>
 <button id=light data-k=light>Light on/off</button></div><div id=note></div><img id=shot hidden alt="Last photo"></main><script>
 const $=i=>document.getElementById(i);let S={},ac=null,lastNote='',seen=-1,beepAt=0;
@@ -496,7 +558,7 @@ async function tick(){try{S=await(await fetch('state',{cache:'no-store'})).json(
  const c=S.circle,C=$('c'),A=$('a');C.style.display=c?'':'none';A.style.display=S.arrow&&c?'':'none';
  if(c){C.setAttribute('cx',c[0]);C.setAttribute('cy',c[1]);C.setAttribute('r',c[2]);C.setAttribute('stroke',S.good?'#22e07a':'#fff');
   if(S.arrow){const L=Math.hypot(...S.arrow)||1,k=Math.min(L,.25)/L;A.setAttribute('x1',c[0]);A.setAttribute('y1',c[1]);A.setAttribute('x2',c[0]+S.arrow[0]*k);A.setAttribute('y2',c[1]+S.arrow[1]*k)}}
- $('auto').setAttribute('aria-pressed',!!S.auto);$('light').textContent=S.light?'Light off':'Light on';
+ $('zoom').setAttribute('aria-pressed',!!S.zoom);$('mid').style.display=S.zoomed?'none':'';$('auto').setAttribute('aria-pressed',!!S.auto);$('light').textContent=S.light?'Light off':'Light on';
  if(S.note!=lastNote){lastNote=S.note;$('note').textContent=S.note;if(S.photo){$('shot').src='photo.jpg?'+Date.now();$('shot').hidden=false}}
  if(S.n!=seen&&S.light){seen=S.n;const im=new Image();im.onload=()=>{$('pic').src=im.src};im.src='frame.jpg?'+S.n}
 }catch(e){S={};$('word').textContent='Lost the Pi';$('sub').textContent='Is the program still running?';$('say').className='warn'}
@@ -535,7 +597,7 @@ def serve(session, port, host=""):
         def do_POST(self):
             key = self.path[len("/do/"):] if self.path.startswith("/do/") else ""
             # The extra header keeps other websites open in the same browser from pressing these buttons.
-            if self.headers.get("X-Rig") != "1" or key not in ("photo", "auto", "tune", "reset", "light"):
+            if self.headers.get("X-Rig") != "1" or key not in ("photo", "auto", "tune", "reset", "light", "zoom"):
                 self._send(b"no", "text/plain", 403)
                 return
             session.press(key)
@@ -649,6 +711,28 @@ def _checks():
     res["the live colours match rig/capture.py's"] = (y.shape == (h, w) and np.abs(
         rgb.astype(int) - capture.yuv420_to_rgb(raw, w, h)[::2, ::2].astype(int)).max() <= 1)
 
+    def disc_right(img):
+        """Is the brightest spot (the optic disc) in the right half? It is in the cartoon, so upright = left."""
+        return np.asarray(img.convert("L").resize((16, 16), Image.Resampling.BOX)).argmax() % 16 >= 8
+
+    rig = PretendRig(noise=0)
+    rig.x = 0.05
+    y, rgb = rig.preview_pair()
+    pic, (px, py, pr) = zoom_view(y, rgb, measure(y))
+    a, h = np.asarray(pic).astype(int), pic.height
+    yy, xx = np.ogrid[:h, :pic.width]
+    away = np.hypot(xx / h - px, yy / h - py)
+    res["the zoomed view shows the retina large and nothing around it, off-centre or at the frame's edge too"] = (
+        0.4 < pr < 0.47 and abs(px - pic.width / h / 2) < 0.02 and a[away > 1.1 * pr].max() == 0
+        and a[away < 0.8 * pr].sum(-1).min() > 60
+        and zoom_view(y, rgb, dict(measure(y), dx=0.8, dy=-0.4))[0].size == pic.size)
+    cut = retina_only(rig.image()[0])
+    rig.print_in = False
+    res["the retina-only copy is the circle alone, upright; without a circle there is none"] = (
+        cut is not None and abs(cut.width - 338) < 14 and np.asarray(cut.convert("L"))[:20, :20].max() == 0
+        and retina_only(rig.image()[0]) is None
+        and not disc_right(cut) and disc_right(cut.rotate(180)))
+
     def run(path, **kw):
         """Feed a list of lens positions at 14 frames/s; returns [(z, state)]."""
         rig, c, out = PretendRig(), Coach(), []
@@ -700,7 +784,7 @@ def _checks():
         shot = os.path.join(tmp, "F1_01.png")
         s = json.load(open(ses.settings))
         res["'Take it for me' takes exactly one photo, with locked settings, and goes back to the dim light"] = (
-            os.path.exists(shot) and not os.path.exists(os.path.join(tmp, "F1_02.png")) and "exposure_us" in s
+            os.path.exists(shot) and os.path.exists(os.path.join(tmp, "retina", "F1_01.png")) and not os.path.exists(os.path.join(tmp, "F1_02.png")) and "exposure_us" in s
             and abs(s["lens_position"] - 100 / 11) < 1e-6 and lights.state == "white 5%" and ses.last_photo is not None)
         for _ in range(12):                                     # a print's light budget is ~7 photos
             ses.photo()
@@ -725,7 +809,7 @@ def _checks():
         base = f"http://127.0.0.1:{server.server_address[1]}/"
         get = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
         ok = b"Live focus" in get(base).read() and "word" in json.load(get(base + "state"))
-        ok = ok and Image.open(io.BytesIO(get(base + "frame.jpg").read())).size == (640, 360)
+        ok = ok and Image.open(io.BytesIO(get(base + "frame.jpg").read())).size [0] >= 600
         get(urllib.request.Request(base + "do/reset", method="POST", headers={"X-Rig": "1"}))
         try:
             get(urllib.request.Request(base + "do/photo", method="POST"))
