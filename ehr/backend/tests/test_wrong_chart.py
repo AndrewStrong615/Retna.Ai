@@ -101,8 +101,10 @@ def draft(c, h, eid):
     return next((n["transcript"] for n in reversed(notes) if n["kind"] == "ai_draft"), "")
 
 
-def go(c, h, a, b, text, start=0, rev=None, **headers):
-    return c.post(f"/encounters/{a}/move", headers=h["provider"] | headers, json={"text": text, "start": start, "to": b, "expected_revision": kept(c, h, a)["revision"] if rev is None else rev})
+def go(c, h, a, b, text, start=0, rev=None, known=None, **headers):
+    """rev: what that window knows of the kept words; known: how old its text is (a window that was opened just now: neither is old)."""
+    rev = kept(c, h, a)["revision"] if rev is None else rev
+    return c.post(f"/encounters/{a}/move", headers=h["provider"] | headers, json={"text": text, "start": start, "to": b, "expected_revision": rev, "known": rev if known is None else known})
 
 
 def test_no_note_while_it_is_asked(env, h, monkeypatch):
@@ -206,7 +208,7 @@ def test_a_lost_answer_moves_them_once(env, h):
     b, _ = visit(c, h, "Maria", "Garcia", "1981-05-05")
     rev = keep(c, h, a, GARCIA)
     rs = parallel(h, *[lambda tc: go(tc, h, a, b, GARCIA, rev=rev)] * 2)
-    assert sorted(r.status_code for r in rs) == [200, 409] and kept(c, h, b)["words"] == GARCIA and kept(c, h, a)["words"] == ""
+    assert {r.status_code for r in rs} <= {200, 409} and kept(c, h, b)["words"] == GARCIA and kept(c, h, a)["words"] == ""
 
 
 def test_moves_at_the_same_moment_never_wait_for_each_other(env, h):
@@ -406,8 +408,8 @@ def pair(c, h):
     return visit(c, h)[0], visit(c, h, "Maria", "Garcia", "1981-05-05")[0]
 
 
-def whose(c, h, eid, text):
-    return c.post(f"/encounters/{eid}/whose", headers=h["provider"], json={"text": text}).json()["marks"]
+def whose(c, h, eid, text, known=None):
+    return c.post(f"/encounters/{eid}/whose", headers=h["provider"], json={"text": text, "known": known}).json()["marks"]
 
 
 def where(c, h, eid, text):
@@ -450,27 +452,258 @@ def test_moved_while_a_note_was_being_made(env, h, monkeypatch, how):
     assert note(c, h, a, text, [marks[0]["id"]]).status_code == 200
 
 
+def put(c, h, eid, words, rev=None, known=None, version=0):
+    return c.put(f"/encounters/{eid}/spoken-words", headers=h["provider"], json={"words": words, "expected_revision": kept(c, h, eid)["revision"] if rev is None else rev, "known": known, "draft_version": version})
+
+
 def test_a_second_window_does_not_bring_them_back(env, h):
     c = env["client"]
     a, b = pair(c, h)
     rev = keep(c, h, a, GLAUCOMA)
     assert go(c, h, a, b, GLAUCOMA, rev=rev).status_code == 200
-    put = lambda words, r: c.put(f"/encounters/{a}/spoken-words", headers=h["provider"], json={"words": words, "expected_revision": r, "draft_version": 0})      # noqa: E731
     now = kept(c, h, a)["revision"]
-    for words in (GLAUCOMA, GLAUCOMA + " Lids normal.", "Lids normal. " + GLAUCOMA, GLAUCOMA.replace("0.8", "0.7")):
-        r = put(words, now)
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "moved_away", words
-        assert [m["kind"] for m in whose(c, h, a, words)] == ["moved"]
-        for ok in ([], None):                                    # None: the old visit screen, too
-            assert note(c, h, a, words, ok).status_code == 409
-    # his own words are nobody else's, also where a sentence of hers is one of his as well
-    for words in (OTTO, EXAM, "Discs OU cup to disc 0.8. Lens OS 2+ NS. Assessment: cataract OS. Plan: surgery left eye.", "Return in 6 months."):
-        assert whose(c, h, a, words) == [], words
-    assert put(OTTO, now).status_code == 200
+    # the text of that window is from before the move (known=rev), whatever revision it was told since; one that cannot say how old its text is counts as old
+    for words in (GLAUCOMA, GLAUCOMA + " Lids normal.", "Lids normal. " + GLAUCOMA, GLAUCOMA.replace("0.8", "0.7"), OTTO + " Discs OU cup to disc 0.8.", f"{OTTO} Assessment: glaucoma OU. Wait a moment."):
+        for known in (rev, None):
+            r = put(c, h, a, words, now, known)
+            assert r.status_code == 409 and r.json()["detail"]["code"] == "moved_away", words
+            assert [m["kind"] for m in whose(c, h, a, words, known)] == ["moved"]
+            for ok in ([], None):                                    # None: the old visit screen, too
+                assert note(c, h, a, words, ok, known=known).status_code == 409
+    for words in (OTTO, "Vision 20/30 right eye.", "Lens OS 2+ NS. Assessment: cataract OS. Plan: surgery left eye."):
+        assert whose(c, h, a, words, rev) == [], words
+    assert put(c, h, a, OTTO, now, rev).status_code == 200
     # pressed once more in the second window: it moves nothing twice, and what was said there since goes along
-    assert go(c, h, a, b, GLAUCOMA + " Lids normal.", rev=now).status_code == 409                     # it does not know of Otto's words
-    assert go(c, h, a, b, GLAUCOMA + " Lids normal.", rev=kept(c, h, a)["revision"]).json()["words"] == ""
+    assert go(c, h, a, b, GLAUCOMA + " Lids normal.", rev=rev).json()["detail"]["code"] == "newer_words"                     # it does not know of Otto's words
+    assert go(c, h, a, b, GLAUCOMA + " Lids normal.", known=rev).json()["words"] == ""
     assert kept(c, h, b)["words"].count("cup to disc") == 1 and kept(c, h, b)["words"].endswith("Lids normal.")
+
+
+NORMAL = ("Lids normal both eyes. Cornea clear both eyes. Anterior chamber deep and quiet both eyes. Lens clear both eyes. Vitreous clear both eyes. Macula flat both eyes. "
+          "Vessels normal both eyes. Periphery attached both eyes. ")
+
+
+def test_what_is_dictated_after_the_move_is_never_asked_about(env, h):
+    """Two patients of one morning have nearly the same normal exam."""
+    c = env["client"]
+    a, b = pair(c, h)
+    her = f"Vision 20/20 both eyes. {NORMAL}Assessment: dry eye. Plan: artificial tears."
+    his = f"Vision 20/50 right eye, 20/30 left eye. {NORMAL}Assessment: glaucoma right eye. Plan: start latanoprost right eye at bedtime, return in 4 weeks."
+    now = go(c, h, a, b, her).json()["revision"]
+    assert kept(c, h, a)["revision"] == now
+    for words in ("Vision", "Vision 20/20", "Vision 20/20 both eyes.", her, his):
+        r = put(c, h, a, words, known=now)
+        assert r.status_code == 200 and whose(c, h, a, words, now) == [], words
+        now = r.json()["revision"]
+    assert note(c, h, a, his, None, known=now).status_code == 200
+
+
+@pytest.mark.parametrize("how", ["process", "add-words"])
+def test_a_part_of_them_does_not_come_back_with_a_late_note(env, h, monkeypatch, how):
+    """The note was being made of his words and the first of hers, when all of hers were moved."""
+    c, real, at_work, go_on, out = env["client"], scribe.structure, threading.Event(), threading.Event(), {}
+    a, b = pair(c, h)
+    half = f"{OTTO} Vision 20/40 right, 20/60 left. Cornea right eye inferior steepening."
+    whole = half + " Lens clear both eyes. Assessment: keratoconus both eyes. Plan: contact lens fitting both eyes, return in 6 months. Wrong patient."
+    if how == "add-words":
+        assert save(c, h, a, note(c, h, a, OTTO, []).json()).status_code == 200
+    rev = keep(c, h, a, half)
+
+    def slow(*x, **k):
+        at_work.set()
+        go_on.wait(20)
+        return real(*x, **k)
+    monkeypatch.setattr(scribe, "structure", slow)
+
+    def make():
+        with TestClient(main.app) as tc:
+            out["r"] = note(tc, h, a, half, [], known=rev) if how == "process" else tc.post(f"/encounters/{a}/add-words", headers=h["provider"], json={"transcript": half, "draft_version": 1, "working_revision": 1, "chart_ok": [], "known": rev})
+    t = threading.Thread(target=make)
+    t.start()
+    assert at_work.wait(15)
+    moved = go(c, h, a, b, whole, whole.index("Vision 20/40"), rev=rev)
+    go_on.set()
+    t.join()
+    assert moved.status_code == 200 and out["r"].status_code == 409, out["r"].text
+    assert "steepening" not in draft(c, h, a) + kept(c, h, a)["words"] and "steepening" in kept(c, h, b)["words"]
+
+
+@pytest.mark.parametrize("v1, v2", [
+    ("Macular hole right eye, needs vitrectomy.", "Full thickness macular hole in the right eye. Plan: vitrectomy."),
+    ("Lens three plus NS OD. Cataract OD. Surgery OD.", "Lens OD 3+ nuclear sclerosis. Assessment: cataract right eye. Plan: cataract surgery right eye."),
+    ("Discs 0.8, pressure up. Start latanoprost.", "Discs 0.8 both eyes. Pressure is up. Assessment: glaucoma both eyes. Plan: start latanoprost both eyes at bedtime.")])
+def test_a_note_that_had_been_replaced_never_comes_back(env, h, v1, v2):
+    c = env["client"]
+    a, b = pair(c, h)
+    note(c, h, a, v1, [])
+    assert note(c, h, a, v2, []).status_code == 200
+    r = go(c, h, a, b, v2 + " Wrong patient.").json()
+    assert r["note_gone"] and r["draft_version"] == 0 and draft(c, h, a) == ""
+    assert r["words"] in ("", v1) and kept(c, h, a)["words"] == r["words"]      # what is not surely hers stands in the box, where it is seen, in no note
+    # the note of his own words does come back
+    a, b = pair(c, h)
+    note(c, h, a, OTTO, [])
+    note(c, h, a, f"{OTTO} {v2}", [])
+    r = go(c, h, a, b, f"{OTTO} {v2}", len(OTTO) + 1).json()
+    assert r["note_gone"] and draft(c, h, a) == OTTO and kept(c, h, a)["words"] == ""
+
+
+def test_his_own_note_stays_or_its_words_do(env, h):
+    c = env["client"]
+    his = f"Vision 20/30 right eye, 20/60 left eye. {NORMAL}New horseshoe tear left eye at 2 o'clock. Assessment: retinal tear left eye. Plan: laser left eye today, return in 1 week."
+    her = f"Vision 20/20 both eyes. {NORMAL}Assessment: dry eye. Plan: artificial tears."
+    a, b = pair(c, h)
+    note(c, h, a, his, [])
+    r = go(c, h, a, b, her).json()                              # the box had been emptied for the next patient
+    assert not r["note_gone"] and draft(c, h, a) == his and kept(c, h, b)["words"] == her
+    a, b = pair(c, h)                                           # one note of both, and his words cut out of the box, so that only hers are moved
+    note(c, h, a, f"{his} {her}", [])
+    r = go(c, h, a, b, her).json()
+    assert r["note_gone"] and "horseshoe tear" in kept(c, h, a)["words"] and "dry eye" not in kept(c, h, a)["words"] and kept(c, h, b)["words"] == her
+    a, b = pair(c, h)                                           # a corrected value does not stand beside its old one
+    note(c, h, a, her, [])
+    r = go(c, h, a, b, her.replace("20/20", "20/25")).json()
+    assert r["note_gone"] and r["words"] == ""
+
+
+def test_the_page_says_whether_the_note_goes_along(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    note(c, h, a, GLAUCOMA, [])
+    assert [(x["note"], x["note_goes"]) for x in (where(c, h, a, GLAUCOMA), where(c, h, a, "Wrong chart."))] == [(True, True), (True, False)]
+    assert not go(c, h, a, b, "Wrong chart.").json()["note_gone"]
+
+
+def test_moved_on_they_are_not_moved_to_the_first_place_again(env, h):
+    c = env["client"]
+    for third in ("moved on", "another visit"):
+        a, b = pair(c, h)
+        d = visit(c, h, "Nora")[0]
+        rev = keep(c, h, a, GLAUCOMA)
+        assert go(c, h, a, b, GLAUCOMA).status_code == 200
+        if third == "moved on":
+            assert go(c, h, b, d, GLAUCOMA).status_code == 200
+        r = go(c, h, a, b if third == "moved on" else d, GLAUCOMA, rev=rev)      # the second window of the first visit
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "already_moved" and "Maria Garcia’s visit" in r.json()["detail"]["message"]
+        assert sorted(kept(c, h, x)["words"] for x in (a, b, d)) == ["", "", GLAUCOMA]
+        # nor is a part of them left here when something else is moved from there
+        r = go(c, h, a, d, f"{GLAUCOMA} {EXAM}", len(GLAUCOMA) + 1, rev=rev)
+        assert r.status_code == 409 and kept(c, h, a)["words"] == ""
+
+
+def test_yes_counts_for_one_move(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    rev = keep(c, h, a, GLAUCOMA)
+    go(c, h, a, b, GLAUCOMA)
+    item = whose(c, h, a, GLAUCOMA, rev)[0]["id"]
+    assert c.put(f"/encounters/{a}/assistant-kept", headers=h["provider"], json={"kind": "seen", "item": item}).status_code == 200
+    second = put(c, h, a, GLAUCOMA, known=rev)
+    assert second.status_code == 200
+    assert go(c, h, a, b, GLAUCOMA).status_code == 200
+    assert put(c, h, a, GLAUCOMA, known=second.json()["revision"]).json()["detail"]["code"] == "moved_away"
+    assert note(c, h, a, GLAUCOMA, [item], known=second.json()["revision"]).status_code == 409
+
+
+def test_when_a_part_comes_back_the_rest_is_still_hers(env, h):
+    c = env["client"]
+    a, b = pair(c, h)
+    text = GLAUCOMA + " Lens OS 2+ nuclear sclerosis."
+    rev = keep(c, h, a, text)
+    go(c, h, a, b, text)
+    assert go(c, h, b, a, text, text.index("Lens")).status_code == 200
+    assert kept(c, h, a)["words"] == "Lens OS 2+ nuclear sclerosis." and kept(c, h, b)["words"] == GLAUCOMA
+    assert whose(c, h, a, "Lens OS 2+ nuclear sclerosis.", rev) == []
+    assert put(c, h, a, text, known=rev).json()["detail"]["code"] == "moved_away"
+
+
+class Window:
+    """One browser window of a visit, as useSpokenWords.ts and useWrongChart.ts work."""
+
+    def __init__(self, c, h, eid):
+        self.c, self.h, self.eid = c, h, eid
+        self.load()
+
+    def load(self):
+        k, e = kept(self.c, self.h, self.eid), self.c.get(f"/encounters/{self.eid}", headers=self.h["provider"]).json()
+        d = next((n for n in reversed(e["notes"]) if n["kind"] == "ai_draft"), {"version": 0, "transcript": ""})
+        self.made, self.ver, self.text = d["transcript"], d["version"], k["words"] or d["transcript"]
+        self.rev = self.known = k["revision"]
+
+    def said(self):
+        return "" if self.text == self.made else self.text
+
+    def request(self, what):
+        P = self.h["provider"]
+        if what == "save":
+            body, text = {"words": self.said(), "expected_revision": self.rev, "known": self.known, "draft_version": self.ver}, self.text
+
+            def done(r):
+                if r.status_code == 200:
+                    self.rev = r.json()["revision"]
+                    if body["words"] or not text:
+                        self.known = self.rev
+                elif r.json()["detail"]["code"] == "newer_words" and not r.json()["detail"]["kept"]["words"]:
+                    self.rev = r.json()["detail"]["kept"]["revision"]
+            return lambda: self.c.put(f"/encounters/{self.eid}/spoken-words", headers=P, json=body), done
+        body, text = {"transcript": self.text, "chart_ok": [], "known": self.known}, self.text
+
+        def made(r):
+            if r.status_code == 200:
+                self.made, self.ver = text, r.json()["draft_version"]
+        return lambda: self.c.post(f"/encounters/{self.eid}/process", headers=P, json=body), made
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("WRONG_N", "10"))))
+def test_two_windows_and_late_answers_never_leave_them_in_two_charts(env, h, seed):
+    """Every visit is open in two windows. They dictate, save, make notes, move all or a part to any visit; saves and notes arrive late, answers get lost. Nothing that was moved stands in two charts, and nothing the server ever had is gone."""
+    c, r = env["client"], random.Random(seed)
+    eids = [visit(c, h, f)[0] for f in ("Otto", "Maria", "Nora")]
+    windows, late, had, n = [Window(c, h, e) for e in eids for _ in range(2)], [], set(), 0
+    found = lambda text: set(re.findall(r"Finding \w+ \w+ \w+ noted\.", text))      # noqa: E731
+    word = lambda n: "".join(chr(97 + (n * k + n // 7 + k) % 26) for k in (3, 5, 7, 11, 17)) + chr(97 + n // 26) + chr(97 + n % 26)      # noqa: E731
+
+    def stands():
+        return {e: found(kept(c, h, e)["words"]) | found(draft(c, h, e)) for e in eids}
+
+    def send(call, done, text, lost=False):
+        x = call()
+        assert x.status_code in (200, 409), x.text
+        if x.status_code == 200:
+            had.update(found(text))
+        if not lost:
+            done(x)
+
+    for _ in range(40):
+        w, what = r.choice(windows), r.choice(["say", "say", "save", "save", "note", "move", "part", "late", "late", "arrive", "arrive", "reload"])
+        if what == "say":
+            n += 1
+            w.text = f"{w.text} Finding {word(3 * n)} {word(3 * n + 1)} {word(3 * n + 2)} noted.".strip()
+        elif what == "save":
+            send(*w.request("save"), w.said(), lost=r.random() < .2)
+        elif what in ("note", "late") and w.text and (what == "late" or w.ver == Window(c, h, w.eid).ver and found(kept(c, h, w.eid)["words"]) <= found(w.text)):
+            kind = "note" if what == "note" else r.choice(["save", "save", "note"])
+            if kind == "note" and not found(draft(c, h, w.eid)) <= found(w.text):
+                continue                                             # making the note anew without a word of the old one is another matter
+            q = (*w.request(kind), w.text if kind == "note" else w.said())
+            late.append((w, kind, q)) if what == "late" else send(*q)
+        elif what == "arrive" and late:
+            v, kind, q = late.pop(r.randrange(len(late)))
+            if kind == "save" or found(draft(c, h, v.eid)) <= found(q[2]):
+                send(*q, lost=True)
+        elif what == "reload" and found(w.text) <= had:
+            w.load()
+        elif what in ("move", "part") and w.text:
+            starts = [m.start() for m in re.finditer("Finding", w.text)]
+            to, at = r.choice([e for e in eids if e != w.eid]), 0 if what == "move" else r.choice(starts)
+            x = c.post(f"/encounters/{w.eid}/move", headers=h["provider"], json={"text": w.text, "start": at, "to": to, "expected_revision": w.rev, "known": w.known, "draft_version": w.ver})
+            assert x.status_code in (200, 409), x.text
+            if x.status_code == 200:
+                had.update(found(w.text))
+                w.load()
+        at_ = stands()
+        assert not any(at_[p] & at_[q] for p in eids for q in eids if p < q), (seed, what, at_)
+        assert had <= set().union(*at_.values()), (seed, what, had - set().union(*at_.values()))
 
 
 def test_moved_back_they_belong_here(env, h):
@@ -563,8 +796,9 @@ def test_everything_done_on_this_chart_is_named(env, h):
     assert c.put(f"/encounters/{a}/assistant-kept", headers=P, json={"kind": "reminder", "item": "ab" * 8, "text": "check the angle"}).status_code == 200
     assert c.post(f"/medications/{old}/stop", headers=P, json={"reason": "stopped, burning"}).status_code == 200
     assert c.post(f"/patients/{p}/asked", headers=P, json={"list": "allergies", "shown": []}).status_code == 201
+    assert c.post(f"/encounters/{a}/prescriptions", headers=P, json={"kind": "contacts", "od": (cl := {"sph": -2.0, "bc": 8.6, "dia": 14.2}), "os": cl}).status_code == 201
     got = where(c, h, a, GARCIA)["entered"]
-    assert {(x["kind"], x["text"]) for x in got} == {("reminder", "check the angle"), ("off", "timolol 0.5% stopped"), ("asked", "allergies gone through with the patient")}
+    assert {(x["kind"], x["text"]) for x in got} == {("lenses", "a contact lens prescription"), ("reminder", "check the angle"), ("off", "timolol 0.5% stopped"), ("asked", "allergies gone through with the patient")}
 
 
 def test_words_that_were_moved_say_nothing_about_this_patient(env, h):

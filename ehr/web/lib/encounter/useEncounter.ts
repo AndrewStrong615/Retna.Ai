@@ -353,7 +353,7 @@ export function useEncounter(id: string) {
       }
       const asked = seqRef.current;      // whatever is written into the note after this is not replaced without a question
       const sent = pressed.current.filter((s) => text.includes(s));      // one pressed while the note is being made stays for the next one
-      const n = await (producer ? producer() : srv.structure(id, text, sent, again ? revisionRef.current : undefined, whoseRef.current.ok()).catch((x) => { lostMade.current = dr.unknown(x) ? { text, seq: asked } : null; throw x; }));
+      const n = await (producer ? producer() : srv.structure(id, text, sent, again ? revisionRef.current : undefined, whoseRef.current.ok(), words.known()).catch((x) => { lostMade.current = dr.unknown(x) ? { text, seq: asked } : null; throw x; }));
       lostMade.current = null;
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
@@ -440,7 +440,7 @@ export function useEncounter(id: string) {
     if (!await saveNow() || seqRef.current !== savedSeqRef.current) return stop(conflictRef.current ? "" : "Your latest edits could not be saved, so the words were not added yet. Try again.");
     await words.flush(3000);
     try {
-      const r = await dr.addWords(id, { transcript, draft_version: noteRef.current!.draft_version!, working_revision: revisionRef.current, chart_ok: whoseRef.current.ok() });
+      const r = await dr.addWords(id, { transcript, draft_version: noteRef.current!.draft_version!, working_revision: revisionRef.current, chart_ok: whoseRef.current.ok(), known: words.known() });
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
       const a = applyWorking({ ...r.draft, sent_to_llm: r.draft.sent_to_llm ?? "" }, r.working!, r);

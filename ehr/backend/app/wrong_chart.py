@@ -369,6 +369,7 @@ def _look_age(s: str, behind: int | None, before: str, after: str, real: float, 
 class Said(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(max_length=100000)         # the dictation box as it stands
+    known: int | None = Field(None, ge=0)         # spoken_words.Words.known: how old the text on that screen is
 
 
 class Where(Said):
@@ -382,6 +383,7 @@ class Move(BaseModel):
     to: UUID
     expected_revision: int = Field(0, ge=0)      # of the words kept for this visit, as in spoken_words.py
     draft_version: int | None = Field(None, ge=0)      # the note that stood on that screen, 0 = none: one that was made in another window since is not moved unseen
+    known: int | None = Field(None, ge=0)         # spoken_words.Words.known: how old the text on that screen is
 
 
 def _names(e) -> list[tuple[str, str]]:
@@ -389,12 +391,12 @@ def _names(e) -> list[tuple[str, str]]:
     return [(f, n) for f in e["first_name"].split("\n") for n in e["last_name"].split("\n")]
 
 
-def _against(conn, e, user, text: str) -> list[dict]:
+def _against(conn, e, user, text: str, since: int | None) -> list[dict]:
     """The marks nobody has answered yet. The physician's own name is never another patient's."""
     me = (conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone() or {}).get("full_name") or ""
     me = [w for w in me.split() if patients.plain(w).strip(".") not in patients.TITLES | {"dr", "md", "do", "od"}]
     found = marks(text, _names(e), e["dob"], e["date_of_service"], ((" ".join(me[:-1]), me[-1]),) if len(me) > 1 else ())
-    found = moved_away(conn, e["encounter_id"], text) + found
+    found = moved_away(conn, e["encounter_id"], text, since) + found
     seen = {r["item"] for r in conn.execute("SELECT item FROM assistant_kept WHERE encounter_id = %s AND kind = 'seen' AND item = ANY(%s)", (e["encounter_id"], [m["id"] for m in found])).fetchall()} if found else set()
     return [m for m in found if m["id"] not in seen]
 
@@ -403,32 +405,59 @@ def _tokens(text: str) -> list[str]:
     return [w for w in (patients.plain(x) for x in text.split()) if w]
 
 
-def moved_away(conn, encounter_id, text: str) -> list[dict]:
-    """The marks for words that were moved from here to another patient's visit and stand here again: from a second window, or from a note that was being made meanwhile.
-    All of them, or most of them; a few words alone are nobody's own ("Macula flat."), unless nothing else stands there."""
-    out, here = [], None
-    for w in spoken_words.away(conn, encounter_id):
-        here, went = here or [(patients.plain(text[a:b]), a) for a, b in _sentences(text)], _tokens(w["words"])
-        parts = [patients.plain(w["words"][a:b]) for a, b in _sentences(w["words"])]
-        mine = {p for p, _ in here}
-        same = [p for p in parts if p in mine]
-        if not went or len(went) < 8 and _tokens(text) != went or not (sum(len(p) for p in same) >= .6 * sum(map(len, parts)) or f" {' '.join(went)} " in f" {' '.join(_tokens(text))} " or " ".join(went).startswith(" ".join(_tokens(text)))):
+def _spans(text: str) -> list[tuple[int, int]]:
+    """Where each of the _tokens stands."""
+    return [m.span() for m in re.finditer(r"\S+", text) if patients.plain(m[0])]
+
+
+def _blocks(a: list[str], b: list[str], least: int = 4) -> list:
+    """Rows of at least `least` words that stand in both."""
+    return [m for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks() if m.size and m.size >= least]
+
+
+def _row(words: list[str], there: list[str]) -> int:
+    """Where these words stand there, all of them in a row; -1 = nowhere."""
+    return next((i for i in range(len(there) - len(words) + 1) if there[i:i + len(words)] == words), -1) if words else -1
+
+
+def brought_back(conn, encounter_id, text: str, since: int | None) -> list[tuple[dict, int]]:
+    """What was moved from here to another patient's visit and stands in this text again, whole or a part of it: [(entry, where it begins)].
+    Only a text that is OLDER than the move is looked at: that of a second window, or of a note that was being made meanwhile. since = the revision of the kept words which that text
+    is known to hold (the window says it, None = it does not know). What is dictated after the move is new, however much two patients' normal exams sound alike, and is never asked about."""
+    old = [w for w in spoken_words.away(conn, encounter_id) if w["n"] > (since or 0)]
+    if not old or not (here := _tokens(text)):
+        return []
+    seen = {r["item"] for r in conn.execute("SELECT item FROM assistant_kept WHERE encounter_id = %s AND kind = 'seen' AND item = ANY(%s)", (encounter_id, [_moved_id(w) for w in old])).fetchall()}
+    out, spans = [], _spans(text)
+    for w in old:
+        went = _tokens(w["words"])
+        if _moved_id(w) in seen or not went:
             continue
-        at = next((a for p, a in here if p in same), 0)
-        out.append({"id": _id("moved", " ".join(went)), "kind": "moved", "quote": " ".join(w["words"].split()[:8]), "at": at, "value": w["to"], "name": None})
-    if not out:
-        return out
-    seen = {r["item"] for r in conn.execute("SELECT item FROM assistant_kept WHERE encounter_id = %s AND kind = 'seen' AND item = ANY(%s)", (encounter_id, [m["id"] for m in out])).fetchall()}
-    return [m for m in out if m["id"] not in seen]
+        at = [spans[m.a][0] for m in _blocks(here, went, min(4, len(went)))]
+        theirs = {" ".join(t) for a, b in _sentences(w["words"]) if not set(t := _tokens(w["words"][a:b])) <= _NORMAL}
+        at += [a for a, b in _sentences(text) if " ".join(_tokens(text[a:b])) in theirs]          # "Assessment: glaucoma OU."
+        if at:
+            out.append((w, min(at)))
+    return out
 
 
-def before_a_note(conn, e, user, text: str, asked: list[str] | None, again: bool = False) -> None:
+def _moved_id(w: dict) -> str:
+    return _id("moved", f"{w['n']} {' '.join(_tokens(w['words']))}")      # moved once more = asked about once more
+
+
+def moved_away(conn, encounter_id, text: str, since: int | None) -> list[dict]:
+    """The marks for them. "Yes, they belong here" is remembered, for exactly that move."""
+    return [{"id": _moved_id(w), "kind": "moved", "quote": " ".join(w["words"].split()[:8]), "at": at, "value": w["to"], "name": None} for w, at in brought_back(conn, encounter_id, text, since)]
+
+
+def before_a_note(conn, e, user, text: str, asked: list[str] | None, since: int | None, again: bool = False) -> None:
     """No note is made, and nothing leaves the clinic, while the words speak of somebody else and the physician has not said that the chart is right.
-    asked = the marks they answered with "Yes". None: a screen that cannot ask (the old visit screen) goes on as before, except with words that were moved away.
+    asked = the marks they answered with "Yes". None: a screen that cannot ask (the old visit screen) goes on as before, except with words that were moved away. since: as in brought_back.
     again: the visit is locked now and the note is made; were its words moved to another visit while it was being made?"""
-    marks_ = moved_away(conn, e["encounter_id"], text) if again or asked is None else _against(conn, e, user, text)
+    marks_ = moved_away(conn, e["encounter_id"], text, since) if again or asked is None else _against(conn, e, user, text, since)
     if left := [m for m in marks_ if m["id"] not in (asked or ())]:
         why = "these words were moved to another patient's visit" if all(m["kind"] == "moved" for m in left) else "the dictation speaks of somebody else"
+        why += ". Open the visit again to see what stands here now" if asked is None else ""
         raise pd._err(409, "wrong_chart", f"Is this the right chart? No note was made: {why}.", marks=[_out(m) for m in left])
 
 
@@ -446,7 +475,7 @@ def whose(encounter_id: UUID, body: Said, user=Depends(auth.require_role("provid
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     with audit.again(conn):
         audit.read(conn, "patients", [e], "patient_id")
-    return {"marks": [_out(m) for m in _against(conn, e, user, body.text)]}
+    return {"marks": [_out(m) for m in _against(conn, e, user, body.text, body.known)]}
 
 
 def _fits(v: dict, found: list[dict]) -> bool:
@@ -471,7 +500,7 @@ def where_to(encounter_id: UUID, body: Where, user=Depends(auth.require_role("pr
         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) WHERE e.provider_id = %s AND e.encounter_id <> %s AND e.patient_id <> %s AND e.status <> 'cancelled' "
         "AND e.date_of_service IN (current_date, %s) ORDER BY e.created_at", (user["sub"], encounter_id, e["patient_id"], e["date_of_service"])).fetchall()
     names = _names(e)
-    found = moved_away(conn, encounter_id, body.text) + marks(body.text, names, e["dob"], e["date_of_service"])
+    found = moved_away(conn, encounter_id, body.text, body.known) + marks(body.text, names, e["dob"], e["date_of_service"])
     asked = " ".join(w for w in body.named.replace(".", " ").split() if patients.plain(w) not in patients.TITLES)
     meant = ([{"kind": "said", "name": asked}] if asked else []) + found
     out = [{**{k: r[k] for k in ("encounter_id", "patient_id", "first_name", "last_name", "dob", "chief_complaint", "note_started", "recorded")}, "age": years(r["dob"], e["date_of_service"]),
@@ -479,14 +508,14 @@ def where_to(encounter_id: UUID, body: Where, user=Depends(auth.require_role("pr
     out = sorted((v for v in out if v["named"] or not v["signed"]), key=lambda v: not v["named"])
     audit.read(conn, "patients", out, "patient_id")
     audit.read(conn, "encounters", out, "encounter_id")
-    recorded = conn.execute("SELECT 1 FROM ambient_sessions WHERE encounter_id = %s", (encounter_id,)).fetchone()
+    recorded, note = conn.execute("SELECT 1 FROM ambient_sessions WHERE encounter_id = %s", (encounter_id,)).fetchone(), pd._latest_ai(conn, encounter_id)
     who = body.named.strip() if asked else next((m["quote"] if m["kind"] == "name" else m["name"] for m in found if m["kind"] == "name" or m["name"]), None)
-    return {"visits": out, "missing": None if any(v["named"] for v in out) else who, "marks": [_out(m) for m in found], "note": bool(pd._latest_ai(conn, encounter_id)), "recorded": bool(recorded), "entered": _entered(conn, e, user),
+    return {"visits": out, "missing": None if any(v["named"] for v in out) else who, "marks": [_out(m) for m in found], "note": bool(note), "note_goes": bool(note) and _made_of(note["transcript"] or "", body.text, ""), "recorded": bool(recorded), "entered": _entered(conn, e, user),
             "pressed": _pressed(conn, encounter_id, body.text)}
 
 
 def _entered(conn, e, user) -> list[dict]:
-    """What this physician did on this chart since the visit was opened and still counts: {"kind", "id", "text"}. The kinds "read", "asked", "off", "target" have no button here: they are undone where they were done."""
+    """What this physician did on this chart since the visit was opened and still counts: {"kind", "id", "text"}. The kinds "read", "asked", "off", "target", "lenses" have no button here: they are undone where they were done."""
     mine = {(r["table_name"], r["record_id"]) for r in conn.execute(
         "SELECT table_name, record_id FROM audit_logs WHERE user_id = %s AND action = 'CREATE' AND \"timestamp\" >= %s AND table_name IN ('allergies', 'problems', 'medications')",
         (user["sub"], e["created_at"])).fetchall()}
@@ -499,6 +528,7 @@ def _entered(conn, e, user) -> list[dict]:
                              ("target", "iop_targets", "SELECT DISTINCT ON (eye) target_id AS id, 'target pressure ' || eye || ' ' || coalesce(mmhg::text, 'taken away') AS text FROM iop_targets WHERE patient_id = %(p)s AND set_by = %(u)s AND set_at >= %(t)s ORDER BY eye, set_at DESC"),
                              ("read", "imaging_reads", "SELECT r.read_id AS id, 'what you read on a scan: ' || left(coalesce(r.interpretation, r.reason), 80) AS text FROM imaging_reads r JOIN imaging_studies s USING (study_id, clinic_id) WHERE s.patient_id = %(p)s AND r.reviewed_by = %(u)s AND r.recorded_at >= %(t)s ORDER BY r.recorded_at"),
                              ("asked", "chart_reviews", "SELECT DISTINCT ON (list) review_id AS id, list || ' gone through with the patient' AS text FROM chart_reviews WHERE patient_id = %(p)s AND reviewed_by = %(u)s AND reviewed_at >= %(t)s ORDER BY list, reviewed_at DESC"),
+                             ("lenses", "prescriptions", "SELECT rx_id AS id, 'a contact lens prescription' AS text FROM prescriptions WHERE encounter_id = %(e)s AND kind = 'contacts' ORDER BY created_at"),
                              ("off", "medications", "SELECT med_id AS id, name || ' stopped' AS text FROM medications WHERE patient_id = %(p)s AND stopped_by = %(u)s AND stopped_at >= %(t)s ORDER BY stopped_at"),
                              ("off", "allergies", "SELECT allergy_id AS id, 'allergy to ' || substance || ' taken off' AS text FROM allergies WHERE patient_id = %(p)s AND removed_by = %(u)s AND removed_at >= %(t)s ORDER BY removed_at"),
                              ("off", "problems", "SELECT problem_id AS id, description || ' ended' AS text FROM problems WHERE patient_id = %(p)s AND ended_by = %(u)s AND ended_at >= %(t)s ORDER BY ended_at")):
@@ -508,25 +538,43 @@ def _entered(conn, e, user) -> list[dict]:
     return out + [{"kind": "reminder", "id": r["item"], "text": r["text"]} for r in assistant_kept.reminders(conn, e["encounter_id"])]
 
 
-def _blocks(a: list[str], b: list[str], least: int = 4) -> list:
-    """Rows of at least `least` words that stand in both."""
-    return [m for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks() if m.size >= least]
+_NORMAL = frozenset(("lids lid lashes conjunctiva conjunctivae cornea corneas anterior chamber chambers ac iris irides lens lenses vitreous disc discs disk disks nerve nerves optic macula maculas vessels periphery retina retinas fundus "
+                     "pupils pupil motility fields slit lamp exam dilated the and with is are both eyes eye ou od os right left all in normal clear quiet deep flat attached round reactive healthy pink sharp full white clean unremarkable good within limits").split())
+
+
+def _own_words(text: str) -> list[str]:
+    """The _tokens of the sentences that are more than "Cornea clear both eyes.": the normal exams of two patients sound the same and say nothing about whose they are."""
+    said = [t for a, b in _sentences(text) if (t := _tokens(text[a:b])) and not set(t) <= _NORMAL]
+    return [w for t in said for w in t] or _tokens(text)
 
 
 def _made_of(transcript: str, moved: str, rest: str) -> bool:
-    """Was this draft made of words that go? One made of what stays is still this patient's note, also when a word of it was corrected since. When unsure it goes: what stays is kept as words."""
+    """Was this draft made of words that go? One made of what stays is still this patient's note, also when a word of it was corrected since."""
     if spoken_words._in(transcript, rest):
         return False
     said, stays, goes = _tokens(transcript), _tokens(rest), _tokens(moved)
     for n in range(min(len(said), len(goes)), 0, -1):              # it reaches into what goes: "... return in 1 year. Next patient. This is"
-        if said[-n:] == goes[:n] and (n > 1 or said[:-n] == stays):
+        if said[-n:] == goes[:n] and (n > 3 or said[:-n] == stays):
             return True
+    said, goes = _own_words(transcript), _own_words(moved)
     left = [True] * len(said)
     for m in _blocks(said, stays, 3):
         left[m.a:m.a + m.size] = [False] * m.size
     alone = [w if k else f"\0{i}" for i, (w, k) in enumerate(zip(said, left, strict=True))]      # the words of it that stay are no evidence, however alike two eyes' exams sound
     in_moved = [m.size for m in _blocks(alone, goes, min(4, max(1, sum(left))))]
     return bool(in_moved) and (max(in_moved) >= 12 or sum(in_moved) * 2 >= sum(left))
+
+
+def _only_there(transcript: str, box: str) -> str:
+    """The note goes. What stood at its beginning or its end and not in the box any more is nowhere else: the physician may have cut this patient's own words out so that only the others are moved."""
+    said, now = [transcript[a:b].strip() for a, b in _sentences(transcript)], [_tokens(box[a:b]) for a, b in _sentences(box)]
+    ops = [o for o in difflib.SequenceMatcher(None, [" ".join(_tokens(x)) for x in said], [" ".join(t) for t in now], autojunk=False).get_opcodes()]
+    out = []
+    for op, i, j, k, n in ops:
+        if op in ("delete", "replace") and (i == 0 or j == len(said)):
+            lost = [x for x in said[i:j] if not any(sum(m.size for m in _blocks(_tokens(x), t, 1)) * 2 >= len(_tokens(x)) for t in now[k:n])]      # a sentence that was corrected stands there in its new form
+            out += lost if sum(len(_tokens(x)) for x in lost) > 4 else []
+    return " ".join(out)
 
 
 def _pressed(conn, encounter_id, text: str, versions: list[int] | None = None) -> list[str]:
@@ -553,24 +601,40 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
     if conn.execute("SELECT 1 FROM ambient_sessions WHERE encounter_id = ANY(%s) LIMIT 1", ([encounter_id, body.to],)).fetchone():
         raise pd._err(409, "from_recording", "A conversation was recorded at one of these visits: its words cannot be moved.")
     kept = spoken_words.stored(conn, encounter_id)
-    if kept["revision"] != body.expected_revision and kept["words"] != body.text.strip():
-        raise pd._err(409, "newer_words", "Other words were dictated for this visit in another window. Nothing was moved.", kept=kept)
     rest, gone = body.text[:body.start].strip(), body.text[body.start:].strip()
+    there, note = spoken_words.stored(conn, body.to), pd._latest_ai(conn, body.to)
+    before, version = (there["words"], there["draft_version"]) if there["words"] else (note["transcript"], note["version"]) if note else ("", 0)
+    earlier = [w for w, _ in brought_back(conn, encounter_id, gone, body.known)]
+    if lost := [w for w in earlier if w["to"] != str(body.to) or _row(_tokens(w["words"]), _tokens(before)) < 0] + [w for w, _ in brought_back(conn, encounter_id, rest, body.known)]:
+        whose_ = conn.execute("SELECT p.patient_id, p.first_name, p.last_name FROM encounters e JOIN patients p USING (patient_id, clinic_id) WHERE e.encounter_id = %s", (lost[0]["to"],)).fetchall()
+        audit.read(conn, "patients", whose_, "patient_id")
+        raise pd._err(409, "already_moved", "Nothing was moved: words that stand here were moved to " + (f"{whose_[0]['first_name']} {whose_[0]['last_name']}’s visit" if whose_ else "another patient’s visit")
+                      + " before, from another window. Open this visit again to see what is here now.")
+    if kept["revision"] != body.expected_revision and kept["words"] and spoken_words._flat(kept["words"]) not in spoken_words._flat(body.text):
+        raise pd._err(409, "newer_words", "Other words were dictated for this visit in another window. Nothing was moved.", kept=kept)
     if not gone:
         raise pd._err(422, "nothing_to_move", "There are no words to move.")
     if body.draft_version is not None and body.draft_version != ((pd._latest_ai(conn, encounter_id) or {}).get("version") or 0):
         raise pd._err(409, "newer_note", "Another note was made for this visit in another window. Nothing was moved: open the visit again and look at it first.")
-    there, note = spoken_words.stored(conn, body.to), pd._latest_ai(conn, body.to)
-    before, version = (there["words"], there["draft_version"]) if there["words"] else (note["transcript"], note["version"]) if note else ("", 0)
     drafts = conn.execute("SELECT version, transcript FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version", (encounter_id,)).fetchall()
     theirs = [d["version"] for d in drafts if _made_of(d["transcript"] or "", gone, rest)]
+    last, back = drafts[-1] if drafts else None, []
+    if last and last["version"] in theirs:                 # the note on the screen goes
+        back = [_only_there(last["transcript"] or "", body.text)]
+        own = next((d for d in reversed(drafts) if d["version"] not in theirs), None)
+        if own and not spoken_words._in(own["transcript"], rest):
+            # An older note never comes back as the note: it had been replaced. Were its words not corrected into the later one but simply gone from the box, they stand in the box again: nobody but the physician knows whose they are.
+            was, by = _own_words(own["transcript"]), _own_words(last["transcript"] or "")
+            back = [own["transcript"], *back] if sum(m.size for m in _blocks(was, by, 1)) * 2 < len(was) else back
+            theirs = [d["version"] for d in drafts]
     left = max((d["version"] for d in drafts if d["version"] not in theirs), default=0)
     pressed = _pressed(conn, encounter_id, body.text, theirs)
+    rest = "\n".join(x for x in (*back, rest) if x)
     if not rest:
         gone = "\n".join([gone, *pressed])
     elif pressed:                                          # whose they were nobody knows: they stay where they were told, and stand in the box
         rest = "\n".join([rest, *pressed])
-    new = _not_there(gone, before, [w["words"] for w in spoken_words.away(conn, encounter_id) if w["to"] == str(body.to)])
+    new = _not_there(gone, before, [w["words"] for w in earlier])
     words = "\n".join(x for x in (before.rstrip(), new) if x)
     if len(words) > 100000:
         raise pd._err(422, "too_long", "Too many words stand at that visit already. Nothing was moved.")
@@ -580,27 +644,33 @@ def move(encounter_id: UUID, body: Move, user=Depends(auth.require_role("provide
         spoken_words.put(conn, body.to, words, version)
     held = left and any(d["version"] == left and spoken_words._flat(d["transcript"]) == spoken_words._flat(rest) for d in drafts)
     spoken_words.put(conn, encounter_id, "" if held else rest, left)
-    spoken_words.put_away(conn, encounter_id, [*(w for w in spoken_words.away(conn, encounter_id) if w["words"] != gone), {"words": gone, "to": str(body.to)}][-5:])
-    if back := spoken_words.away(conn, body.to):           # moved back to where they came from: they belong here after all
-        held_ = " ".join(_tokens(gone))
-        spoken_words.put_away(conn, body.to, [w for w in back if " ".join(_tokens(w["words"])) not in held_ and held_ not in " ".join(_tokens(w["words"]))])
+    revision = spoken_words.stored(conn, encounter_id)["revision"]
+    spoken_words.put_away(conn, encounter_id, [*spoken_words.away(conn, encounter_id), {"words": gone, "to": str(body.to), "n": revision}][-5:])
+    if was := spoken_words.away(conn, body.to):            # moved back to where they came from: they belong here after all, and only they
+        spoken_words.put_away(conn, body.to, [{**w, "words": x} for w in was if _tokens(x := _without(w["words"], gone))])
     # "Wrong chart." is over once the words are where they belong. A name or an age that does not fit there either is asked about there again
     for m in marks(words, _names(to), to["dob"], to["date_of_service"]):
         if m["kind"] == "said" and m["at"] >= len(words) - len(new):
             conn.execute("INSERT INTO assistant_kept (encounter_id, item, kind) VALUES (%s, %s, 'seen') ON CONFLICT DO NOTHING", (body.to, m["id"]))
-    return {"to": body.to, "words": rest, "revision": spoken_words.stored(conn, encounter_id)["revision"], "note_gone": bool(theirs), "draft_version": left}
+    return {"to": body.to, "words": rest, "revision": revision, "note_gone": bool(theirs), "draft_version": left}
+
+
+def _without(words: str, gone: str) -> str:
+    """These words without the rows of them that stand in `gone`."""
+    a, spans, out, at = _tokens(words), _spans(words), [], 0
+    for m in _blocks(a, g := _tokens(gone), min(4, len(a), len(g))):
+        out.append(words[at:spans[m.a][0]])
+        at = spans[m.a + m.size - 1][1]
+    return "\n".join(x.strip() for x in (*out, words[at:]) if x.strip())
 
 
 def _not_there(gone: str, before: str, earlier: list[str]) -> str:
     """What of these words does not stand at that visit yet: a second window that still showed them moves nothing twice."""
-    there = f" {' '.join(_tokens(before))} "
-    if f" {' '.join(_tokens(gone))} " in there:
+    there = _tokens(before)
+    if _row(_tokens(gone), there) >= 0:
         return ""
     for w in sorted(map(_tokens, earlier), key=len, reverse=True):
-        if w and _tokens(gone)[:len(w)] == w and f" {' '.join(w)} " in there:
-            seen = 0
-            for m in re.finditer(r"\S+", gone):
-                seen += bool(patients.plain(m[0]))
-                if seen == len(w):
-                    return gone[m.end():].strip()
+        if (i := _row(w, _tokens(gone))) >= 0 and _row(w, there) >= 0:
+            spans = _spans(gone)
+            gone = "\n".join(x.strip() for x in (gone[:spans[i][0]], gone[spans[i + len(w) - 1][1]:]) if x.strip())
     return gone

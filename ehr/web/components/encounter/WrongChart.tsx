@@ -12,9 +12,9 @@ import { link } from "@/lib/api";
 import { TryAgain } from "../TryAgain";
 
 type E = ReturnType<typeof useEncounter>;
-const WHAT: Record<Entered["kind"], string> = { allergies: "Allergy: ", problems: "Problem: ", medications: "Medicine: ", "next-time": "For the next visit: ", treatments: "Treatment: ", target: "", read: "", asked: "", off: "", reminder: "Reminder: " };
+const WHAT: Record<Entered["kind"], string> = { allergies: "Allergy: ", problems: "Problem: ", medications: "Medicine: ", "next-time": "For the next visit: ", treatments: "Treatment: ", target: "", read: "", asked: "", off: "", reminder: "Reminder: ", lenses: "" };
 /** What cannot be undone here: where it is. */
-const THERE: Partial<Record<Entered["kind"], string>> = { target: "change it below the pressure", read: "read the scan again there", asked: "go through the list again with this patient", off: "enter it again if it was right" };
+const THERE: Partial<Record<Entered["kind"], string>> = { target: "change it below the pressure", read: "read the scan again there", asked: "go through the list again with this patient", off: "enter it again if it was right", lenses: "there is no button for it: tell your administrator" };
 const quoted = (all: Mark[]) => all.map((m) => `“${m.quote.replace(/[.,;:!?]+$/, "")}”`).join(all.length === 2 ? " and " : ", ");
 /** Where the words about somebody else begin, when words that may still be this patient's stand before them. "Wrong chart." at the very end speaks of all of them. */
 const from = (all: Mark[], text: string) => { const m = all.filter((x) => x.kind !== "said" || Array.from(text).slice(x.at).join("").trim().length > x.quote.length + 3).sort((a, b) => a.at - b.at)[0]; return m && Array.from(text).slice(0, m.at).join("").trim().split(/\s+/).length > 3 ? m : null; };
@@ -37,7 +37,8 @@ export function WrongChart({ w, live, stop, on }: { w: E; live: boolean; stop: (
       {!v && !l.err && <p className="muted">Loading…</p>}
       {v?.recorded && <p data-testid="chart-recorded">A conversation was recorded at this visit, so its words cannot be moved. Discard the recording if it belongs to somebody else.</p>}
       {v && !v.recorded && !l.text.trim() && !v.note && <p data-testid="chart-empty">Nothing is dictated here yet, so there is nothing to move.</p>}
-      {v && !v.recorded && !l.text.trim() && v.note && <p data-testid="chart-empty">The text box is empty, so there are no words to move. Open this visit again: the words the note was made from come back into the box, and can then be moved.</p>}
+      {v && !v.recorded && v.note && !v.note_goes && <p data-testid="chart-other-note">{l.text.trim() ? "The note here was made of other words, so it stays. Is it the other patient’s, too?" : "The text box is empty, so there are no words to move."}{" "}
+        <button type="button" className="mini" disabled={off || writing || live || !w.made.trim()} onClick={once(() => w.setText([w.made.trim(), w.transcript.trim()].filter(Boolean).join("\n"), false))} data-testid="chart-note-words">Put the note’s words into the box</button></p>}
       {v && !v.recorded && !!l.text.trim() && <>
         {begin && <div className="which" role="group" aria-label="Which words?"><b>Which words?</b><button type="button" className="mini" aria-pressed={chosen === false} disabled={off} onClick={once(() => setPart({ text: l.text, all: false }))} data-testid="chart-from">From “{begin.quote}” on</button>
           <button type="button" className="mini" aria-pressed={chosen === true} disabled={off} onClick={once(() => setPart({ text: l.text, all: true }))} data-testid="chart-all">All of them</button></div>}
@@ -48,7 +49,7 @@ export function WrongChart({ w, live, stop, on }: { w: E; live: boolean; stop: (
         {v.missing && <p data-testid="chart-missing">No open visit of yours today is for “{v.missing}”. Open that visit first (or have the front desk check them in), then come back: the words are kept here.</p>}
         {!v.missing && v.visits.length === 0 && <p data-testid="chart-missing">You have no other open visit today. Open the right patient’s visit first, then come back: the words are kept here.</p>}
         {live && <p className="muted" role="status">Your last words are still being written down.</p>}
-        {v.note && <p className="small" data-testid="chart-note">The note that was made here goes away with its words. It is made anew at the other visit: what you corrected, answered or pressed in it does not go along.</p>}
+        {v.note && v.note_goes && <p className="small" data-testid="chart-note">{chosen === false ? "If the note here holds any of these words, it goes away with them." : "The note that was made here goes away with its words."} It is made anew at the other visit: what you corrected, answered or pressed in it does not go along.</p>}
         {v.pressed.length > 0 && <p className="small" data-testid="chart-pressed">Told to the note, {chosen === false ? "kept here as words" : "goes along as words"}: {v.pressed.map((x) => `“${x}”`).join(" ")}</p>}
       </>}
       {v && v.entered.length > 0 && <div className="small" data-testid="chart-entered"><p>You also did this on {first}’s chart today. It stays, unless you take it off:</p><ul>{v.entered.map((x) => <li key={x.kind + x.id}><span>{WHAT[x.kind]}{x.text}</span>

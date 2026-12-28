@@ -22,16 +22,18 @@ export function useSpokenWords({ id, on, text, made, version, barred, notes, set
   text: string; made: string; version: number;  // the box, the dictation the note was made from, that note's version (0 = none)
   barred: boolean; notes?: { kind: string; version: number; transcript?: string | null }[]; setText: (f: (t: string) => string) => void }) {
   const said = version ? (saidSince(text, made) ? text.trim() : "") : text.trim();
-  const now = useRef({ id, on, said, made, version, barred, notes }); now.current = { id, on, said, made, version, barred, notes };   // (the id too: the old screen knows it only after its first render)
+  const now = useRef({ id, on, text, said, made, version, barred, notes }); now.current = { id, on, text, said, made, version, barred, notes };   // (the id too: the old screen knows it only after its first render)
   const [held, setHeldS] = useState<string | null>(null);      // what the server keeps, as far as this window knows; null = not asked yet
   const [state, setState] = useState<"" | "failed" | "off">("");
   const [other, setOtherS] = useState<Kept | null>(null);      // newer words of another window
   const [back, setBack] = useState<{ at: string | null; text: string } | null>(null);
-  const heldRef = useRef<string | null>(null), otherRef = useRef<Kept | null>(null), rev = useRef(0), sent = useRef<string[]>([]), refused = useRef(false);
+  const heldRef = useRef<string | null>(null), otherRef = useRef<Kept | null>(null), rev = useRef(0), knows = useRef<number | undefined>(undefined), sent = useRef<string[]>([]), refused = useRef(false);
   const running = useRef<Promise<void> | null>(null), timer = useRef<ReturnType<typeof setTimeout> | null>(null), misses = useRef(0), alive = useRef(true), offRef = useRef(false);
   const sure = useRef(true);                                   // false: a save went out and its answer was lost, so `held` may be wrong and the next save goes out in any case
   const bad = useRef<string | null>(null);                     // words the server cannot take as they are (an odd character): tried again once they change
   const moving = useRef(false);                                // the words are on their way to another visit, or nobody knows whether they arrived there: nothing is saved here meanwhile, else they could stand in both
+  // knows: the revision whose words the text of THIS window surely holds. It rises only with a save of that text that the server took, not with what is merely heard about another window:
+  // words that were moved to another patient's visit after it may still stand here (backend/app/wrong_chart.py, brought_back).
   const setHeld = (w: string) => { heldRef.current = w; setHeldS(w); };
   const setOther = (k: Kept | null) => { otherRef.current = k; setOtherS(k); };
   const want = () => { const { said, barred } = now.current; return said && (barred || refused.current || said === bad.current) ? null : said; };   // null: may not, or cannot, be kept there
@@ -58,7 +60,7 @@ export function useSpokenWords({ id, on, text, made, version, barred, notes, set
     const k = await keptWords(now.current.id, background);
     if (!alive.current) return;
     if (heldRef.current === null) {
-      rev.current = k.revision; setHeld(k.words);
+      rev.current = knows.current = k.revision; setHeld(k.words);
       if (k.words) { const w = onto(k), { made } = now.current; setText((t) => carry(t, made, w)); setBack({ at: k.saved_at, text: w }); }
     } else if (k.words === heldRef.current || !k.words || sent.current.includes(k.words)) { sure.current = true; rev.current = k.revision; setHeld(k.words); setOther(null); }
     else setOther(k);
@@ -66,10 +68,10 @@ export function useSpokenWords({ id, on, text, made, version, barred, notes, set
   const save = async (background: boolean) => {
     const w = want();
     if (w === null || !due() || otherRef.current) return;
-    sent.current.push(w);
+    sent.current.push(w); const empty = !now.current.text.trim();
     try {
-      const r = await keepWords(now.current.id, { words: w, draft_version: now.current.version, expected_revision: rev.current }, background);
-      rev.current = r.revision; sent.current = []; sure.current = true; if (alive.current) setHeld(w);
+      const r = await keepWords(now.current.id, { words: w, draft_version: now.current.version, expected_revision: rev.current, known: knows.current }, background);
+      rev.current = r.revision; if (w || empty) knows.current = r.revision; sent.current = []; sure.current = true; if (alive.current) setHeld(w);
     } catch (x: any) {
       const k: Kept | undefined = x?.detail?.kept;
       if (x?.detail?.code === "from_recording") { refused.current = true; return; }
@@ -129,7 +131,7 @@ export function useSpokenWords({ id, on, text, made, version, barred, notes, set
   const goOn = (newer?: Kept) => { moving.current = false; if (newer) setOther(newer); else plan(0); };
   /** The physician said that the words belong to this patient after all. */
   const mine = () => { if (bad.current !== null) { bad.current = null; setState(""); plan(0); } };
-  return { still, goOn, mine, saved: on && held !== null && state === "" && !other && held === said, trouble: !on || state !== "" || !!other || ((barred || refused.current || said === bad.current) && !!said), other,
+  return { still, goOn, mine, /** goes with every request that sends the text */ known: () => knows.current, saved: on && held !== null && state === "" && !other && held === said, trouble: !on || state !== "" || !!other || ((barred || refused.current || said === bad.current) && !!said), other,
     back: back && said && text.startsWith(back.text) ? back.at : undefined, flush, refusedSign, bring };
 }
 const LEAVING = "The words you left out were not off the server yet, so nothing was signed. Please sign again.";

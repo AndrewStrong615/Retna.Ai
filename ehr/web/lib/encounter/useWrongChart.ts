@@ -28,13 +28,13 @@ export function useWrongChart({ id, on, text, words, version, chart }: { /** the
     if (!on || gone || unsure) return;
     if (!text.trim()) { looked.current = ""; found([]); return; }
     if (text === looked.current) return;
-    const t = setTimeout(() => { void whose(id, text).then((r) => { if (!alive.current || now.current.text !== text) return; looked.current = text; found(r.marks); }, () => {}); }, WAIT_MS);
+    const t = setTimeout(() => { void whose(id, text, words.known()).then((r) => { if (!alive.current || now.current.text !== text) return; looked.current = text; found(r.marks); }, () => {}); }, WAIT_MS);
     return () => clearTimeout(t);
   }, [id, on, text, !!gone, unsure]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const look = async () => {
     const mine = ++turn.current, { id, text } = now.current; setErr(""); setList((l) => ({ text, v: l?.text === text ? l.v : undefined }));
-    try { const v = await whereTo(id, text, named.current); if (alive.current && mine === turn.current) setList({ text, v }); }
+    try { const v = await whereTo(id, text, named.current, now.current.words.known()); if (alive.current && mine === turn.current) setList({ text, v }); }
     catch (x) { if (alive.current && mine === turn.current) setList({ text, err: errText(x) }); }
   };
   const open = !!list;
@@ -48,7 +48,7 @@ export function useWrongChart({ id, on, text, words, version, chart }: { /** the
     if (!alive.current) return;
     if (rev === null || now.current.text !== mine) { if (rev !== null) now.current.words.goOn(); setErr(rev === null ? "Newer words of this visit stand in another window. Bring them in first." : ""); return setBusy(""); }
     const before = sentTo.current; sentTo.current = { to, name };
-    try { await moveWords(id, { text: mine, start, to, expected_revision: rev, draft_version: now.current.version }); if (alive.current) arrived({ to, name }); }
+    try { await moveWords(id, { text: mine, start, to, expected_revision: rev, draft_version: now.current.version, known: now.current.words.known() }); if (alive.current) arrived({ to, name }); }
     catch (x: any) {
       if (!alive.current) return;
       const d = x?.detail;

@@ -1122,6 +1122,7 @@ class Dictation(BaseModel):
     transcript: str = Field(min_length=1, max_length=20000)
     told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)     # sentences in it that were pressed at the visit assistant: their rows are filed as they were shown
     chart_ok: list[str] | None = Field(None, max_length=100)     # what the words say about somebody else and the physician was asked about (wrong_chart.py). None = a screen that cannot ask
+    known: int | None = Field(None, ge=0)     # spoken_words.Words.known: how old the text on that screen is
     working_revision: int | None = Field(None, ge=1)     # the saved note this one replaces, as the page shows it: its corrections are kept (additions.keep). None = there is none
 
 
@@ -1193,14 +1194,14 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     original dictation; no clinical field changes until /sign."""
     all_written(body.transcript)
     e = _own_open_encounter(conn, encounter_id, user, lock=False)   # no lock across the (slow) AI call: see below
-    wrong_chart.before_a_note(conn, e, user, body.transcript, body.chart_ok)
+    wrong_chart.before_a_note(conn, e, user, body.transcript, body.chart_ok, body.known)
     baseline = scribe_input(conn, e)
     said, told = body.transcript, body.told
     if old := physician_drafts._latest_ai(conn, encounter_id):
         wd = physician_drafts._latest_rev(conn, encounter_id)
         if body.working_revision and not provisional:
             from . import additions      # it needs this module
-            if kept := additions.keep(conn, e, user, body.transcript, body.working_revision, baseline, body.chart_ok):
+            if kept := additions.keep(conn, e, user, body.transcript, body.working_revision, baseline, body.chart_ok, body.known):
                 return {"baseline": baseline, "provisional": False, **kept.pop("draft"), "kept": kept}
         said, told = told_mod.again(said, told, old["transcript"], old["content"], wd["content"] if wd and wd["source_draft_version"] == old["version"] else None)
     t0 = time.perf_counter()
@@ -1222,7 +1223,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     # again: the visit may have been signed while the model was working; the version is numbered under the lock.
     now = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone()
     _not_closed(now)
-    wrong_chart.before_a_note(conn, e, user, body.transcript, body.chart_ok, again=True)
+    wrong_chart.before_a_note(conn, e, user, body.transcript, body.chart_ok, body.known, again=True)
     if body.working_revision and (wd := physician_drafts._latest_rev(conn, encounter_id)) and wd["revision"] != body.working_revision:      # corrected in another window meanwhile
         raise physician_drafts._err(409, "revision_conflict", "the note changed since you opened it: no new one was made", current_revision=wd["revision"], working=physician_drafts._public(wd))
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s",

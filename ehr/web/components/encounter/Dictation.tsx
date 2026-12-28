@@ -34,7 +34,7 @@ const TELL: Phase[] = ["loading", "recording", "finalizing", "processing", "fail
 /** The one microphone button. Beside the assistant it stands in the assistant's line (Assistant.tsx), otherwise in the dictation card. */
 export function MicButton({ w, dict, phase, onStop, onStart, secs, first, plain }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; secs?: number; first?: string; plain?: boolean }) {
   const listening = dict.status === "listening", live = listening || dict.status === "loading", words = !!w.transcript.trim(), inLine = secs !== undefined;
-  return <button type="button" className={(listening ? "rec" : w.note || words && !inLine || plain ? "" : "primary") + (inLine ? " micb" : "")} onClick={live ? onStop : onStart} disabled={phase === "processing" || w.sign.status === "submitting"} data-testid="dict-toggle">
+  return <button type="button" className={(listening ? "rec" : w.note || words && !inLine || plain ? "" : "primary") + (inLine ? " micb" : "")} onClick={live ? onStop : onStart} disabled={phase === "processing" || w.sign.status === "submitting" || !live && (!!w.whose.busy || w.whose.unsure)} data-testid="dict-toggle">
     {inLine && !plain && <Svg d={live ? STOP : MIC} />}{live ? "Stop" : first ?? (inLine ? w.note ? "Add more" : words ? "Go on" : "Start" : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation")}{inLine && listening && <span className="secs">{mmss(secs)}</span>}</button>;
 }
 

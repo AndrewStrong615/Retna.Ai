@@ -314,7 +314,7 @@ export default function Visit() {
       const s = note ? await syncNow() : "off", keep = s === "ok" ? rev.current : null, was = note?.draft_version;
       if (s === "conflict" || s === "failed") { setMsg({ text: `No new note was made: ${s === "conflict" ? "a newer version of this note exists, from another window or from your last press." : "your corrections could not be saved."}`, cls: "bad" }); setBusy(""); return; }
       // The final draft: checked again against the full dictation and stored; only this one can be signed.
-      const { kept: mine, ...n } = await api<Note & { kept?: dr.DraftBody }>(`/encounters/${id}/process`, { body: { transcript, ...(keep && { working_revision: keep }) } });
+      const { kept: mine, ...n } = await api<Note & { kept?: dr.DraftBody }>(`/encounters/${id}/process`, { body: { transcript, known: words.known(), ...(keep && { working_revision: keep }) } });
       tm.current.structMs = Math.round(performance.now() - t0);
       const reads = (n as { transcript?: string }).transcript ?? transcript; delete (n as { transcript?: string }).transcript;      // instructions pressed at the visit assistant for the last note (backend/app/told.py)
       if (reads !== transcript) setTranscript((t) => (t.startsWith(transcript) ? reads + t.slice(transcript.length) : carry(t, transcript, reads)));

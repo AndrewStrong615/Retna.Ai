@@ -171,6 +171,7 @@ class Db:
                 (r"SELECT 1 FROM ambient_sessions ", list),                 # no recorded conversations
                 (r"SELECT e\.encounter_id, e\.patient_id, e\.status, e\.chief_complaint, e\.created_at", lambda: v["visits"]),      # wrong_chart.where_to: the physician's others of today
                 (r"SELECT table_name, record_id FROM audit_logs", lambda: v["mine"]),
+                (r"SELECT p.patient_id, p.first_name, p.last_name FROM encounters e", lambda: [{k: v["other"]["encounter"][k] for k in ("patient_id", "first_name", "last_name")}] if self._other(args) else []),
                 (r"SELECT (DISTINCT ON \(\w+\) )?(r\.)?\w+ AS id, ", lambda: [dict(x) for x in v["done_here"].get(re.search(r" FROM (\w+)", q)[1], ())]),      # wrong_chart._entered, by table; no scans and no target pressures in the demo
                 (r"SELECT pgp_sym_decrypt", lambda: [{"w": args[0]}]),
                 (r"SELECT .* FROM chart_joins ", list),                      # one patient, one chart
@@ -545,7 +546,7 @@ CALLS = {
     "whose": (wrong_chart.Said, lambda conn, e, b, u: wrong_chart.whose(e, b, u, conn)),      # dictated into the wrong chart
     "move-words": (wrong_chart.Where, lambda conn, e, b, u: wrong_chart.where_to(e, b, u, conn)),
     "move": (wrong_chart.Move, lambda conn, e, b, u: wrong_chart.move(uuid.UUID(e), b, u, conn)),
-    "moved-away": (wrong_chart.Said, lambda conn, e, b, u: bool(wrong_chart.moved_away(conn, e, b.text))),      # may these words be kept here again?
+    "moved-away": (wrong_chart.Said, lambda conn, e, b, u: bool(wrong_chart.moved_away(conn, e, b.text, b.known))),      # may these words be kept here again?
     "stop-med": (dict, _stop),
     "refill-closed": (dict, _refill_closed),
     "filled": (dict, _filled),

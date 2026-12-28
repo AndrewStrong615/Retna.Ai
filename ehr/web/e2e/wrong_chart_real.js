@@ -123,6 +123,12 @@ async function apiLogin(seeded) {
   await t('chart-stay').click(); await card.waitFor({ state: 'detached' }); await t('ask-box').fill('move this to Zebulon Xanthopoulos'); await t('ask-box').press('Enter'); await t('chart-missing').waitFor(); check((await flat(t('chart-missing'))).includes('Zebulon Xanthopoulos'), 'somebody without an open visit: the page says so'); await t('chart-stay').click();
   for (const words of ['wrong patient', 'I dictated this in the wrong chart']) { await t('ask-box').fill(words); await t('ask-box').press('Enter'); await t('chart-visits').waitFor(); await t('chart-stay').click(); await card.waitFor({ state: 'detached' }); }
   check(await box.inputValue() === OWN, 'asking and staying changes nothing');
+  // 7. a note was made and the box emptied: the page does not promise that the note goes along, one press brings its words back
+  const gina = await visit('Gina', 'Hahn' + tag, '1958-05-05'); await open(gina); await box.fill('Lens OU 2+ nuclear sclerosis. Assessment: cataract both eyes.'); const g = made(); await t('structure').click(); check((await g).status() === 200, 'a note is made');
+  await page.waitForTimeout(500); await box.fill('Pupils round.'); await assistant(page, 'screen'); await t('ask-box').fill('wrong patient'); await t('ask-box').press('Enter'); await t('chart-other-note').waitFor();
+  check((await t('chart-note').count()) === 0 && (await flat(t('chart-other-note'))).includes('so it stays'), 'a note made of other words stays, and the list says so'); await shot('8_other_note');
+  await t('chart-note-words').click(); await t('chart-note').waitFor(); check((await box.inputValue()).startsWith('Lens OU 2+') && (await box.inputValue()).endsWith('Pupils round.'), 'one press: the words of the note stand in the box, in front of the others');
+  await row(nora).click(); await at(nora); check((await kept(nora)).words.includes('Pupils round.') && notes(gina) === 'moved', 'and all of them go together, with the note');
   check(errs.length === 0, `no script errors ${errs.join(' | ')}`);
   await browser.close(); console.log('wrong_chart_real: all passed');
 })().catch((e) => { console.error(e); process.exit(1); });
