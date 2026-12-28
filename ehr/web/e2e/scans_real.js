@@ -114,9 +114,9 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await page.waitForFunction((x) => /trace fluid/.test(document.querySelector(`[data-study="${x}"] textarea`)?.value ?? ''), nL);
   check(await box(page, nR).inputValue() === 'typed before dictating', 'typed words stay when the dictated ones arrive');
   await page.locator('[data-testid=exam] textarea[aria-label*="Macula"][aria-label*="OS"], [data-testid=exam] input[aria-label*="Macula"][aria-label*="OS"]').first().fill('dry, no fluid');
-  await page.waitForFunction((x) => document.querySelector(`[data-study="${x}"] textarea`)?.value === '', nL);
-  await card(page, nL).getByText('The macula finding was changed after dictating').waitFor();   // the box is also empty for a moment while the words load again
-  check(/The macula finding was changed after dictating/.test(await card(page, nL).innerText()), 'the finding was corrected in the note: the old dictated words are no longer filled in');
+  // both at the same moment: while the words load again the box is empty too, and the line is away for a moment
+  await page.waitForFunction((x) => { const c = document.querySelector(`[data-study="${x}"]`); return c?.querySelector('textarea')?.value === '' && /The macula finding was changed after dictating/.test(c.innerText); }, nL);
+  check(true, 'the finding was corrected in the note: the old dictated words are no longer filled in');
   // the technician adds a picture while the physician is reading
   await box(page, nL).fill('Dry, no fluid (typed)');
   await api(`/imaging/${nL}/instances?eye=OS`, { token: tech, raw: picture(301) });

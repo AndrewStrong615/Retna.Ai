@@ -2,7 +2,7 @@
 //  1. words dictated after the note was made: shown as "not in this note yet", signing waits for a decision (make the note again, or leave them out);
 //  2. leaving the page asks first while such words, or an amendment, are not saved;
 //     once, whichever way (a link, J / K, signing out); a yes leaves for good; a session that ended covers the chart without any question;
-//  2b. "make the note again" asks before it replaces corrections, also those saved before the page was opened;
+//  2b. "make the note again" keeps the corrections, also those saved before the page was opened;
 //  2c. the microphone: words still being written down count as unsaved and hold the signature, a stop is a stop, a speech engine that hangs lets go;
 //  3. a visit that is not today's says its day; a correction to an OLDER visit is on the page without a press.
 // Synthetic patient only. Run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1|0 E2E_REBUILD=1 E2E_SCRIPTS=visit_words_real.js bash e2e/real_stack.sh
@@ -127,15 +127,14 @@ async function apiLogin(seeded) {
     await page.waitForFunction(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
     await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await page.waitForTimeout(500);
     let v = drafts();
-    if (isNew) {      // the new screen keeps the correction, so there is nothing to ask; the old one still replaces it, after its warning
-      check(await again() === 0, 'opened again, "make the note again" needs no warning'); await page.locator('text=your note stays as it is').waitFor();
-      check(drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'nothing new was said: the corrected note stays as it is');
-      await box.fill(await box.inputValue() + ' Vitreous clear OU.'); await make.click();
-      for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
-      await signable(); check(drafts() === v + 1 && await assessment.inputValue() === 'cataract OU, my own words' && /clear/.test(psql(`SELECT content->'findings'->>'vitreous_od' FROM physician_drafts WHERE encounter_id = '${E}' ORDER BY revision DESC LIMIT 1`)), 'made again: the correction and the new finding stand in it'); check(await page.locator('text=your note stays as it is').count() === 0, 'and the line about nothing new is gone');
-    } else check(await again() === 1 && drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'opened again, "make the note again" asks before it replaces the correction');
+    // both screens keep the correction, so there is nothing to ask
+    check(await again() === 0, 'opened again, "make the note again" needs no warning'); await page.locator('text=your note stays as it is').waitFor();
+    check(drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'nothing new was said: the corrected note stays as it is');
+    await box.fill(await box.inputValue() + ' Vitreous clear OU.'); await make.click();
+    for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
+    await signable(); check(drafts() === v + 1 && await assessment.inputValue() === 'cataract OU, my own words' && /clear/.test(psql(`SELECT content->'findings'->>'vitreous_od' FROM physician_drafts WHERE encounter_id = '${E}' ORDER BY revision DESC LIMIT 1`)), 'made again: the correction and the new finding stand in it'); check(await page.locator('text=your note stays as it is').count() === 0, 'and the line about nothing new is gone');
     await assessment.fill(before); saved(before);
-    if (isNew) await box.fill('Vitreous clear OU. ' + FIRST + ' Start timolol OS twice daily.');      // an exam finding said behind the plan is asked about
+    await box.fill('Vitreous clear OU. ' + FIRST + ' Start timolol OS twice daily.');      // an exam finding said behind the plan is asked about
     v = drafts(); check(await again() === 0, 'nothing corrected: it does not ask');
     for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
     check(drafts() === v + 1, 'and makes the note'); await signable();
