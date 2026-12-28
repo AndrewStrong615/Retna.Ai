@@ -24,6 +24,7 @@ import { reminder } from "./remind";
 import { isInjection, type Given } from "../encounter/treatments";
 import { askClinic, clinicAsk, type Clinic, type ClinicAsk } from "./clinic";
 import { useKept } from "./useKept";
+import { useAnswers } from "./useAnswers";
 import { useOwnPlans } from "./useOwnPlans";
 import { useListening } from "./useListening";
 import { known, Voice, type Playing } from "./voice";
@@ -102,6 +103,9 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   // the server says so only when the first one is sent: what was promised a moment ago is taken back
   useEffect(() => { if (kept.closed) setAsked((a) => a.map((x) => (x.what === "remind" && x.lines[0]?.startsWith("Reminder: “") ? { ...x, lines: [notKept(x.lines[0].slice(11, x.lines[0].indexOf("”")))] } : x))); }, [kept.closed]);
   const [ready, setReady] = useState<Prepared[]>([]);
+  const answers = useAnswers(w, can && mode !== "off", () => speak(["look"], true)), answer1 = useRef(answers); answer1.current = answers;
+  /** Taken as an answer to the question of the note that is asked, or it asks the next one (useAnswers.ts): what stands over the note goes away. */
+  const answered = (words: string, how: "typed" | "said" | "pressed", began = 0) => { if (!answer1.current.hear(words, how, began)) return false; drop(); setSheet(null); setLeft(null); tell(""); turn.current++; return true; };
   const own = useOwnPlans(w, can && mode !== "off"), owned = useRef(own); owned.current = own;
   /** "My dry eye plan", "save this plan as ...": opens the card of the doctor's own plans (ownPlans.ts). Gives back what else was said, or null: nothing of the kind. */
   const ownPlans = (text: string, how: { before?: string; live?: boolean } = {}): string | null => {
@@ -213,6 +217,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     const { can, mode, w } = now.current;
     if (!can || mode === "off" || !w.enc) return text;
     pressed.current = false;
+    if (waits && answered(text, "said", began)) return "";
     const others = ownPlans(text, { before: w.transcript }); if (others !== null) { if (!others) return ""; text = others; }
     const l = last.current, soon = !!l && began - at.current < 8000, before = told.current; told.current = null;
     let lead = "", qs = asksIn(text); if (!qs.length && soon && !l!.back && (sided.current || l!.what === "free")) { const o = other(text); if (o) qs = [o]; } const same = before ? qs.find((q) => q.what === before.q.what && q.eye === before.q.eye) : undefined;       // answered already, while the passage was being heard again
@@ -249,6 +254,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     if (left.q) { const x = row(left.q, false, w.transcript); setAsked((a) => [...a, { ...x, back: !clean || x.back }]); }
   };
   const row = (q: Found, fresh: boolean, before: string): Asked => {
+    if (q.what !== "remind") answer1.current.drop();      // something else was asked: the next words are no answer to the note's question any more
     const id = ++ids.current, was = last.current; if (q.what !== "remind") seq.current++;
     if (q.what !== "remind") setAsked((a) => a.map((x) => (x.lines.at(-1) === LOOKING ? { ...x, lines: [...x.lines.slice(0, -1), "Not opened: another question came."] } : x)));
     // the newest question counts: "Is there an APD in the right eye?", "And the left eye?"
@@ -284,6 +290,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const typing = useRef(false), ownOnly = useRef(false);      // while a typed question is answered; "Search this patient's record instead"
   // again: the button "Try again" looks the answer up, it goes nowhere
   const type = (words: string, own = false, again = false) => {
+    if (!own && !again && answered(words, "typed")) return;
     const go = () => { typing.current = !again; ownOnly.current = own; try { typed(words); } finally { typing.current = ownOnly.current = false; } };
     if (own || again || !fixed(words, go)) go();
   };
@@ -314,6 +321,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const tell = (s: string) => setNote((n) => (muted.current ? n : s));      // "the microphone hears the voice" stays for the visit
   /** Asked by press (press.ts). Gives back what belongs into the dictated text: sentences said behind the question. */
   const byVoice = (text: string, live: boolean, part: boolean): string => {
+    if (!part && answered(text, "pressed")) { setSaid(text.trim()); return ""; }
     // while dictating, a correction is written down like every other sentence, and its row comes from there (useCorrections.ts)
     if (!live && !part && now.current.mode !== "off" && !/[\ue000-\uf8ff]/.test(text) && fixed(text, () => { const rest = spokenAlone(text, live, part); if (rest) now.current.w.onCommit(rest); })) { setSaid(text); return ""; }
     return spokenAlone(text, live, part);
@@ -396,5 +404,5 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   useEffect(() => askBeforeLeaving(() => { if (undone.current.length) return `Not ${undone.current.every((d) => d.next) ? "kept for the next visit" : "added to the note"} yet: ${undone.current.map((d) => d.say).join(" ")} Leave this visit all the same?`; const r = kept.now().reminders.filter((x) => !x.saved).map((x) => x.text); return r.length ? `You asked to be reminded, and that is ${kept.now().closed || !now.current.w.open ? "not kept, because this visit is closed" : "not saved yet"}: ${r.join("; ")}. Leave this visit all the same?` : ""; }) as () => void, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // turned on: as it was the last time here; the first time silent, because the patient would hear it (invented patients: aloud)
   const first = (): Mode => { try { return localStorage.getItem(key() + "sound") === "screen" ? "screen" : localStorage.getItem(key() + "sound") === "aloud" || DEMO ? "aloud" : "screen"; } catch { return "screen"; } };
-  return { can, mode, setMode, first, typed: !!w.transcript.trim(), asked, said, press, type, facing, shield, waiting: !!facing && ((!!left && left !== facing.left) || asked.some((x) => x.id > facing.upto && x.what !== "patient")), blank: !!facing && (!can || !!unsure(w.enc)), face: () => face(sheet), unface, draw: (m: Measure) => setSheet((s) => s && { ...s, show: m === "va" ? "visions" : "pressures" }), left: left?.why === "unknown" && w.fixes.rows.some((r) => !r.typed && left.words.includes(r.say.replace(/[.!\s]+$/, ""))) ? null : left, answerLeft, own, prepared, fixing: w.fixes.rows.filter((r) => r.typed).length, accept, putAway: away, note, sheet, close, putBack, assist, facts, dismiss, current, reminders: kept.reminders, reminded: kept.done, closed: kept.closed, noted: w.note?.findings ?? null, reviewed: w.review, years: (w.enc?.context?.trend ?? []).length > 1, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
+  return { answers, can, mode, setMode, first, typed: !!w.transcript.trim(), asked, said, press, type, facing, shield, waiting: !!facing && ((!!left && left !== facing.left) || asked.some((x) => x.id > facing.upto && x.what !== "patient")), blank: !!facing && (!can || !!unsure(w.enc)), face: () => face(sheet), unface, draw: (m: Measure) => setSheet((s) => s && { ...s, show: m === "va" ? "visions" : "pressures" }), left: left?.why === "unknown" && w.fixes.rows.some((r) => !r.typed && left.words.includes(r.say.replace(/[.!\s]+$/, ""))) ? null : left, answerLeft, own, prepared, fixing: w.fixes.rows.filter((r) => r.typed).length, accept, putAway: away, note, sheet, close, putBack, assist, facts, dismiss, current, reminders: kept.reminders, reminded: kept.done, closed: kept.closed, noted: w.note?.findings ?? null, reviewed: w.review, years: (w.enc?.context?.trend ?? []).length > 1, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
 }
