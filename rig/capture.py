@@ -234,6 +234,11 @@ class Camera:
             raise RuntimeError("camera opened without a lores stream (Camera(size, lores=AIM_LORES))")
         return yuv420_to_rgb(self.cam.capture_array("lores"), *self.lores)
 
+    def preview_pair(self):
+        """The newest small frame for rig/focus_live.py: (brightness at full lores size, RGB at half that size)."""
+        from focus_live import split_yuv
+        return split_yuv(self.cam.capture_array("lores"), *self.lores)
+
     def metadata(self):
         return self.cam.capture_metadata()
 

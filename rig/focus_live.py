@@ -1,0 +1,795 @@
+"""
+Live focus helper: move the hand lens (20 D or 30 D) by hand and the Pi tells you, as you move it, when the picture is
+in focus and as good as it gets. MODEL EYE AND PRINTS ONLY: never point the light at a person's or an animal's eye.
+
+    python3 rig/focus_live.py                     on the Pi, then open  http://<the Pi's name>:8090/  on a laptop or phone
+    python3 rig/focus_live.py --fake              pretend camera and lens (any computer; to see what it looks like)
+    python3 rig/focus_live.py check               tests the logic without a camera (also in selftest.py)
+
+The page shows the live picture, ONE instruction in big letters ("Getting sharper: keep going", "Too far: go back",
+"IN FOCUS: hold still"), a focus bar, and beeps that get faster as you get closer (switch Sound on), so you can watch
+the lens instead of the screen. The same instruction is printed in the terminal.
+
+How it knows the picture is in focus
+    The camera's own focus is held FIXED while you move the lens (--camera-cm: the distance it looks at, default 11 cm),
+    so the picture gets sharp only when the lens puts its floating image exactly there. If the camera kept refocusing,
+    it would hide what your hand is doing.
+    Sharpness = how strong the fine edges are inside the lit circle (variance of the Laplacian, as rig/capture.py),
+    divided by the circle's brightness squared, so a brighter picture does not count as a sharper one.
+    A photo with many vessels scores higher than a plain one, so there is no fixed "sharp enough". Instead it remembers
+    the sharpest and the blurriest it has seen; the focus bar runs from one to the other. It says "in focus" only AFTER you have gone through the best point and out the other side:
+    before that nobody can know whether it still gets sharper. So: sweep slowly through, then come back.
+
+What "best photo" means here (all must hold for half a second; the limits are educated guesses until real photos exist):
+    focus   the top 10% of the focus bar                glare   almost nothing burnt-out white
+    centre  the circle near the middle, not cut off     size    at least 90% of the biggest circle seen while sharp
+    shape   round (a bitten-off circle = the light or the lens is off to one side)      still   the circle is not moving
+It judges the picture, not the eye: it says nothing about disease.
+
+Buttons: Take photo (full-size PNG, `--out`), "Take it for me" (one photo by itself when everything is right: your hands
+stay on the lens), Fine-tune camera (hold the lens still: the camera's own focus searches a little to each side), Start
+over (new print), Light on/off. The first photo also measures and locks exposure and colour, and writes rig_settings.json
+for rig/capture.py and rig/crop.py.
+
+Light: the white LED at 5% while aiming, full only for a photo, always through rig/light_safety.py. Aiming light is
+logged as bench calibration on the model eye (as `capture.py focus`): not counted against a print's budget, renewed in
+periods under the watchdog's 60 s, and switched off after --idle-min (5) minutes without a button press. Photos DO count
+against the budget of the print named with --name (~7 in 24 h).
+
+Distances to start from (thin-lens arithmetic, not measured on the rig):
+                    model eye to lens     lens to camera     print width
+    20 D lens       about 73 mm           about 160 mm       18-19 mm
+    30 D lens       about 45 mm           about 145 mm       21 mm
+The page has no password: use it on your home network only.
+"""
+
+import argparse
+import http.server
+import io
+import json
+import math
+import os
+import queue
+import sys
+import threading
+import time
+from collections import deque
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import capture                                                              # noqa: E402
+import light_safety                                                         # noqa: E402
+from crop import erode, fill_rows, largest_component, otsu_threshold       # noqa: E402
+
+LIVE = (1280, 720)              # the measured stream: twice aim.py's, because fine detail is what focus is about
+FIND_W = 160                    # the circle is found on a small copy
+RENEW_S = 45.0                  # aiming light renewed this often (light_safety cuts it at 60 s)
+# focus: 0 = the blurriest seen on this print, 1 = the sharpest (the blurriest is not 0 sharpness: sensor grain is
+# "detail" too, and with dim light it can be most of the number).
+LIMITS = {"focus": 0.90,        # in focus from here on
+          "past": 0.70,         # the best point counts as "gone through" once focus fell below this
+          "range": 1.35,        # sharpest / blurriest must differ this much before focus means anything
+          "again": 1.5,         # this much sharper than the old best: that was a false one, sweep through again
+          "offset": 0.15,       # circle centre from the picture's centre, as a share of the picture's height
+          "radius": 0.12,       # smallest circle worth judging, same unit
+          "size": 0.90,         # share of the biggest circle seen while sharp
+          "round": 0.85,        # radius from the area / half of the widest extent
+          "glare": 0.005,       # share of the circle that is burnt-out white
+          "steady": 0.012,      # movement over 0.4 s, share of the picture's height
+          "hold_s": 0.5}        # everything right for this long -> IN FOCUS
+WORDS = {"off": ("Light is off", "Press Light on"),
+         "search": ("No picture yet", "Is the print in place? Move the lens slowly until a bright circle appears"),
+         "room": ("Too much room light", "Dim the room, so that only the circle is bright"),
+         "small": ("Circle too small", "Move the lens slowly toward or away from the model eye"),
+         "centre": ("Centre the circle", "Move the lens so the circle goes the way the arrow points"),
+         "shape": ("Circle is cut off", "Line up the model eye, the lens and the camera"),
+         "glare": ("Glare", "Tilt the lens a little until the white spot moves away"),
+         "start": ("Find the sharpest point", "Move the lens slowly toward or away from the camera"),
+         "better": ("Getting sharper", "Keep going the same way"),
+         "worse": ("Getting blurry", "Go back the other way"),
+         "back": ("Close", "Move slowly back to the sharpest point"),
+         "size": ("Sharp, but the circle can be bigger", "Move the model eye a little nearer to or further from the lens"),
+         "still": ("In focus", "Now hold still"),
+         "good": ("IN FOCUS: hold still", "Best picture so far. Take the photo"),
+         "busy": ("Hold the lens still", "The camera is working")}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Measuring one frame
+# ---------------------------------------------------------------------------------------------------------
+
+def split_yuv(a, w, h):
+    """
+    One YUV420 frame (see capture.yuv420_to_rgb for the layout) -> (Y at full size, RGB at half size).
+    Focus needs only the brightness plane Y. For the screen, U and V are already stored at half size, so averaging Y
+    down to half size gives a colour picture without enlarging anything.
+    """
+    a = np.asarray(a)
+    stride = a.shape[1]
+    y = a[:h, :w]
+    chroma = a[h:h + h // 2].reshape(-1)
+    n = (h // 2) * (stride // 2)
+    u = chroma[:n].reshape(h // 2, stride // 2)[:, :w // 2].astype(np.float32) - 128
+    v = chroma[n:2 * n].reshape(h // 2, stride // 2)[:, :w // 2].astype(np.float32) - 128
+    s = y.astype(np.uint16)
+    y2 = ((s[::2, ::2] + s[1::2, ::2] + s[::2, 1::2] + s[1::2, 1::2]) / 4).astype(np.float32)
+    rgb = np.stack([y2 + 1.402 * v, y2 - 0.344136 * u - 0.714136 * v, y2 + 1.772 * u], -1)
+    return y, np.clip(rgb + 0.5, 0, 255).astype(np.uint8)
+
+
+def smooth(a):
+    """
+    Gaussian-like smoothing: the weights 1 4 6 4 1 along rows and columns, twice (about 1.4 pixels wide). In decimals,
+    not whole grey levels as Pillow does it: in a dark picture that rounding alone looks like fine detail.
+    """
+    g = np.asarray(a, dtype=np.float32)
+    for _ in range(2):
+        g = (g[:-4] + g[4:] + 4 * (g[1:-3] + g[3:-1]) + 6 * g[2:-2]) / 16
+        g = (g[:, :-4] + g[:, 4:] + 4 * (g[:, 1:-3] + g[:, 3:-1]) + 6 * g[:, 2:-2]) / 16
+    return g
+
+
+def measure(y):
+    """
+    Where the lit circle is and how good it looks. Distances are shares of the picture's height.
+    Returns {"found", "room", "dx", "dy" (from the picture's centre), "r", "round", "cut", "glare", "level", "sharp"}.
+    """
+    H, W = y.shape
+    out = {"found": False, "room": False, "dx": 0.0, "dy": 0.0, "r": 0.0, "round": 0.0, "cut": False, "glare": 0.0,
+           "level": 0.0, "sharp": 0.0}
+    k = W / FIND_W
+    small = np.asarray(Image.fromarray(y).resize((FIND_W, round(H / k)), Image.Resampling.BOX))
+    if small.max() <= 20:
+        return out
+    bright = small > max(20, otsu_threshold(small))
+    core = largest_component(erode(bright, 1))                  # thin lens-rim arcs and small glints fall away
+    if core is None:
+        return out
+    grown = ~erode(np.pad(~core, 2, constant_values=True), 1)[2:-2, 2:-2]
+    disc = fill_rows(grown & bright)                            # dark vessels inside still count as circle
+    ys, xs = np.nonzero(disc)
+    if len(xs) < 40:
+        return out
+    h, w = small.shape
+    # A lit room: the "circle" fills most of the picture, or the dark part is not dark.
+    if len(xs) > 0.6 * w * h or np.median(small[~disc]) > 0.5 * np.median(small[disc]):
+        out["room"] = True
+        return out
+    r = math.sqrt(len(xs) / math.pi)
+    cx, cy = xs.mean() + 0.5, ys.mean() + 0.5
+    half = max(xs.max() - xs.min() + 1, ys.max() - ys.min() + 1) / 2
+    out.update(found=True, dx=float((cx - w / 2) / h), dy=float((cy - h / 2) / h), r=float(r / h),
+               round=float(min(1.0, r / half)),
+               cut=bool(xs.min() == 0 or ys.min() == 0 or xs.max() == w - 1 or ys.max() == h - 1))
+    # Fine detail: the middle 70% of the circle at full size. Smoothed a little first: the aiming light is dim, and
+    # sensor grain (one-pixel detail) would otherwise drown the vessels' edges (several pixels wide).
+    X, Y, R = cx * k, cy * k, r * k
+    q = int(0.7 * R)
+    x0, x1, y0, y1 = max(0, int(X) - q), min(W, int(X) + q), max(0, int(Y) - q), min(H, int(Y) + q)
+    part = y[y0:y1, x0:x1]
+    if min(part.shape) < 24:
+        out["found"] = False
+        return out
+    g = smooth(part)
+    lap = 4 * g[1:-1, 1:-1] - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
+    yy, xx = np.ogrid[y0 + 5:y1 - 5, x0 + 5:x1 - 5]             # smooth() and the Laplacian lose 4 + 1 pixels a side
+    inside = (xx - X) ** 2 + (yy - Y) ** 2 <= q * q
+    level = float(g.mean())
+    out["level"] = float(np.percentile(part[::4, ::4], 90))
+    out["glare"] = float((part >= 250).mean())
+    out["sharp"] = float(lap[inside].var() / max(level, 1.0) ** 2 * 1e4)
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The coach: a stream of measures -> one instruction
+# ---------------------------------------------------------------------------------------------------------
+
+class Coach:
+    """update(m, now) -> {"cue", "word", "sub", "focus" 0..1 or None, "score" 0..100, "good", "arrow"}."""
+
+    def __init__(self, limits=None):
+        self.lim = dict(LIMITS, **(limits or {}))
+        self.reset()
+
+    def reset(self):
+        """A new print: forget the best."""
+        self.peak, self.low = 0.0, None # sharpest and blurriest seen
+        self.passed = False             # gone through the peak and out the other side
+        self.best_r = 0.0               # biggest circle seen while sharp
+        self.track = deque()            # (time, sharpness, dx, dy, r)
+        self.good_since = self.lost_since = None
+
+    def _trend(self, now):
+        """How sharpness changed over the last ~0.7 s: +1 rising, -1 falling, 0 neither."""
+        new = [p[1] for p in self.track if now - p[0] <= 0.25]
+        old = [p[1] for p in self.track if 0.45 <= now - p[0] <= 0.8]
+        if not new or not old:
+            return 0
+        k = np.median(new) / max(np.median(old), 1e-9)
+        return 1 if k > 1.06 else -1 if k < 0.94 else 0
+
+    def _moving(self, now):
+        pts = [p for p in self.track if now - p[0] <= 0.4]
+        if len(pts) < 3:
+            return True
+        return max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in (2, 3, 4)) > self.lim["steady"]
+
+    def update(self, m, now):
+        lim = self.lim
+        if not m["found"]:
+            self.track.clear()
+            self.good_since = None
+            self.lost_since = now if self.lost_since is None else self.lost_since
+            if now - self.lost_since > 3.0:            # the print was taken out: the next one starts fresh
+                since = self.lost_since
+                self.reset()
+                self.lost_since = since
+            return self._say("room" if m["room"] else "search", m)
+        self.lost_since = None
+        self.track.append((now, m["sharp"], m["dx"], m["dy"], m["r"]))
+        while now - self.track[0][0] > 1.0:
+            self.track.popleft()
+        s = float(np.median([p[1] for p in list(self.track)[-3:]]))          # one odd frame cannot set the best
+        # Only a clean circle sets the best: a reflection's hard edge looks "sharp", and so does a cut-off edge.
+        clean = m["glare"] <= lim["glare"] and m["r"] >= lim["radius"] and len(self.track) >= 3
+        if clean:
+            # A quick first sweep misses the very top, so coming back a little sharper than "the best" is normal and
+            # does not mean starting over; only a MUCH sharper place does.
+            if s > lim["again"] * self.peak:
+                self.passed = False
+            self.peak = max(self.peak * 0.9995, s)     # fades slowly, so an unreachable best does not stay for ever
+            self.low = s if self.low is None else min(self.low, s)
+        focus = None
+        if self.low is not None and self.peak > lim["range"] * self.low:
+            focus = min(1.0, max(0.0, (s - self.low) / (self.peak - self.low)))
+            if clean and focus < lim["past"]:
+                self.passed = True
+        sharp = focus is not None and self.passed and focus >= lim["focus"]
+        if sharp and clean:
+            self.best_r = max(self.best_r * 0.9995, m["r"])
+        offset = math.hypot(m["dx"], m["dy"])
+        size = m["r"] / self.best_r if self.best_r else 1.0
+        trend = self._trend(now)
+        if m["r"] < lim["radius"]:
+            cue = "small"
+        elif offset > lim["offset"]:
+            cue = "centre"
+        elif m["cut"] or m["round"] < lim["round"]:
+            cue = "shape"
+        elif m["glare"] > lim["glare"]:
+            cue = "glare"
+        elif not sharp or trend > 0:                   # still rising: do not stop here
+            cue = "better" if trend > 0 else "worse" if trend < 0 else "back" if self.passed else "start"
+        elif size < lim["size"]:
+            cue = "size"
+        elif self._moving(now):
+            cue = "still"
+        else:
+            cue = "good"
+        if cue == "good":
+            self.good_since = now if self.good_since is None else self.good_since
+            if now - self.good_since < lim["hold_s"]:
+                cue = "still"
+        else:
+            self.good_since = None
+        return self._say(cue, m, focus, size, offset)
+
+    def _say(self, cue, m, focus=None, size=0.0, offset=1.0):
+        # One number for the beeps and the bar: focus counts most. Below 100 until the best point has been passed.
+        score = 0.0
+        if focus is not None:
+            score = 100 * (0.7 * (focus if self.passed else min(focus, 0.6)) + 0.1 * min(1.0, size)
+                           + 0.1 * max(0.0, 1 - max(0.0, offset - self.lim["offset"]) / 0.3)
+                           + 0.1 * (m["glare"] <= self.lim["glare"]))
+        word, sub = WORDS[cue]
+        return {"cue": cue, "word": word, "sub": sub, "focus": focus, "passed": self.passed,
+                "score": round(100.0 if cue == "good" else min(99.0, score)), "good": cue == "good",
+                "arrow": [-m["dx"], -m["dy"]] if cue == "centre" else None}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The session: camera + light + coach + the buttons
+# ---------------------------------------------------------------------------------------------------------
+
+class Session:
+    """
+    Everything that touches the camera or the light happens in step(), on ONE thread. The web page only puts button
+    presses into a queue and reads the newest picture and state.
+    """
+
+    def __init__(self, cam, lights, out, name="print", camera_cm=11.0, idle_min=5.0, level=capture.AIM_LIGHT,
+                 clock=time.monotonic):
+        self.cam, self.lights, self.out, self.name = cam, lights, out, name
+        self.level, self.idle_s, self.clock = level, 60 * idle_min, clock
+        self.settings = os.path.join(out, "rig_settings.json")
+        self.coach, self.keys, self.lock = Coach(), queue.Queue(), threading.Lock()
+        self.auto, self.auto_done, self.note = False, False, ""
+        self.lit_at, self.pressed_at = None, clock()
+        self.locked = False                        # exposure and colour measured for the photos
+        self.ev, self.n, self.last_photo = 0.0, 0, None
+        self.jpeg, self.state = b"", dict(cue="search", word="Starting", sub="", focus=None, score=0, good=False)
+        rng = cam.lens_range()
+        self.lens = 100.0 / camera_cm              # dioptres = 1 / metres
+        if rng is not None:
+            self.lens = min(max(self.lens, rng[0]), rng[1])
+        else:
+            self.note = "This camera cannot change its focus: move the lens or the camera instead"
+        os.makedirs(out, exist_ok=True)
+        self._aim()
+
+    # ---- light and camera -----------------------------------------------------------------------------------
+    def _aim(self):
+        """Dim light on, automatic exposure on, camera focus held."""
+        self.lights.set_subject("model eye (calibration)", budgeted=False)
+        self.cam.set({"AfMode": "manual", "LensPosition": self.lens, "AeEnable": True, "AwbEnable": True,
+                      "ExposureValue": self.ev, "FrameDurationLimits": capture.AIM_FRAME_LIMITS_US}, settle=False)
+        self.lit_at = self.clock() if self.lights.dim(self.level) else None
+
+    def _dark(self, why=""):
+        self.lights.only(None)
+        self.lit_at, self.note = None, why or self.note
+
+    def _expose(self, m):
+        """Automatic exposure averages the whole picture, which is mostly black, so it tends to burn out the circle:
+        nudge its target (ExposureValue, in stops) until the circle itself is well lit."""
+        if self.n % 10 or not m["found"]:
+            return
+        ev = self.ev - 0.5 if m["level"] > 225 else self.ev + 0.5 if m["level"] < 80 else self.ev
+        ev = min(2.0, max(-4.0, ev))
+        if ev != self.ev:
+            self.ev = ev
+            self.cam.set({"ExposureValue": ev}, settle=False)
+
+    # ---- the buttons ----------------------------------------------------------------------------------------
+    def press(self, key):
+        self.keys.put(key)
+
+    def _busy(self, what):
+        with self.lock:
+            word, sub = WORDS["busy"]
+            self.state = dict(self.state, cue="busy", word=word, sub=what, good=False, arrow=None)
+
+    def _do(self, key):
+        self.pressed_at = self.clock()
+        if key == "light":
+            self._dark() if self.lit_at is not None else self._aim()
+        elif key == "reset":
+            self.coach.reset()
+            self.auto_done, self.note = False, "Started over"
+        elif key == "auto":
+            self.auto, self.auto_done = not self.auto, False
+        elif key == "photo":
+            self.photo()
+        elif key == "tune":
+            self.tune()
+
+    def photo(self):
+        """Lock the settings (first time: measured under the photo's own light), then one full-size photo."""
+        self._busy("Taking the photo")
+        try:
+            self.cam.set({"FrameDurationLimits": capture.STILL_FRAME_LIMITS_US}, settle=False)
+            s = capture.load_settings(self.settings) if self.locked else {}
+            s.update(lens_position=self.lens, focus_light="white")
+            capture.save_settings(self.settings, s)
+            if not self.locked:
+                capture.do_settings(self.cam, self.lights, self.settings)
+                self.locked = True
+            i = 1
+            while os.path.exists(os.path.join(self.out, f"{self.name}_{i:02d}.png")):
+                i += 1
+            path = capture.do_shoot(self.cam, self.lights, self.settings, self.out, f"{self.name}_{i:02d}",
+                                    subject=self.name)[0]
+            with Image.open(path) as img:
+                buf = io.BytesIO()
+                img.convert("RGB").resize((1152, round(1152 * img.height / img.width))).save(buf, "JPEG", quality=88)
+            self.last_photo, self.note = buf.getvalue(), f"Saved {path}"
+        except light_safety.LightRefused as e:
+            self.note = f"No photo. LIGHT SAFETY: {e}"
+        finally:
+            self._aim()
+
+    def tune(self):
+        """The camera's own focus searches 0.6 dioptres to each side and keeps the sharpest (the lens stays still)."""
+        rng = self.cam.lens_range()
+        if self.lit_at is None or rng is None:
+            self.note = "Fine-tune needs the light on and a camera that can focus"
+            return
+        self._busy("Fine-tuning the camera's focus: about 5 seconds")
+        self._aim()                                     # a fresh light period: the search must not be cut half-way
+        old, best = self.lens, []
+        try:
+            for k in range(-4, 5):
+                p = round(old + 0.15 * k, 3)
+                if not rng[0] <= p <= rng[1]:
+                    continue
+                self.cam.set({"AfMode": "manual", "LensPosition": p})             # waits until it is in effect
+                m = measure(self.cam.preview_pair()[0])
+                if m["found"] and m["glare"] <= LIMITS["glare"]:
+                    best.append((m["sharp"], p))
+        finally:
+            self.lens = max(best)[1] if best else old
+            self.locked = False                         # the photo's settings belong to one focus position
+            self._aim()
+        self.coach.reset()                              # sharpness has a new best now: sweep once more
+        self.note = f"Camera now looks at {100 / self.lens:.1f} cm. Sweep the lens through once more" if best else \
+            "Fine-tune found no clean circle: camera focus unchanged"
+
+    # ---- one frame ------------------------------------------------------------------------------------------
+    def step(self):
+        while not self.keys.empty():
+            self._do(self.keys.get())
+        now = self.clock()
+        if self.lit_at is not None and now - self.pressed_at > self.idle_s:
+            self._dark(f"Light switched off after {self.idle_s / 60:.0f} minutes without a button press")
+        if self.lit_at is None:
+            with self.lock:
+                word, sub = WORDS["off"]
+                self.state = dict(self.state, cue="off", word=word, sub=sub, focus=None, score=0, good=False, arrow=None,
+                                  auto=self.auto, light=False, note=self.note)
+            time.sleep(0.1)
+            return self.state
+        if now - self.lit_at > RENEW_S:                 # below the watchdog's 60 s: a hung program still goes dark
+            self.lit_at = now if self.lights.dim(self.level) else None
+        y, rgb = self.cam.preview_pair()
+        m = measure(y)
+        self.n += 1
+        self._expose(m)
+        s = self.coach.update(m, self.clock())
+        if self.auto and not s["good"] and s["cue"] in ("search", "room"):
+            self.auto_done = False                      # the print was taken out: ready for the next one
+        buf = io.BytesIO()
+        Image.fromarray(rgb).save(buf, "JPEG", quality=75)
+        s.update(auto=self.auto, light=True, note=self.note, n=self.n, photo=self.last_photo is not None,
+                 circle=[0.5 * W_H + m["dx"], 0.5 + m["dy"], m["r"]] if m["found"] else None)
+        with self.lock:
+            self.jpeg, self.state = buf.getvalue(), s
+        if self.auto and s["good"] and not self.auto_done:
+            self.auto_done = True
+            self.photo()
+        return s
+
+
+W_H = LIVE[0] / LIVE[1]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The page
+# ---------------------------------------------------------------------------------------------------------
+
+PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Live focus</title><style>
+*{box-sizing:border-box}body{margin:0;background:#0e1114;color:#eef1f4;font:17px/1.4 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:12px}#say{border-radius:10px;padding:12px 18px;background:#262c33}
+#say.good{background:#0f7a43}#say.warn{background:#7a4a0f}#word{font-size:clamp(26px,5vw,44px);font-weight:700;line-height:1.15}
+#view{position:relative;margin:10px 0;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9}
+#view img,#view svg{position:absolute;inset:0;width:100%;height:100%}
+#bar{height:22px;border-radius:6px;background:#262c33;overflow:hidden}#fill{height:100%;width:0;background:#5aa9e6}
+.good~#row #fill{background:#22b566}#row{display:flex;gap:12px;align-items:center}#row #bar{flex:1}
+#buttons{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button{font:inherit;padding:11px 15px;border:0;border-radius:8px;background:#39424c;color:inherit;cursor:pointer}
+button.main{background:#1f6fb2}button[aria-pressed=true]{background:#0f7a43}button:focus-visible{outline:3px solid #9cd0ff}
+#note{color:#b6c0ca;min-height:1.4em;overflow-wrap:anywhere}#shot{max-width:100%;border-radius:10px;margin-top:10px}
+</style><main><div id=say role=status><div id=word>Connecting</div><div id=sub></div></div>
+<div id=view><img id=pic alt="Live camera picture"><svg id=svg viewBox="0 0 1.7778 1" aria-hidden=true>
+<circle cx=.8889 cy=.5 r=.03 fill=none stroke=#fff stroke-width=.004 opacity=.6 />
+<circle id=c fill=none stroke=#fff stroke-width=.006 /><line id=a stroke=#ffb347 stroke-width=.02 stroke-linecap=round marker-end="url(#h)" />
+<defs><marker id=h viewBox="0 0 10 10" refX=6 refY=5 markerWidth=4 markerHeight=4 orient=auto><path d="M0 0 10 5 0 10z" fill=#ffb347 /></marker></defs></svg></div>
+<div id=row><b>Focus</b><div id=bar><div id=fill></div></div><span id=num></span></div>
+<div id=buttons><button class=main data-k=photo>Take photo</button><button id=auto data-k=auto aria-pressed=false>Take it for me</button>
+<button id=sound aria-pressed=false>Sound</button><button data-k=tune>Fine-tune camera</button><button data-k=reset>Start over</button>
+<button id=light data-k=light>Light on/off</button></div><div id=note></div><img id=shot hidden alt="Last photo"></main><script>
+const $=i=>document.getElementById(i);let S={},ac=null,lastNote='',seen=-1,beepAt=0;
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>fetch('do/'+b.dataset.k,{method:'POST',headers:{'X-Rig':'1'}}));
+$('sound').onclick=()=>{ac=ac?(ac.close(),null):new AudioContext();$('sound').setAttribute('aria-pressed',!!ac)};
+function beep(f,d){const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.value=.12;o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+setInterval(()=>{if(!ac||!S.light||!S.focus||S.cue=='busy')return;const n=performance.now();
+ if(n<beepAt)return;if(S.good){beep(1320,.22);beepAt=n+260}else{const p=S.score/100;beep(330+500*p*p,.05);beepAt=n+900-760*p}},30);
+async function tick(){try{S=await(await fetch('state',{cache:'no-store'})).json();
+ $('word').textContent=S.word;$('sub').textContent=S.sub;
+ $('say').className=S.good?'good':['glare','shape','room','off'].includes(S.cue)?'warn':'';
+ const f=S.focus==null||!S.passed?0:Math.round(100*S.focus);$('fill').style.width=f+'%';$('fill').style.background=S.good?'#22b566':'';
+ $('num').textContent=S.passed&&S.focus!=null?f+'%':'sweep through once';
+ const c=S.circle,C=$('c'),A=$('a');C.style.display=c?'':'none';A.style.display=S.arrow&&c?'':'none';
+ if(c){C.setAttribute('cx',c[0]);C.setAttribute('cy',c[1]);C.setAttribute('r',c[2]);C.setAttribute('stroke',S.good?'#22e07a':'#fff');
+  if(S.arrow){const L=Math.hypot(...S.arrow)||1,k=Math.min(L,.25)/L;A.setAttribute('x1',c[0]);A.setAttribute('y1',c[1]);A.setAttribute('x2',c[0]+S.arrow[0]*k);A.setAttribute('y2',c[1]+S.arrow[1]*k)}}
+ $('auto').setAttribute('aria-pressed',!!S.auto);$('light').textContent=S.light?'Light off':'Light on';
+ if(S.note!=lastNote){lastNote=S.note;$('note').textContent=S.note;if(S.photo){$('shot').src='photo.jpg?'+Date.now();$('shot').hidden=false}}
+ if(S.n!=seen&&S.light){seen=S.n;const im=new Image();im.onload=()=>{$('pic').src=im.src};im.src='frame.jpg?'+S.n}
+}catch(e){S={};$('word').textContent='Lost the Pi';$('sub').textContent='Is the program still running?';$('say').className='warn'}
+setTimeout(tick,70)}tick()</script>"""
+
+
+def serve(session, port, host=""):
+    """The page's little web server (Python's own), on its own thread. Returns the server."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _send(self, body, kind, code=200):
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                                            # the browser went away
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            with session.lock:
+                jpeg, state, photo = session.jpeg, json.dumps(session.state), session.last_photo
+            if path == "/":
+                self._send(PAGE.encode(), "text/html; charset=utf-8")
+            elif path == "/state":
+                self._send(state.encode(), "application/json")
+            elif path == "/frame.jpg" and jpeg:
+                self._send(jpeg, "image/jpeg")
+            elif path == "/photo.jpg" and photo:
+                self._send(photo, "image/jpeg")
+            else:
+                self._send(b"not found", "text/plain", 404)
+
+        def do_POST(self):
+            key = self.path[len("/do/"):] if self.path.startswith("/do/") else ""
+            # The extra header keeps other websites open in the same browser from pressing these buttons.
+            if self.headers.get("X-Rig") != "1" or key not in ("photo", "auto", "tune", "reset", "light"):
+                self._send(b"no", "text/plain", 403)
+                return
+            session.press(key)
+            self._send(b"ok", "text/plain")
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer((host, port), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A pretend camera with a pretend hand
+# ---------------------------------------------------------------------------------------------------------
+
+class PretendRig:
+    """
+    A cartoon retina in a dark frame. `z` = how far the lens is from the sharp place (mm; blur grows with |z|), `x` =
+    sideways shift (share of the height). hand(seconds) -> (z, x) moves them for `--fake`: slowly through focus and back.
+    """
+
+    def __init__(self, hand=None, noise=2.0, best=100 / 11.0):
+        from aetheris import engines
+        self.disc = np.asarray(engines.demo_photo("refer", size=360).convert("RGB"), dtype=np.float32)
+        self.hand, self.noise, self.best = hand, noise, best
+        self.z, self.x, self.gain, self.glare, self.room = 0.0, 0.0, 1.0, False, False
+        self.print_in, self.lens, self.t0 = True, best, time.monotonic()
+        self.rng = np.random.default_rng(0)
+        self.last = {}
+
+    def set(self, controls, settle=True):
+        self.lens = controls.get("LensPosition", self.lens)
+        self.last.update(controls)
+
+    def lens_range(self):
+        return (0.0, 15.0)
+
+    def metadata(self):
+        return {"ExposureTime": 8000, "AnalogueGain": 1.5, "ColourGains": (2.0, 1.6), "LensPosition": self.lens}
+
+    def _scene(self):
+        w, h = LIVE
+        a = np.full((h, w, 3), 150.0 if self.room else 4.0, np.float32)
+        if self.print_in:
+            defocus = float(abs(self.z + 12.0 * (self.lens - self.best)))          # 1 dioptre at 11 cm is ~12 mm
+            img = Image.fromarray(np.clip(self.disc * self.gain, 0, 255).astype(np.uint8))
+            d = np.asarray(img.filter(ImageFilter.GaussianBlur(0.35 * defocus)), dtype=np.float32)
+            x0, y0 = int(w / 2 - 180 + self.x * h), h // 2 - 180
+            a[y0:y0 + 360, x0:x0 + 360] = np.maximum(a[y0:y0 + 360, x0:x0 + 360], d)
+            if self.glare:
+                a[h // 2 - 20:h // 2 + 20, w // 2 - 20:w // 2 + 20] = 255
+        return np.clip(a + self.rng.normal(0, self.noise, a.shape[:2])[..., None], 0, 255).astype(np.uint8)
+
+    def preview_pair(self):
+        if self.hand:
+            time.sleep(1 / 14)
+            self.z, self.x = self.hand(time.monotonic() - self.t0)
+        rgb = self._scene()
+        return np.asarray(Image.fromarray(rgb).convert("L")), rgb[::2, ::2]
+
+    def image(self):
+        return Image.fromarray(self._scene()), self.metadata()
+
+    def close(self):
+        pass
+
+
+def pretend_hand(t):
+    """Sideways into place, through focus and out, then back, and rest there a while; again every 24 s."""
+    t %= 24
+    x = 0.3 * max(0.0, 1 - t / 3)
+    z = -30 + 6 * (t - 3) if 3 < t < 11 else 18 - 6 * (t - 11) if 11 <= t < 14 else 0.0 if t >= 14 else -30.0
+    return z, x
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Checks
+# ---------------------------------------------------------------------------------------------------------
+
+def _checks():
+    import contextlib
+    import tempfile
+    import urllib.error
+    import urllib.request
+    res = {}
+
+    def at(**kw):
+        rig = PretendRig()
+        for k, v in kw.items():
+            setattr(rig, k, v)
+        return measure(rig.preview_pair()[0])
+
+    m = at(x=0.2)
+    res["the circle is found where it is, whatever the focus"] = (
+        abs(m["dx"] - 0.2) < 0.02 and abs(m["dy"]) < 0.02 and abs(m["r"] - 0.47 * 360 / 720) < 0.02
+        and abs(at(z=15, x=0.2)["dx"] - 0.2) < 0.02)
+    sweep = [at(z=z)["sharp"] for z in (0, 3, 6, 12, 20)]
+    res["sharpness falls steadily as the lens leaves the sharp place"] = all(a > 1.15 * b for a, b in zip(sweep, sweep[1:4]))
+    res["a darker picture does not count as a blurrier one"] = abs(at(gain=0.6, noise=0)["sharp"] / at(noise=0)["sharp"] - 1) < 0.1
+    res["no print, a lit room and glare are recognised"] = (not at(print_in=False)["found"] and at(room=True)["room"]
+                                                              and at(glare=True)["glare"] > LIMITS["glare"])
+    # half-size colour picture = capture.py's own conversion, averaged down (flat colour blocks)
+    w, h, stride = 64, 32, 96
+    raw = np.zeros((h * 3 // 2, stride), np.uint8)
+    raw[:h] = 120
+    raw[h:h + h // 4], raw[h + h // 4:] = 90, 170
+    y, rgb = split_yuv(raw, w, h)
+    res["the live colours match rig/capture.py's"] = (y.shape == (h, w) and np.abs(
+        rgb.astype(int) - capture.yuv420_to_rgb(raw, w, h)[::2, ::2].astype(int)).max() <= 1)
+
+    def run(path, **kw):
+        """Feed a list of lens positions at 14 frames/s; returns [(z, state)]."""
+        rig, c, out = PretendRig(), Coach(), []
+        for k, v in kw.items():
+            setattr(rig, k, v)
+        for i, z in enumerate(path):
+            rig.z = z
+            out.append((z, c.update(measure(rig.preview_pair()[0]), i / 14)))
+        return out
+
+    there = list(np.linspace(-24, 14, 70))
+    back = there + list(np.linspace(14, 0, 28)) + [0.0] * 20
+    r = run(back)
+    cues = [s["cue"] for _, s in r]
+    good = [(i, z) for i, (z, s) in enumerate(r) if s["good"]]
+    res["sweeping in: 'getting sharper'; past it: 'getting blurry'; back at the best and still: IN FOCUS"] = (
+        "better" in cues[20:42] and "worse" in cues[45:72] and "better" in cues[72:98] and r[-1][1]["good"]
+        and r[-1][1]["score"] == 100)
+    res["IN FOCUS is said only at the sharp place, and never on the way in"] = (
+        bool(good) and min(i for i, _ in good) >= 98 - 8 and max(abs(z) for _, z in good) < 2.0)
+    res["never IN FOCUS when resting blurry, or before the best point was passed"] = (
+        not any(s["good"] for _, s in run(there + [14.0] * 40)) and not any(s["good"] for _, s in run([0.0] * 60)))
+    fast = [-24.0, -18, -12, -7, -2.2, 3.1, 8, 14] + list(np.linspace(14, 0, 20)) + [0.0] * 20
+    res["a quick first sweep that jumps over the best point still ends IN FOCUS"] = run(fast)[-1][1]["good"]
+    dim = run(back, noise=14, gain=0.55)
+    res["dim, grainy pictures (the 5% light): still IN FOCUS at the sharp place only"] = (
+        dim[-1][1]["good"] and max(abs(z) for z, s in dim if s["good"]) < 2.0)
+    res["glare, off-centre and no print each get their own instruction, never IN FOCUS"] = (
+        run(back, glare=True)[-1][1]["cue"] == "glare" and run(back, x=0.3)[-1][1]["cue"] == "centre"
+        and run(back, x=0.3)[-1][1]["arrow"][0] < 0 and run(back, print_in=False)[-1][1]["cue"] == "search")
+    c = Coach()
+    still = {"found": True, "room": False, "dx": 0, "dy": 0, "r": 0.24, "round": 1.0, "cut": False, "glare": 0.0,
+             "level": 150, "sharp": 10.0}
+    for i in range(100):
+        s = c.update(dict(still, sharp=10.0 if i > 25 or i < 10 else 5.0, dx=0.03 * (i % 2) * (i < 60)), i / 14)
+        if i == 59:
+            shaking = s["cue"]
+    res["never IN FOCUS while the circle shakes; IN FOCUS once it is still"] = shaking == "still" and s["good"]
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        t = [0.0]
+        rig = PretendRig()
+        lights = light_safety.protect(capture.PrintLights(), hardware=False, log_path=os.path.join(tmp, "light_log.csv"))
+        ses = Session(rig, lights, tmp, name="F1", clock=lambda: t[0])
+        ses.press("auto")
+        for z in back + [0.0] * 10:
+            rig.z, t[0] = z, t[0] + 1 / 14
+            ses.step()
+        shot = os.path.join(tmp, "F1_01.png")
+        s = json.load(open(ses.settings))
+        res["'Take it for me' takes exactly one photo, with locked settings, and goes back to the dim light"] = (
+            os.path.exists(shot) and not os.path.exists(os.path.join(tmp, "F1_02.png")) and "exposure_us" in s
+            and abs(s["lens_position"] - 100 / 11) < 1e-6 and lights.state == "white 5%" and ses.last_photo is not None)
+        for _ in range(12):                                     # a print's light budget is ~7 photos
+            ses.photo()
+        res["photos stop when the print's light budget is used, and the note says so"] = (
+            "LIGHT SAFETY" in ses.note and not os.path.exists(os.path.join(tmp, "F1_12.png")))
+        rig.z = 5.0                                             # hand slightly off: the camera can make up for it
+        ses.tune()
+        # 0.15 dioptre steps are 1.8 mm here; blur below ~1 mm of defocus cannot be told apart
+        res["Fine-tune camera moves its focus to where the lens put the picture"] = (
+            abs(rig.z + 12 * (ses.lens - rig.best)) < 2.0 and abs(ses.lens - rig.best) > 0.2)
+        n = len([x for x in lights.history if x == "white 5%"])
+        t[0] += 50
+        ses.step()
+        renewed = len([x for x in lights.history if x == "white 5%"]) == n + 1
+        t[0] += 301
+        ses.step()
+        res["the light is renewed while in use and goes off after 5 minutes without a press"] = (
+            renewed and lights.state is None and ses.state["cue"] == "off")
+        ses.press("light")
+        ses.step()
+        server = serve(ses, 0, "127.0.0.1")
+        base = f"http://127.0.0.1:{server.server_address[1]}/"
+        get = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        ok = b"Live focus" in get(base).read() and "word" in json.load(get(base + "state"))
+        ok = ok and Image.open(io.BytesIO(get(base + "frame.jpg").read())).size == (640, 360)
+        get(urllib.request.Request(base + "do/reset", method="POST", headers={"X-Rig": "1"}))
+        try:
+            get(urllib.request.Request(base + "do/photo", method="POST"))
+            ok = False
+        except urllib.error.HTTPError as e:
+            ok = ok and e.code == 403
+        res["the page, the picture and the buttons work; another website cannot press them"] = ok and ses.keys.qsize() == 1
+        server.shutdown()
+        server.server_close()
+        lights.close()
+    return res
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", nargs="?", choices=["run", "check"], default="run")
+    p.add_argument("--name", default="print", help="the print in the model eye (photo file names; its light budget)")
+    p.add_argument("--out", default="frames/live", help="folder for photos, rig_settings.json and light_log.csv")
+    p.add_argument("--camera-cm", type=float, default=11.0, help="distance the camera's own focus is held at, in cm")
+    p.add_argument("--port", type=int, default=8090)
+    p.add_argument("--idle-min", type=float, default=5.0, help="light off after this many minutes without a press")
+    p.add_argument("--white-pin", type=int, default=capture.WHITE_PIN)
+    p.add_argument("--aim-pin", type=int, default=None, help="13 with the light-safety board")
+    p.add_argument("--fake", action="store_true", help="pretend camera, lens and light")
+    args = p.parse_args()
+    if args.command == "check":
+        res = _checks()
+        for name, ok in res.items():
+            print(("PASS  " if ok else "FAIL  ") + name)
+        sys.exit(0 if all(res.values()) else 1)
+    if not 7 <= args.camera_cm <= 100:
+        sys.exit("--camera-cm: between 7 and 100")
+    if os.path.basename(args.name) != args.name or args.name in ("", ".", ".."):
+        sys.exit("--name: a plain name, e.g. F1")
+
+    os.makedirs(args.out, exist_ok=True)
+    cam = server = None
+    try:
+        lights = capture.open_lights(args.fake, args.white_pin, None, args.aim_pin, os.path.join(args.out, "light_log.csv"))
+    except light_safety.LightRefused as e:
+        sys.exit(f"LIGHT SAFETY: {e}")
+    try:
+        cam = PretendRig(pretend_hand) if args.fake else capture.Camera(capture.FULL_SIZE, lores=LIVE)
+        ses = Session(cam, lights, args.out, args.name, args.camera_cm, args.idle_min)
+        server = serve(ses, args.port)
+        import socket
+        print(f"Open  http://{'localhost' if args.fake else socket.gethostname() + '.local'}:{args.port}/  in a browser "
+              "(same Wi-Fi). Model eye only. Ctrl-C stops.")
+        last = ""
+        while True:
+            s = ses.step()
+            line = s["word"] + ("" if s["focus"] is None or not s["passed"] else f"  (focus {100 * s['focus']:.0f}%)")
+            if line != last:
+                print("\r" + line.ljust(70), end="", flush=True)
+                last = line
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        lights.close()
+        if server is not None:
+            server.shutdown()
+        if cam is not None:
+            cam.close()
+
+
+if __name__ == "__main__":
+    main()
