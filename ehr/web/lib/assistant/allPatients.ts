@@ -30,8 +30,8 @@ const whole = (list: [string, string][], s: string) => list.find(([, form]) => n
 const DONE: [string, string][] = [["cataract", "cataract (?:surger(?:y|ies)|operations?|extractions?)"], ["slt", "(?:slts?|laser trabeculoplast(?:y|ies))"], ["yag", "(?:yags?(?: (?:capsulotom(?:y|ies)|lasers?))?|capsulotom(?:y|ies))"], ["prp", "(?:prps?|panretinal (?:lasers?|photocoagulations?))"],
   ["lpi", "(?:lpis?|(?:laser )?iridotom(?:y|ies))"], ["injection", "(?:(?:intravitreal |eye )?injections?|shots?)"], ["laser", "lasers?(?: treatments?| procedures?)?"], ["surgery", "(?:eye )?(?:surger(?:y|ies)|operations?)"]];
 const THING = `(?:${DONE.map((p) => p[1]).join("|")})`, SHOTS = "(?:eylea(?: hd)?|aflibercept|avastin|bevacizumab|lucentis|ranibizumab|vabysmo|faricimab|beovu|brolucizumab|syfovre|pegcetacoplan|izervay|triamcinolone|triesence|kenalog|ozurdex|iluvien|yutiq)";
-const GIVEN = `(?:(?:an? |another |their |the )?(?:${THING}|${SHOTS}(?: (?:injections?|shots?|implants?))?))`, PLAN = `(?:an? |another |their |the )?(?:${DONE.filter(([k]) => k !== "injection").map((p) => p[1]).join("|")})`;
-function given(s: string): AllAsk { const t = s.replace(/^(?:an?|another|their|the) /, ""), drug = new RegExp(`^${SHOTS}`).exec(t)?.[0]; return drug ? { given: "injection", of: drug } : { given: whole(DONE, t)! }; }
+const GIVEN = `(?:(?:an? |their |the )?(?:${THING}|${SHOTS}(?: (?:injections?|shots?|implants?))?))`, PLAN = `(?:an? |their |the )?(?:${DONE.filter(([k]) => k !== "injection").map((p) => p[1]).join("|")})`;
+function given(s: string): AllAsk { const t = s.replace(/^(?:an?|their|the) /, ""), drug = new RegExp(`^${SHOTS}`).exec(t)?.[0]; return drug ? { given: "injection", of: drug } : { given: whole(DONE, t)! }; }
 
 const TESTS: [string, string][] = [["dilated", "(?:(?:been )?dilated|(?:(?:had|with) )?(?:an? |any |the )?(?:dilated (?:eye |fundus |retina(?:l)? )?exams?|dilation|dilating drops))"], ["oct", "(?:had )?(?:an? |any |their )?octs?(?: scans?)?"], ["field", "(?:had )?(?:an? |any |their )?(?:visual )?fields?(?: tests?)?"],
   ["photo", "(?:had )?(?:an? |any |their )?(?:fundus|retina(?:l)?) (?:photos?|pictures?)"], ["retina", "(?:had )?(?:an? |any |their )?(?:(?:fundus|retina(?:l)?) exams?|exams? of the retina|retinas? (?:examined|checked|looked at))"]];
@@ -48,7 +48,7 @@ type Made = AllAsk | null;
 /** "Whose last pressure was over 25 last month?" may mean two things: no answer. */
 const lastThen = (m: string[]) => /\b(?:last|latest|current) (?:pressures?|iops?) /.test(m[0]) && (!!m[3] || /\b(?:had|was|were)\b/.test(m[0]));
 const NOW = "(?:(?:is|are|has|have|still|currently|now|already) )*", HAD = "(?:(?:has|have|had|been|was|were|got) )*", VISIT = "(?:appointments?|visits?|bookings?|return visits?|follow ups?|returns?)", GOAL = "(?:(?:the|their|his|her|its) )?(?:own )?(?:target|goal)(?: (?:pressures?|iops?))?s?";
-const PRESSURE = "(?:(?:an? |the |their )?(?:last |latest |current |eye )?(?:pressures?|iops?) )", OVER = "(?:above|over|higher than|greater than|more than|exceeding|beyond)", NO_VISIT = `(?:no|not any|not an?|not have an?|not have any|not got an?|not got any|without an?|without any|without) (?:(?:future|next|return|new|other|upcoming|follow up|further) )*${VISIT}(?: (?:booked|scheduled|ahead|coming up|yet))*`;
+const PRESSURE = "(?:(?:an? |the |their )?(?:last |latest |current |eye )?(?:pressures?|iops?) )", OVER = "(?:above|over|higher than|greater than|more than|exceeding|beyond)", NO_VISIT = `(?:no|not any|not an?|not have an?|not have any|not got an?|not got any|without an?|without any|without) (?:(?:future|next|return|new|upcoming|follow up|further) )*${VISIT}(?: (?:booked|scheduled|ahead|coming up|yet))*`;
 const FORMS: [string, (m: string[]) => Made][] = [
   // the last signed pressure
   [`${NOW}(?:with )?${PRESSURE}?(?:is |are |that is )?(?:still )?(?:${OVER}|not at) ${GOAL}(?: right now| now| on file)?`, () => ({ target: true })],
@@ -71,13 +71,13 @@ const FORMS: [string, (m: string[]) => Made][] = [
   [`(?:do |does |is |are |has |have |with )*${NO_VISIT}`, () => ({ unbooked: true })], ["(?:is |are |has |have )*not (?:been )?(?:booked|scheduled)(?: (?:again|back|yet|for anything))*", () => ({ unbooked: true })], ["(?:is |are |has |have |with )*nothing (?:booked|scheduled|ahead)", () => ({ unbooked: true })],
   // "who have I not seen": a colleague may have
   [`(?:has |have |is |are |was |were |did )*not (?:been )?(?:back|seen|here|come|come back|come in|returned|visited|had a visit|been back|been here|been in|been seen)(?: (?:here|in the clinic|to the clinic))? (${SINCE})`, (m) => ({ away: true, when: when(m[1]) })],
-  [`(?:has |have |had |with )*(?:no|not any|without an?|without any) visits?(?: here)? (${SINCE})`, (m) => ({ away: true, when: when(m[1]) })],
+  [`(?:has |have |had |with )*(?:no|not any|without an?|without any) visits?(?: here)? (?!this )(${SINCE})`, (m) => ({ away: true, when: when(m[1]) })],
   [`(?:is |are |was |were )*last (?:seen|here)(?: here)? (?:over|more than) (${K} ${UNIT}s?) ago`, (m) => ({ away: true, when: when(m[1]) })],
   ["(?:has |have )?stopped coming(?: back| in| here)?", () => ({ away: true, unbooked: true })],
   [`(?:has |have |had |is |are |was |were |did |do )*(?:not (?:yet )?|never |no |without |with no |missing )(?:have |get |had )?(${TEST})(?: (?:on file|here|stored|recorded|done|taken|ever))*(?: (${SINCE}))?`, (m) => { const untested = whole(TESTS, m[1]); return m[2] ? { untested, when: when(m[2]) } : untested === "dilated" && !/\bnever\b/.test(m[0]) ? null : { untested }; }],      // "who is not dilated?" is asked about today
   // what is open
   ["(?:(?:is |are |still )*waiting (?:for|on) (?:an? )?|(?:has |have |with )*no |without (?:an? |any )?)(?:referral )?reports?(?: back| yet)*(?: (?:from|on|for) (?:an? |the |their )?referrals?)?", () => ({ referrals: true })], ["(?:has |have |with )*(?:an? )?open referrals?", () => ({ referrals: true })],
-  [`(?:is |are |still )*(?:needs?|waiting (?:for|on)|to have|has an order for|have an order for|with an order for) (${PLAN})`, (m) => ({ planned: whole(DONE, m[1].replace(/^(?:an?|another|their|the) /, "")) })],
+  [`(?:is |are |still )*(?:needs?|waiting (?:for|on)|to have|has an order for|have an order for|with an order for) (${PLAN})`, (m) => ({ planned: whole(DONE, m[1].replace(/^(?:an?|their|the) /, "")) })],
 ];
 const FORM = FORMS.flatMap(([form, make]) => [form, ...(form.includes(NAME) ? [form.replace(NAME, ONE_WORD)] : [])].map((f): [RegExp, (m: string[]) => Made] => [new RegExp(`^${f}(?= |$)`), make]));
 const allergy = (s: string): Made => (isDrug(s) || new RegExp(`^${ALLERGEN}$`).test(s) ? { allergy: s } : null);
@@ -85,15 +85,15 @@ const allergy = (s: string): Made => (isDrug(s) || new RegExp(`^${ALLERGEN}$`).t
 const MY = "(?:(?:my|our|the|other) )*", TAIL = "(?: (?:do i have|are there|have i got|do we have))?";
 const SUBJECTS = [
   new RegExp(`^(?:(?:are there|is there|do i have|do we have|have i got) )?(?:(?:how many|which|what|any|all|every|everybody|list|find|count|name)(?: all)?(?: of)? )?${MY}(?:(${DISEASE}) )?(?:patients|people|(${PERSON}))(?: of mine| in the clinic| here)?${TAIL}(?= |$)`),
-  new RegExp(`^(?:which|what|any|every|is there an?|is there any) (?:(${DISEASE}) )?patient(?= )()`), /^(?:who(?: all| else)?|(?:is |has |does )?any(?:body|one)(?: else)?|every(?:body|one)|whose(?= (?:last |eye )?(?:pressures?|iops?) ))(?= )()()/,
+  new RegExp(`^(?:which|what|any|every|is there an?|is there any) (?:(${DISEASE}) )?patient(?= )()`), /^(?:who(?: all| else)?|(?:is |has |does )?any(?:body|one)(?: else)?|(?:(?:list|find|pull|pull up|count|name|get) )?every(?:body|one)|whose(?= (?:last |eye )?(?:pressures?|iops?) ))(?= )()()/,
 ];
 // "Eylea patients of the last 3 months", "my Plaquenil patients"
-const TAKERS = new RegExp(`^(?:(?:are there|do i have|do we have) )?(?:(?:how many|which|what|any|all|list|find|count)(?: all)?(?: of)? )?${MY}(${SHOTS}|${ONE_WORD}) patients${TAIL}(?: (?:of|from|in|over|during) ((?:the )?(?:last|past) (?:${K} )?${UNIT}s?|(?:this|last) (?:week|month|year)))?(?= |$)`);
+const TAKERS = new RegExp(`^(?:(?:are there|do i have|do we have) )?(?:(?:how many|which|what|any|all|list|find|count)(?: all)?(?: of)? )?${MY}(${SHOTS}|${ONE_WORD}) (?:patients|people)${TAIL}(?: (?:of|from|in|over|during) ((?:the )?(?:last|past) (?:${K} )?${UNIT}s?|(?:this|last) (?:week|month|year)))?(?= |$)`);
 const takers = (name: string, time?: string): Made => (new RegExp(`^${SHOTS}$`).test(name) ? { ...given(name), ...(time && { when: when(time) }) } : isDrug(name) && !time ? { drug: name } : null);
 // whole questions that do not speak of patients. mine: in a visit "any referrals without a report?" is asked about the patient on the screen
 const PLANS = DONE.filter(([k]) => k !== "injection").map((p) => p[1]).join("|"), UNDONE = "(?:not|never) (?:been )?(?:done|recorded|happened)(?: yet)?";
 const ALSO: [RegExp, (m: string[]) => { ask: AllAsk; mine: boolean }][] = [
-  [new RegExp(`^(?:which|what|any|all|how many|(?:do i have|are there)(?: any)?)(?: of)? ${MY}referrals (?:(?:that )?(?:have|has|are|is|with) )?(?:not (?:come back|back|answered)|no report|without a report|waiting for (?:a |the )?report|still waiting)(?: back| yet)*$`), (m) => ({ ask: { referrals: true }, mine: /\b(?:my|our|do i)\b|^which referrals have not come back$/.test(m[0]) })],
+  [new RegExp(`^(?:which|what|any|all|how many|(?:do i have|are there)(?: any)?)(?: of)? ${MY}referrals (?:(?:that )?(?:have|has|are|is|with) )?(?:not (?:come back|back|answered)|never (?:came|come) back|did not come back|no report|without a report|waiting for (?:a |the )?report|still waiting)(?: back| yet)*$`), (m) => ({ ask: { referrals: true }, mine: /\b(?:my|our|do i)\b|^which referrals (?:have not come|never came|did not come) back$/.test(m[0]) })],
   [new RegExp(`^(?:which|what|any|all|how many) ${MY}(${PLANS}) (?:that )?(?:(?:i have|have i|i|were|are|did i) )?(?:ordered|order|planned|plan) (?:and |that |but )?(?:have |has |are |were |is )?${UNDONE}$`), (m) => ({ ask: { planned: whole(DONE, m[1]) }, mine: /\b(?:i|my|our)\b/.test(m[0]) })],
   [new RegExp(`^(?:which|what|any|all|how many) ${MY}(?:planned|ordered) (${PLANS}) (?:that )?(?:have |has |are |were |is )?${UNDONE}$`), (m) => ({ ask: { planned: whole(DONE, m[1]) }, mine: /\b(?:my|our|never)\b/.test(m[0]) })],
 ];
@@ -120,7 +120,7 @@ export function allAsk(words: string, alone = false): AllAsk | null {
 }
 const TIMED = ["given", "seen", "above", "untested", "away"] as const;
 const NOT_BOOKED = /\bnot (?:been |yet )*(?:booked|scheduled)\b/;      // "needs surgery and is not scheduled": the surgery, not a visit
-const allowed = (a: AllAsk, words: string) => !(a.planned && a.unbooked && NOT_BOOKED.test(words)) && Object.keys(a).length > 0 && TIMED.filter((k) => a[k]).length < 2 && !(a.when && !TIMED.some((k) => a[k]));
+const allowed = (a: AllAsk, words: string) => !(a.above! > 80) && !(a.planned && a.unbooked && NOT_BOOKED.test(words)) && Object.keys(a).length > 0 && TIMED.filter((k) => a[k]).length < 2 && !(a.when && !TIMED.some((k) => a[k]));
 /** Condition after condition, until no word is left. The same thing asked twice ("on timolol and on Xalatan") is no question of ours. */
 function rest(words: string, a: AllAsk, deep: number): AllAsk | null {
   const s = words.trim(); if (!s) return a; if (deep > 4) return null;

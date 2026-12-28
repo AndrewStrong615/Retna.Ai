@@ -172,12 +172,21 @@ def second(w, me, today, a):
         if k := a.get("drug"):
             need = {"latanoprost": {"latanoprost"}, "Cosopt": {"timolol", "dorzolamide"}, "Plaquenil": {"hydroxychloroquine"}, "steroids": {"steroid"}, "Eylea": {"aflibercept"}, "Eylea HD": {"hd"}, "prostaglandins": {"prostaglandin"}}[k]
             listed = [set(m["_is"]) for m in of("medications") if m["status"] == "active"]
-            sure = any(need <= m for m in listed) or k.startswith("Eylea") and any(need <= set(t["_is"]) and year <= t["done_on"] for t in given)
-            yes, doubt = yes and (sure or any(f"?{next(iter(need))}" in m for m in listed)), doubt or not sure
+            shots = [t for t in given if k.startswith("Eylea") and year <= t["done_on"] and t["drug"]]
+            newest = {t["eye"]: max(x["done_on"] for x in shots if x["eye"] == t["eye"]) for t in shots}      # that eye got another drug since
+            had = [t for t in shots if need <= set(t["_is"])]
+            now = [t for t in had if t["done_on"] == newest[t["eye"]] or any(x["eye"] == t["eye"] and x["done_on"] == newest[t["eye"]] and need <= set(x["_is"]) for x in shots)]
+            sure, switched = any(need <= m for m in listed) or bool(now), bool(had)
+            yes, doubt = yes and (sure or any(f"?{next(iter(need))}" in m for m in listed) or switched), doubt or not sure
         if k := a.get("allergy"):
             yes = yes and any(k in x["_is"] for x in of("allergies") if not x["removed_at"])
         if a.get("target") or a.get("above"):
-            seen = {}
+            seen, high = {}, {}
+            for v in sorted(visits, key=lambda v: (v["date_of_service"], v["created_at"])):      # the newest number of each eye, signed or not
+                for eye in ("od", "os"):
+                    n = (measured.get(v["encounter_id"]) or {}).get(f"iop_{eye}")
+                    if n is not None:
+                        high[eye] = (v not in signed, n)
             for v in sorted(signed, key=lambda v: (v["date_of_service"], v["created_at"])):
                 for eye in ("od", "os"):
                     n = (measured.get(v["encounter_id"]) or {}).get(f"iop_{eye}")
@@ -186,10 +195,12 @@ def second(w, me, today, a):
             if a.get("above") and a.get("when"):
                 yes = yes and any(first <= d <= last and n > a["above"] for x in seen.values() for d, n in x)
             elif a.get("above"):
-                yes = yes and any(x[-1][1] > a["above"] for x in seen.values())
+                sure = any(x[-1][1] > a["above"] for x in seen.values())
+                yes, doubt = yes and (sure or any(new and n > a["above"] for new, n in high.values())), doubt or not sure
             if a.get("target"):
                 goals = {t["eye"].lower(): t["mmhg"] for t in sorted(of("iop_targets"), key=lambda t: t["set_at"])}
-                yes = yes and any(goals.get(eye) is not None and x[-1][1] > goals[eye] for eye, x in seen.items())
+                sure = any(goals.get(eye) is not None and x[-1][1] > goals[eye] for eye, x in seen.items())
+                yes, doubt = yes and (sure or any(new and goals.get(eye) is not None and n > goals[eye] for eye, (new, n) in high.items())), doubt or not sure
         if k := a.get("given"):
             doers = [doctor[t["encounter_id"]] for t in given if k in t["_is"] and "hand" not in t["_is"] and first <= t["done_on"] <= last and (not a.get("of") or ("hd" if a["of"] == "Eylea HD" else "aflibercept") in t["_is"])]
         if a.get("seen"):
@@ -221,7 +232,7 @@ def second(w, me, today, a):
                 state = set()
                 for eye in {"OU": ["OD", "OS"]}.get(t["eye"], [t["eye"]]):
                     later = [x for x in given if k in x["_is"] and x["done_on"] >= t["_made"] and eye in (None, x["eye"])]
-                    state.add("done" if "again" not in t["_is"] and any(x["done_on"] > t["_made"] and same & set(x["_is"]) for x in later) else "maybe" if later else "open")
+                    state.add("done" if eye and "again" not in t["_is"] and any(x["done_on"] > t["_made"] and same & set(x["_is"]) for x in later) else "maybe" if later else "open")
                 if state != {"done"}:
                     wants["yes" if k in t["_is"] and t["status"] == "open" and "open" in state else "maybe"] = True
             yes, doubt = yes and any(wants.values()), doubt or not wants["yes"]
@@ -387,6 +398,85 @@ def test_who_is_named_apart_is_shown_when_there_are_too_many_names():
             "people": [{"patient_id": str(i), "first_name": "Ann", "last_name": f"Gray{i}", "dob": day} for i in range(260)]}
     got = ask_all.answer(A(drug="timolol"), lambda name, **_: rows.get(name, []), "me", day)
     assert got["line"] == "250 patients of yours." and len(got["rows"]) == ask_all.CAP and sum(bool(r["tag"]) for r in got["rows"]) == 10 and "Names: 200 of 260 are shown." in got["notes"]
+
+
+def told(a, me="me", today=dt.date(2026, 12, 28), **rows):
+    """The answer over rows written here: patients "1", "2" ... with one signed visit each."""
+    ids = sorted({x["patient_id"] for r in rows.values() for x in r})
+    rows = {"people": [{"patient_id": i, "first_name": "Ann", "last_name": "Gray", "dob": dt.date(1950, 1, 2)} for i in ids], "visits": [{"patient_id": i, "provider_id": me, "signed": True, "on": dt.date(2026, 11, 2)} for i in ids], **rows}
+    return ask_all.answer(A(**a), lambda name, **_: rows.get(name, []), me, today)
+
+
+# What a third reviewer typed as staff type it: "+" is counted, "?" is named apart with its words, "-" is neither.
+AS_TYPED = {
+    "problem": {
+        "wet amd": "+ARMD OS wet|+wet AMD OD|?AMD dry OD, wet OS|?AMD left eye, wet|?AMD OU, OS wet|-dry AMD OU", "dry amd": "+dry AMD OD|?AMD wet OD, dry OS", "amd": "+mac degen OU|?AMD none|?wife has AMD|?ARMD - negative|?AMD ruled out",
+        "suspect": "+POAG suspect OU|+glaucoma susp OU|+suspected open angle glaucoma|?not a glaucoma suspect|?glaucoma suspect, ruled out 2024", "glaucoma": "+POAG OU moderate|+CACG|?POAG suspect OU|?glaucoma ruled out",
+        "diabetes": "+DM2|+NIDDM a1c 7.2|?prediabetes|?gestational diabetes 1998", "retinopathy": "+DM2 with retinopathy|+mod NPDR|?diabetic retinopathy: none|?diabetic retinopathy absent|?PDR s/p PRP", "edema": "+CI-DME OD|+diabetic CME|?DME neg OU|?DME treated, dry now",
+        "cataract": "+NS OU|+PSC OS|+cataracts OU|?cataracts OU - extracted 2019|?cataract sx OU 2019|?cataract op 2018|?cataract OD operated 2021|?pseudophakia (cataract OU 2018)|?cataract OU taken out 2015|-PCO OS", "hypertension": "+ocular HTN|?OHT OU, converted to POAG|-HTN",
+        "occlusion": "+HRVO OD|+old BRVO OD|-CRAO", "uveitis": "+iridocyclitis|?never had uveitis|?uveitis inactive", "dry eye": "+KCS|?dry eye denied|-dry AMD left eye", "membrane": "+macular pucker|?ERM peeled OD"},
+    "drug": {
+        "latanoprost": "+Xalatan|+Rocklatan|+latanoprost PF|?latanoprost (switched to Rocklatan)|?latanoprost - ran out|?latanoprost, completed|?old: latanoprost|?latanoprost inactive|?tried latanoprost, burning|?latanoprost: STOPPED 2023|?latanoprost: on hold until surgery|?latanoprost: not taking|-Vyzulta",
+        "timolol": "+Cosopt|+Combigan|?timolol 0.5% - asthma, avoid|?timolol contraindicated"},
+    "allergy": {
+        "penicillin": "+PCN|+amoxicillin|+Augmentin|+penicillins|-cephalosporins", "latex": "+latex|+Latex gloves|?no latex allergy|?latex - denies|?latex (ruled out)", "sulfa": "+Bactrim|+sulfonamides|?sulfa?|?sulfur|-sulfites", "diamox": "+acetazolamide|?sulfa|?dorzolamide", "egg": "+eggs|+Egg whites", "timolol": "+Cosopt|?beta blockers"},
+    "planned": {
+        "cataract": "+CE IOL right eye|+CEIOL OD|+CE with IOL OD|+Cat sx OD|+Phaco OD|?Cataract surgery consent|?Cataract surgery OD - patient declined|?Cataract surgery OD on hold|?Secondary cataract laser OD", "surgery": "+Corneal transplant|+Chalazion I&D|+Hydrus|+DCR|?Suture removal|?OCT macula post surgery|-SLT OD|-MRI brain",
+        "slt": "+SLT 360 OD|+SLTs OU", "lpi": "+LPI OD|+YAG PI OD|+PI OD", "yag": "+YAG cap OD|+Nd:YAG|-YAG PI OD", "laser": "+LPIs OU|+focal laser OD|+PDT OD"},
+}
+
+
+@pytest.mark.parametrize("kind,asked", [(k, a) for k, x in AS_TYPED.items() for a in x])
+def test_lines_as_the_staff_type_them(kind, asked):
+    for x in AS_TYPED[kind][asked].split("|"):
+        want, text = x[0], x[1:]
+        name, _, sig = text.partition(": ") if kind == "drug" and not text.startswith("old") else (text, "", "")
+        row = {"patient_id": "1", "eye": "OD", "code": None, "problem_id": 1, "description": text, "med_id": 1, "name": name, "sig": sig, "allergy_id": 1, "substance": text, "reaction": None,
+               "task_id": 1, "kind": "order", "title": text, "status": "open", "made": dt.date(2026, 12, 1), "resolution": None, "reported": False}
+        got = told({kind: asked}, **{{"problem": "problems", "drug": "meds", "allergy": "allergies", "planned": "tasks"}[kind]: [row]})
+        tags = [r["tag"] for r in got["rows"]]
+        assert ("+" if tags == [None] else "?" if tags else "-") == want, (asked, text, got)
+        assert want != "?" or text.split(": ")[-1] in got["rows"][0]["text"]      # the words that made it doubtful stand there
+
+
+def test_a_box_that_says_why_nobody_looked_is_no_exam():
+    ask = lambda box: len(told({"problem": "diabetes", "untested": "dilated", "when": "1 year"}, problems=[{"problem_id": 1, "patient_id": "1", "code": "E11.9", "description": "T2DM"}], tests=[{"patient_id": "1", "kind": "boxes", "on": dt.date(2026, 12, 1), "dilated": False, "boxes": [box]}])["rows"])      # noqa: E731
+    for box in ("patient declines dilation", "unable to dilate", "not done", "N/E", "no view 2/2 dense cataract", "deferred to next visit", "will dilate next visit", "-"):
+        assert ask(box) == 1, box
+    assert ask("flat, no holes") == ask("drusen") == 0
+
+
+def test_an_order_without_an_eye_is_not_answered_by_any_eye():
+    order = lambda title, eye: {"task_id": 1, "patient_id": "1", "kind": "order", "title": title, "eye": eye, "status": "open", "made": dt.date(2026, 10, 1), "resolution": None, "reported": False}      # noqa: E731
+    slt = {"treatment_id": 1, "patient_id": "1", "code": "65855", "name": "SLT", "eye": "OD", "drug": None, "done_on": dt.date(2026, 11, 1), "doctor": "me"}
+    ask = lambda title, eye: [(r["tag"], "since then" in r["text"]) for r in told({"planned": "slt"}, tasks=[order(title, eye)], treatments=[slt])["rows"]]      # noqa: E731
+    assert ask("SLT left eye", "NA") == ask("SLT OS", None) == [(None, False)] and ask("SLT right eye", None) == []
+    assert ask("SLT", None) == ask("SLT", "NA") == [("not counted, please look", True)]
+
+
+def test_an_eye_that_got_another_drug_since_is_named_apart():
+    shot = lambda month, drug, eye="OD": {"treatment_id": month, "patient_id": "1", "code": "67028", "name": "Intravitreal injection", "eye": eye, "drug": drug, "done_on": dt.date(2026, month, 1), "doctor": "me"}      # noqa: E731
+    ask = lambda *t: [(r["tag"], r["text"]) for r in told({"drug": "eylea"}, treatments=list(t))["rows"]]      # noqa: E731
+    (tag, text), = ask(shot(2, "aflibercept (Eylea)"), shot(6, "faricimab (Vabysmo)"))
+    assert tag == "not counted, please look" and "Eylea), Feb 1, 2026; since then: Intravitreal injection, right eye, faricimab (Vabysmo), Jun 1, 2026" in text
+    assert ask(shot(2, "aflibercept (Eylea)"), shot(6, "faricimab (Vabysmo)", "OS"))[0][0] is None and ask(shot(2, "faricimab (Vabysmo)"), shot(6, "aflibercept (Eylea)"))[0][0] is None
+
+
+def test_a_high_pressure_of_a_visit_that_is_not_signed_is_named_not_counted():
+    v = lambda p, n, od, signed: {"patient_id": p, "encounter_id": n, "on": dt.date(2026, 12, n), "at": dt.datetime(2026, 12, n), "od": od, "os": None, "signed": signed, "corrected": False}      # noqa: E731
+    goal = lambda p: {"target_id": p, "patient_id": p, "eye": "OD", "mmhg": 18, "set_at": dt.datetime(2026, 1, 5)}      # noqa: E731
+    rows = {"iops": [v("1", 1, 15, True), v("1", 27, 44, False), v("2", 1, 35, True)], "targets": [goal("1"), goal("2")]}
+    for a in ({"target": True}, {"above": 30}):
+        got = told(a, **rows)
+        assert got["line"] == "1 patient of yours." and [(r["patient_id"], r["tag"]) for r in got["rows"]] == [("2", None), ("1", "not counted, please look")]
+        assert "44 on Dec 27, 2026, not signed yet" in got["rows"][1]["text"] and any("not signed yet is named, not counted" in n for n in got["notes"])
+
+
+def test_a_long_row_shows_every_condition():
+    shots = [{"treatment_id": m, "patient_id": "1", "code": "67028", "name": "Intravitreal injection", "eye": "OD", "drug": None, "done_on": dt.date(2026, m, 3), "doctor": "me"} for m in range(1, 13)]
+    order = {"task_id": 1, "patient_id": "1", "kind": "order", "title": "Cataract surgery", "eye": "OD", "status": "open", "made": dt.date(2026, 10, 1), "resolution": None, "reported": False}
+    text = told({"given": "injection", "when": "this year", "planned": "cataract"}, treatments=shots, tasks=[order])["rows"][0]["text"]
+    assert "Cataract surgery (right eye), ordered Oct 1, 2026" in text and "8 more" in text
 
 
 def test_ten_thousand_patients_answer_in_under_a_second(env):

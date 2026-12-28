@@ -15,7 +15,7 @@ import "./encounter.css";
 
 const FIRST = 12, GO: Record<string, string> = { "/schedule": "Open the schedule", "/tasks": "Open Tasks", "/worklist": "Open Today", "/patients": "Open the patient search" };
 /** own: the same words, looked for in the record of the patient this stands beside. */
-export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: Clinic; err?: string; hide?: boolean; again: () => void; own?: { name: string; ask: () => void }; close: () => void }) {
+export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: Clinic; err?: string; hide?: boolean; again: () => void; own?: { id: string; name: string; ask: () => void }; close: () => void }) {
   const [names, setNames] = useState(!hide), [all, setAll] = useState(false), list = useRef<HTMLUListElement>(null), named = !!c?.rows.some((r) => r.name), open = names || !named, title = c?.other ? "The clinic" : "The clinic, today";
   const show = (f: () => void) => { f(); requestAnimationFrame(() => { if (document.activeElement === document.body) list.current?.focus({ preventScroll: true }); }); };      // the pressed button is gone. Whoever is typing the next question already keeps the cursor
   return (
@@ -24,6 +24,7 @@ export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: C
       <TryAgain what="The clinic’s lists could not be looked up:" err={err ?? ""} again={again} />
       {!c && !err && <p className="muted">Loading…</p>}
       {c && <>{c.notes.map((x) => <p key={x} className="muted small" data-testid="clinic-note">{x}</p>)}
+        {own && c.kind === "all" && c.rows.some((r) => r.key === own.id) && <p className="muted small" data-testid="clinic-this">{own.name}, whose record this is, stands in this list, too.</p>}
         {named && !open && <p><button onClick={() => show(() => setNames(true))} data-testid="clinic-names">Show who ({c.rows.length})</button> <span className="muted small">Other patients’ names, on this screen.</span></p>}
         {open && c.rows.length > 0 && <ul ref={list} tabIndex={-1} data-testid="clinic-rows">{(all ? c.rows : c.rows.slice(0, FIRST)).map((r) => <Line key={r.key} r={r} />)}</ul>}
         {open && !all && c.rows.length > FIRST && <p><button className="mini" onClick={() => show(() => setAll(true))} data-testid="clinic-all">Show all {c.rows.length}</button></p>}
@@ -47,7 +48,7 @@ export function useClinic(here: string | null, page = false) {
   };
   return { x, ask, close: () => { n.current++; setX(null); } };
 }
-export function ClinicAnswer({ a, hide, own, close }: { a: ReturnType<typeof useClinic>; hide?: boolean; own?: { name: string; ask: () => void }; close: () => void }) {
+export function ClinicAnswer({ a, hide, own, close }: { a: ReturnType<typeof useClinic>; hide?: boolean; own?: { id: string; name: string; ask: () => void }; close: () => void }) {
   const { x } = a;
   return <><div className="sr" role="status" data-testid="clinic-said">{x ? x.c?.line ?? (x.err ? "" : "Looking for it…") : ""}</div>
     {x && <div className="askdrop" data-testid="clinic-answer">{x.c && <p className="ans" aria-hidden="true" data-testid="clinic-line">{x.c.line}</p>}<p className="q small">You asked: “{x.words}”</p>

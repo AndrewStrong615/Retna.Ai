@@ -41,6 +41,7 @@ for (const [q, is] of Object.entries(ALL.asked)) for (const w of [q, `${q}?`, `C
 for (const q of ALL.none) ok(asked(q)?.kind === "none", `“${q}” has no list, and is never answered from the open record`, JSON.stringify(asked(q)));
 const SAID = JSON.parse(fs.readFileSync(new URL("../../backend/tests/ask_all_sentences.json", import.meta.url), "utf8"));
 for (const q of SAID.several) ok(asked(q), `“${q}” is never answered from the open record`);
+for (const q of SAID.told_no_list) ok(asked(q)?.kind !== "all", `“${q}” counts nothing`, JSON.stringify(asked(q)));
 for (const q of SAID.hers) ok(!asked(q), `“${q}” stays with the patient`, JSON.stringify(asked(q)));
 // one word more that nobody knows, and nothing is counted: better no list than a count of something else
 for (const q of Object.keys(ALL.asked)) for (const more of ["or not", "except mine", "in the left eye only", "but not booked with Dr. Kim"]) { const a = asked(`${q} ${more}`); ok(a?.kind !== "all", `“${q} ${more}” is not understood`, JSON.stringify(a)); }

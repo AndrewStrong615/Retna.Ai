@@ -26,27 +26,31 @@ WHEN = r"^(?:today|yesterday|(?:this|last) (?:week|month|year)|[1-9]\d{0,2} (?:d
 _on = watching._on
 
 # "timolol (discontinue)", "HOLD", "not taking": a line of the list that may speak of a drug the patient does not take. "Allergy drops" are drops.
-_OFF = re.compile(watching._PAST.pattern.replace(r"\ballerg", r"\ballerg(?!y (?:eye )?drops?)") + r"|\bdiscontinu\w*|\bd/?c(?:'?e?d)?\b|\b(?:on )?hold\b|\bheld\b|\bstop\b|\bquit\b|\b(?:no|not|off|declin\w*|refus\w*|intoleran\w*|if|when)\b(?! preserv)", re.I)
+_OFF = re.compile(watching._PAST.pattern.replace(r"\ballerg", r"\ballerg(?!y (?:eye )?drops?)") + r"|\bdiscontinu\w*|\bd/?c(?:'?e?d)?\b|\b(?:on )?hold\b|\bheld\b|\bstop\b|\bquit\b|\b(?:no|not|off|declin\w*|refus\w*|intoleran\w*|if|when|switched|replaced|ran out|completed|finished|previous(?:ly)?|old|tried|failed|expired|contraindicated|avoid|inactive|prior|changed to)\b(?! preserv)", re.I)
+# ... and in the directions, where "stop after a week" is part of a course
+_OVER = re.compile(r"\b(?:stopped|discontinued|d/c'?e?d|on hold|not taking|no longer|switched|replaced by)\b", re.I)
 # problem: (its name in the answer, its ICD-10 codes, the words of a line without a code). Glaucoma and diabetes are judged by watching.is_a.
 PROBLEMS = {
     "glaucoma": ("glaucoma", None, r"glaucoma|" + watching._NAMES["glaucoma"][0].pattern),
     "diabetes": ("diabetes", None, r"diabet|\bt?[12]?dm[12]?\b|" + watching._NAMES["diabetes"][0].pattern),
-    "suspect": ("glaucoma suspect", r"H40\.0[0-3]", r"glaucoma suspect|suspect\w* (?:of |for )?glaucoma"),
-    "hypertension": ("ocular hypertension", r"H40\.05", r"ocular hypertension|\boh?tn?\b(?<!\bot)(?<!\botn)"),
+    "suspect": ("glaucoma suspect", r"H40\.0[0-3]", r"(?:glaucoma|\b(?:[pn]?oag|ntg))\W+susp\w*|susp\w*\W+(?:of |for )?(?:open[- ]angle )?(?:glaucoma|(?:[pn]?oag|ntg)\b)"),
+    "hypertension": ("ocular hypertension", r"H40\.05", r"ocular (?:hypertension|htn)|\boh?tn?\b(?<!\bot)(?<!\botn)"),
     "responder": ("steroid responder", r"H40\.04", r"steroid[- ]respon\w+"),
-    "amd": ("macular degeneration", r"H35\.3[0-2]", r"macular degeneration|\b(?:armd|n?w?amd|namd)\b"),
+    "amd": ("macular degeneration", r"H35\.3[0-2]", r"mac(?:ular|\.)? degen(?:eration|\b)|\b(?:armd|n?w?amd|namd)\b"),
     "wet amd": ("wet macular degeneration", r"H35\.32", r"\b(?:wet|neovascular|exudative)\W+(?:ar?md|(?:age[- ]related )?macular degeneration)|\b(?:nv?|w)amd\b|\b(?:ar?md|macular degeneration)\W+(?:o[dsu]\W+)?(?:wet|neovascular|exudative)\b"),
     "dry amd": ("dry macular degeneration", r"H35\.31", r"\b(?:dry|non-?exudative|atrophic)\W+(?:ar?md|(?:age[- ]related )?macular degeneration)|\b(?:ar?md|macular degeneration)\W+(?:o[dsu]\W+)?(?:dry|non-?exudative)\b"),
-    "retinopathy": ("diabetic retinopathy", r"E(?:08|09|10|11|13)\.3[1-5]", r"diabetic retinopathy|\bn?pdr\b|\bbdr\b"),
-    "edema": ("diabetic macular edema", r"E(?:08|09|10|11|13)\.3(?:1|[2-5])1", r"diabetic macular edema|\b(?:c[is])?dme\b|\bcsme\b"),
-    "occlusion": ("retinal vein occlusion", r"H34\.8[13]", r"vein occlusion|\b[bc]?rvo\b"),
-    "cataract": ("cataract", r"H25\.|H26\.(?!4)|E(?:08|09|10|11|13)\.36", r"cataract|nuclear sclerosis"),
-    "dry eye": ("dry eye", r"H04\.12|H16\.22|M35\.01", r"dry eyes?|sicca"),
-    "uveitis": ("uveitis", r"H20\.|H44\.11|H30\.", r"uveitis|iritis"),
+    "retinopathy": ("diabetic retinopathy", r"E(?:08|09|10|11|13)\.3[1-5]", r"diabetic retinopathy|\bn?pdr\b|\bbdr\b|(?:\bt?[12]?dm[12]?\b|diabetes).*\bwith retinopathy"),
+    "edema": ("diabetic macular edema", r"E(?:08|09|10|11|13)\.3(?:1|[2-5])1", r"diabetic (?:mac(?:ular)? edema|cme)|\b(?:c[is])?dme\b|\bcsme\b"),
+    "occlusion": ("retinal vein occlusion", r"H34\.8[13]", r"vein occlusion|\b[bch]?rvo\b"),
+    "cataract": ("cataract", r"H25\.|H26\.(?!4)|E(?:08|09|10|11|13)\.36", r"cataract|nuclear sclerosis|\b(?:nsc?|psc)\W+o[dsu]\b"),
+    "dry eye": ("dry eye", r"H04\.12|H16\.22|M35\.01", r"dry eyes?|sicca|\bkcs\b"),
+    "uveitis": ("uveitis", r"H20\.|H44\.11|H30\.", r"uveitis|iritis|iridocyclitis"),
     "membrane": ("epiretinal membrane", r"H35\.37", r"epiretinal membrane|macular pucker|\berm\b"),
     "keratoconus": ("keratoconus", r"H18\.6", r"keratoconus|\bkcn\b"),
 }
-_NOT_SURE = re.compile(r"\?|\b(?:no|not|without|denies|denied|suspect\w*|possib\w+|probabl\w+|rule|r/o|vs|versus|family|fhx?|mother\w*|father\w*|mom\w*|dad\w*|sister\w*|brother\w*|parent\w*|sibling\w*|aunt|uncle|grand\w+|relatives?|son|daughter|history|h/?o|hx|s/p|status|post|after|removed|resolved|surgery|extraction|risk|screen\w*|eval\w*|early signs|myopic|stargardt\w*|juvenile|best|bests|vitelliform|deep|leg|calf|dvt)\b", re.I)
+# both eyes in one line ("AMD, left eye wet, right eye dry"): the words are there, and not beside each other
+_SOMEWHERE = {"wet amd": r"\b(?:wet|neovascular|exudative)\b", "dry amd": r"\b(?:dry|non-?exudative|atrophic)\b"}
+_NOT_SURE = re.compile(r"\?|\b(?:no|not|without|denies|denied|suspect\w*|possib\w+|probabl\w+|ruled?|r/o|negative|none|never|wife|husband|spouse|extracted|taken out|converted|pseudophak\w*|sx|op|vs|versus|family|fhx?|mother\w*|father\w*|mom\w*|dad\w*|sister\w*|brother\w*|parent\w*|sibling\w*|aunt|uncle|grand\w+|relatives?|son|daughter|history|h/?o|hx|s/p|status|post|after|removed|resolved|surgery|surg|extrac\w*|operated|peeled|absent|neg|treated|inactive|risk|screen\w*|eval\w*|early signs|myopic|stargardt\w*|juvenile|best|bests|vitelliform|deep|leg|calf|dvt)\b", re.I)
 
 # tests on file: (how the answer calls it, the kinds that count)
 TESTS = {"dilated": ("dilating drops or exam of the retina", {"dilated", "retina"}), "retina": ("exam or photo of the retina", {"retina", "fundus_photo"}), "oct": ("OCT", {"oct_macula", "oct_nerve"}),
@@ -56,17 +60,23 @@ INJECTION, LASER = set(treatments.NEEDS_DRUG), {"67210", "67228", "66821", "6676
 # treatment: (one, several, its codes, how an order for it reads)
 GIVEN = {
     "injection": ("injection", "injections", lambda c: c in INJECTION, r"\binject\w*|\bivi\b|\bintravitreal"),
-    "laser": ("laser", "lasers", lambda c: c in LASER, r"\blasers?\b|\bslt\b|\balt\b|\byag\b|\bprp\b|\blpi\b|iridotomy|capsulotomy|trabeculoplasty|photocoag\w*|retinopexy|\bcpc\b|cyclophoto\w*"),
-    "surgery": ("operation", "operations", lambda c: bool(c) and c not in INJECTION | LASER, r"\bsurger(?:y|ies)\b|\boperat(?:ion|e)\b|phaco\w*|\bce ?/ ?iol\b|(?:cataract|lens) (?:extraction|removal)|\w+ectomy\b|\w*plasty\b(?<!trabeculoplasty)|\bppv\b|\bd[ms]a?ek\b|\bmigs\b|\bi?stents?\b|\bshunt\b|\bexcis\w+|\brepair\b|\btrab\b|goniotomy|canaloplasty|\b(?:ahmed|baerveldt)\b|\btube\b|\bpkp?\b|\bdalk\b|\bpterygium|cross-?linking|\bcxl\b|\bbuckle\b|\b(?:removal|removing) of\b|\w+ removal\b"),
-    "cataract": ("cataract operation", "cataract operations", lambda c: c in {"66984", "66982", "66987", "66988", "66983", "66989", "66991"}, r"cataract|phaco\w*|\bce ?/ ?iol\b|lens (?:extraction|removal)"),
-    "slt": ("SLT", "SLTs", lambda c: c == "65855", r"\bs\.?l\.?t\b|trabeculoplasty"),
-    "yag": ("YAG capsulotomy", "YAG capsulotomies", lambda c: c == "66821", r"\byag\b(?! (?:pi|lpi|irid\w*))|capsulotomy"),
+    "laser": ("laser", "lasers", lambda c: c in LASER, r"\blasers?\b|\bslts?\b|\balt\b|\byags?\b|\bprps?\b|\bl?pis?\b|iridotom(?:y|ies)|capsulotomy|trabeculoplasty|photocoag\w*|retinopexy|\bcpc\b|cyclophoto\w*|iridectomy|\bpdt\b|micropulse|endolaser|\bpascal\b"),
+    "surgery": ("operation", "operations", lambda c: bool(c) and c not in INJECTION | LASER, r"\bsurger(?:y|ies)\b|\boperat(?:ion|e)\b|\bsx\b|phaco\w*|\bce\b\W*(?:w(?:ith|/)?\W*)?(?:pc)?iol\b|\bceiol\b|\bcat(?:aract)? (?:sx|surg\w*)|(?:cataract|lens) (?:extraction|removal)|transplant\w*|\bdcr\b|\bi ?& ?d\b|\bhydrus\b|\bgatt\b|enucleation|evisceration|tarsorrhaphy|\blasik\b|\bprk\b|\bicl\b|\biol exchange|\becce\b|\bflacs\b|\w+ectomy\b|\w*plasty\b(?<!trabeculoplasty)|\bppv\b|\bd[ms]a?ek\b|\bmigs\b|\bi?stents?\b|\bshunt\b|\bexcis\w+|\brepair\b|\btrab\b|goniotomy|canaloplasty|\b(?:ahmed|baerveldt)\b|\btube\b|\bpkp?\b|\bdalk\b|\bpterygium|cross-?linking|\bcxl\b|\bbuckle\b|\b(?:removal|removing) of\b|\w+ removal\b"),
+    "cataract": ("cataract operation", "cataract operations", lambda c: c in {"66984", "66982", "66987", "66988", "66983", "66989", "66991"}, r"cataract|phaco\w*|\bce\b\W*(?:w(?:ith|/)?\W*)?(?:pc)?iol\b|\bceiol\b|\bcat(?:aract)? (?:sx|surg\w*)|lens (?:extraction|removal)"),
+    "slt": ("SLT", "SLTs", lambda c: c == "65855", r"\bs\.?l\.?ts?\b|trabeculoplasty"),
+    "yag": ("YAG capsulotomy", "YAG capsulotomies", lambda c: c == "66821", r"\byags?\b(?! (?:l?pis?\b|irid\w*))|capsulotomy"),
     "prp": ("panretinal laser", "panretinal lasers", lambda c: c == "67228", r"\bprp\b|pan-?retinal"),
-    "lpi": ("laser iridotomy", "laser iridotomies", lambda c: c == "66761", r"\blpi\b|iridotomy"),
+    "lpi": ("laser iridotomy", "laser iridotomies", lambda c: c == "66761", r"\bl?pis?\b|iridotom(?:y|ies)"),
 }
 _AGAIN = re.compile(r"\b(?:second|2nd|third|3rd|next|another|again|repeat\w*|re-?do|sessions?|stages?|more|further|additional|complet\w+|top[- ]?up|touch|fill|other|fellow|#? ?[2-9] ?(?:of|/))\b", re.I)      # "PRP, second session": the first one does not answer it
 # an order that only has to do with a treatment
-_ABOUT_IT = re.compile(r"\b(?:clearance|consent\w*|pre-? ?op\w*|biomet\w*|iol ?master|a-?scan|calculation\w*|measure\w*|eval\w*|consult\w*|discuss\w*|opinion|candida\w*|post-? ?op\w*|after|since|following|status|s/p|cost\w*|quote|auth\w*|insurance|results?|records?|report|h ?& ?p|ekg|ecg|labs?|clearances?|ride|transport\w*|drops? (?:for|before)|cancel\w*|no)\b", re.I)
+_ABOUT_IT = re.compile(r"\b(?:clearance|consent\w*|pre-? ?op\w*|biomet\w*|iol ?master|a-?scan|calculation\w*|measure\w*|eval\w*|consult\w*|discuss\w*|opinion|candida\w*|post-? ?op\w*|after|since|following|status|s/p|cost\w*|quote|auth\w*|insurance|results?|records?|report|h ?& ?p|ekg|ecg|labs?|clearances?|ride|transport\w*|drops? (?:for|before)|cancel\w*|declin\w*|refus\w*|defer\w*|(?:on )?hold|secondary|sutures?|stitch\w*|glasses|octs?|fields?|photos?|scans?|no)\b", re.I)
+
+
+def _eye_in(title: str) -> str | None:
+    """The eye an order names in its title only."""
+    eyes = {e for e, words in (("OD", r"\bright\b|\bo\.?d\b"), ("OS", r"\bleft\b|\bo\.?s\b"), ("OU", r"\bboth\b|\bbilateral\b|\bo\.?u\b")) if re.search(words, title, re.I)}
+    return None if not eyes else "OU" if len(eyes) > 1 else eyes.pop()
 
 
 class Ask(BaseModel):
@@ -130,7 +140,7 @@ def has_problem(key: str, p: dict) -> bool | None:
         return watching.is_a(key, p) if codes is None else bool(re.match(codes, _dotted(p["code"])))
     text = p["description"] or ""
     if not re.search(words, text, re.I):
-        return False
+        return None if key in _SOMEWHERE and re.search(_SOMEWHERE[key], text, re.I) and re.search(PROBLEMS["amd"][2], text, re.I) else False
     return (watching.is_a(key, p) if codes is None else not _NOT_SURE.search(re.sub(words, " ", text, flags=re.I))) or None
 
 
@@ -192,10 +202,13 @@ def _treated(t) -> str:
     return ", ".join(filter(None, (t["name"], EYE.get(t["eye"]), t["drug"] or ("drug not recorded" if t["code"] in treatments.NEEDS_DRUG else None), _on(t["done_on"]))))
 
 
+_NOT_LOOKED = re.compile(r"\b(?:declin\w+|refus\w+|unable|defer\w*|n/?e|n/?v|see optos|not (?:done|checked|seen|examined|dilated|performed|assessed|visible|visuali[sz]ed)|no (?:\w+ )?(?:view|dilation|exam)|will dilate)\b", re.I)
+
+
 def _exam(v) -> set:
-    """What the boxes of one visit show was done: the same rule as the assistant's lines over the years (watching.py)."""
+    """What the boxes of one visit show was done: the same rule as the assistant's lines over the years (watching.py), and "patient declines dilation" is no exam."""
     seen = {"dilated"} if v["dilated"] else set()
-    return seen | ({"retina"} if any(set(re.findall(r"[a-z0-9]+", x.lower())) - watching._UNSEEN for x in v["boxes"] if x) else set())
+    return seen | ({"retina"} if any(set(re.findall(r"[a-z0-9]+", x.lower())) - watching._UNSEEN for x in v["boxes"] if x and not _NOT_LOOKED.search(x)) else set())
 
 
 def answer(a: Ask, get, me: str, today: dt.date) -> dict:
@@ -230,23 +243,40 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
     if a.drug:
         injected = bool(treatments.heard(a.drug))      # "on Eylea" is said of drugs that stand on no medication list
         meds = [m for m in get("meds") if holds(a.drug, m["name"])]
-        found = by([m for m in meds if not _OFF.search(m["name"])], lambda m: (" ".join(filter(None, (m["name"], EYE.get(m["eye"]), m["sig"]))), "medications", m["med_id"], None, None))
-        over = by([m for m in meds if _OFF.search(m["name"])], lambda m: (m["name"], "medications", m["med_id"], None, None))
+        off = lambda m: _OFF.search(m["name"]) or _OVER.search(m["sig"] or "")      # noqa: E731
+        found = by([m for m in meds if not off(m)], lambda m: (" ".join(filter(None, (m["name"], EYE.get(m["eye"]), m["sig"]))), "medications", m["med_id"], None, None))
+        over = by([m for m in meds if off(m)], lambda m: (" ".join(filter(None, (m["name"], m["sig"]))), "medications", m["med_id"], None, None))
         if injected:
             year = span("1 year", today)[0]
-            for t in sorted(get("treatments", since=year), key=lambda t: (t["done_on"], str(t["treatment_id"])), reverse=True):
-                if t["done_on"] and year <= t["done_on"] <= today and t["drug"] and holds(a.drug, t["drug"]) and not any(x[1] == "treatments" for x in found.get(t["patient_id"], [])):
-                    found.setdefault(t["patient_id"], []).append((_treated(t), "treatments", t["treatment_id"], None, None))
+            given = sorted((t for t in get("treatments", since=year) if t["done_on"] and year <= t["done_on"] <= today and t["drug"]), key=lambda t: (t["done_on"], str(t["treatment_id"])), reverse=True)
+            newest: dict = {}
+            for t in given:
+                newest.setdefault((t["patient_id"], t["eye"]), t)
+            for t in given:
+                now = newest[t["patient_id"], t["eye"]]
+                switched = now["done_on"] > t["done_on"] and not holds(a.drug, now["drug"])      # Eylea in February, Vabysmo since June
+                into = over if switched else found
+                if holds(a.drug, t["drug"]) and not any(x[1] == "treatments" for x in into.get(t["patient_id"], [])):
+                    into.setdefault(t["patient_id"], []).append((_treated(t) + (f"; since then: {_treated(now)}" if switched else ""), "treatments", t["treatment_id"], None, None))
         keep(found, f"{_called(a.drug)} on the medication list" + (f" or given since {_on(year)}" if injected else ""), over)
         notes += ["The medication list says what was ordered or reported, not what the patient takes.", _by_word(a.drug)]
     if a.allergy:
+        want = cds.read(a.allergy)
+        want = want if want.ingredients != {"penicillin"} else cds.read("penicillins")      # the word means the whole family
+
         def allergic(x):
-            bad = cds._as_typed(x["substance"])[0]
-            want = cds.read(a.allergy)
-            return bool(want.ingredients and want.ingredients <= bad.ingredients or want.families & (bad.families | cds._families(bad)) or not (want.ingredients or want.families) and re.search(rf"\b{re.escape(a.allergy)}\b", x["substance"], re.I))
-        rows = get("allergies")
-        found = by([x for x in rows if allergic(x)], lambda x: (f"Allergy: {x['substance']}" + (f" ({x['reaction']})" if x["reaction"] else ""), "allergies", x["allergy_id"], None, None))
-        keep(found, f"an allergy to {_called(a.allergy)} on file")
+            """True, None (another drug of its family, or a line that may deny it) or False."""
+            bad, text = cds._as_typed(x["substance"])[0], x["substance"]
+            if not (want.ingredients or want.families):
+                yes = re.search(rf"\b{re.escape(re.sub(r's$', '', a.allergy))}s?\b", text, re.I)
+            elif want.ingredients:
+                yes = want.ingredients <= bad.ingredients or (None if cds._families(want) & (bad.families | cds._families(bad)) else False)
+            else:
+                yes = bool(want.families & (bad.families | cds._families(bad))) and (None if re.search(r"\bsulfur\b", text, re.I) else True)
+            return yes and (None if re.search(r"\?|\b(?:no|not|denie[sd]|none|negative|ruled|tolerates?|mother|father|family)\b", text, re.I) else True)
+        rows = [(allergic(x), x) for x in get("allergies")]
+        line = lambda x: (f"Allergy: {x['substance']}" + (f" ({x['reaction']})" if x["reaction"] else ""), "allergies", x["allergy_id"], None, None)      # noqa: E731
+        keep(by([x for yes, x in rows if yes], line), f"an allergy to {_called(a.allergy)} on file", by([x for yes, x in rows if yes is None], line))
         notes.append(_by_word(a.allergy))
     if a.target or a.above and not a.when:
         # the newest signed number of each eye, whichever visit that was; a newer one of a visit that is not signed yet stands beside it
@@ -258,11 +288,17 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
                     group[k] = ((v["on"], v["at"]), n, v)
         open_ = {k: x for k, x in open_.items() if k not in last or x[0] > last[k][0]}
         newer = lambda k: f"; {open_[k][1]} on {_on(open_[k][2]['on'])}, not signed yet" if k in open_ else ""      # noqa: E731
-        if open_:
-            notes.append(f"{_names({p for p, _ in open_}, 'patient has', 'patients have')} a newer pressure at a visit that is not signed yet: it is named, not counted.")
         goal: dict = {}
         for t in sorted(get("targets"), key=lambda t: (t["set_at"], str(t["target_id"]))):
             goal[t["patient_id"], t["eye"]] = (t["mmhg"], t["set_at"])
+        def high_now(limit):      # not signed, and above it: named apart
+            high: dict = {}
+            for (pid, eye), (_, n, v) in sorted(open_.items(), key=lambda x: (str(x[0][0]), x[0][1])):
+                if (mm := limit(pid, eye)) is not None and n > mm:
+                    high.setdefault(pid, []).append((f"{EYE[eye]} {n} on {_on(v['on'])}, not signed yet" + (f", target {mm}" if a.target else ""), "encounters", v["encounter_id"], None, None))
+            if high:
+                notes.append("A pressure of a visit that is not signed yet is named, not counted.")
+            return high
         star = lambda v: ", note corrected later" if v["corrected"] else ""      # noqa: E731
         if a.target:
             found = {}
@@ -270,7 +306,7 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
                 mm, set_at = goal.get((pid, eye), (None, None))
                 if mm is not None and n > mm:
                     found.setdefault(pid, []).append((f"{EYE[eye]} {n} on {_on(v['on'])}{star(v)}, target {mm} set {_on(set_at)}{newer((pid, eye))}", "encounters", v["encounter_id"], None, None))
-            keep(found, "the last signed pressure above the target on file, in either eye")
+            keep(found, "the last signed pressure above the target on file, in either eye", high_now(lambda p, eye: goal.get((p, eye), (None, None))[0]))
             set_for = {p for (p, _), (g, _at) in goal.items() if g is not None}
             notes.append(f"Only a chart with a target typed in can be here: {_names(set_for, 'chart has', 'charts have')} one. A target that only a note speaks of is not seen.")
         if a.above:
@@ -278,7 +314,7 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
             for (pid, eye), (_, n, v) in sorted(last.items(), key=lambda x: (str(x[0][0]), x[0][1])):
                 if n > a.above:
                     found.setdefault(pid, []).append((f"{EYE[eye]} {n} ({_on(v['on'])}{star(v)}){newer((pid, eye))}", "encounters", v["encounter_id"], None, None))
-            keep(found, f"the last signed pressure above {a.above}, in either eye")
+            keep(found, f"the last signed pressure above {a.above}, in either eye", high_now(lambda p, eye: a.above))
     if a.above and a.when:
         rows = [(v, [f"{EYE[e]} {n}" for e, n in (("OD", v["od"]), ("OS", v["os"])) if n is not None and n > a.above]) for v in get("iops", since=since) if v["signed"] and since <= v["on"] <= until]
         rows.sort(key=lambda x: (x[0]["on"], x[0]["at"]), reverse=True)
@@ -290,17 +326,20 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
         if until == today:
             notes.append("Visits that are not signed yet are not counted.")
     if a.given:
+        before = has
         since = since or dt.date.min      # "Who has had an SLT?": ever
         one, more, fits, _ = GIVEN[a.given]
         rows = [t for t in get("treatments", since=since) if t["done_on"] and since <= t["done_on"] <= until and (fits(t["code"]) if t["code"] else re.search(GIVEN[a.given][3], t["name"], re.I)) and (not a.of or t["drug"] and holds(a.of, t["drug"]))]
-        elsewhere = [t for t in rows if not t["doctor"]]
+        elsewhere = [t for t in rows if not t["doctor"] and (before is None or t["patient_id"] in before)]
         rows = sorted((t for t in rows if t["doctor"]), key=lambda t: (t["done_on"], str(t["treatment_id"])), reverse=True)
         keep(by(rows, lambda t: (_treated(t), "treatments", t["treatment_id"], t["done_on"], t["doctor"])), f"{one}{f' of {_called(a.of)}' if a.of else ''} recorded at a signed visit {_during(since, until, today)}")
         if elsewhere:
             notes.append(f"{_names(elsewhere, 'entry', 'entries')} typed in by hand (given elsewhere, or before this program) {'is' if len(elsewhere) == 1 else 'are'} not counted.")
-        blank = [t for t in get("treatments", since=since) if a.of and t["done_on"] and since <= t["done_on"] <= until and t["doctor"] and fits(t["code"] or "") and not t["drug"] and t["code"] in treatments.NEEDS_DRUG]
+        blank = [t for t in get("treatments", since=since) if a.of and t["done_on"] and since <= t["done_on"] <= until and t["doctor"] and fits(t["code"] or "") and not t["drug"] and t["code"] in treatments.NEEDS_DRUG and (before is None or t["patient_id"] in before)]
         if blank:
             notes.append(f"{_names(blank, 'injection has', 'injections have')} no drug recorded and {'is' if len(blank) == 1 else 'are'} not counted.")
+        if (a.of or "").strip().lower() in _OWN:
+            notes.append("An entry that names only the substance, and not this product, is not counted.")
         if a.given == "surgery":
             notes.append("Every procedure that is no injection and no laser counts as an operation.")
     if a.seen:
@@ -358,9 +397,10 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
                 continue
             # The very same procedure on that eye, on a later day, answers the order. Anything else of the kind only may have ("PRP, second session" on the day of the first; an SLT after an order for a YAG).
             left, maybe, sure = [], [], False
-            for eye in ("OD", "OS") if t["eye"] == "OU" else (t["eye"],):
+            side = t["eye"] if t["eye"] in EYE else _eye_in(t["title"])
+            for eye in ("OD", "OS") if side == "OU" else (side,):
                 since_then = [d for d in done.get(t["patient_id"], []) if d["done_on"] >= t["made"] and (eye not in ("OD", "OS") or d["eye"] not in ("OD", "OS") or d["eye"] == eye)]
-                if any(d["done_on"] > t["made"] and kind_of(d) & kind_of(t) and (d["eye"] == "OU" or d["eye"] == eye or eye not in ("OD", "OS")) for d in since_then) and not _AGAIN.search(t["title"]):
+                if any(d["done_on"] > t["made"] and kind_of(d) & kind_of(t) and eye in ("OD", "OS") and d["eye"] in ("OU", eye) for d in since_then) and not _AGAIN.search(t["title"]):
                     continue
                 left.append(eye)
                 sure |= not since_then
@@ -385,7 +425,7 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
         if has is None:                    # "Which patients have no return visit?"
             year = span("1 year", today)[0]
             keep({p: [] for p, on in came.items() if on >= year}, f"a visit here since {_on(year)}")
-        keep({p: [] for p in has if p not in ahead}, "no visit booked")
+        keep({p: [] for p in has if p not in ahead}, "no visit booked, today's included")
 
     # ---------- whose patients, and in which order ----------
     signed: dict = {}
@@ -413,7 +453,7 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
     else:
         line = f"{_names(own, 'patient', 'patients')} of yours."
         if others:
-            notes.append(f"{_names(others, 'more patient', 'more patients')} of other doctors {'stands' if len(others) == 1 else 'stand'} behind yours.")
+            notes.append(f"{_names(others, 'more patient', 'more patients')} of other doctors, or without a signed visit here, {'stands' if len(others) == 1 else 'stand'} behind yours.")
     if apart:
         notes.append(f"{_names(apart, 'patient is', 'patients are')} named apart and not counted, with the reason.")
 
@@ -430,8 +470,9 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
         x = list(dict.fromkeys(x))
         days = [e[3] for e in x if e[3]]
         text = [e[0] for e in x]
-        if len(text) > 6:
-            text = [*text[:5], f"{len(text) - 5} more"]
+        if len(text) > 6:      # one of each condition first
+            first = [next(e[0] for e in x if e[1] == table) for table in dict.fromkeys(e[1] for e in x)]
+            text = [*(first + [t for t in text if t not in first])[:5], f"{len(text) - 5} more"]
         next_one = ahead.get(p)
         text.append(("here today" if next_one["here"] else f"booked {_on(next_one['on'])}") if next_one else "nothing booked" + (f", return visit wanted by {_on(wanted[p]['due_on'])}" if p in wanted else ""))
         return {"patient_id": str(p), "name": name(p) + (f" (born {_on(people[p]['dob'])})" if twice.count(name(p).casefold()) > 1 else ""), "text": " · ".join(text), "tag": tag, "on": max(days).isoformat() if days else None,
@@ -458,7 +499,7 @@ def answer(a: Ask, get, me: str, today: dt.date) -> dict:
 
 SIGNED = "e.status IN ('signed', 'billed')"
 CAME = f"({SIGNED} OR e.status <> 'cancelled' AND NOT {main.PATIENT_LEFT})"      # the longer half is asked about unsigned visits only
-CORRECTED = "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment' AND n.content->'glasses' IS NULL)"
+CORRECTED = "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment' AND n.content->'glasses' IS NULL AND n.content->'billing_codes' IS NULL)"
 _BOXES = ", ".join(f"f.{b}_{s}" for b in watching.BEHIND for s in ("od", "os"))
 # of a joined chart nothing stays behind but list entries that stand word for word on the kept one, too (the hidden chart is not in `patients`: row-level security)
 _KEPT = "AND patient_id IN (SELECT patient_id FROM patients)"
