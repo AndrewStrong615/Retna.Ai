@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import audit, auth, cds, db, diagnoses, letters, logsafe, own_words, redness, test_results, told_meds
 from . import main
 from .look_up_names import SAME, THEMSELVES
+from .told import MOST as MOST_TOLD, Sentence
 from .main import _own_open_encounter, app, conn_for
 
 log = logging.getLogger(__name__)
@@ -689,18 +690,24 @@ class Ask(BaseModel):
     question: str = Field(min_length=1, max_length=300)
 
 
+class AskHere(Ask):
+    """Asked in a visit: with what was said there so far. An allergy or a disease told a minute ago counts before a prescription (may_have.py)."""
+    transcript: str = Field("", max_length=100_000)
+    told: list[Sentence] = Field([], max_length=MOST_TOLD)
+
+
 SECTIONS = ("encounters", "asked", "notes", "medications", "problems", "allergies", "treatments", "imaging", "calls", "tasks", "appointments", "recalls", "prescriptions", "next_time")
 
 
 @app.post("/encounters/{encounter_id}/look-up")
-def look_up(encounter_id: UUID, body: Ask, user=Depends(auth.require_role("provider")), conn=conn_for):
+def look_up(encounter_id: UUID, body: AskHere, user=Depends(auth.require_role("provider")), conn=conn_for):
     """Reads only. A person asks, so every record that was looked through is in the access log each time."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
-    return of_patient(conn, e["patient_id"], e["dob"], user, body)
+    return of_patient(conn, e["patient_id"], e["dob"], user, body, main.said_today(conn, e, body.transcript, body.told))
 
 
-def of_patient(conn, pid, dob, user, body: Ask) -> dict:
-    """The same answer in a visit and beside it (ask_chart.py): it comes from the patient's record, never from the visit that is open."""
+def of_patient(conn, pid, dob, user, body: Ask, said: str = "") -> dict:
+    """The same answer in a visit and beside it (ask_chart.py): it comes from the patient's record, never from the visit that is open. Only the check of a drug also reads what was `said` there today."""
     sections = main._chart(conn, pid)
     targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (pid,)).fetchall(), "target_id")
     more = {}
@@ -712,4 +719,4 @@ def of_patient(conn, pid, dob, user, body: Ask) -> dict:
         more = {"brought": came["on"], "patient": {k: p[k] for k in who.PATIENT}, "eligibility": sections["eligibility"](),
                 "doctors": {str(u["user_id"]): u["full_name"] for u in conn.execute("SELECT user_id, full_name FROM users WHERE user_id IN (SELECT provider_id FROM encounters WHERE patient_id = %s)", (pid,))}}
     off = audit.read(conn, "allergies", conn.execute("SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NOT NULL ORDER BY removed_at DESC, substance", (pid,)).fetchall(), "allergy_id")
-    return search(body.question, {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": dob}, db.today(conn))
+    return search(body.question, {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": dob, "said": said}, db.today(conn))

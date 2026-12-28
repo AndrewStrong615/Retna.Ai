@@ -120,7 +120,7 @@ ketorolac | acular, acuvail, toradol, sprix | nsaid | ketorolac tablets | bak | 
 bromfenac | prolensa, bromsite, bromday, xibrom | nsaid | | bak, sulfite | Prolensa
 nepafenac | nevanac, ilevro | nsaid | | bak | Ilevro
 diclofenac | voltaren, cataflam | nsaid | | | Voltaren Ophthalmic
-flurbiprofen | ocufen | nsaid | | thimerosal | Ocufen
+flurbiprofen | ocufen, ansaid | nsaid | | thimerosal | Ocufen
 ibuprofen, ibuprophen | advil, motrin | nsaid | | | ibuprofen
 naproxen | aleve, naprosyn, anaprox | nsaid | | | naproxen
 indomethacin | indocin | nsaid | | | indomethacin
@@ -282,10 +282,20 @@ NO_BAK = r"\b(?:pf|preservative free|preservativefree|nonpreserved|non preserved
 
 # Another member of the family is as good as the drug itself ("stop": the labels rule it out or warn of the same reaction) or worth a line ("info").
 #   family: (level, words that mean the whole family)
+# real medicines of a family that the table above does not hold: compared as "another one of the family", never one by one
+RELATED = {f: names.split() for f, names in {
+    "penicillin": "omnipen principen nafcil pipracil timentin",
+    "cephalosporin": "claforan mefoxin maxipime teflaro cedax velosef",
+    "fluoroquinolone": "noroxin maxaquin zagam trovan",
+    "tetracycline": "oxytetracycline terramycin demeclocycline",
+    "nsaid": "etodolac lodine ketoprofen orudis oruvail nabumetone relafen oxaprozin daypro piroxicam feldene sulindac clinoril tolmetin tolectin diflunisal ponstel ponstan meclofenamate aceclofenac nimesulide brufen nurofen etoricoxib arcoxia tenoxicam lornoxicam dexketoprofen",
+    "corticosteroid": "betamethasone celestone cortaid diprolene",
+    "beta blocker": "pindolol visken nebivolol bystolic labetalol trandate acebutolol sectral sotalol betapace esmolol penbutolol levatol"}.items()}
+GENERIC = dict(x.split("=") for x in "visken=pindolol bystolic=nebivolol trandate=labetalol sectral=acebutolol betapace=sotalol levatol=penbutolol".split())      # two names of one of them
 FAMILIES = {
     "sulfa": ("stop", r"sulfa(?!te\b|tes\b)[a-z]*|sulfonamides?|sulf[ue]r|sulfas"),                         # labels of the carbonic anhydrase inhibitors and of Bleph-10
-    "penicillin": ("stop", r"penicillins?|pcns?|pnc|cillins?|unasyn|zosyn|[a-z]+cillins?"),
-    "cephalosporin": ("stop", r"cephalosporins?|cef[a-z]{3,}|ceph[a-z]{3,}|ceclor|omnicef|ceftin|rocephin"),
+    "penicillin": ("stop", r"beta ?lactams?|penicillins?|pcns?|pnc|cillins?|unasyn|zosyn|[a-z]+cillins?"),
+    "cephalosporin": ("stop", r"beta ?lactams?|cephalosporins?|cef[a-z]{3,}|ceph[a-z]{3,}|ceclor|omnicef|ceftin|rocephin"),
     "fluoroquinolone": ("stop", r"(?:fluoro|flouro)?quinolones?|[a-z]+floxacins?|ciprofloxin|factive"),                                # "to other quinolones" (Vigamox)
     "macrolide": ("stop", r"macrolides?|mycins?|[a-z]+thromycins?"),                                              # "any macrolide or ketolide" (azithromycin)
     "aminoglycoside": ("stop", r"aminoglycosides?|mycins"),                                                     # cross-sensitivity (Tobrex); ruled out for the injections

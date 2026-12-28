@@ -3,7 +3,9 @@
 // voice does not have, anything a patient should not hear first from a machine) is not said: "Please look at the screen." Pure (e2e/assistant_unit.mjs).
 import { byEye, daysBetween, isInjection, span, type Given } from "../encounter/treatments.ts";
 import { under, type Past } from "../encounter/trend.ts";
+import { readAs } from "./facts.ts";
 import { clock } from "../time.ts";
+import type { SaidToday } from "../encounter/adapter.ts";
 import type { Ask, What } from "./ask.ts";
 
 const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";      // the public demo has neither
@@ -42,7 +44,7 @@ export function acuity(v: unknown): Clip[] | null {
 const pressure = (v: unknown): Clip[] | null => (/^\d{1,2}$/.test(String(v ?? "").trim()) ? [`n${Number(v)}`] : null);
 
 type Visit = any;       // GET /encounters/{id}
-export type Said = { assessment: boolean; plan: boolean; back: boolean; noted?: Record<string, any> | null; allergy?: boolean };      // noted: the findings of today's note, once there is one; allergy: a reaction may have been spoken of today
+export type Said = { assessment: boolean; plan: boolean; back: boolean; noted?: Record<string, any> | null; allergy?: boolean; today?: SaidToday | null; /** an allergy stands in the words in front of this very question */ more?: boolean };      // noted: the findings of today's note, once there is one; allergy: a reaction may have been spoken of today; today: what the server read in it (useListening.ts), when it knows these very words
 /** Records that may belong to somebody else, or a visit that is not the newest one: nothing is said from memory of them, the page has the warning. */
 export const unsure = (enc: Visit): string | null => (enc.context?.mixed_up ? "This chart may hold entries of another person." : enc.context?.other_charts?.length ? "This patient may have a second chart." : enc.context?.newer_visit ? "A newer visit was signed since this one." : null);
 const MANY = 8;             // the page has the numbers of so many signed visits: "nothing" is certain only when there are fewer
@@ -70,7 +72,8 @@ function measured(enc: Visit, keys: Record<string, string>, clips: (v: unknown) 
 
 /** Never said aloud, "none" least of all: nobody can be sure that no reaction was mentioned a moment ago. */
 function allergyLines(ctx: any, heard: Said, dates: (d: string) => string): string[] {
-  const none = !ctx.allergies?.length && ctx.asked?.allergies?.known_none, more = heard.allergy ? ["A reaction or an allergy was spoken of today: see your text."] : [];
+  const none = !ctx.allergies?.length && ctx.asked?.allergies?.known_none, t = heard.today, held = (x: string) => [readAs(x).is, readAs(x).was].some((n) => n && (ctx.allergies ?? []).some((a: any) => ` ${String(a.substance).toLowerCase()} `.includes(` ${n} `))), named = t && [...t.allergies.filter((x) => !held(x)), ...t.unread.map((x) => `${x} (the drug checks cannot read it)`)];
+  const more = named?.length && !heard.more ? [`Said today, not on the list: ${named.join(", ")}. See your text.`] : heard.allergy ? [...(named?.length ? [`Said today, not on the list: ${named.join(", ")}.`] : []), "A reaction or an allergy was spoken of today: see your text."] : [];
   return [...(ctx.allergies?.length ? ctx.allergies.map((a: any) => `Allergy: ${a.substance}${a.reaction ? ` (${a.reaction})` : ""}`)
     : [none ? `No known allergies, asked ${dates(ctx.asked.allergies.asked_on)}` : "No allergies recorded. That is not the same as no known allergies."]), ...more];
 }
@@ -161,5 +164,5 @@ export function heardSoFar(text: string, note?: { findings: Record<string, any>;
   if (note) return { assessment: !blank(f.assessment_text), plan: !blank(plan), back: !blank(note.follow_up) || BACK.test(plan), ...rest };
   return { assessment: /(?:^|[.,;:!?\n]\s*)(?:assessment|impression(?! ton)|diagnos[ie]s(?! of))\b/i.test(text), plan: /(?:^|[.,;:!?\n]\s*)(?:the )?(?:assessment and )?plan\b/i.test(text), back: BACK.test(text), ...rest };
 }
-const REACTION = /\b(?:allerg\w*|hives|anaphyl\w*|rash\w*|react(?:s|ed|ions?)?|swell\w*|swollen|itch\w*|intoleran\w*|sensitiv\w*|(?:can ?not|can['’]?t|could ?n['’]?t) (?:take|tolerate|have))\b/i;
+const REACTION = /\b(?:al+erg\w*|hives|anaphyl\w*|rash\w*|react(?:s|ed|ions?)?|swell\w*|swollen|itch\w*|intoleran\w*|sensitiv\w*|(?:can ?not|can['’]?t|could ?n['’]?t) (?:take|tolerate|have))\b/i;
 const BACK = /\b(?:return(?:s|ing)?|rtc|follow[- ]?up (?:in|with|at|on)|come back|see (?:her |him |them |you |me )?(?:back|again|in)|back in|recheck|next visit|as needed|prn)\b/i;

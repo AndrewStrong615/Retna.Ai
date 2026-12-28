@@ -19,8 +19,8 @@ export const structure = (id: string, transcript: string, told: string[] = [], k
 export type FiledRow = { list: "orders"; kind: string; title: string; eye: string } | { list: "medications"; name: string; eye: string; sig: string } | { list: "follow_up" | "plan"; text: string };
 export type ToldRow = { label: string; there: boolean } & FiledRow;
 /** A fact about the patient (backend/app/told_facts.py): does the drug check read it, what a press would put on a list, and what stands there already. Stores nothing. */
-export type FactRow = { list: "allergies"; substance: string; reaction: string | null; label: string } | { list: "problems"; description: string; label: string };
-export const factOf = (id: string, words: string) => api<{ counts: boolean; /** the names today's drug checks look for because of these words */ reads: string[]; rows: FactRow[]; there: string[]; /** about his medicines and nothing else: the lines of the box "What he takes" it makes (backend/app/told_meds.py) */ meds?: string[] | null }>(`/encounters/${id}/fact`, { body: { words } });
+export type FactRow = { list: "allergies"; substance: string; reaction: string | null; label: string; /** as it was misspelled */ written?: string; /** nobody can be sure which drug was meant: a button of its own */ ask?: boolean } | { list: "problems"; description: string; label: string };
+export const factOf = (id: string, words: string) => api<{ counts: boolean; /** the names today's drug checks look for because of these words */ reads: string[]; rows: FactRow[]; there: string[]; /** an allergy in it that the drug checks cannot read */ unread?: string[]; /** about his medicines and nothing else: the lines of the box "What he takes" it makes (backend/app/told_meds.py) */ meds?: string[] | null }>(`/encounters/${id}/fact`, { body: { words } });
 // What the patient really takes, against the medication list (backend/app/told_meds.py; components/encounter/Takes.tsx). It stores nothing.
 export type TakesRow = { id: string; kind: "add" | "off" | "use" | "again" | "named"; said: string; label: string; why: string; med_id: string | null; name: string | null; eye: string | null; sig: string | null; ask_eye: boolean; take_off: boolean; task: boolean; by?: "said" | "plan"; warn?: string[] };
 export const saidMeds = (id: string, body: string) => api<{ lines: TakesRow[] }>(`/encounters/${id}/said-meds`, { body: JSON.parse(body) });
@@ -74,7 +74,7 @@ export type Entry = { on: string | null; title: string; text: string; marks: [nu
 export type Worked = { eyes: { eye: "OD" | "OS"; blocks: { title: string; lines: string[] }[] }[]; of: "iop" | "va" | null; star: boolean };
 /** "Can she take Diamox?", "Which pressure drops are left?" (backend/app/may_have.py): the label check of a prescription and what the chart says about earlier use. Never "yes", never "safe". */
 export type May = { kinds: boolean; eye: "OD" | "OS" | "OU" | null; rows: { title: string; members: string; ask: string | null; warnings: { level: "stop" | "info"; text: string }[]; had: string[]; kin: string[]; named: string | null; allergies_only?: boolean }[];
-  empty: string[]; compared: { allergies: string[]; problems: string[] }; unread: { allergies: string[]; problems: string[]; medications: string[] } };
+  empty: string[]; /** heard in this visit, on no list, and compared as well */ said?: string[]; compared: { allergies: string[]; problems: string[] }; unread: { allergies: string[]; problems: string[]; medications: string[] } };
 /** "Catch me up", "What is still open?" (backend/app/story.py): the rows of the chart by eye and by day. Events: newest first, `until` when it is a stretch. */
 export type StoryPart = { problems: string[]; medicines: string[]; events: { on: string; until: string | null; text: string }[]; quiet: string };
 export type Story = { only_open: boolean; only: "OD" | "OS" | null; eyes: (StoryPart & { eye: "OD" | "OS"; measured: string[]; target: string | null })[]; rest: StoryPart | null; allergies: string[]; visits: string[]; scans: string[]; open: string[]; star: boolean };
@@ -92,10 +92,13 @@ export type Look = { beside?: Then | null; short?: Short | null; kind?: Kind | n
 export type Where = { encounter_id: string | null; patient_id: string };
 const at = (w: Where) => (w.encounter_id ? `/encounters/${w.encounter_id}` : `/patients/${w.patient_id}`);
 export const askChart = (patientId: string) => api<any>(`/patients/${patientId}/ask`);
-export const lookUp = (w: Where, question: string) => api<Look>(`${at(w)}/look-up`, { body: { question } });
+/** `here`: what was said in this visit so far, for the check of a drug. Beside a visit there is none. */
+export const lookUp = (w: Where, question: string, here?: { transcript: string; told: string[] }) => api<Look>(`${at(w)}/look-up`, { body: { question, ...(w.encounter_id && here) } });
 // One eye over the years (backend/app/over_time.py; lib/encounter/overTime.ts arranges it)
 export const overTime = (w: Where) => api<Over>(`${at(w)}/over-time`);
-export const listen = (id: string, body: string) => api<{ facts: Fact[] }>(`/encounters/${id}/listen`, { body: JSON.parse(body), background: true, once: true });
+/** Allergies and diseases said today that no list holds, and allergies the drug checks cannot read (backend/app/said_risks.py, names). */
+export type SaidToday = { allergies: string[]; problems: string[]; unread: string[] };
+export const listen = (id: string, body: string) => api<{ facts: Fact[]; said?: SaidToday }>(`/encounters/${id}/listen`, { body: JSON.parse(body), background: true, once: true });
 // What is different since the last visit, before the doctor walks in (backend/app/recap.py; components/encounter/Recap.tsx). quote: what was said in a call.
 export type RecapLine = { kind: "pressure" | "call" | "missed" | "added" | "watch"; eye: "OD" | "OS" | null; text: string; quote: string | null };
 export const recap = (id: string) => api<{ since: string | null; lines: RecapLine[] }>(`/encounters/${id}/recap`, { background: true });

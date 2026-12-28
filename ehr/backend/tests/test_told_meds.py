@@ -224,3 +224,13 @@ def test_long_and_odd_input_is_quick():
         told_meds.taken(s, LIST)
         told_meds.ever(s)
     assert time.perf_counter() - t < 8
+
+
+@pytest.mark.parametrize("said, rows, counted", [
+    ("He stopped latanaprost two months ago.", ["Latanoprost"], []), ("He takes brimonadine twice a day.", ["Brimonidine"], ["Brimonidine"]), ("He takes latanaprost.", [], []),
+    ("Father takes timalol.", [], []), ("He is allergic to timalol.", [], []), ("He stopped smoking.", [], []), ("If he takes timalol, call me.", [], []), ("Plan: stop timalol.", [], [])])
+def test_a_misspelled_name_is_quoted_and_never_a_button(said, rows, counted):
+    listed = [{"med_id": "1", "name": "latanoprost 0.005%", "eye": "OU", "sig": "at bedtime"}]
+    lines = told_meds.compare(told_meds.read(said), listed, "")
+    assert [(r["kind"], r["label"], r["said"]) for r in lines] == [("named", x, said.rstrip(".")) for x in rows]
+    assert [t["name"] for t in told_meds.taken(said, listed)] == counted

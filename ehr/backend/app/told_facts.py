@@ -15,7 +15,7 @@ import re
 
 from pydantic import BaseModel
 
-from . import said_risks as risks, told
+from . import said_risks as risks, spelling, told
 
 I = re.I
 _WHO = r"(?:(?:the |this |my |our )?(?:patient|pt)|he|she)"      # not "they": it may be the family
@@ -230,15 +230,28 @@ def _is_there(r: dict, chart: dict) -> bool:
                and (not r["reaction"] or same(r["reaction"], a.get("reaction")) and not re.search(r"\b(?:no|not|never|without|den\w+)\b", a["reaction"], I)) for a in chart["allergies"])
 
 
+def _respelled(words: str) -> list[dict]:
+    """The entries when a name is misspelled: each with the word as it was `written`, and `ask` when it is not sure what was meant ("sufla", two drugs that fit). Such a row has a button of its own."""
+    out: dict[str, dict] = {}
+    for text, swaps in spelling.variants(words):
+        for r in _entries(text):
+            was = [swaps[w] for w in r.get("substance", "").split() if w in swaps]
+            row = r | ({"written": " ".join(w for w, _ in was)} if was else {}) | ({"ask": True} if any(not sure for _, sure in was) else {})
+            out.setdefault(r["label"], row)
+    return list(out.values())
+
+
 def look(words: str, lists: dict) -> dict:
-    """{counts, reads, rows, there} of what was told in one go. `lists` = the chart (chart_lists); notes for the next visit have nothing to do with it."""
+    """{counts, reads, rows, there, unread} of what was told in one go. `lists` = the chart (chart_lists); notes for the next visit have nothing to do with it. `unread`: an allergy in it that the drug checks cannot read."""
     chart, nothing = {**lists, "next_time": []}, {"allergies": [], "problems": [], "next_time": []}
     if _asks(words):
-        return {"counts": False, "reads": [], "rows": [], "there": []}
+        return {"counts": False, "reads": [], "rows": [], "there": [], "unread": []}
+    words = spelling.illness(spelling.allergic(words))
     al, ill = ([x for x in found if not x.get("kin")] for found in risks.not_on_chart(nothing, words if re.search(r"[.!?]\s*$", words) else f"{words}."))
-    rows = _entries(words)
+    rows = _entries(words) or _respelled(words)
     if not all(r["substance"] in {a["substance"] for a in al} if r["list"] == "allergies" else any(p["why"] for p in ill) for r in rows):      # the check reads the same in it
         rows = []
+    rows += [r | {"substance": x, "label": x[0].upper() + x[1:] + (f" ({r['reaction']})" if r["reaction"] else "")} for r in rows if r.get("ask") for w in [r["written"]] for x in spelling.others(w)]
     there = [r for r in rows if _is_there(r, chart)]
-    return {"counts": bool(al or ill), "reads": [*(a["substance"] for a in al), *(p["description"] for p in ill)], "rows": [r for r in rows if r not in there],
-            "there": [f"{x['label']} is on the {'allergy' if x['list'] == 'allergies' else 'problem'} list already" for x in there]}
+    return {"counts": bool(al or ill), "reads": [*(risks.as_read(a) for a in al), *(p["description"] for p in ill)], "rows": [r for r in rows if r not in there],
+            "there": [f"{x['label']} is on the {'allergy' if x['list'] == 'allergies' else 'problem'} list already" for x in there], "unread": risks.unread(words)}

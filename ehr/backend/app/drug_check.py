@@ -181,7 +181,7 @@ def visit(lists: dict, said: str, medications, procedures, treatments, diagnoses
     over = told_meds.stopped_now(said)                                        # "He takes selegiline." last time and "He no longer takes selegiline." today
     taken = [{**t, "med_id": f"said:{t['name'].lower()}", "when": when} for text, when in [(said, "said today"), *((words, f"said on {day_:%b} {day_.day}, {day_.year}, not checked yet") for day_, words in lists.get("unchecked") or ())]
              for t in told_meds.taken(text, active) if when == "said today" or not told_meds.one_name(t["name"]) & over]
-    return out + pairs(meds, [{**r, "goes": r["med_id"] in ends} for r in active] + taken, plan) + ages(meds, born, day) + _floppy_iris(active + taken + [{**t, "med_id": f"said:{t['name'].lower()}", "when": "said today"} for t in told_meds.ever(said)], plan)
+    return out + said_risks.unread_lines(lists, said or "", meds + into) + pairs(meds, [{**r, "goes": r["med_id"] in ends} for r in active] + taken, plan) + ages(meds, born, day) + _floppy_iris(active + taken + [{**t, "med_id": f"said:{t['name'].lower()}", "when": "said today"} for t in told_meds.ever(said)], plan)
 
 
 _CATARACT = re.compile(r"\bcataract (?:surgery|extraction|removal|operation)\b|\bphaco(?:emulsification)?\b|\bce ?/? ?(?:with )?iol\b|\b(?:remove|take out|operate on) (?:the |his |her )?cataracts?\b", re.I)

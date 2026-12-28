@@ -7,6 +7,8 @@ import re
 from contextvars import ContextVar
 from functools import lru_cache
 
+from . import spelling
+
 _KIDNEY = (r"ckd(?:[1-5][ab]?)?|crf|esrd|esrf|eskd|aki|on hd|hd (?:mwf|tts)|(?<!retinal )dialysis|kidneys? (?:are |is )?failing|ha?emodialysis|"
            r"(?:chronic |acute |end[- ]stage |diabetic )?(?<!polycystic )(?:kidney|renal) (?:disease|failure|insufficiency|impairment|dysfunction|injury)")
 _CORNEA = r"(?:kerat(?!itis sicca|oconjunctivitis sicca|osis|ometry|oconus)\w+|cornea\w*|conjunctivitis|blepharoconjunctivitis|epithelial|epitheliitis|dendrit\w+|geographic ulcer|ulcer\w*)"
@@ -230,7 +232,7 @@ def groups(p: dict) -> frozenset:
     if p.get("group"):
         return frozenset([p["group"]])
     code = str(p.get("code") or "").strip().upper()
-    return _groups(code if "." in code or len(code) < 4 else f"{code[:3]}.{code[3:]}", p.get("description") or "", _year())
+    return _groups(code if "." in code or len(code) < 4 else f"{code[:3]}.{code[3:]}", spelling.illness(p.get("description") or ""), _year())
 
 
 def _code_eye(code: str) -> frozenset:

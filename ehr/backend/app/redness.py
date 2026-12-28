@@ -109,6 +109,7 @@ def without(text: str) -> str:
     return "".join(out)
 
 
+@lru_cache(4096)
 def within(clause: str, sent: str) -> str:
     """without() for one clause of a sentence: "OS injected" is redness when the sentence is "Conjunctiva: OD clear, OS injected"."""
     at, whole = sent.find(clause), list(sent)

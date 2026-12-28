@@ -316,6 +316,8 @@ def _form(s: str) -> Statement | None:
     if NONE.fullmatch(t):
         return Statement("none", (), s)
     if not meds:
+        if right := _misspelled(s):
+            return right
         if not _ODD.search(t) and (m := _UNKNOWN.fullmatch(t)) and (m["tail"] or re.search(rf"\btakes\b|\bcalled\b|{_AMOUNT}", t, I)) and _odd_word(m["x"]):
             return Statement("named", ((m["x"], m["x"].lower(), "", ""),), s, tail="unknown")
         return _loose(t, (), s)
@@ -357,6 +359,19 @@ def _loose(t: str, meds: tuple, s: str) -> Statement | None:
 
 
 @lru_cache(4096)
+def _misspelled(s: str) -> Statement | None:
+    """"He stopped latanaprost.": the sentence is understood once the name is spelled right (spelling.py). It is quoted with the medicine that was surely meant, never a button."""
+    from . import spelling
+    if not re.search(r"\b(?:tak\w+|us(?:es|ed|ing)|on|off|stopp\w*|quit|out of)\b", s, I):
+        return None
+    for w in re.findall(r"[A-Za-z]{5,}", s):
+        names, sure = spelling.meant(w)
+        if sure and MED.fullmatch(names[0]):
+            f = _form(re.sub(rf"\b{w}\b", names[0], s))
+            return Statement("named", f.meds, s, tail="spelled" if f.kind in ("takes", "again") else "wide") if f and f.kind in ("off", "takes", "again", "named") and f.tail not in ("cancel", "whose") else None
+    return None
+
+
 def _odd_word(x: str) -> bool:
     """No ordinary English word and none of ours: "Zyxadrine", not "walks", "Medicare", "vacation"."""
     from . import own_words
@@ -408,7 +423,7 @@ def read(text: str, sex: str | None = None) -> tuple[Statement, ...]:
 
 @lru_cache(64)
 def _read(text: str, sex: str | None, pressed: int | None) -> tuple[Statement, ...]:
-    if not MED.search(text) and not (_QUICK.search(text) and re.search(r"\b(?:drops?|doses?|meds|medicines?|medications?|takes|taking|is on)\b", text, I)):
+    if not MED.search(text) and not (_QUICK.search(text) and re.search(r"\b(?:drops?|doses?|meds|medicines?|medications?|takes|taking|is on|stopp?\w*|quit|out of|uses|using)\b", text, I)):
         return ()
     said: list[str] = []
     told = None           # where the told sentences begin
@@ -938,7 +953,7 @@ def taken(text: str, active: list[dict], sex: str | None = None) -> list[dict]:
             meds = [m for m in f.meds if m[1] not in no - yes]
             t = ""
         if f.kind == "named" and f.tail not in ("plan", "doubt"):
-            meds = [m for m in f.meds if (m[1] in now or f.tail == "unknown") and not (_AND_OVER.search(t) and len(f.meds) == 1) and not (_COURSE.search(f"{m[0]} {m[1]}") and re.search(rf"\b(?:last|ago)\b|\bfor {_NUM} days\b", t, I) and not re.search(r"\bbeen (?:using|taking|on)\b", t, I))]
+            meds = [m for m in f.meds if (m[1] in now or f.tail in ("unknown", "spelled")) and not (_AND_OVER.search(t) and len(f.meds) == 1) and not (_COURSE.search(f"{m[0]} {m[1]}") and re.search(rf"\b(?:last|ago)\b|\bfor {_NUM} days\b", t, I) and not re.search(r"\bbeen (?:using|taking|on)\b", t, I))]
         for name, one, eye, often in meds:
             key = _holds((name, one))
             way = _route(name, key, eye or f.eye, f.said)
