@@ -125,7 +125,8 @@ export function sentences(text: string): { s: string; raw: string }[] {
 }
 /** From where on a reminder may hold something dictated: -1 = nowhere. Behind a comma only words that are known to be its own are not ("before she leaves", "and give her the drops"); in front of one, a state or a number of the exam. */
 const OWN = /^(?:(?:before|after|when) (?:she|he|they|the patient|i|we) \w+|before (?:the )?(?:drops|dilation|laser|injection)|later|again|today|tomorrow|(?:(?:and|or|then|to|also) )+(?:give|check|recheck|call|ask|tell|show|order|look|measure|repeat|send|write|print|book|add)\b.*)$/i;
-const VALUE = (s: string) => STATE.test(s) || (/\d/.test(s) && /\b(?:eyes?|pressures?|iop|vision|cups?)\b/i.test(s));
+/** A state or a number of the exam in these words. */
+export const VALUE = (s: string) => STATE.test(s) || (/\d/.test(s) && /\b(?:eyes?|pressures?|iop|vision|cups?)\b/i.test(s));
 export function findingIn(s: string): number {
   const r = reminder(s); if (!r) return -1;
   let eye = -1, front = s.length;

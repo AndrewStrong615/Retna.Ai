@@ -759,7 +759,12 @@ eq(shortClips(['OD', 'injection', 'd:2026-11-07'], '2026-12-26'), ['OD', 'inject
   const alone = (s) => !!instructions(s).does.length || !!cannot(s) || heard(s, false).asks.some((q) => q.what !== 'free'), told = (t) => { const x = facts(t, alone); return [x.told.map((f) => f.say), x.rest]; };
   eq(told('he is allergic to sulfa. sorry, penicillin'), [['He is allergic to sulfa. sorry, penicillin.'], ''], 'a correction belongs to it');
   eq(told('He is allergic to sulfa. Hives. Last pressure?'), [['He is allergic to sulfa. Hives.'], 'Last pressure?'], 'a question behind it does not');
-  eq(told('he has asthma. she stopped timolol 0.5% herself.'), [['He has asthma.', 'She stopped timolol 0.5% herself.'], ''], 'two facts, a full stop inside a number');
+  eq(told('he has asthma. she stopped timolol 0.5% herself.'), [['He has asthma. she stopped timolol 0.5% herself.'], ''], 'all that is told in one go is one statement, a full stop inside a number');
+  eq(told('His wife is in the room. She is allergic to latex. What was the last pressure?'), [['His wife is in the room. She is allergic to latex.'], 'What was the last pressure?'], 'what stands around it goes with it: whose allergy?');
+  eq(told('She has asthma. Target 18. Latex allergy.'), [['She has asthma. Latex allergy.', 'Target 18.'], ''], 'a target is a line of its own');
+  eq(facts('Lens clear both eyes. He is allergic to sulfa.', alone).told[0].also, ['Lens clear both eyes.'], 'a finding beside it is named');
+  eq(told('Latex allergy'), [['Latex allergy.'], 'Latex allergy'], 'may be a question: looked up as well');
+  for (const s of ['He is allergic to sulfa. Never mind.', 'Target 18. Cancel that.', 'She has asthma. No, scratch that.', 'He is allergic to sulfa. Stop.']) eq([facts(s, alone).off, told(s)], [true, [[], '']], 'taken back: ' + s);
   eq(told('What was the last pressure? He has asthma.'), [['He has asthma.'], 'What was the last pressure?'], 'a question first');
   for (const s of [...W.says, ...W.list]) eq(told(s)[0].length, 1, 'neither an order nor something it cannot do: ' + s);
   for (const s of ['he needs a letter for the DMV', 'she needs a note for work']) eq(told(s)[0], [], 'an instruction: ' + s);

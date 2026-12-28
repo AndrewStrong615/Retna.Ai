@@ -38,14 +38,34 @@
   "He moved, new address.",
   "His daughter drives him.",
   "He is not allergic to sulfa.",
-  "Patient denies any allergies."
+  "Patient denies any allergies.",
+  "pt allergic to sulfa",
+  "allergic to: sulfa",
+  "Allergies: sulfa, latex",
+  "sulfa allergic",
+  "anaphylaxis to penicillin",
+  "severe allergy to latex",
+  "intolerant of brimonidine",
+  "sensitivity to brimonidine",
+  "Mrs. Moss is allergic to latex",
+  "careful, he is allergic to latex",
+  "he told me he is allergic to latex",
+  "NKDA except sulfa",
+  "no known drug allergies",
+  "PMH asthma",
+  "has a latex allergy",
+  "she is alergic to sulfa"
  ],
  "list": [
   "note an allergy to timolol",
   "add an allergy to neomycin",
   "Note an allergy to brimonidine, it gave him red eyes.",
   "Add asthma to the problem list.",
-  "Put brimonidine on his allergy list."
+  "Put brimonidine on his allergy list.",
+  "note a latex allergy",
+  "Add a penicillin allergy",
+  "list penicillin as an allergy",
+  "Put penicillin on the allergy list please"
  ],
  "maybe": [
   "latex allergy",
@@ -80,7 +100,24 @@
   "can she take Diamox",
   "I want to see the OCT",
   "food allergy",
-  "drug allergy"
+  "drug allergy",
+  "he is allergic to sulfa, right",
+  "sulfa allergy, right",
+  "she is allergic to sulfa right",
+  "he has asthma, doesn't he",
+  "he is allergic to sulfa or not",
+  "she has asthma, yes or no",
+  "he is allergic to sulfa, correct",
+  "who is allergic to sulfa",
+  "when was that",
+  "the drop he was allergic to",
+  "drop that made her eyes red",
+  "allergy history",
+  "any allergies on file",
+  "allergic conjunctivitis",
+  "list her allergies",
+  "list the medications",
+  "has he got asthma"
  ],
  "rows": [
   [
@@ -198,6 +235,68 @@
    [
     "Asthma"
    ]
+  ],
+  [
+   "pt allergic to latex",
+   [
+    "Latex"
+   ]
+  ],
+  [
+   "Allergies: latex, penicillin.",
+   [
+    "Latex",
+    "Penicillin"
+   ]
+  ],
+  [
+   "List penicillin as an allergy.",
+   [
+    "Penicillin"
+   ]
+  ],
+  [
+   "Add a penicillin allergy.",
+   [
+    "Penicillin"
+   ]
+  ],
+  [
+   "Put penicillin on the allergy list please.",
+   [
+    "Penicillin"
+   ]
+  ],
+  [
+   "He is allergic to penicillin. Hives.",
+   [
+    "Penicillin (hives)"
+   ]
+  ],
+  [
+   "He is allergic to penicillin. He has heart block.",
+   [
+    "Penicillin",
+    "Heart block"
+   ]
+  ],
+  [
+   "He is allergic to timolol 0.5% drops.",
+   [
+    "Timolol"
+   ]
+  ],
+  [
+   "New allergy, latex.",
+   [
+    "Latex"
+   ]
+  ],
+  [
+   "She did not tolerate brimonidine, red itchy eyes",
+   [
+    "Brimonidine (red itchy eyes)"
+   ]
   ]
  ],
  "no_rows": [
@@ -228,6 +327,26 @@
   "New allergy, start ketotifen.",
   "New allergy, itching from pollen, start ketotifen.",
   "New allergy, moxifloxacin twice a day.",
-  "He is allergic to sulfa per his wife's chart."
+  "He is allergic to sulfa per his wife's chart.",
+  "He is allergic to sulfa or penicillin.",
+  "He is allergic to latex, he has red eyes.",
+  "She is allergic to latex, red eyes.",
+  "New allergy, Pataday.",
+  "New allergy, start Pataday.",
+  "allergy: ketotifen",
+  "He is allergic to penicillin. She has heart block.",
+  "His wife is here. He is allergic to penicillin.",
+  "He is allergic to penicillin in childhood.",
+  "He had a reaction to penicillin in the past.",
+  "He is allergic to penicillin, isn't he",
+  "She cannot tolerate prednisolone.",
+  "She reacts to steroids.",
+  "He is allergic to sulfa and Flubbox.",
+  "They have asthma.",
+  "Do not list penicillin as an allergy.",
+  "Add his mother's penicillin allergy.",
+  "Allergies: none.",
+  "He is allergic to sulfa. Sorry, penicillin.",
+  "He is allergic to sulfa. No, that was his brother."
  ]
 }

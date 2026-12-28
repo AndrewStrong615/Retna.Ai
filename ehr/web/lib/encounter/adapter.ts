@@ -20,7 +20,7 @@ export type FiledRow = { list: "orders"; kind: string; title: string; eye: strin
 export type ToldRow = { label: string; there: boolean } & FiledRow;
 /** A fact about the patient (backend/app/told_facts.py): does the drug check read it, what a press would put on a list, and what stands there already. Stores nothing. */
 export type FactRow = { list: "allergies"; substance: string; reaction: string | null; label: string } | { list: "problems"; description: string; label: string };
-export const factOf = (id: string, words: string) => api<{ counts: boolean; rows: FactRow[]; there: string[] }>(`/encounters/${id}/fact`, { body: { words } });
+export const factOf = (id: string, words: string) => api<{ counts: boolean; /** the names today's drug checks look for because of these words */ reads: string[]; rows: FactRow[]; there: string[] }>(`/encounters/${id}/fact`, { body: { words } });
 export const told = (id: string, words: string, note: Note | null, said_after = "") => api<{ rows: ToldRow[] }>(`/encounters/${id}/told`, { body: { words, said_after, ...(note && { medications: note.medications, orders: note.orders, follow_up: note.follow_up, plan_text: note.findings.plan_text ?? null }) } });
 // A doctor's own plans (backend/app/own_plans.py; lib/assistant/useOwnPlans.ts is the only caller). Keep and use store nothing: only save, rename and remove do.
 const ofNote = (n: Note | null) => (n ? { medications: n.medications, orders: n.orders, follow_up: n.follow_up, plan_text: n.findings.plan_text ?? null, assessment_text: n.findings.assessment_text ?? null } : {});

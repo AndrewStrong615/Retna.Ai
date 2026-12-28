@@ -25,7 +25,7 @@ def test_one_press_enters_exactly_what_was_said(words, rows):
     got = told_facts.look(words, EMPTY)
     assert [r["label"] for r in got["rows"]] == rows and got["counts"]
     for r in got["rows"]:      # the entry warns like the words did, and is not asked about again
-        lists = {**EMPTY, "allergies": [{"substance": r["substance"]}]} if r["list"] == "allergies" else {**EMPTY, "problems": [{"description": r["description"], "code": None, "eye": "NA", "status": "active", "problem_id": 1}]}
+        lists = {**EMPTY, "allergies": [{"substance": r["substance"], "reaction": r["reaction"]}]} if r["list"] == "allergies" else {**EMPTY, "problems": [{"description": r["description"], "code": None, "eye": "NA", "status": "active", "problem_id": 1}]}
         assert r["label"] not in labels(words, lists) and any(r["label"] in t for t in told_facts.look(words, lists)["there"])
 
 
@@ -92,7 +92,7 @@ def test_the_entry_is_on_the_chart_and_the_same_words_offer_it_no_more(env, h):
     assert c.post(f"/patients/{pid}/problems", headers=h["provider"], json={"description": p["description"], "eye": "NA"}).status_code == 201
     for w in ("She is allergic to sulfa.", "He has asthma."):
         got = look(w)
-        assert not got["rows"] and not got["counts"] and "already" in got["there"][0]
+        assert not got["rows"] and "already" in got["there"][0]
 
 
 def test_only_the_visits_own_physician_may_ask(env, h):
