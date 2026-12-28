@@ -29,14 +29,15 @@ PROBLEMS = [("H40.1131", "Primary open-angle glaucoma, bilateral, mild stage", "
             (None, "diabetes type 2", "+diabetes"), (None, "no diabetes", "?diabetes"), ("E11.3211", "Type 2 diabetes with mild nonproliferative diabetic retinopathy with macular edema, right eye", "+diabetes +retinopathy +edema"),
             ("E11.3292", "Type 2 diabetes with mild nonproliferative diabetic retinopathy without macular edema, left eye", "+diabetes +retinopathy"), ("E11.37X1", "Diabetic macular edema, resolved following treatment, right eye", "+diabetes"), ("H35.3211", "Exudative age-related macular degeneration, right eye", "+amd +wet amd"),
             (None, "wet AMD left eye", "+amd +wet amd"), ("H35.3112", "Nonexudative age-related macular degeneration, right eye", "+amd +dry amd"), (None, "possible wet AMD", "?amd ?wet amd"), ("H25.13", "Age-related nuclear cataract, bilateral", "+cataract"), ("H26.491", "Other secondary cataract, right eye", ""),
-            (None, "s/p cataract surgery", "?cataract"), ("H34.8110", "Central retinal vein occlusion, right eye, with macular edema", "+occlusion"), (None, "hypertension", ""), ("H04.123", "Dry eye syndrome of bilateral lacrimal glands", "+dry eye"), (None, "dry eyes", "+dry eye")]
-MEDS = [("latanoprost 0.005%", "latanoprost"), ("Xalatan", "latanoprost"), ("Rocklatan", "latanoprost netarsudil"), ("Vyzulta", "latanoprostene"), ("Cosopt PF", "timolol dorzolamide"), ("timolol 0.5%", "timolol"), ("Plaquenil 200 mg", "hydroxychloroquine"), ("hydroxychloroquine 400 mg", "hydroxychloroquine"),
+            (None, "s/p cataract surgery", "?cataract"), ("H34.8110", "Central retinal vein occlusion, right eye, with macular edema", "+occlusion"), (None, "hypertension", ""), ("H04.123", "Dry eye syndrome of bilateral lacrimal glands", "+dry eye"), (None, "dry eyes", "+dry eye"),
+            (None, "NIDDM", "+diabetes"), (None, "NVG left eye", "+glaucoma"), (None, "wAMD OS", "+amd +wet amd"), (None, "AMD, dry, OU", "+amd +dry amd"), (None, "Stargardt macular degeneration", "?amd"), (None, "deep vein occlusion leg", "?occlusion"), (None, "OHTN", "+hypertension")]
+MEDS = [("latanoprost 0.005%", "latanoprost prostaglandin"), ("Xalatan", "latanoprost prostaglandin"), ("Rocklatan", "latanoprost netarsudil prostaglandin"), ("Vyzulta", "latanoprostene prostaglandin"), ("Lumigan", "prostaglandin"), ("Xalatan d/c", "?latanoprost ?prostaglandin"), ("Advair", "steroid"), ("Cosopt PF", "timolol dorzolamide"), ("timolol 0.5%", "timolol"), ("Plaquenil 200 mg", "hydroxychloroquine"), ("hydroxychloroquine 400 mg", "hydroxychloroquine"),
         ("Plaquenil (stopped 2021)", "?hydroxychloroquine"), ("prednisolone acetate 1%", "prednisolone steroid"), ("Zyxadrine", "")]
-SHOTS = [("aflibercept (Eylea)", "aflibercept"), ("aflibercept 8 mg (Eylea HD)", "aflibercept"), ("bevacizumab (Avastin)", "bevacizumab"), (None, "")]
+SHOTS = [("aflibercept (Eylea)", "aflibercept"), ("aflibercept 8 mg (Eylea HD)", "aflibercept hd"), ("bevacizumab (Avastin)", "bevacizumab"), (None, "")]
 ALLERGIES = [("brimonidine", "brimonidine"), ("Alphagan", "brimonidine"), ("sulfa", "sulfa"), ("Keflex, tolerates brimonidine", ""), ("latex", "")]
 TREATED = [("67028", "Intravitreal injection", "injection"), ("68200", "Subconjunctival injection", "injection"), ("65855", "Laser trabeculoplasty (SLT)", "laser slt"), ("66821", "YAG capsulotomy", "laser yag"), ("67228", "Panretinal laser (PRP)", "laser prp"), ("66984", "Cataract surgery", "surgery cataract"), ("65820", "Goniotomy", "surgery")]
 # title of an order, the treatment it asks for (? = it only has to do with it)
-ORDERS = [("Cataract surgery", "surgery cataract"), ("Phaco/IOL", "surgery cataract"), ("Clearance for cataract surgery", "?surgery ?cataract"), ("SLT", "laser slt"), ("YAG capsulotomy", "laser yag"), ("OCT macula", ""), ("Eylea injection", "injection"), ("Refer to retina for PRP", "laser prp"), ("Refer to primary care", "")]
+ORDERS = [("Cataract surgery", "surgery cataract"), ("Phaco/IOL", "surgery cataract"), ("Clearance for cataract surgery", "?surgery ?cataract"), ("SLT", "laser slt"), ("SLT, second session", "laser slt again"), ("YAG capsulotomy", "laser yag"), ("OCT macula", ""), ("Eylea injection", "injection"), ("Refer to retina for PRP", "laser prp"), ("Refer to primary care", "")]
 BOXES = [("flat", True), ("no view", False), ("No view due to dense cataract", False), ("drusen", True), (None, False)]
 SCANS = [("oct_macula", "oct"), ("oct_nerve", "oct"), ("visual_field", "field"), ("fundus_photo", "photo retina"), ("outside_report", "")]
 CPT = [("92134", "oct"), ("92083", "field"), ("92250", "photo retina"), ("92201", "retina dilated"), ("92014", ""), ("92020", "")]
@@ -44,6 +45,7 @@ QUESTIONS = [dict(target=True), dict(target=True, unbooked=True), dict(problem="
              dict(given="injection", of="Eylea", when="3 months"), dict(given="surgery", when="last month"), dict(given="laser", when="this year", count=True), dict(given="slt", when="last year"), dict(seen=True, when="this month", count=True), dict(seen=True, when="last week"), dict(drug="latanoprost"), dict(drug="Cosopt"),
              dict(drug="Plaquenil", untested="oct", when="this year"), dict(drug="steroids"), dict(drug="Eylea"), dict(allergy="brimonidine"), dict(allergy="sulfa"), dict(untested="dilated", when="1 year"), dict(problem="diabetes", untested="dilated", when="1 year"), dict(problem="diabetes", untested="retina", when="1 year"),
              dict(problem="glaucoma", untested="field", when="1 year"), dict(away=True, when="1 year", unbooked=True), dict(problem="wet amd", away=True, when="8 weeks"), dict(unbooked=True), dict(problem="glaucoma", unbooked=True), dict(referrals=True), dict(planned="cataract"), dict(planned="surgery"), dict(planned="laser"),
+             dict(untested="oct"), dict(problem="glaucoma", untested="field"), dict(given="slt"), dict(given="injection", of="Eylea HD"), dict(drug="prostaglandins"), dict(drug="Eylea HD"), dict(planned="slt"), dict(planned="yag"),
              *(dict(problem=k) for k in ("glaucoma", "suspect", "responder", "amd", "dry amd", "edema", "retinopathy", "cataract", "occlusion", "dry eye", "hypertension"))]
 
 
@@ -115,7 +117,10 @@ def world(r, today, patients=12, clinic=None):
         for _ in range(r.randrange(3)):
             title, is_ = r.choice(ORDERS)
             status = r.choice(["open"] * 4 + ["done", "cancelled"])
-            add("tasks", "task_id", is_, patient_id=pid, kind="referral" if title.startswith("Refer") else "order", title=title, eye=r.choice(["OD", "OS", "OU", None]), role="technician", status=status, created_at=at(day(back())), done_at=at(today) if status != "open" else None, resolution="ok" if status == "done" else None)
+            v, made, again = r.choice(visits) if visits and r.random() < .5 else None, day(back()), day(back()) if r.random() < .15 else None      # ordered at a visit that was signed later; ordered again
+            studies = [x["study_id"] for x in w["imaging_studies"] if x["patient_id"] == pid]
+            add("tasks", "task_id", is_, patient_id=pid, kind="referral" if title.startswith("Refer") else "order", title=title, eye=r.choice(["OD", "OS", "OU", None]), role="technician", status=status, created_at=at(max(made, v[1]) if v else made), encounter_id=v[0] if v else None,
+                detail=f"Call first.\nOrdered again on {again}." if again else None, report_study_id=r.choice(studies) if studies and title.startswith("Refer") and r.random() < .3 else None, _made=max(x for x in (v[1] if v else made, again) if x), done_at=at(today) if status != "open" else None, resolution="ok" if status == "done" else None)
         if r.random() < .06:
             state = r.choice(["open", "done", "cancelled"])
             add("tasks", "task_id", "mixed" if state != "done" else "", patient_id=pid, kind="clinical", title=MIXED, eye=None, role="technician", status=state, created_at=at(day(5)), done_at=at(day(3)) if state != "open" else None)
@@ -137,7 +142,7 @@ def insert(env, worlds):
 def second(w, me, today, a):
     """The same count, one patient after the other, out of the facts: (mine, others, apart, treatments or visits of mine)."""
     mine, others, apart, acts = set(), set(), set(), 0
-    begin = {None: None, "1 year": today.replace(year=today.year - 1) if (today.month, today.day) != (2, 29) else today.replace(year=today.year - 1, day=28), "this month": today.replace(day=1), "this year": today.replace(month=1, day=1), "8 weeks": today - dt.timedelta(weeks=8)}
+    begin = {None: dt.date.min, "1 year": today.replace(year=today.year - 1) if (today.month, today.day) != (2, 29) else today.replace(year=today.year - 1, day=28), "this month": today.replace(day=1), "this year": today.replace(month=1, day=1), "8 weeks": today - dt.timedelta(weeks=8)}
     first = begin.get(a.get("when"))
     last = today
     if a.get("when") == "last month":
@@ -165,9 +170,9 @@ def second(w, me, today, a):
             is_ = {x for q in of("problems") if q["status"] == "active" for x in " ".join(q["_is"]).replace("+", "\n+").replace("?", "\n?").split("\n") for x in [x.strip()] if x}
             yes, doubt = yes and bool({f"+{k}", f"?{k}"} & is_), doubt or f"+{k}" not in is_
         if k := a.get("drug"):
-            need = {"latanoprost": {"latanoprost"}, "Cosopt": {"timolol", "dorzolamide"}, "Plaquenil": {"hydroxychloroquine"}, "steroids": {"steroid"}, "Eylea": {"aflibercept"}}[k]
+            need = {"latanoprost": {"latanoprost"}, "Cosopt": {"timolol", "dorzolamide"}, "Plaquenil": {"hydroxychloroquine"}, "steroids": {"steroid"}, "Eylea": {"aflibercept"}, "Eylea HD": {"hd"}, "prostaglandins": {"prostaglandin"}}[k]
             listed = [set(m["_is"]) for m in of("medications") if m["status"] == "active"]
-            sure = any(need <= m for m in listed) or k == "Eylea" and any(need <= set(t["_is"]) and year <= t["done_on"] for t in given)
+            sure = any(need <= m for m in listed) or k.startswith("Eylea") and any(need <= set(t["_is"]) and year <= t["done_on"] for t in given)
             yes, doubt = yes and (sure or any(f"?{next(iter(need))}" in m for m in listed)), doubt or not sure
         if k := a.get("allergy"):
             yes = yes and any(k in x["_is"] for x in of("allergies") if not x["removed_at"])
@@ -186,7 +191,7 @@ def second(w, me, today, a):
                 goals = {t["eye"].lower(): t["mmhg"] for t in sorted(of("iop_targets"), key=lambda t: t["set_at"])}
                 yes = yes and any(goals.get(eye) is not None and x[-1][1] > goals[eye] for eye, x in seen.items())
         if k := a.get("given"):
-            doers = [doctor[t["encounter_id"]] for t in given if k in t["_is"] and "hand" not in t["_is"] and first <= t["done_on"] <= last and (not a.get("of") or "aflibercept" in t["_is"])]
+            doers = [doctor[t["encounter_id"]] for t in given if k in t["_is"] and "hand" not in t["_is"] and first <= t["done_on"] <= last and (not a.get("of") or ("hd" if a["of"] == "Eylea HD" else "aflibercept") in t["_is"])]
         if a.get("seen"):
             doers = [doctor[v["encounter_id"]] for v in signed if first <= v["date_of_service"] <= last]
         if doers is not None:
@@ -203,16 +208,22 @@ def second(w, me, today, a):
         if a.get("away"):
             yes = yes and bool(visits) and max(v["date_of_service"] for v in visits) < first
         if a.get("referrals"):
-            yes = yes and any(t["kind"] == "referral" and t["status"] == "open" for t in of("tasks"))
+            stored = {s["study_id"] for s in of("imaging_studies") if s["_stored"]}
+            waiting = [t for t in of("tasks") if t["kind"] == "referral" and t["status"] == "open" and t["report_study_id"] not in stored]
+            reports = [s["_on"] for s in of("imaging_studies") if s["_stored"] and s["kind"] == "outside_report"]
+            yes, doubt = yes and bool(waiting), doubt or all(any(d >= t["_made"] for d in reports) for t in waiting)
         if k := a.get("planned"):
             wants = {"yes": False, "maybe": False}
             for t in of("tasks"):
                 if t["status"] == "cancelled" or not {k, f"?{k}"} & set(t["_is"]):
                     continue
-                since = {x["eye"] for x in given if k in x["_is"] and x["done_on"] >= t["created_at"].date()}
-                if since >= {"OD": {"OD"}, "OS": {"OS"}, "OU": {"OD", "OS"}}.get(t["eye"], since or {"-"}):
-                    continue
-                wants["yes" if k in t["_is"] and t["status"] == "open" else "maybe"] = True
+                same = {"slt", "yag", "prp", "cataract"} & {x.strip("?") for x in t["_is"]}
+                state = set()
+                for eye in {"OU": ["OD", "OS"]}.get(t["eye"], [t["eye"]]):
+                    later = [x for x in given if k in x["_is"] and x["done_on"] >= t["_made"] and eye in (None, x["eye"])]
+                    state.add("done" if "again" not in t["_is"] and any(x["done_on"] > t["_made"] and same & set(x["_is"]) for x in later) else "maybe" if later else "open")
+                if state != {"done"}:
+                    wants["yes" if k in t["_is"] and t["status"] == "open" and "open" in state else "maybe"] = True
             yes, doubt = yes and any(wants.values()), doubt or not wants["yes"]
         if a.get("unbooked"):
             began = [v for v in of("encounters") if v["date_of_service"] == today]      # nobody checked them in, and the visit has begun
@@ -319,7 +330,7 @@ def test_a_medicine_goes_by_its_other_name():
 def test_an_order_for_both_eyes_is_open_until_both_were_done():
     """Pure rows. What is done is taken off eye by eye; what only has to do with the operation, or was closed, stands apart."""
     d, me = dt.date(2026, 12, 1), "me"
-    order = {"task_id": "t", "patient_id": "p", "kind": "order", "title": "Cataract surgery", "eye": "OU", "status": "open", "made": d, "resolution": None}
+    order = {"task_id": "t", "patient_id": "p", "kind": "order", "title": "Cataract surgery", "eye": "OU", "status": "open", "made": d, "resolution": None, "reported": False}
     op = lambda eye, day: {"treatment_id": eye, "patient_id": "p", "code": "66984", "name": "Cataract surgery", "eye": eye, "drug": None, "done_on": day, "doctor": me}      # noqa: E731
 
     def ask(orders, ops):
@@ -328,10 +339,54 @@ def test_an_order_for_both_eyes_is_open_until_both_were_done():
         return got["line"], [(r["text"], r["tag"]) for r in got["rows"]]
 
     assert ask([order], []) == ("1 patient of yours.", [("Cataract surgery (both eyes), ordered Dec 1, 2026 · nothing booked", None)])
-    assert ask([order], [op("OD", d)])[1] == [("Cataract surgery (left eye), ordered Dec 1, 2026 · nothing booked", None)]
-    assert ask([order], [op("OD", d), op("OS", d)]) == ("0 patients of yours.", [])
-    assert ask([order], [op("OD", d - dt.timedelta(days=1)), op("OS", d)])[1] == [("Cataract surgery (right eye), ordered Dec 1, 2026 · nothing booked", None)]
+    later, title = d + dt.timedelta(days=9), "Cataract surgery (both eyes), ordered Dec 1, 2026"
+    assert ask([order], [op("OD", later)])[1] == [("Cataract surgery (left eye), ordered Dec 1, 2026 · nothing booked", None)]
+    assert ask([order], [op("OD", later), op("OS", later)]) == ("0 patients of yours.", [])
+    # on the very day of the order: the first or the second session? Nobody can say, so it is named apart with what was done
+    assert ask([order], [op("OD", d), op("OS", d)]) == ("0 patients of yours.", [(f"{title}; since then: Cataract surgery, right eye, Dec 1, 2026; Cataract surgery, left eye, Dec 1, 2026 · nothing booked", "not counted, please look")])
+    assert ask([order], [op("OD", d - dt.timedelta(days=1)), op("OS", later)])[1] == [("Cataract surgery (right eye), ordered Dec 1, 2026 · nothing booked", None)]
     assert ask([{**order, "status": "done", "resolution": "scheduled Jan 4"}], []) == ("0 patients of yours.", [("Cataract surgery (both eyes), ordered Dec 1, 2026; closed: “scheduled Jan 4” · nothing booked", "not counted, please look")])
+
+
+def test_nothing_of_a_kind_answers_an_order_for_something_else():
+    d, me = dt.date(2026, 12, 1), "me"
+
+    def ask(title, planned, code, name, day=d + dt.timedelta(days=9), eye="OD"):
+        rows = {"tasks": [{"task_id": "t", "patient_id": "p", "kind": "order", "title": title, "eye": eye, "status": "open", "made": d, "resolution": None, "reported": False}], "visits": [{"patient_id": "p", "provider_id": me, "signed": True, "on": d}],
+                "treatments": [{"treatment_id": "x", "patient_id": "p", "code": code, "name": name, "eye": "OD", "drug": None, "done_on": day, "doctor": me}], "people": [{"patient_id": "p", "first_name": "Ann", "last_name": "Gray", "dob": d}]}
+        got = ask_all.answer(A(planned=planned), lambda name, **_: rows.get(name, []), me, dt.date(2026, 12, 28))
+        return [r["tag"] for r in got["rows"]]
+
+    look = ["not counted, please look"]
+    assert ask("PRP right eye, second session", "prp", "67228", "Panretinal laser (PRP)") == ask("PRP right eye", "laser", "67228", "Panretinal laser (PRP)", d) == look
+    assert ask("Cataract surgery", "surgery", "67820", "Epilation") == ask("YAG capsulotomy", "laser", "65855", "Laser trabeculoplasty (SLT)") == look
+    assert ask("YAG capsulotomy", "yag", "65855", "Laser trabeculoplasty (SLT)") == ask("YAG capsulotomy", "laser", "65855", "Laser trabeculoplasty (SLT)", eye="OS") == [None]
+    assert ask("YAG capsulotomy", "laser", "66821", "YAG capsulotomy") == []
+
+
+def test_a_newer_number_that_is_not_signed_and_the_day_of_the_target_stand_there():
+    me, day = "me", lambda n: dt.date(2026, 12, n)
+    v = lambda n, od, signed: {"patient_id": "p", "encounter_id": n, "on": day(n), "at": dt.datetime(2026, 12, n), "od": od, "os": None, "signed": signed, "corrected": False}      # noqa: E731
+    rows = {"iops": [v(3, 26, True), v(20, 13, False)], "targets": [{"target_id": "t", "patient_id": "p", "eye": "OD", "mmhg": 18, "set_at": dt.datetime(2026, 11, 2)}], "visits": [{"patient_id": "p", "provider_id": me, "signed": True, "on": day(3)}],
+            "people": [{"patient_id": "p", "first_name": "Ann", "last_name": "Gray", "dob": day(1)}]}
+    got = ask_all.answer(A(target=True), lambda name, **_: rows.get(name, []), me, day(28))
+    assert got["line"] == "1 patient of yours." and got["rows"][0]["text"].startswith("right eye 26 on Dec 3, 2026, target 18 set Nov 2, 2026; 13 on Dec 20, 2026, not signed yet")
+
+
+def test_a_colleagues_newer_injection_is_named():
+    me, day = "me", lambda n: dt.date(2026, 12, n)
+    t = lambda n, who: {"treatment_id": n, "patient_id": "p", "code": "67028", "name": "Intravitreal injection", "eye": "OD", "drug": "aflibercept (Eylea)", "done_on": day(n), "doctor": who}      # noqa: E731
+    rows = {"treatments": [t(1, me), t(20, "kim")], "doctors": [{"user_id": "kim", "full_name": "Dr. Kim"}], "people": [{"patient_id": "p", "first_name": "Ann", "last_name": "Gray", "dob": day(1)}]}
+    ask = lambda **a: ask_all.answer(A(given="injection", **a), lambda name, **_: rows.get(name, []), me, day(28))      # noqa: E731
+    assert "Dec 20, 2026 (Dr. Kim)" in ask()["rows"][0]["text"] and ask(count=True)["line"].startswith("1 injection at your visits")
+
+
+def test_who_is_named_apart_is_shown_when_there_are_too_many_names():
+    day = dt.date(2026, 12, 1)
+    rows = {"meds": [{"med_id": i, "patient_id": str(i), "name": "timolol" if i < 250 else "timolol (stopped)", "eye": None, "sig": None} for i in range(260)], "visits": [{"patient_id": str(i), "provider_id": "me", "signed": True, "on": day} for i in range(260)],
+            "people": [{"patient_id": str(i), "first_name": "Ann", "last_name": f"Gray{i}", "dob": day} for i in range(260)]}
+    got = ask_all.answer(A(drug="timolol"), lambda name, **_: rows.get(name, []), "me", day)
+    assert got["line"] == "250 patients of yours." and len(got["rows"]) == ask_all.CAP and sum(bool(r["tag"]) for r in got["rows"]) == 10 and "Names: 200 of 260 are shown." in got["notes"]
 
 
 def test_ten_thousand_patients_answer_in_under_a_second(env):

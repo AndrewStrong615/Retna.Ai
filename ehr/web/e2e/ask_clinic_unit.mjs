@@ -39,6 +39,9 @@ ok(clinicAsk("Any unread scans?", true)?.kind === "unread" && clinicAsk("what is
 const ALL = JSON.parse(fs.readFileSync(new URL("../../backend/tests/ask_all_wordings.json", import.meta.url), "utf8")), sorted = (x) => JSON.stringify(Object.entries(x ?? {}).sort());
 for (const [q, is] of Object.entries(ALL.asked)) for (const w of [q, `${q}?`, `Chart, ${q}?`]) { const a = asked(w); ok(a?.kind === "all" && sorted(a.all) === sorted(is), `“${w}” counts over all patients`, JSON.stringify(a)); }
 for (const q of ALL.none) ok(asked(q)?.kind === "none", `“${q}” has no list, and is never answered from the open record`, JSON.stringify(asked(q)));
+const SAID = JSON.parse(fs.readFileSync(new URL("../../backend/tests/ask_all_sentences.json", import.meta.url), "utf8"));
+for (const q of SAID.several) ok(asked(q), `“${q}” is never answered from the open record`);
+for (const q of SAID.hers) ok(!asked(q), `“${q}” stays with the patient`, JSON.stringify(asked(q)));
 // one word more that nobody knows, and nothing is counted: better no list than a count of something else
 for (const q of Object.keys(ALL.asked)) for (const more of ["or not", "except mine", "in the left eye only", "but not booked with Dr. Kim"]) { const a = asked(`${q} ${more}`); ok(a?.kind !== "all", `“${q} ${more}” is not understood`, JSON.stringify(a)); }
 { const got = []; const c = await askClinic({ kind: "all", all: { problem: "glaucoma", target: true } }, async (path) => (got.push(path), { line: "1 patient of yours.", how: ["a", "b"], notes: ["n"], rows: [{ patient_id: "p1", name: "Gray, Ann", text: "right eye 30, target 18", tag: null }] }), { me: "me" });

@@ -470,7 +470,7 @@ def _ask_all(conn, asked, u) -> dict:
     for name in ("iops", "seen", "visits", "ahead", "boxes", "billed"):
         rows[name] = [{**x, "on": day(x["on"])} for x in rows[name]]
     rows["iops"] = [{**x, "at": dt.datetime.fromisoformat(x["at"])} for x in rows["iops"]]
-    rows["tasks"] = [{**x, "made": day(x["made"])} for x in rows["tasks"]]
+    rows["tasks"] = [{**x, "made": ask_all.ordered_on(day(x["made"]), x["detail"])} for x in rows["tasks"]]
     blank = {"kind": "boxes", "dilated": False, "boxes": None}
     rows["tests"] = [{**blank, "patient_id": x["patient_id"], "on": x["on"], "dilated": bool(x["findings"].get("dilation_time")), "boxes": [x["findings"].get(f"{b}_{s}") for b in ask_all.watching.BEHIND for s in ("od", "os")]} for x in rows.pop("boxes")]
     rows["tests"] += [{**blank, "patient_id": x["patient_id"], "on": x["on"], "kind": ask_all.watching.CODES[c[:5]]} for x in rows.pop("billed") for c in x["codes"] if c[:5] in ask_all.watching.CODES]
