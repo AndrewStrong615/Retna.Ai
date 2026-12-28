@@ -112,8 +112,9 @@ export const ofAllergy = (s: string) => /al+erg|intoleran|anaphyl|tolerate|react
 
 // ---- taken back by a whole known sentence about the same thing -----------------------------------------------------------------------------------------------------------------------
 const FIRST = "^(?:(?:no|oh|oops|sorry|wait|actually|correction|my mistake|i was wrong|i misspoke),? )*", TAIL = "(?: (?:any ?more|after all|actually|at all|though))*$", WHAT = "(?:an? |any |the |his |her )?(?:allergy to )?([a-z][\\w' /-]{2,40}?)", ONLY = "(?: (?:allergy|allergies))?";
-const DENIED = [re(`${FIRST}(?:${P}(?:'s| is| are| was) (?:really |actually )?(?:not|no longer|never)|${P} (?:isn't|wasn't|aren't)|not|no longer) (?:really |actually )?(?:al+ergic|intolerant) to ${WHAT}${TAIL}`),
-  re(`${FIRST}${P} (?:(?:really |actually )?(?:has|have|had)(?: got)? no|(?:really |actually )?(?:does|do|did)(?:n't| not) (?:really |actually )?have|never had|no longer has|hasn't got) ${WHAT}${ONLY}${TAIL}`),
+const ONE = P.replace("they|", "");      // "They have no asthma." is said of a family
+const DENIED = [re(`${FIRST}(?:${ONE}(?:'s| is| are| was) (?:really |actually )?(?:not|no longer|never)|${ONE} (?:isn't|wasn't|aren't)|not|no longer) (?:really |actually )?(?:al+ergic|intolerant) to ${WHAT}${TAIL}`),
+  re(`${FIRST}${ONE} (?:(?:really |actually )?(?:has|have|had)(?: got)? no|(?:really |actually )?(?:does|do|did)(?:n't| not) (?:really |actually )?have|never had|no longer has|hasn't got) ${WHAT}${ONLY}${TAIL}`),
   re(`${FIRST}(?:there is |there's )?no (?:allergy to ${WHAT}|${WHAT} allergy)${TAIL}`)];
 const LISTS = "(?:the |his |her |their )?(?:(?:allergy|problem|allergies|problems) list|list of (?:allergies|problems)|allergies|problems|lists?|chart)";
 const ASKS_OFF = [re(`${FIRST}(?:please )?(?:remove|take|delete|strike|cross|drop) ${WHAT}${ONLY} (?:off|from|off of|out of) ${LISTS}$`), re(`${FIRST}(?:please )?(?:remove|delete|take off|take back|strike) ${WHAT} allergy$`)];
@@ -125,4 +126,22 @@ export function takesBack(text: string): Off | null {
   if (WRONG.test(t)) return { last: true };
   const said = (rs: RegExp[]) => rs.map((r) => t.match(r)?.slice(1).find(Boolean)).find(Boolean), what = said(ASKS_OFF) ?? said(DENIED);
   return !what || /\b(?:and|or|but)\b|,/i.test(what) ? null : { what: what.trim(), list: !!said(ASKS_OFF) };
+}
+/** a whole word of the text */
+export const holds = (text: string, what: string) => new RegExp(`(?<![\\w-])${what.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(text);
+// ---- is a denial about the very thing that was told, and is it all that was told? "Bactrim gave her a rash" is not taken back by "She has no rash", nor "allergic to sulfa but tolerates penicillin" by "not allergic to penicillin"
+const SMALL = /\b(?:he|she|the|this|my|our|patient|pt|is|was|has|had|have|got|also|an?|al+ergic|allerg(?:y|ies)|intoleran(?:t|ce)|to|known|severe|bad|mild|history|of|very|drugs?|medicines?|medications?|(?:mr|mrs|ms|miss)\.? [\w-]+)\b/gi;
+const DID_IT = /\b(?:it|gave|gives|causes?|caused|from|him|her|with|hives|rash(?:es)?|anaphyla\w+|swelling|itch(?:ing|y)?|redness|nausea|vomiting|burning|stinging|wheezing|angioedema)\b/gi;
+export const readAs = (read: string) => { const m = /^(.*?)(?: \(written (.*)\))?$/.exec(read)!; return { is: m[1].toLowerCase(), was: m[2]?.toLowerCase() }; };
+/** "it": this and nothing else. "more": this, and something else beside it. */
+export function aboutIt(t: { say: string; reads: string[]; unread: string[] }, what: string): "it" | "more" | null {
+  const w = what.toLowerCase(), reads = t.reads.map(readAs), hit = reads.filter((r) => r.is === w || r.was === w), left = (s: string, ...rx: RegExp[]) => /[a-z]/i.test(rx.reduce((x, r) => x.replace(r, " "), s)), word = (x: string) => new RegExp(`(?<![\\w-])${x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi");
+  if (hit.length) return new Set(reads.map((r) => r.was ?? r.is)).size + t.unread.length === 1 && (reads.length === 1 || hit.length === reads.length) && !left(t.say, word(hit[0].is), word(hit[0].was ?? hit[0].is), SMALL, DID_IT) ? "it" : "more";
+  // a disease is read by its group ("asthma or COPD"): the word itself must be all that the sentence says
+  return reads.length === 1 && !t.unread.length && holds(t.say, what) && !/^(?:severe|mild|bad|known|history)\b/i.test(what) && !left(t.say, word(what), SMALL) ? "it" : null;
+}
+/** Do these texts speak of the same thing as a statement that was just taken back? */
+export function stillSaid(t: { say: string; reads: string[] }, texts: string[]): boolean {
+  const names = t.reads.flatMap((r) => { const n = readAs(r); return n.was ? [n.is, n.was] : [n.is]; }), said = names.some((n) => holds(t.say, n)) ? names : [...names, t.say.replace(SMALL, " ").replace(/[.!]/g, " ").trim().replace(/\s+/g, " ")].filter(Boolean);
+  return texts.some((x) => said.some((n) => holds(x, n)));
 }

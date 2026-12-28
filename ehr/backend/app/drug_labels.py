@@ -120,7 +120,7 @@ ketorolac | acular, acuvail, toradol, sprix | nsaid | ketorolac tablets | bak | 
 bromfenac | prolensa, bromsite, bromday, xibrom | nsaid | | bak, sulfite | Prolensa
 nepafenac | nevanac, ilevro | nsaid | | bak | Ilevro
 diclofenac | voltaren, cataflam | nsaid | | | Voltaren Ophthalmic
-flurbiprofen | ocufen | nsaid | | thimerosal | Ocufen
+flurbiprofen | ocufen, ansaid | nsaid | | thimerosal | Ocufen
 ibuprofen, ibuprophen | advil, motrin | nsaid | | | ibuprofen
 naproxen | aleve, naprosyn, anaprox | nsaid | | | naproxen
 indomethacin | indocin | nsaid | | | indomethacin

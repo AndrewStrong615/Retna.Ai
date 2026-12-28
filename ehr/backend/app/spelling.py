@@ -21,7 +21,18 @@ THINGS = set("""latex tape adhesive bandage bandaid bandaids nickel cobalt chrom
     citrus orange oranges lemon lemons chocolate cocoa coconut wine beer alcohol beef pork chicken meat msg dye dyes contrast perfume perfumes fragrance fragrances soap detergent bleach shampoo makeup mascara cosmetics lotion sunscreen nail polish henna formaldehyde lanolin balsam peru rubber plastic plastics silicone sun sunlight
     heat cold nkda nka anaphylaxis angioedema urticaria hives rash rashes itching swelling bronchospasm cephalgia cephalic environment medicine medicines antibiotic antibiotics anesthetic anesthetics anesthesia anaesthesia vaccine vaccines flu insulin blood plasma transfusion saline plants plant poison ivy sumac
     green silk steri strip strips steristrips paper dermabond chloraprep hibiclens statin statins opioid opioids opiate opiates narcotic narcotics
-    ophthalmics ophthalmic topicals systemic intolerant intolerance intolerances sensitivity sensitivities unknown reaction reactions childhood infancy pruritus erythema dyspnea edema oedema syncope tachycardia hypotension""".split())
+    ophthalmics ophthalmic topicals systemic intolerant intolerance intolerances sensitivity sensitivities unknown reaction reactions childhood infancy pruritus erythema dyspnea edema oedema syncope tachycardia hypotension omnipaque isovue visipaque optiray ultravist gadavist magnevist dotarem gadolinium duraprep nkma hamster protein proteins benzyl alcohol polysorbate prep forehead filler conj itch yeah anaphylactic asthmatic beta drug food
+    acacia acetone acrylate acrylates acrylic agitation akathisia alder alopecia amalgam ammonia anchovies angioneurotic apricots aquaphor arrhythmia arthralgia arthralgias artichokes asparagus aspartame aspen asystole bacon bahia basil
+    beets benzoin bermuda blackberries bloating blueberries bluegrass bradycardic broccoli bruising buckwheat bumblebees calamari candles cantaloupe cashmere catgut celery cement cetaphil chamomile cherries chickpeas chlorine chromium
+    chrysanthemums cilantro clams clorox coban cockroaches cologne constipation cottonwood cranberries crawfish cucumbers cumin cypress daisies delirium diaphoresis dove drooling drowsiness duoderm dustmites dysgeusia dysphagia dystonia
+    eczema edamame eggplant elastic electrodes epistaxis exanthem eyelash eyeliner eyeshadow fatigue ferrets fescue figs flax fleas gerbils gerd ginger goldenrod goose grapefruit grapes hairspray hamsters hayfever heartburn hematuria
+    hepatitis hepatotoxicity hickory hoarseness honeydew hummus hyperkalemia hypoglycemia hyponatremia hypotensive incense insomnia ivory jasmine jaundice jellyfish jitteriness jittery johnson kentucky ketchup kiwifruit koban lamb laryngeal
+    laryngospasm lavender lentils lethargy lettuce lightheaded lilac lilies lima limes lipodystrophy lychee lycra lysol maculopapular maple mastisol mayonnaise medipore mesquite micropore mildew morbilliform mugwort mushrooms mussels
+    myalgia myalgias nauseated nectarines neoprene neutrogena neutropenia nylon octopus olive opti oregano ototoxicity oysters palpitation palpitations pancreatitis papaya paprika parsley parsnip pears peas peeling peppermint pfizer
+    photosensitivity phthalates pigweed pine platinum plums polyester poppy priapism purell pustulosis queasy quinoa radish raisins raspberries redman renu restylane rhabdomyolysis roaches rosemary ryegrass saccharin sagebrush sanitizer
+    sardines scallops seeds seizure serum sickness sleepwalking somnolence spandex spearmint spiders spinach spinal splenda spores squid staples stinging stitches stridor sunburn sunflower sunflowers sutures swab swabs tachycardic
+    tendinopathy tequila tetanus thrombocytopenia thyme tide tilapia timothy tingling tinnitus titanium tofu tremor tremors tuna turkey urticarial vanilla varnish vaseline velcro vicryl vinegar vodka watermelon welts wheals windex
+    xerostomia zucchini moderna iodinated nitrates""".split())
 # words that are close to a drug and are no misspelling of it; tests/test_spelling.py lists what else a dictionary of 275,000 words brings
 WORDS = set("""alkaline alanine allegory allegro amphoteric anvil aspire aspired aspires aspiring augment augmented augmenting augments bacilli banco betaine bereave broadway bromate bromide bromine canapes cataplasm chlorotic clarion cleve cobra cocaine codling collard corey corer cortisol cougars cysteine cytokine deflex
     elderly enteral erythroid eyelet fluoresce fluorescence fluorescent fluorescing florets glyceride glycerol genomic glycemia glycemic gnostic hydroxylase infernal inflamable inflame inflames iodates iodized iodize kalium laisse luminal luminant margarine mavis mayos melodica microlite mitosis morpheme morphing narco nephron neurotic
@@ -29,30 +40,34 @@ WORDS = set("""alkaline alanine allegory allegro amphoteric anvil aspire aspired
     spheroid sprig sprit steroidal sterols streptolysin streptomyces sulfide sulfides sulfone sulfones supra tetracyclic tornado tryptic tropical tropine ultra unsaid vising viscaria xylenol""".split())
 _WORD = re.compile(r"[a-z]+", re.I)
 _FIRST = {"k": "c", "q": "c", "p": "p", "f": "p", "z": "s", "x": "s", "i": "e", "y": "e"}      # heard alike: "ophloxacin" is no first letter, but "kosopt", "zulfa"
-# "alergic", "allegic", "allergys", "alergies"
-_ALLERGIC = re.compile(r"\b(?!allergi(?:c|es)\b|allergy\b)a(?:l+[eui]?r+[eg]*g?|l+e?g+|r?l+er)(ic|ick|ik|y|ys|ies|ie|ey|c)\b", re.I)      # "alergic", "allegic", "alregy", "allergys"
+# "alergic", "allerjic", "elergic", "alregy", "allergys": looked at only with an ending that "Allegra", "Allergan" and "allergen" do not have
+_ALLERGIC = re.compile(r"\b[ae]l+[a-z]{1,6}(?:c|k|g|ct|cto|gi|gis|[gj]r?(?:e?y|ys|ies?))\b", re.I)
 
 
-def _allergic(m: re.Match) -> str:
-    w = m[0].lower()
-    right = "allergic" if w[-1] in "ck" else "allergies" if w.endswith("s") else "allergy"
-    return right.capitalize() if m[0][0].isupper() else right
+@lru_cache(2048)
+def _allergic_word(w: str) -> str:
+    near = min((_off(w.lower(), x, 2), x) for x in ("allergic", "allergy", "allergies"))
+    if near[0] in (0, 3) or not strange(w) or w.lower().endswith("cto") and near[1] != "allergic":
+        return w
+    right = near[1] + (" to" if w.lower().endswith("cto") else "")
+    return right.capitalize() if w[0].isupper() else right
 
 
 def allergic(text: str) -> str:
     """"alergic", "allegy": the word itself is often the misspelled one, and then nothing behind it was read."""
-    return _ALLERGIC.sub(_allergic, text)
+    return _ALLERGIC.sub(lambda m: _allergic_word(m[0]), text)
 
 
 # The diseases that matter most to the drug checks, as they come out of a quick hand. A closed list: "heart blockage" and "asthenia" are other diseases.
-_ILL = [(right, re.compile(rf"\b(?:{wrong})\b", re.I)) for right, wrong in (
-    ("asthma", "asthema|asthama|astma|athsma|athma|asma|asthmna|ashtma|azthma|asthmah|asmtha|astham|assthma|asthsma|ashma|asthm"), ("asthmatic", "asthamatic|astmatic|athsmatic|asmatic|ashtmatic"),
-    ("emphysema", "emphys[ie]?ma|emphesema|emphazema|emphizema|emphisema|emphyzema|emfysema|enphysema|emphsema|emphasema"), ("bronchitis", "bronchitus|bronkitis|bronchitits|bronchities"),
-    ("heart block", "(?:heart|hart) (?:blok|blocc|bloc)|hart block|heartblok"), ("bradycardia", "brad[iy]card[iey]a|bradicardia|bradycardea"),
-    ("dialysis", "dial[iy]s[iye]s|dyal[iy]s[iye]s|dialasis|dialisys|dialysys|diaylsis|dyalisis|dialysus|dialsis|dialyis"), ("hemodialysis", "hemodial[iy]s[ie]s|hemodyal[iy]s[ie]s"),
-    ("myasthenia", "myasth?[eai]?nia|miasthenia|myesthenia|myasthena|mysthenia|myasthinia|myasthemia|myastheina|myasteni[ac]"), ("myasthenia gravis", "myasthenia (?:graves|gravice|gravus|gravies)"),
-    ("narrow angle", "narow angle|narrow angel|narow angel|narrow angl"), ("narrow angles", "narow angles|narrow angels|narow angels|narrow angels"), ("angle closure", "angel closure|angle clousure|angle closer glaucoma"),
-    *((f"{x} failure", f"{y} (?:falure|failiure|faliure|failer|failur)|(?:{y2}) failure") for x, y, y2 in (("kidney", "kidne?y", "kidny|kideny|kidnee"), ("renal", "renal", "reanal|renel"), ("heart", "heart", "haert|hart"), ("liver", "liver", "livre|livver"))))]
+_ILL = [(right, re.compile(rf"\b(?<!Dr )(?<!Dr\. )(?<!Mr )(?<!Mr\. )(?<!Ms )(?<!Ms\. )(?<!Mrs )(?<!Mrs\. )(?:{wrong})\b", re.I)) for right, wrong in (
+    ("asthma", "asthema|asthama|astma|athsma|athma|asma|asthmna|ashtma|azthma|asthmah|asmtha|astham|assthma|asthsma|ashma|asthm|athema|asmatha|astmha|ashthma|azma|asthmaa|assma|athsama|asthnma|asthnama"), ("asthmatic", "asthamatic|astmatic|athsmatic|asmatic|ashtmatic"),
+    ("emphysema", "emphys[ie]?ma|emph[aeiy]s[ei]ma|emph[aeiy]z[ei]ma|emphysemia|emphisimia|empysema|emfysema|enphysema|emphsema"), ("bronchitis", "bronchitus|bronkitis|bronchitits|bronchities"),
+    ("AV block", "A-?V bl(?:ok|oc|occ|cok)"), ("heart block", "(?:heart|(?-i:hart)) bl(?:ok|occ|oc|cok)|(?-i:hart) block|heartblok"), ("bradycardia", "brad[iya]card[iey]a|bradycardea"),
+    ("dialysis", "dial[iy]s[iye]s|dyal[iy]s[iye]s|dialasis|dialasys|dialisys|dialysys|diaylsis|dialyisis|dyalisis|dialysus|dialsis|dialsys|dialyis"), ("hemodialysis", "ha?emodial[iy]s[ie]s|ha?emodyal[iy]s[ie]s"),
+    ("myasthenia", "myasth?[eai]?nia|m[iy]asth?enia|myesthenia|myasthena|m[iy]sthenia|myasthinia|myasthemia|myastheina|mysathenia|myasteni[ac]"), ("myasthenia gravis", "myasthenia (?:graves|gravice|gravus|gravies)"),
+    ("narrow angle", "narow angle|narrow angel|narow angel|narrow angl"), ("narrow angles", "narow angles|narrow angels|narow angels|narrow angels"), ("angle closure", "angel closure|angle clousure|angle closher|angle closer glaucoma|closed angel(?= glaucoma)"), ("insufficiency", "insuf+ic+i?ency|insuffic+ancy"),
+    ("cirrhosis", "cirhosis|cirrosis|sirosis|cirrhossis|sirrhosis"),
+    *((f"{x} failure", f"{y} (?:falure|faliure|failiure|failier|faillure|failer|failur)|(?:{y2}) failure") for x, y, y2 in (("kidney", "kidne?y", "kidny|kideny|kidnee"), ("renal", "renal", "reanal|renel"), ("heart", "heart", "haert|(?-i:hart)"), ("liver", "liver", "livre|livver"))))]
 _ANY_ILL = re.compile("|".join(rx.pattern for _, rx in _ILL), re.I)
 
 
@@ -75,6 +90,9 @@ def _vocabulary() -> dict[str, frozenset]:
 # misspellings that the drug table knows as names: a word may be near them, but the name that is shown is the right one
 _RIGHT = {w: right for right, wrong in (("penicillin", "pencilin penicilin pencillin"), ("vabysmo", "vabismo vabysimo"), ("avastin", "avastan avasten avastine avistan"), ("eylea", "eilea elyea eyela eyelea eylia eylya"), ("gentamicin", "gentamycin"),
                                          ("ibuprofen", "ibuprophen"), ("beovu", "beouvu beovue"), ("betadine", "betadene betadyne"), ("iodine", "iodone")) for w in wrong.split()}
+
+
+_EYLEA = set("ylea ilea elea elya eyla eyela eylia".split())      # too short to be compared letter by letter
 
 
 @lru_cache(1)
@@ -125,27 +143,43 @@ def strange(word: str) -> bool:
 def meant(word: str) -> tuple[tuple[str, ...], bool]:
     """(the drugs this misspelled word may stand for, is it surely the one). One letter off a name that nothing else is close to is sure; two letters off, or two drugs that fit, is a question."""
     w = word.lower()
+    if w in _EYLEA:
+        return ("eylea",), w not in ("ilea", "elea")
     if len(w) < 5 or not strange(w):
+        return (), False
+    heard = "c" + w[1:] if w[0] == "k" else w                                  # "kodine", "kosopt": the first letter is as good as right
+    if heard in _real() and heard not in _vocabulary():
         return (), False
     near: dict[int, dict[frozenset, str]] = {}
     for n in range(len(w) - 3, len(w) + 4):
         for name in _by_length().get(n, ()):
-            most = 3 if min(len(w), n) > 10 else 2 if min(len(w), n) > 6 else 1
+            most = 3 if min(len(w), n) > 10 else 2 if min(len(w), n) > 6 or min(len(w), n) > 5 and w[:3] == name[:3] else 1
             if abs(n - len(w)) > most or (_FIRST.get(w[0], w[0]) != _FIRST.get(name[0], name[0]) and most > 1 and w[1:] != name[1:] and w != name[1:]):
                 continue
-            if (d := _off(w, name, most)) <= most:
+            if (d := min(_off(w, name, most), _off(heard, name, most))) <= most:
                 near.setdefault(d, {}).setdefault(_vocabulary()[name], name)
     best = min(near, default=0)
     begun = {_vocabulary()[n]: n for n in reversed(_names_of(w[:3])) if n.startswith(w)}      # "clinda", "levaq"
     if len(begun) == 1 and best != 1:
         return tuple(begun.values()), False
-    names = tuple(dict.fromkeys(_RIGHT.get(n, n) for n in near[best].values())) if near else ()
-    sure = best == 1 and len(names) == 1 and not any(abs(len(x) - len(w)) < 2 and _off(w, x, 1) < 2 for x in _real() if x not in _vocabulary())      # "penicilamin": a medicine that is not compared may be meant as well
+    if best < 2:                                                                # "prednisole" is one letter from prednisone and two from prednisolone: both are asked about
+        near[best] = near.get(best, {}) | {k: x for k, x in near.get(best + 1, {}).items() if x[:3] == heard[:3] and k not in near.get(best, {})}
+    names = tuple(dict.fromkeys(_RIGHT.get(n, n) for n in near[best].values())) if near[best] else ()
+    sure = best < 2 and len(names) == 1 and not any(abs(len(x) - len(w)) < 2 and _off(w, x, 1) < 2 for x in _real() if x not in _vocabulary())      # "penicilamin": a medicine that is not compared may be meant as well
     return (names, sure) if len(names) < 4 else ((), False)
 
 
+@lru_cache(2048)
+def others(word: str) -> tuple[str, ...]:
+    """Medicines the drug check knows nothing of that may be meant as well as those of `meant`: only names for the buttons ("clomide": Alomide or Clomid?)."""
+    w = word.lower()
+    names, by = meant(w)[0], lambda x: min(_off(w, x, 2), _off("c" + w[1:] if w[0] == "k" else w, x, 2))      # noqa: E731
+    best = min(2, *(_off(w, n, 2) for n in names)) if names else 0
+    return tuple(sorted((x for x in _real() if x not in _vocabulary() and x[0] == ("c" if w[0] == "k" else w[0]) and abs(len(x) - len(w)) <= best and by(x) <= best), key=by)[:2])
+
+
 # what a drug did or how sure somebody is, never a name of one: "wheezing", "swelled", "supposedly", "headache"
-_NO_NAME = re.compile(r"\w+(?:ing|ed|ly|ness|ache|aches|itis|osis|emia|uria|algia|pnea|ea|eous|iness|ells?|ions?|ients?)|vesicles?|tendons?|dizzy|corr|gi|sob|hx|dx|rxn|unk|abx", re.I)
+_NO_NAME = re.compile(r"\w+(?:ing|ed|ly|ness|ache|aches|itis|osis|ular|itic|emic|otic|cardia|emia|uria|algia|pnea|ea|eous|iness|ells?|ions?|ients?)|vesicles?|tendons?|dizzy|corr|gi|sob|hx|dx|rxn|unk|abx", re.I)
 
 
 def unreadable(text: str) -> list[str]:

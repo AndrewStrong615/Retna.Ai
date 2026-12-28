@@ -69,6 +69,35 @@ def test_an_ordinary_word_is_no_drug():
     assert not drugs, drugs
 
 
+# ---- found by the first reviewer: a sentence with one name nobody can be sure of must not swallow the names beside it
+@pytest.mark.parametrize("said, drug", [("He is allergic to brimonadine and sulfa.", "acetazolamide"), ("Allergies: flubbox; penicillin.", "amoxicillin"), ("Allergic to penicilamin, sulfa and latex.", "acetazolamide"), ("She is allergic to keflx/sulfa.", "acetazolamide"),
+                                        ("He is elergic to sulfa.", "acetazolamide"), ("She has allegries to penicillin.", "amoxicillin"), ("Allergicto sulfa.", "acetazolamide")])
+def test_what_stands_beside_a_misspelled_name_counts(said, drug):
+    assert any("llerg" in a["message"] and not a["id"].startswith("cds:unread:") for a in alerts(drug, said)), said
+
+
+@pytest.mark.parametrize("written, one", [("kodine", "Codeine"), ("betadan", "Betadine"), ("prednisole", "Prednisolone")])
+def test_a_name_that_may_be_two_is_asked(written, one):
+    rows = told_facts.look(f"He is allergic to {written}.", EMPTY)["rows"]
+    assert one in [r["label"] for r in rows] and all(r["ask"] for r in rows), rows
+
+
+@pytest.mark.parametrize("said", ["Flubbox gave her hives.", "She cannot take flubbox.", "Flubbox allergy.", "Allergies: flubbox.", "She had a reaction to flubbox.", "She is allergic to some antibiotic."])
+def test_every_wording_of_an_unread_allergy_is_said(said):
+    assert any(a["id"].startswith("cds:unread:") for a in alerts("timolol", said)), said
+
+
+@pytest.mark.parametrize("said", ["He is allergic to peanuts and shellfish.", "She is allergic to adhesive tape.", "Allergic to nickel.", "He is allergic to dogs, dust and pollen.", "Dr. Athma saw him.", "Tim Hart is here for a check.", "Koban wrap was put on.", "Allegra once a day.", "Allergan samples were given."])
+def test_ordinary_things_and_people_bring_no_line(said):
+    assert not alerts("timolol", said), said
+
+
+def test_an_entry_of_the_list_with_two_names_says_which_one_was_not_read():
+    for entry in ("flubbox; penicillin", "PCN/flubbox"):
+        found = alerts("amoxicillin", allergies=[entry])
+        assert any(a["id"].startswith("cds:unread:") and "flubbox" in a["message"] for a in found) and any("llerg" in a["message"] and not a["id"].startswith("cds:unread:") for a in found), (entry, found)
+    assert not any(a["id"].startswith("cds:unread:") for a in alerts("timolol", allergies=["penicillin (terrible rash)", "Sulfa - hives"]))
+
 def test_the_two_lists_of_other_medicines_are_the_same():
     """web/lib/speech/other.ts keeps the page from writing over a real name, coding_data/other_drugs.txt the server: a name goes into both."""
     page = (pathlib.Path(spelling.__file__).parents[2] / "web" / "lib" / "speech" / "other.ts")

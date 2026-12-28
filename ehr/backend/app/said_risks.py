@@ -301,9 +301,9 @@ def allergies(text: str) -> list[dict]:
     for other, swaps in spelling.variants(text):
         for a in _allergies(other):
             words = [swaps[w] for w in a["substance"].split() if w in swaps]
-            if a["substance"] not in here and words:
+            if a["substance"] not in here:                                     # also a right name that stands behind a wrong one: "brimonadine, sulfa"
                 quote = re.sub(r"[A-Za-z]+", lambda m: swaps[m[0]][0] if m[0] in swaps else m[0], a["quote"])      # noqa: B023
-                out.append({**a, "quote": quote, "written": " ".join(w for w, _ in words), "unsure": not all(sure for _, sure in words)})
+                out.append({**a, "quote": quote, **({"written": " ".join(w for w, _ in words), "unsure": not all(sure for _, sure in words)} if words else {})})
                 here.add(a["substance"])
     return out
 
@@ -657,32 +657,31 @@ _ENDS = re.compile(r"[,;:.()?!/&\n]|\b(?:allerg\w+|and|or|but|because|since|so|w
 _VAGUE = re.compile(r"\W*(?:[\w-]+ ){0,4}(?:antibiotics?|an(?:a)?esthetics?|painkillers?|(?:eye ?)?drops?|medicines?|medications?|drugs?|pills?|ointments?|something)\W*", I)
 
 
+_STAND_INS = ("penicillin", "codeine", "vancomycin", "cephalexin", "erythromycin", "ibuprofen", "aspirin", "doxycycline")
+
+
 def unread(text: str) -> list[str]:
-    """The words of an allergy that nobody here can read, as they were said: a word that is none we know, or "some antibiotic". Not what is no medicine (cats, latex), nor another real one (Demerol)."""
+    """The words of an allergy that nobody here can read, as they were said: a word that is none we know, or "some antibiotic". Not what is no medicine (cats, latex), nor another real one (Demerol).
+    A strange word is one when a known drug in its very place would be read as an allergy: so every wording that counts for a drug counts here too."""
     text, out = spelling.allergic(text), []
-    if not _TOLD.search(text):
+    if not (near := [*_ALLERGY_NEAR.finditer(text)]):
         return out
     for sent, _, ctx in _statements(text):
         for m in () if sent.endswith("?") else _TOLD.finditer(sent):
-            parts, at, colon = [], m.end(), ":" in m[0]
-            while at < len(sent) and len(parts) < 12:                          # the items of the list, up to the first word that begins something else
-                stop = _ENDS.search(sent, at)
-                parts.append("" if stop and stop[0] == ":" else sent[at:stop.start() if stop else len(sent)][:80])
-                if not stop or stop[0].lower() not in (",", "/", "&", "and", "or") and not (colon and stop[0] == ";"):
-                    break
-                at = stop.end()
-            known = any(_names(words, i)[0] or spelling.meant(words[i])[0] for words in map(_TOKEN.findall, (x.replace("-", " ") for x in parts)) for i in range(len(words)))
-            new = []
-            for k, x in enumerate(parts):
-                odd = [w for w in spelling.unreadable(x) if not re.search(rf"\b{w}[ -](?:blockers?|agonists?)\b", x, I)]
-                if k == 0 and not known and _VAGUE.fullmatch(x):
-                    new.append(x.strip())
-                elif odd and (k == 0 or len(x.split()) < 3):
-                    new.append(" ".join(odd))
-            before = sent[max(0, m.start() - 400):m.start()]
-            if new and not (_denied(before, sent[m.end():], m[0]) or re.search(r"\b(?:any|who|who's|is (?:he|she|the patient)) $|^who\b", before, I) or _IN_GENERAL.search(before + m[0]) or _relative(sent, m.start(), ctx)):
-                out += new
-    return list(dict.fromkeys(out))
+            stop = _ENDS.search(sent, m.end())
+            x, before = sent[m.end():stop.start() if stop else len(sent)][:80], sent[max(0, m.start() - 400):m.start()]
+            words = _TOKEN.findall(x.replace("-", " "))
+            if _VAGUE.fullmatch(x) and not any(_names(words, i)[0] or spelling.strange(words[i]) for i in range(len(words))) and not (stop and (stop[0] in ":?" or stop[0].lower() in (",", "from") and allergies(sent))) and not (_denied(before, sent[m.end():], m[0]) or re.search(r"\b(?:any|who|who's|is (?:he|she|the patient)) $|^who\b", before, I) or _IN_GENERAL.search(before + m[0]) or _relative(sent, m.start(), ctx)):
+                out.append(x.strip())
+    held, odd = {a["substance"] for a in _allergies(text)}, list(dict.fromkeys(w.lower() for w in spelling.unreadable(" ".join(text[max(0, m.start() - 80):m.end() + 250] for m in near))))
+    stand = [x for x in _STAND_INS if x not in held and x not in text.lower()]
+    for k in range(0, len(odd) if stand else 0, len(stand) or 1):
+        as_drug = dict(zip(odd[k:], stand))
+        read = {a["substance"] for a in _allergies(re.sub(r"[A-Za-z]+", lambda m: as_drug.get(m[0].lower(), m[0]), text)) if not a.get("kin")}      # noqa: B023
+        if hit := [w for w, x in as_drug.items() if x in read]:
+            one = "|".join(sorted(hit, key=len, reverse=True))
+            out += re.findall(rf"\b(?:{one})(?: (?:{one}))*\b", text, I)
+    return list({x.lower(): x for x in reversed(out)}.values())[::-1]
 
 
 def unread_lines(lists: dict, text: str, meds: list[dict]) -> list[dict]:

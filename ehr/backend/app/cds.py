@@ -175,9 +175,9 @@ def allergy_match(drug: str, substance: str, reaction: str | None = None, severi
 
 @lru_cache(maxsize=8192)
 def unread(substance: str) -> bool:
-    """An entry of the allergy list that compares with nothing because one of its words is none we know ("flubbox")."""
-    r = _as_typed(substance or "")[0]
-    return not (r.ingredients or r.families or spelling.variants(substance)) and bool(spelling.unreadable(substance))
+    """An entry of the allergy list in which a part compares with nothing because one of its words is none we know: "flubbox", "flubbox; penicillin"."""
+    parts = [x for x in re.split(r"[;,/&+\n]|\band\b", re.sub(r"\([^)]*\)?|[-\u2013:] .*", " ", substance or "", flags=re.S)) if x.strip()]
+    return any(not ((r := _as_typed(x)[0]).ingredients or r.families or spelling.variants(x)) and spelling.unreadable(x) for x in parts)
 
 
 def _allergy_match(drug: str, substance: str, reaction: str | None = None, severity: str | None = None) -> tuple[str, str]:
