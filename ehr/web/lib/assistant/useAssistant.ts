@@ -21,6 +21,7 @@ import { fromNote, ofNote, todayHolds, type Today } from "./note";
 import { findingIn, heard, joined, otherEye } from "./press";
 import { scansFor, type Scan } from "./records";
 import { ownIn } from "./ownPlans";
+import { wrongChart } from "./wrongChart";
 import { reminder } from "./remind";
 import { isInjection, type Given } from "../encounter/treatments";
 import { askClinic, clinicAsk, type Clinic, type ClinicAsk } from "./clinic";
@@ -119,6 +120,13 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     if (first.do !== "list" && also) { const more = `${also[0].toUpperCase()}${also.slice(1)}.`, i = instructions(also); if (how.live) rest = `${more} ${rest}`.trim(); else if (i.does.length && !i.rest) { rest = `${more} ${rest}`.trim(); first.also = ""; } }
     if (!now.current.w.enc.encounter_id) { drop(); setSheet(null); setAsked((a) => [...a, { id: ++ids.current, words: text.trim(), what: "free", lines: [ELSEWHERE], pressed: true }]); return rest; }
     drop(); setSheet(null); setLeft(null); const more = found.slice(1).flatMap((o) => (o.do === "list" ? [] : [`“${o.do === "save" ? "save this plan" : "my"}${o.do === "save" ? (o.name ? ` as ${o.name}` : "") : ` ${o.name} plan`}”`])); tell(""); owned.current.open(first, more.length ? `One plan at a time. Say or type ${more.join(" and ")} after this one.` : ""); return rest;
+  };
+  /** "Wrong chart", "move this note to Maria Garcia": the list of visits the dictated words can go to opens over them (useWrongChart.ts). */
+  const wrong = (text: string): boolean => {
+    const name = wrongChart(bare(text)), { w } = now.current; if (name === null) return false;
+    statements.past(); drop(); setSheet(null); setLeft(null); tell(""); turn.current++;
+    if (w.enc.encounter_id) w.whose.ask(name); else setAsked((a) => [...a, { id: ++ids.current, words: text.trim(), what: "free", lines: [ELSEWHERE], pressed: true }]);
+    return true;
   };
   /** Instructions become lines to press; one that stands in the text already is not offered again. Returns those. */
   const prepare = (does: Doing[], typed: boolean): string[] => {
@@ -233,6 +241,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     if (!can || mode === "off" || !w.enc) return text;
     pressed.current = false;
     if (waits && answered(text, "said", began)) return "";
+    if (waits && bare(text) !== text.trim() && wrong(text)) return "";      // "Chart, wrong patient." Without "chart" it stays in the text, and the page asks (useWrongChart.ts)
     const said1 = asksIn(text).length ? "" : answer1.current.passed(began); if (said1) return `${said1} ${text}`;      // "Right eye." "Lids clear.": it was dictated, not an answer
     const others = ownPlans(text, { before: w.transcript }); if (others !== null) { if (!others) return ""; text = others; }
     const l = last.current, soon = !!l && began - at.current < 8000, before = told.current; told.current = null;
@@ -326,6 +335,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const typed = (words: string) => {
     let t = words.trim(); if (!t || !now.current.can) return;
     setLeft((l) => (l?.why === "hand" ? l : null)); if (!muted.current) setNote("");      // what was said about the question before does not belong under this one; its words are in the text
+    if (wrong(t)) return;
     const others = ownPlans(bare(t)); if (others !== null) { if (!others) return; t = others; }
     const by = now.current.w.enc.encounter_id && instructions(bare(t)).does.length ? beside(bare(t), orders) : null; if (by) { place([by.told], false); t = by.rest; }      // it counts now, the instruction waits for its press
     const { does, rest, off, aside } = instructions(bare(t)); const undone = aside ? `Nothing was done with this: “${aside}”. Please tell it by itself.` : ""; if (off && !does.length) { tell([NOT_KEPT, undone].filter(Boolean).join(" ")); if (!rest) { drop(); setSheet(null); return; } }
@@ -344,6 +354,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   /** Asked by press (press.ts). Gives back what belongs into the dictated text: sentences said behind the question. */
   const byVoice = (text: string, live: boolean, part: boolean): string => {
     if (!part && answered(text, "pressed")) { setSaid(text.trim()); return ""; }
+    if (!part && now.current.can && now.current.mode !== "off" && wrong(text)) { setSaid(text.trim()); return ""; }
     if (!part && now.current.can && now.current.mode !== "off") { const out = taken(text, live); if (out !== null) return out; }
     // while dictating, a correction is written down like every other sentence, and its row comes from there (useCorrections.ts)
     if (!live && !part && now.current.mode !== "off" && !/[\ue000-\uf8ff]/.test(text) && fixed(text, () => { const rest = spokenAlone(text, live, part); if (rest) now.current.w.onCommit(rest); })) { setSaid(text); return ""; }

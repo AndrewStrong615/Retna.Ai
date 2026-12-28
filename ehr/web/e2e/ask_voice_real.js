@@ -87,7 +87,7 @@ async function apiLogin(seeded) {
     await wait(1500); check(await count() > 0, 'and it was said aloud'); await wait(3500); await shot('ask_voice_answer');
     await page.keyboard.press('Escape'); await page.locator('h1, h2').first().click(); const had = await count(); await page.keyboard.press('a'); await state('hearing'); await wait(300); end = await say('press'); await page.waitForFunction(() => /Stopped on/.test(document.querySelector('[data-testid=found]')?.textContent), null, { timeout: 40000 });
     console.log(`    second answer after ${((await page.evaluate((e) => performance.now() - e, end)) / 1000).toFixed(1)} s`); check(true, 'the key A asks, too, and any question is looked up'); await wait(1500); check(await count() > had, 'aloud: on the screen');
-    { const heard = await box.inputValue(), left = await text(); check(/^why was tim\w+ stopped/i.test(heard) && left === '', 'the box has the new words: ' + JSON.stringify([heard, left])); }      // the engine writes the drug a little differently from run to run ("timololol"); that it was understood was checked above
+    { const heard = await box.inputValue(), left = await text(); check(/^why was tim\w+( all)? stopped/i.test(heard) && left === '', 'the box has the new words: ' + JSON.stringify([heard, left])); }      // the engine writes the drug a little differently from run to run ("timololol", "timolol all"); that it was understood was checked above
     await box.focus(); await page.keyboard.type('any allergies'); check(await box.inputValue() === 'any allergies', 'typing replaces them'); await box.fill('');
     await assistantOpen(page); await page.getByTestId('not-asked').first().click(); check(/why was/i.test(await text()), 'what was no question goes into the text'); await page.fill('#tx', ''); await page.keyboard.press('Escape');
 
@@ -128,7 +128,7 @@ async function apiLogin(seeded) {
     await button.click(); await state('hearing'); await page.getByTestId('ask-never').click(); check(await open() === 0 && !(await asking()), 'never mind closes the microphone');
     await page.evaluate(() => { window.__denied = true; }); await button.click(); await page.waitForFunction(() => /permission was denied/.test(document.querySelector('[data-testid=assistant-note]')?.textContent)); check(await phase() === 'ready' && (await menuItems(page, 'assistant-menu')).some((x) => x.id === 'ask-voice' && !x.off), 'a refused microphone is said, and typing still works');
     for (const [w, h] of [[834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits a screen ${w} wide`); await shot(`ask_voice_${w}`); }
-    check(!writes.some((x) => !/look-up$|listen$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
+    check(!writes.some((x) => !/look-up$|listen$|\/whose$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
     check(!errs.length, 'no page errors ' + errs.join('; ')); console.log('ALL PASSED');
   } catch (e) { await shot('ask_voice_failed'); throw e; } finally { await browser.close(); }
 })().catch((e) => { console.error(e.message); process.exit(1); });

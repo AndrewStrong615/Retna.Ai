@@ -14,7 +14,7 @@ export const getEncounter = (id: string, background = false, once = false) => ap
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
 /** keep: the saved note on the screen: what the physician changed in it stays (backend/app/additions.py, keep), and the answer's `kept` is the note with the new words in it.
  *  told: the sentences in it that were pressed at the visit assistant (backend/app/told.py). The answer's `transcript`, if any, is what counts as dictated from now on. */
-export const structure = (id: string, transcript: string, told: string[] = [], keep?: number) => api<Note & { transcript?: string; kept?: DraftBody }>(`/encounters/${id}/process`, { body: { transcript, ...(told.length && { told }), ...(keep && { working_revision: keep }) } });
+export const structure = (id: string, transcript: string, told: string[] = [], keep?: number, chart_ok: string[] = [], known?: number) => api<Note & { transcript?: string; kept?: DraftBody }>(`/encounters/${id}/process`, { body: { transcript, chart_ok, known, ...(told.length && { told }), ...(keep && { working_revision: keep }) } });
 /** What a press on an instruction files, worked out by the server from its words. No rows = it is read like dictated words. Stores nothing. */
 export type FiledRow = { list: "orders"; kind: string; title: string; eye: string } | { list: "medications"; name: string; eye: string; sig: string } | { list: "follow_up" | "plan"; text: string };
 export type ToldRow = { label: string; there: boolean } & FiledRow;
@@ -50,7 +50,21 @@ export const diagnosisCodes = (q: string, assessment: string, problems: Dx[] = [
 export type Kept = { words: string; draft_version: number; revision: number; saved_at: string | null };
 const soon = () => AbortSignal.timeout(10_000);   // a save that never answers is a failed one: the screen says so and tries again
 export const keptWords = (id: string, background = false) => api<Kept>(`/encounters/${id}/spoken-words`, { background, signal: soon() });
-export const keepWords = (id: string, body: { words: string; draft_version: number; expected_revision: number }, background = false) => api<{ revision: number; saved_at: string | null }>(`/encounters/${id}/spoken-words`, { method: "PUT", body, background, own: 10_000 });
+export const keepWords = (id: string, body: { words: string; draft_version: number; expected_revision: number; known?: number }, background = false) => api<{ revision: number; saved_at: string | null }>(`/encounters/${id}/spoken-words`, { method: "PUT", body, background, own: 10_000 });
+// Dictated into the wrong chart (backend/app/wrong_chart.py; lib/encounter/useWrongChart.ts is the only caller)
+// known: the revision of the kept words when this page was loaded (useSpokenWords.ts): only a text older than a move is searched for words that were moved away.
+/** What was said that speaks of somebody else. at: where its sentence begins in the text, counted in characters as the server counts them. */
+export type Mark = { id: string; kind: "name" | "age" | "birthday" | "said" | /** moved from here to another visit before */ "moved"; quote: string; at: number };
+export type Whither = { visits: { encounter_id: string; first_name: string; last_name: string; dob: string; age: number; chief_complaint: string | null; note_started: boolean; recorded: boolean; signed: boolean; named: boolean }[];
+  /** the name that was said, when none of these visits is theirs */ missing: string | null; marks: Mark[]; note: boolean; /** what becomes of that note when the words from `at` on are moved; only = its sentences that stand in the box no more, both = its findings that are moved as well */ whose_note: WhoseNote[]; recorded: boolean; /** what this physician did on this chart since the visit was opened */ entered: Entered[]; /** sentences told to the note alone: they stand in no dictation */ pressed: string[] };
+export type WhoseNote = { at: number; note: "goes" | "stays" | "ask"; only: string; both: string };
+export type Entered = { kind: "allergies" | "problems" | "medications" | "next-time" | "treatments" | "target" | "read" | "asked" | "off" | "lenses" | "reminder"; id: string; text: string };
+export const whose = (id: string, text: string, known?: number) => api<{ marks: Mark[] }>(`/encounters/${id}/whose`, { body: { text, known }, background: true, once: true });
+export const whereTo = (id: string, text: string, named = "", known?: number) => api<Whither>(`/encounters/${id}/move-words`, { body: { text, known, ...(named && { named }) } });
+export const moveWords = (id: string, body: { text: string; start: number; to: string; expected_revision: number; draft_version: number; known?: number; note: "stays" | "goes" | null; leave_out: boolean }) => api<{ to: string; words: string; note_gone: boolean }>(`/encounters/${id}/move`, { body });
+const WRONG = "Entered in the wrong chart";
+export const takeOff = (x: Entered, encounter_id: string): Promise<unknown> => (x.kind === "next-time" ? pressNext(x.id, "take back", encounter_id) : x.kind === "reminder" ? keepThing(encounter_id, { kind: "reminder", item: x.id, done: true })
+  : x.kind === "problems" ? api(`/problems/${x.id}/end`, { body: { outcome: "mistake", reason: WRONG } }) : x.kind === "medications" ? api(`/medications/${x.id}/stop`, { body: { reason: WRONG, mistake: true } }) : api(`/${x.kind}/${x.id}/remove`, { body: { reason: WRONG } }));
 // What the visit assistant keeps for an open visit (backend/app/assistant_kept.py; lib/assistant/useKept.ts is the only caller)
 export type Thing = { kind: "reminder"; item: string; text: string; done?: false } | { kind: "reminder"; item: string; done: true } | { kind: "seen"; item: string };
 /** Kept for the patient's next visit, word for word (backend/app/next_time.py). `place`, on a visit's page: said or put off earlier | said here | put off here | ended here. */

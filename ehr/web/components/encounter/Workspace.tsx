@@ -17,6 +17,7 @@ import { Assistant, Reminders } from "./Assistant";
 import { MyPlans } from "./MyPlans";
 import { Ready } from "./Ready";
 import { Told } from "./Told";
+import { MovedAway, WrongChart } from "./WrongChart";
 import { Corrections } from "./Corrections";
 import { ForPatient } from "./ForPatient";
 import { NextTime } from "./NextTime";
@@ -80,11 +81,11 @@ function Inner({ id }: { id: string }) {
   const [form, setForm] = useState<{ draft: number | null; v: Writing } | null>(null);      // a prescription being written (WriteRx.tsx), asked for in the review or in the signing window
   const made = w.note?.draft_version ?? null, writing = w.note && w.editable && form?.draft === made ? form.v : null, setWriting = (v: Writing | null) => setForm(v && { draft: made, v });      // a newer note may say another eye: its own words are laid out again
   useEffect(() => { if (form && form.draft !== made) { setForm(null); w.setNotice("The prescription you were writing was closed, because the note has changed. Its words are asked about again."); } }, [made]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { w.setExternal([...amb.blockers, ...(dict.pending && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: live ? "You are dictating. Stop, then sign." : "Your last words are still being written down." }] : []),
+  useEffect(() => { w.setExternal([...amb.blockers, ...(w.whose.holds && w.note ? [{ id: "state:chart", group: "state" as const, fix: "none" as const, message: "Is this the right chart? The question stands over the dictated words." }] : []), ...(dict.pending && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: live ? "You are dictating. Stop, then sign." : "Your last words are still being written down." }] : []),
     ...(helper.prepared.length ? [{ id: "state:ready", group: "state" as const, fix: "none" as const, message: `Not decided yet: “${helper.prepared[0].say}”` }] : []),
     ...(helper.told.waits ? [{ id: "state:told", group: "state" as const, fix: "none" as const, message: `Being checked: “${helper.told.waits}”` }] : []),
     ...(helper.own.waits ? [{ id: "state:plan", group: "state" as const, fix: "none" as const, message: helper.own.waits }] : []),
-    ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "Prescribe or cancel the open prescription." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing, helper.prepared[0]?.say, helper.own.waits, helper.told.waits]);   // eslint-disable-line react-hooks/exhaustive-deps
+    ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "Prescribe or cancel the open prescription." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing, helper.prepared[0]?.say, helper.own.waits, helper.told.waits, w.whose.holds]);   // eslint-disable-line react-hooks/exhaustive-deps
   const mid = useMedia("(min-width: 1100px)");
   const { tm, setListening } = w;
 
@@ -113,7 +114,7 @@ function Inner({ id }: { id: string }) {
   // Unsaved work is never dropped silently: every way off the page asks first (lib/keys.ts), also while a signature is on its way.
   const recording = ["opening", "recording", "pausing", "stopping"].includes(amb.phase) || amb.unsent > 0;
   const lose = useRef("");
-  lose.current = w.sign.status === "submitting" ? "The note is being signed. Leave anyway?" : recording ? "The conversation is being recorded. Leave and stop the recording?" : writing ? "You are writing a prescription. Leave and lose it?" : !w.dirty && !dict.pending ? ""
+  lose.current = w.whose.gone ? "" : w.sign.status === "submitting" ? "The note is being signed. Leave anyway?" : recording ? "The conversation is being recorded. Leave and stop the recording?" : writing ? "You are writing a prescription. Leave and lose it?" : !w.dirty && !dict.pending ? ""
     : w.mode === "on" || !w.note ? "Your latest words or edits are not saved yet. Leave and lose them?" : "You have edits that are not saved on the server. Leave and lose them?";
   useEffect(() => askBeforeLeaving(() => lose.current), []);
 
@@ -122,6 +123,7 @@ function Inner({ id }: { id: string }) {
   const conv = useRef<{ note: number; text: string } | null>(null);
   if (w.note?.draft_version && conv.current?.note !== w.note.draft_version) conv.current = amb.fromThis ? { note: w.note.draft_version, text: w.made } : null;
   if (!w.enc) return <Shell wide><div className="ws">{w.loadError ? <div className="banner2 bad" role="alert" data-testid="load-error"><span>{w.loadError}</span><button onClick={() => w.load()}>Try again</button></div> : <p className="muted">Loading…</p>}</div></Shell>;
+  if (w.whose.gone) return <Shell wide><div className="ws"><MovedAway w={w} /></div></Shell>;
   const { enc } = w, phase = phaseOf(w, dict);
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
   // questions about the draft and, once the middle belongs to the note, what came before. Everything is on the page exactly once.
@@ -137,7 +139,7 @@ function Inner({ id }: { id: string }) {
   const fixes = w.open && w.note && !ambientOn && <Corrections w={w} off={dict.pending ? live ? "You are dictating. Stop, then press." : "Your last words are still being written down." : phase === "processing" || w.sign.status === "submitting" || unclear} />;
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
-      <Dictation w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} panel={joined} />{!joined && fixes}</>;
+      <Dictation chart={<WrongChart w={w} live={dict.pending} stop={() => { setFinishing(false); if (live) stop(); }} on={(what) => what && setFinishing(what)} />} w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} panel={joined} />{!joined && fixes}</>;
   const side = w.open && (joined ? draft || amb.phase !== "off" : w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const review = <NoteReview w={w} writing={writing} setWriting={setWriting} answers={helper.answers} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;

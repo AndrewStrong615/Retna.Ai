@@ -761,3 +761,47 @@ def test_dictated_words_that_are_in_no_note_yet(both):
         assert [x[0] for x in out[:8] + out[9:]] == [200, 200, 200, 409, 200, 200, 409, 200, 409, 200, 200, 200, 409, 409], out[9:]
         return out
     same(both, "spoken words", story)
+
+
+def test_words_dictated_into_the_wrong_chart(both):
+    """The question, the list and the move (app/wrong_chart.py): the words are in one chart only, a note made of them is not shown any more, and what is saved afterwards goes on counting."""
+    def story(a):
+        said, own = "This is Mrs. Quimberly, a 45 year old woman. Cornea OD inferior thinning. Assessment: keratoconus right eye.", "Lens clear both eyes. Assessment: dry eye both eyes. Plan: warm compresses."
+        pid, eid = new_visit(a)
+        _, other = new_visit(a, pid=ok(a("frontdesk", "POST", "/patients?confirm_new=true", {"first_name": "Lucia", "last_name": "Quimberly", "dob": "1981-05-05"}))["patient_id"])
+        post = lambda what, body, at=eid: a("provider", "POST", f"/encounters/{at}/{what}", body)  # noqa: E731
+        kept = lambda at: a("provider", "GET", f"/encounters/{at}/spoken-words")[1]  # noqa: E731
+        put = lambda words, at=eid, version=0: a("provider", "PUT", f"/encounters/{at}/spoken-words", {"words": words, "expected_revision": kept(at)["revision"], "draft_version": version})  # noqa: E731
+        lists = lambda named="": [x[1] | {"visits": [v for v in x[1]["visits"] if v["encounter_id"] == other]} for x in [post("move-words", {"text": said, "named": named})]]  # noqa: E731
+        out = [post("whose", {"text": own}), post("whose", {"text": said}), post("process", {"transcript": said, "chart_ok": []}), lists(), lists("Zebulon Xanthopoulos")]
+        ids = [m["id"] for m in out[1][1]["marks"]]
+        assert len(ids) == 2 and out[2][0] == 409 and out[3][0]["visits"][0]["named"], out[:4]
+        _, body = draft(a, eid, own + "\n" + said, [])
+        out += [a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, "source_draft_version": 1, "review_decisions": [], "request_id": str(uuid.uuid4()), "content": {k: body[k] for k in NOTE[1:]}})[0]]
+        a("provider", "POST", f"/patients/{pid}/allergies", {"substance": "Sulfa"})
+        out += [lists(), put(own + "\n" + said, version=0), put("Vision good.", other)]
+        out += [post("move", {"text": own + "\n" + said, "start": 0, "to": eid, "expected_revision": 0}), post("move", {"text": "Something else.", "start": 0, "to": other, "expected_revision": 99})]
+        out += [post("move", {"text": own + "\n" + said, "start": len(own) + 1, "to": other, "expected_revision": kept(eid)["revision"]}), kept(eid), kept(other)]
+        out += [a("provider", "GET", f"/encounters/{eid}/physician-draft"), a("provider", "GET", f"/encounters/{eid}")[1]["notes"]]
+        assert out[-4]["words"] == own and out[-3]["words"].endswith(said) and out[-1] == [], out[-5:]
+        out += [post("whose", {"text": out[-3]["words"]}, other), put("Wrong patient. Lens clear.")]
+        out += [post("move", {"text": "Wrong patient. Lens clear.", "start": 0, "to": other, "expected_revision": kept(eid)["revision"]}), kept(eid), kept(other), post("whose", {"text": "Wrong patient. Lens clear."}, other), post("whose", {"text": "Wrong patient. Lens clear."})]
+        # another window still shows what was moved away: not kept here again, no note of it, until the physician says that it belongs here
+        out += [put(said), put(own + " " + said), post("whose", {"text": said}), post("process", {"transcript": said, "chart_ok": None}), put("Vision good both eyes.")]
+        assert [x[0] for x in out[-5:]] == [409, 409, 200, 409, 200] and out[-3][1]["marks"][0]["kind"] == "moved", out[-5:]
+        out += [post("move", {"text": "Vision good both eyes. " + said, "start": 0, "to": other, "expected_revision": kept(eid)["revision"], "draft_version": 1}), post("move", {"text": "Vision good both eyes.\n" + said, "start": 23, "to": other, "expected_revision": kept(eid)["revision"], "draft_version": 0}), kept(eid), kept(other)]
+        # what was done on this chart meanwhile is named
+        reminder = {"kind": "reminder", "item": uuid.uuid4().hex[:16], "text": "check the angle"}
+        out += [a("provider", "PUT", f"/encounters/{eid}/assistant-kept", reminder)[0], a("provider", "POST", f"/patients/{pid}/asked", {"list": "medications", "shown": []})[0]]
+        entered = post("move-words", {"text": said})[1]
+        out += [sorted((x["kind"], x["text"]) for x in entered["entered"]), entered["pressed"]]
+        assert ("reminder", "check the angle") in out[-2] and ("asked", "medications gone through with the patient") in out[-2], out[-2]
+        a("provider", "PUT", f"/encounters/{eid}/assistant-kept", {"kind": "reminder", "item": reminder["item"], "done": True})
+        put("")
+        _, body = draft(a, eid, own, [MILD])      # numbers go on: nothing that went means anything again
+        save = {"source_draft_version": 2, "review_decisions": [], "request_id": str(uuid.uuid4()), "content": {k: body[k] for k in NOTE[1:]}}
+        out += [a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, **save}), a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, **save}), sign(a, eid, body | {"working_revision": 2})[-1]]
+        assert [x[0] for x in out[-3:]] == [200, 200, 200], out[-3:]
+        out += [post("move", {"text": said, "start": 0, "to": eid, "expected_revision": 0}, other)]
+        return out
+    same(both, "the wrong chart", story)

@@ -160,7 +160,7 @@ type Opts = { method?: string; body?: unknown; auth?: string; background?: boole
 // Weak wireless. A READ that got no answer, or a server fault (5xx), is asked again by itself, twice within a few seconds; one that stays silent
 // is given up instead of hanging. 401, 403, 404, 409 ... are answers: asked once. Everything that is not surely a read is a save: see save() below.
 // These POST routes only look something up; backend/tests/test_asked_again.py proves for each that it changes nothing but the access log.
-const LOOKS_UP = /^\/(patients\/search|diagnosis-codes|imaging\/instances\/[^/]+\/links|patients\/[^/]+\/(calls\/check|look-up)|encounters\/[^/]+\/(check-meds|medication-list|urgent-check|listen|told|fact|correct|look-up|keep-plan|use-plan))$/;
+const LOOKS_UP = /^\/(patients\/search|diagnosis-codes|imaging\/instances\/[^/]+\/links|patients\/[^/]+\/(calls\/check|look-up)|encounters\/[^/]+\/(check-meds|medication-list|urgent-check|listen|told|whose|move-words|fact|correct|look-up|keep-plan|use-plan))$/;
 const AGAIN_MS = [600, 1800];     // the waits before the second and the third try
 const SILENCE_MS = [8000, 16000]; // nothing heard for so long, also in the middle of an answer: this try is over. The first is short (the request itself may have been
                                   // lost), any other long: a busy server may need its time, and must not be asked over and over
@@ -221,9 +221,9 @@ async function settle(u: Save): Promise<boolean> {
     catch (x) { if (!stillSaving(x) || k > 6) throw x; await pause(1500); }
   return false;
 }
-/** A note whose answer got lost: is it there? true: send the same request again, it brings that note. false: it was never made, and never will be. Throws when nobody knows. */
-export async function noteArrived(id: string): Promise<boolean> {
-  for (const u of kept) if (u.route === `POST /encounters/${id}/process` && u.lost && !u.run) { if (await settle(u)) { u.at = Date.now(); u.nth = sent; return true; } kept.delete(u); }
+/** A note (or a move of words to another visit) whose answer got lost: is it there? true: send the same request again, it brings that answer. false: it was never done, and never will be. Throws when nobody knows. */
+export async function noteArrived(id: string, what = "process"): Promise<boolean> {
+  for (const u of kept) if (u.route === `POST /encounters/${id}/${what}` && u.lost && !u.run) { if (await settle(u)) { u.at = Date.now(); u.nth = sent; return true; } kept.delete(u); }
   return false;
 }
 let checking = 0;

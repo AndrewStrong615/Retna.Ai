@@ -93,6 +93,9 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/check-meds"): {"provider"},
     ("POST", "/encounters/{encounter_id}/fact"): {"provider"},             # tested in test_told_facts
     ("POST", "/encounters/{encounter_id}/told"): {"provider"},             # tested in test_told
+    ("POST", "/encounters/{encounter_id}/whose"): {"provider"},            # these three: tested in test_wrong_chart
+    ("POST", "/encounters/{encounter_id}/move-words"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/move"): {"provider"},
     ("GET", "/own-plans"): {"provider"},                                    # these six: tested in test_own_plans
     ("POST", "/own-plans"): {"provider"},
     ("POST", "/own-plans/{plan_id}/rename"): {"provider"},
@@ -366,6 +369,9 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/fact"): {"words": "He is allergic to sulfa."},
         ("POST", "/encounters/{encounter_id}/told"): {"words": "Refer to retina."},
+        ("POST", "/encounters/{encounter_id}/whose"): {"text": "This is Mrs. Garcia here for her check."},
+        ("POST", "/encounters/{encounter_id}/move-words"): {"text": "This is Mrs. Garcia here for her check."},
+        ("POST", "/encounters/{encounter_id}/move"): {"text": "Lens OS clear.", "to": "00000000-0000-4000-8000-000000000001"},
         ("POST", "/encounters/{encounter_id}/keep-plan"): {"plan_text": "Lid scrubs."},
         ("POST", "/encounters/{encounter_id}/use-plan"): {"plan_id": str(uuid.uuid4())},
         ("POST", "/own-plans"): {"encounter_id": str(uuid.uuid4()), "name": "lids", "rows": [{"list": "plan", "text": "Lid scrubs."}]},

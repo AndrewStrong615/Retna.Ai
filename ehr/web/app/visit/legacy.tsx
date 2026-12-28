@@ -244,7 +244,7 @@ export default function Visit() {
   openNow.current = !!open && !busy;
   // no assistant here, but what the doctor asked it to remember in the new screen is not forgotten, and signing ends it here too
   const kept = useKept(id, ASSISTANT_ENABLED && !!open && me === "provider" && enc.provider_id === claim("sub"));
-  const words = useSpokenWords({ id, on: shown && !!open && me === "provider" && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(note), notes: enc?.notes, setText: setTranscript });
+  const words = useSpokenWords({ id, on: shown && !!open && me === "provider" && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(note), notes: enc?.notes, loaded: enc?.words_revision, setText: setTranscript });
 
   const onCommit = useCallback((t: string) => {
     const c = tm.current;
@@ -314,7 +314,7 @@ export default function Visit() {
       const s = note ? await syncNow() : "off", keep = s === "ok" ? rev.current : null, was = note?.draft_version;
       if (s === "conflict" || s === "failed") { setMsg({ text: `No new note was made: ${s === "conflict" ? "a newer version of this note exists, from another window or from your last press." : "your corrections could not be saved."}`, cls: "bad" }); setBusy(""); return; }
       // The final draft: checked again against the full dictation and stored; only this one can be signed.
-      const { kept: mine, ...n } = await api<Note & { kept?: dr.DraftBody }>(`/encounters/${id}/process`, { body: { transcript, ...(keep && { working_revision: keep }) } });
+      const { kept: mine, ...n } = await api<Note & { kept?: dr.DraftBody }>(`/encounters/${id}/process`, { body: { transcript, known: words.known(), ...(keep && { working_revision: keep }) } });
       tm.current.structMs = Math.round(performance.now() - t0);
       const reads = (n as { transcript?: string }).transcript ?? transcript; delete (n as { transcript?: string }).transcript;      // instructions pressed at the visit assistant for the last note (backend/app/told.py)
       if (reads !== transcript) setTranscript((t) => (t.startsWith(transcript) ? reads + t.slice(transcript.length) : carry(t, transcript, reads)));
