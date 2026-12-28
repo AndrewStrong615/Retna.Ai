@@ -116,7 +116,10 @@ def test_every_level_is_the_one_of_the_prescription_check():
         if not m or len(m["rows"]) != 1:
             continue
         lists = {"allergies": chart["allergies"], "problems": chart["problems"], "medications": []}
-        real = {a["severity"] for a in drug_check.visit(lists, "", [scribe.MedDraft(name=drug, eye="OU", sig="")], [], None, [], None, None, TODAY)}
+        alerts = drug_check.visit(lists, "", [scribe.MedDraft(name=drug, eye="OU", sig="")], [], None, [], None, None, TODAY)
+        real = {a["severity"] for a in alerts if not a["id"].startswith("cds:unread:")}
+        if len(real) < len({a["id"].startswith("cds:unread:") for a in alerts}):      # an entry nobody can read: a line of the prescription, named once beside every row here
+            assert m["unread"]["allergies"], (drug, allergy)
         got = {w["level"] for w in m["rows"][0]["warnings"]}
         seen += 1
         if "stop" in real and "stop" not in got or real and not got:

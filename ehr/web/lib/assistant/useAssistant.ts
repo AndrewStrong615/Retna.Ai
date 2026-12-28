@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceTime, KINDS, when } from "@/components/Imaging";
 import { api, claim, DEMO, errText, leaveTo } from "@/lib/api";
 import { askBeforeLeaving, dialogOpen } from "@/lib/keys";
-import { getImaging, keepNext, lookUp, overTime, pressNext, told as whatItFiles, type Look, type NextTime } from "@/lib/encounter/adapter";
+import { getImaging, keepNext, lookUp, overTime, pressNext, told as whatItFiles, type Look, type NextTime, type SaidToday } from "@/lib/encounter/adapter";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 import { lately, todaysLine, type Over, type Measure } from "@/lib/encounter/overTime";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -15,7 +15,7 @@ import { aboutNext, plain } from "./next";
 import { asDictated, instructions, spokenTo, stillAsks, withEye, cannot, type Doing, type Side } from "./doing";
 import { answer, heardSoFar, shortClips, type Answer, type Clip, unsure } from "./answer";
 import { allPassed, asksIn, bare, eyeAlone, freely, hangs, other, plainly, plainPassed, questions, replied, unclear, valueFirst, without, type Ask, type Found } from "./ask";
-import { beside, facts as factsIn, ofAllergy, type Fact } from "./facts";
+import { beside, facts as factsIn, ofAllergy, takesBack, type Fact } from "./facts";
 import { besideLine, notCompared } from "@/lib/encounter/examBeside";
 import { fromNote, ofNote, todayHolds, type Today } from "./note";
 import { findingIn, heard, joined, otherEye } from "./press";
@@ -98,6 +98,7 @@ export const titleOf = (x: Scan) => `${KINDS[x.s.kind] ?? x.s.kind}, ${EYE[x.eye
 
 const notKept = (text: string) => `Reminder: “${text}”. This visit was closed in another window: it stands on this page only, and is gone when you leave it.`;
 
+const SILENT = "The microphone hears the assistant's voice, so it is silent for the rest of this visit. An earbud solves that. Answers stay on the screen.";
 export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const can = ASSISTANT_ENABLED && w.open && w.provider && !w.fromRecording;
   const [mode, setModeState] = useState<Mode>("off");
@@ -109,7 +110,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const [ready, setReady] = useState<Prepared[]>([]);
   const answers = useAnswers(w, can && mode !== "off", () => speak(["look"], true)), answer1 = useRef(answers); answer1.current = answers;
   /** Taken as an answer to the question of the note that is asked, or it asks the next one (useAnswers.ts): what stands over the note goes away. */
-  const answered = (words: string, how: "typed" | "said" | "pressed", began = 0) => { if (!answer1.current.hear(words, how, began)) return false; drop(); setSheet(null); setLeft(null); tell(""); turn.current++; return true; };
+  const answered = (words: string, how: "typed" | "said" | "pressed", began = 0) => { if (!answer1.current.hear(words, how, began)) return false; statements.past(); drop(); setSheet(null); setLeft(null); tell(""); turn.current++; return true; };
   const own = useOwnPlans(w, can && mode !== "off"), owned = useRef(own); owned.current = own;
   /** "My dry eye plan", "save this plan as ...": opens the card of the doctor's own plans (ownPlans.ts). Gives back what else was said, or null: nothing of the kind. */
   const ownPlans = (text: string, how: { before?: string; live?: boolean } = {}): string | null => {
@@ -123,7 +124,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   /** "Wrong chart", "move this note to Maria Garcia": the list of visits the dictated words can go to opens over them (useWrongChart.ts). */
   const wrong = (text: string): boolean => {
     const name = wrongChart(bare(text)), { w } = now.current; if (name === null) return false;
-    drop(); setSheet(null); setLeft(null); tell(""); turn.current++;
+    statements.past(); drop(); setSheet(null); setLeft(null); tell(""); turn.current++;
     if (w.enc.encounter_id) w.whose.ask(name); else setAsked((a) => [...a, { id: ++ids.current, words: text.trim(), what: "free", lines: [ELSEWHERE], pressed: true }]);
     return true;
   };
@@ -137,6 +138,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   // A fact about the patient is told, not asked (facts.ts)
   const statements = useFacts(w, can && mode !== "off", { tell: (s) => tell(s), ready: (say, tip) => setReady((all) => (all.some((x) => x.visit === now.current.w.enc?.encounter_id && same(x.say, say)) ? all : [...all, { say, eye: "none", id: ++ids.current, visit: now.current.w.enc.encounter_id, typed: true, ...((tip || ofAllergy(say)) && { tip: tip ?? "The drug checks read no allergy in these words, and no list is changed." }) }])),
     refuse: (say) => setAsked((a) => [...a, { id: ++ids.current, words: say, what: "free", lines: ["Not understood as one entry. Please add it at the list itself."], pressed: true }]) });
+  const heardToday = useRef<() => SaidToday | null>(() => null);      // allergies and diseases said today and not on the lists (listen.py)
   const orders = (s: string) => !!instructions(bare(s)).does.length;
   const tells = (text: string) => factsIn(text, (s) => !!instructions(bare(s)).does.length || heard(s, false).asks.some((q) => q.what !== "free") || !!clinicAsk(bare(s)), (s) => !!cannot(s));
   /** Takes the facts of these words. A wording that may be a question ("Latex allergy") is looked up as well. */
@@ -190,7 +192,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
         return [LOOKING];
       }
       setSheet({ show: "found", eye: null, asked }); const then = aboutNext(q.words); if (then || /\b(?:remind me|reminder)\b/i.test(q.words)) setNote((n) => [n, then ? "This was looked up, nothing was kept. To keep something for the next visit say “Remind me next visit to ...”." : "This was looked up, nothing was kept. For a reminder say “Remind me to ...”."].filter(Boolean).join(" "));
-      lookUp(w.enc, q.ask ?? asked).then((look) => {
+      lookUp(w.enc, q.ask ?? asked, { transcript: `${w.transcript} ${before}`.trim(), told: w.note?.told ?? [] }).then((look) => {
         if (seq.current !== mine) return;
         const { w } = now.current, short = unsure(w.enc) ? null : look.short, own = short?.today ? todaysLine(w.enc, w.note?.findings ?? null, short.today, short.eye) : "", lines = short ? (short.first ? [own, ...short.lines] : [...short.lines, own]).filter(Boolean) : [];
         look = { ...look, short: short && lines.length ? { ...short, lines } : null };      // the numbers of today are in no signed note: the page adds them, and says so
@@ -205,7 +207,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
       }).catch((x) => { if (seq.current === mine) { setSheet({ show: "found", eye: null, asked, err: errText(x) }); change(id, ["Could not be looked up."]); speak(["look"], fresh); } });
       return [LOOKING];
     }
-    const a = answer(q, w.enc, heardSoFar(`${w.transcript} ${before}`, w.note), dateWords);
+    const a = answer(q, w.enc, { ...heardSoFar(`${w.transcript} ${before}`, w.note), today: heardToday.current(), more: !!before && heardSoFar(before).allergy }, dateWords);
     if (a.show && ["oct", "photo", "field", "report"].includes(a.show)) {
       const show = a.show, eye = a.eye ?? null, mine = seq.current, doubt = a.say.length > 0;
       setSheet({ show, eye });
@@ -313,8 +315,11 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const typing = useRef(false), ownOnly = useRef(false);      // while a typed question is answered; "Search this patient's record instead"
   // again: the button "Try again" looks the answer up, it goes nowhere
   const type = (words: string, own = false, again = false) => {
+    let beside = "";
     if (!own && !again && answered(words, "typed")) return;
-    const go = () => { typing.current = !again; ownOnly.current = own; try { typed(words); } finally { typing.current = ownOnly.current = false; } };
+    // "Sorry, he has no asthma.", "That was wrong.": about what was told, not about the note
+    if (!own && !again && now.current.can && now.current.mode !== "off") { const off = statements.takeOff(bare(words)); statements.past(); if (off === true) { turn.current++; drop(); setSheet(null); setLeft(null); return; } beside = off ?? ""; }
+    const go = () => { typing.current = !again; ownOnly.current = own; try { typed(words); } finally { typing.current = ownOnly.current = false; } if (beside) tell(beside); };
     if (own || again || !fixed(words, go)) go();
   };
   /** Words that may correct the finished note ("Take out the timolol."): the server says whether they are one of the whole known corrections (backend/app/corrections.py). Then their row
@@ -345,14 +350,20 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
     if (!does.length && !off && !sure && refused(t)) return;
     const t2 = (sure || about.off ? about.rest : rest) || t, { asks } = heard(t2, false), rows = (asks.length ? asks : [{ what: "free" as const, eye: null, words: t2, start: 0, end: 0 }]).map((q) => ({ ...row(q, false, now.current.w.transcript), pressed: true })); add(rows);
   };
-  const tell = (s: string) => setNote((n) => (muted.current ? n : s));      // "the microphone hears the voice" stays for the visit
+  const tell = (s: string) => setNote(muted.current ? [s, SILENT].filter(Boolean).join(" ") : s);      // "the microphone hears the voice" stays for the visit
   /** Asked by press (press.ts). Gives back what belongs into the dictated text: sentences said behind the question. */
   const byVoice = (text: string, live: boolean, part: boolean): string => {
     if (!part && answered(text, "pressed")) { setSaid(text.trim()); return ""; }
     if (!part && now.current.can && now.current.mode !== "off" && wrong(text)) { setSaid(text.trim()); return ""; }
+    if (!part && now.current.can && now.current.mode !== "off") { const out = taken(text, live); if (out !== null) return out; }
     // while dictating, a correction is written down like every other sentence, and its row comes from there (useCorrections.ts)
     if (!live && !part && now.current.mode !== "off" && !/[\ue000-\uf8ff]/.test(text) && fixed(text, () => { const rest = spokenAlone(text, live, part); if (rest) now.current.w.onCommit(rest); })) { setSaid(text); return ""; }
     return spokenAlone(text, live, part);
+  };
+  /** The same, asked by a press. While dictating a denial is a finding as well, so it stands in the text; an order about the list does not. */
+  const taken = (text: string, live: boolean): string | null => {
+    const off = !/[\ue000-\uf8ff]/.test(text) ? statements.takeOff(bare(text)) : null; statements.past(); if (off) setTimeout(() => { if (off !== true) tell(off); }); if (off !== true) return null;
+    drop(); setSheet(null); setLeft(null); setSaid(text.trim()); const by = takesBack(bare(text)); return live && by && !by.last && !by.list ? text : "";
   };
   const spokenAlone = (text: string, live: boolean, part: boolean): string => {
     const on = now.current.can && now.current.mode !== "off";
@@ -392,14 +403,15 @@ export function useAssistant(w: ReturnType<typeof useEncounter>) {
   const early = (text: string) => { const qs = questions(text); if (qs.length !== 1 || !free.current() || hangs(now.current.w.transcript, text, qs[0])) return; pressed.current = false; const x = row(qs[0], true, without(text, qs)); told.current = { id: x.id, q: qs[0] }; setAsked((a) => [...a, x]); };
   const assist = useRef<Assist>({
     on: () => now.current.can && now.current.mode !== "off", take, early, awaits: (text) => answer1.current.awaits(text), heard: byVoice, sorry: tell, hushed: (words) => { const q = questions(words); if (q.length !== 1 || q[0].what !== "close" || without(words, q)) return false; drop(); setSheet(null); setFacing(null); return true; }, playing: () => voice.current?.playing ?? null, free,
-    echoed: () => { muted.current = true; setNote("The microphone hears the assistant's voice, so it is silent for the rest of this visit. An earbud solves that. Answers stay on the screen."); },
+    echoed: () => { muted.current = true; setNote(SILENT); },
     begin: () => { if (pressed.current) { pressed.current = false; voice.current?.hush(); }      // dictation starts: a pressed answer is not said into it, not even when its voice arrives late
       if (aloud()) (voice.current ??= new Voice()).open(() => setNote("The voice could not be loaded. Answers stay on the screen.")); }, hush: () => voice.current?.hush(),
   }).current;
   useEffect(() => () => voice.current?.close(), []);
   useEffect(() => { if (!can) { voice.current?.close(); voice.current = null; drop(); setSheet(null); } }, [can]);
   const setMode = (m: Mode) => { try { localStorage.setItem(key(), m); if (m !== "off") localStorage.setItem(key() + "sound", m); } catch { /* for this page only */ } setModeState(m); setNote(""); muted.current = false; now.current.mode = m; if (m === "aloud") assist.begin(); else { voice.current?.close(); voice.current = null; } if (m === "off") { drop(); setSheet(null); setFacing(null); setLeft(null); } };
-  const { facts, dismiss, current } = useListening(w, can && mode !== "off", kept, () => free.current() && !((voice.current?.playing?.until ?? 0) > Date.now()), () => speak(["look"], true));
+  const { facts, dismiss, current, saidToday } = useListening(w, can && mode !== "off", kept, () => free.current() && !((voice.current?.playing?.until ?? 0) > Date.now()), () => speak(["look"], true));
+  heardToday.current = saidToday;
   const close = () => { drop(); voice.current?.hush(); setSheet(null); };
   // Escape, wherever the cursor is: the voice stops and the record closes. A window on top of the page comes first.
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !dialogOpen()) shut.current(); }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, []);

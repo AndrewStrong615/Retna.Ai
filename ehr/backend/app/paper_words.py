@@ -11,6 +11,7 @@ Whether something said afterwards may change a paper ("Sorry, three days.") is p
 """
 import datetime as dt
 import re
+from functools import lru_cache
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -509,6 +510,7 @@ ANY_DAY = dt.date(2001, 1, 3)
 _LOOSE = re.compile(r"\w{2}")                                   # "FA", "VF"
 
 
+@lru_cache(4096)
 def left(part: str, sentence: str) -> str:
     """This part of a sentence without the papers that the whole sentence asks for."""
     at = sentence.lower().find(part.lower())

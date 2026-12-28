@@ -173,7 +173,7 @@ def visit(lists: dict, said: str, medications, procedures, treatments, diagnoses
     active = lists["medications"]
     changed = med_list.changes(active, medications, plan)
     ends = {c["old"]["med_id"] for c in changed if c["old"]} | {q["row"]["med_id"] for q in med_list.questions(active, changed, plan, medications)} | {r["med_id"] for r in med_list.same(active, medications)}
-    return out + pairs(meds, [{**r, "goes": r["med_id"] in ends} for r in active], plan) + ages(meds, born, day)
+    return out + said_risks.unread_lines(lists, said or "", meds + into) + pairs(meds, [{**r, "goes": r["med_id"] in ends} for r in active], plan) + ages(meds, born, day)
 
 
 def on_the_list(lists: dict, born: dt.date | None, day: dt.date) -> list[dict]:
