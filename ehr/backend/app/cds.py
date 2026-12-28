@@ -180,6 +180,9 @@ def unread(substance: str) -> bool:
     return any(not ((r := _as_typed(x)[0]).ingredients or r.families or spelling.variants(x)) and spelling.unreadable(x) for x in parts)
 
 
+_RELATED = {w for names in labels.RELATED.values() for w in names}
+
+
 def _allergy_match(drug: str, substance: str, reaction: str | None = None, severity: str | None = None) -> tuple[str, str]:
     d, (s, fine) = read(drug or ""), _as_typed(substance)
     ours, theirs = _families(d), _families(s)
@@ -199,7 +202,11 @@ def _allergy_match(drug: str, substance: str, reaction: str | None = None, sever
     said = str(reaction or "") or (typed and (typed[1] or typed[2])) or ""
     mild = bool(_NO_ALLERGY.fullmatch(said.strip())) and (severity or "").lower() != "severe"
     if s.families & ours:
-        alone = all(labels.FAMILIES[f][0] == "info" and set(_words(substance)) & set(labels.RELATED.get(f, ())) for f in s.families & ours)      # Bystolic counts as metoprolol does, "beta blockers" more
+        one, other = ({labels.GENERIC.get(w, w) for w in _words(x)} for x in (drug, substance))
+        if one & other & _RELATED:                                             # the very drug, or its other name
+            return "stop", ""
+        # Bystolic counts as metoprolol does, "beta blockers", also with a name behind it, more
+        alone = all(labels.FAMILIES[f][0] == "info" and not re.search(rf"\b(?:{labels.FAMILIES[f][1]})\b", " ".join(_words(substance))) for f in s.families & ours)
         return "info" if mild or alone else "stop", ""
     if not re.search(labels.NO_BAK, " ".join(_words(drug))):
         for b, r in _BOTTLE.items():

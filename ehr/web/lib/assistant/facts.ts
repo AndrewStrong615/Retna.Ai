@@ -111,7 +111,7 @@ export const alsoFiles = (say: string) => sentences(say).some((p) => p.raw.split
 export const ofAllergy = (s: string) => /al+erg|intoleran|anaphyl|tolerate|react(?:s|ed|ion)/i.test(s);
 
 // ---- taken back by a whole known sentence about the same thing -----------------------------------------------------------------------------------------------------------------------
-const FIRST = "^(?:(?:no|oh|oops|sorry|wait|actually|correction|my mistake|i was wrong|i misspoke),? )*", TAIL = "(?: (?:any ?more|after all|actually|at all|though))*$", WHAT = "(?:an? |any |the |his |her )?(?:allergy to )?([a-z][\\w' /-]{2,40}?)", ONLY = "(?: (?:allergy|allergies))?";
+const FIRST = "^(?:(?:no|oh|oops|sorry|wait|actually|correction|my mistake|i was wrong|i misspoke),? )*", TAIL = "(?: (?:any ?more|after all|actually|at all|though))*$", WHAT = "(?:an? |any |the |his |her )?(?:allergy to )?([a-z][\\w' /-]{2,40}?)", ONLY = "(?: (?:allergy|allergies|sensitivity|intolerance))?";
 const ONE = P.replace("they|", "");      // "They have no asthma." is said of a family
 const DENIED = [re(`${FIRST}(?:${ONE}(?:'s| is| are| was) (?:really |actually )?(?:not|no longer|never)|${ONE} (?:isn't|wasn't|aren't)|not|no longer) (?:really |actually )?(?:al+ergic|intolerant) to ${WHAT}${TAIL}`),
   re(`${FIRST}${ONE} (?:(?:really |actually )?(?:has|have|had)(?: got)? no|(?:really |actually )?(?:does|do|did)(?:n't| not) (?:really |actually )?have|never had|no longer has|hasn't got) ${WHAT}${ONLY}${TAIL}`),
@@ -120,13 +120,15 @@ const LISTS = "(?:the |his |her |their )?(?:(?:allergy|problem|allergies|problem
 const ASKS_OFF = [re(`${FIRST}(?:please )?(?:remove|take|delete|strike|cross|drop) ${WHAT}${ONLY} (?:off|from|off of|out of) ${LISTS}$`), re(`${FIRST}(?:please )?(?:remove|delete|take off|take back|strike) ${WHAT} allergy$`)];
 const WRONG = re(`${FIRST}(?:(?:(?:that|this|it)(?:'s| was| is)|that) (?:all )?(?:wrong|a mistake|my mistake|not (?:right|true|correct)|incorrect|an? (?:error|slip))|take (?:that|it) back|i was wrong|i misspoke|never ?mind(?: that| it)?)$`);
 export type Off = /** "that was wrong": the last thing that was told */ { last: true } | { last?: false; /** "sulfa", as it was said */ what: string; /** "remove it from the list": an order about the list, and nothing else */ list: boolean };
+/** the other diseases the drug checks listen for (said_risks.py), and the usual misspellings */
+const ILLNESS = /\basth?e?ma\b|narrow|angle|uveitis|iritis|endophthalmitis|infect|herpe|keratitis|ulcer|pregnan|(?:heart|kidney|renal|liver)|diabet|cancer/i;
 /** null: no such sentence. Words never take anything off a list of the chart: useFacts.ts shows the entry and the button. */
 export function takesBack(text: string): Off | null {
   const s = flat(text).replace(/[\s.!]+$/, "").replace(/,? please$/i, ""), t = s.replace(/^((?:(?:no|oh|oops|sorry|wait|actually|correction|my mistake)[.,]? )+)/i, (x) => x.replace(/\./g, ",")); if (!s || /[?\ue000-\uf8ff]/.test(s)) return null;      // "Sorry. He has no asthma."
   if (WRONG.test(t)) return { last: true };
   const said = (rs: RegExp[]) => rs.map((r) => t.match(r)?.slice(1).find(Boolean)).find(Boolean), what = said(ASKS_OFF) ?? said(DENIED);
   // "Take timolol off the list" and "he has no timolol any more" are about the bottle: a drug is meant as an allergy only where the sentence says so
-  return !what || /\b(?:and|or|but)\b|,/i.test(what) || !/al+erg|intoleran|problem/i.test(t) && !FACTISH.test(what) ? null : { what: what.trim(), list: !!said(ASKS_OFF) };
+  return !what || /\b(?:and|or|but)\b|,/i.test(what) || !/al+erg|intoleran|sensitivity|problem/i.test(t) && !FACTISH.test(what) && !ILLNESS.test(what) ? null : { what: what.trim(), list: !!said(ASKS_OFF) };
 }
 /** a whole word of the text */
 export const holds = (text: string, what: string) => new RegExp(`(?<![\\w-])${what.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(text);

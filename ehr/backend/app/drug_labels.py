@@ -291,6 +291,7 @@ RELATED = {f: names.split() for f, names in {
     "nsaid": "etodolac lodine ketoprofen orudis oruvail nabumetone relafen oxaprozin daypro piroxicam feldene sulindac clinoril tolmetin tolectin diflunisal ponstel ponstan meclofenamate aceclofenac nimesulide brufen nurofen etoricoxib arcoxia tenoxicam lornoxicam dexketoprofen",
     "corticosteroid": "betamethasone celestone cortaid diprolene",
     "beta blocker": "pindolol visken nebivolol bystolic labetalol trandate acebutolol sectral sotalol betapace esmolol penbutolol levatol"}.items()}
+GENERIC = dict(x.split("=") for x in "visken=pindolol bystolic=nebivolol trandate=labetalol sectral=acebutolol betapace=sotalol levatol=penbutolol".split())      # two names of one of them
 FAMILIES = {
     "sulfa": ("stop", r"sulfa(?!te\b|tes\b)[a-z]*|sulfonamides?|sulf[ue]r|sulfas"),                         # labels of the carbonic anhydrase inhibitors and of Bleph-10
     "penicillin": ("stop", r"beta ?lactams?|penicillins?|pcns?|pnc|cillins?|unasyn|zosyn|[a-z]+cillins?"),

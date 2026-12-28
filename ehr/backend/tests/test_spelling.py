@@ -155,15 +155,21 @@ def test_the_visit_hands_in_its_words_and_the_chart_alone_has_none(env, h):  # n
     ("Allergies:\n- sulfa\n- penicillin", ["sulfa", "penicillin"]), ("Allergies:\n1) Sulfa.\n2) Penicillin.\nPlan:\n1) timolol", ["sulfa", "penicillin"]), ("Allergies: 1. sulfa 2. penicillin", ["sulfa", "penicillin"]),
     ("Allergies are as follows: sulfa, penicillin.", ["sulfa", "penicillin"]), ("Allergic to the following: sulfa, penicillin", ["sulfa", "penicillin"]), ("Allergies per chart: sulfa.", ["sulfa"]),
     ("He is allergic to a drug called brimonadine.", ["brimonidine"]), ("Allergic to the glaucoma drop brimonidine.", ["brimonidine"]), ("Allergic to high dose prednizone.", ["prednisone"]),
-    ("He is not allergic to sulfa but to codeine.", ["codeine"]), ("He is allergic to brufen.", ["brufen"]),
+    ("He is not allergic to sulfa but to codeine.", ["codeine"]), ("He is not allergic to sulfa but he is allergic to codeine and gets hives.", ["codeine"]),
+    ("Allergies:\n- sulfa - no\n- penicillin - yes", ["penicillin"]), ("Allergies:\n- Keflex - tolerated\n- sulfa", ["sulfa"]), ("Allergies:\n- no latex allergy\n- penicillin", ["penicillin"]), ("Allergies:\n- NKDA", []),
+    ("Allergies:\n- sulfa\n- meds: timolol", ["sulfa"]), ("Allergy:\n- sulfa", ["sulfa"]), ("Drug Allergies\n1. sulfa\n2. latex", ["sulfa", "latex"]), ("Allergic to:\n- sulfa", ["sulfa"]), ("Allergies include:\n- sulfa", ["sulfa"]), ("Allergies (2):\n- sulfa\n- codeine", ["sulfa", "codeine"]),
+    ("Allergies on file: sulfa", ["sulfa"]), ("He is allergic to the following:\n- sulfa\n- codeine", ["sulfa", "codeine"]), ("Allergies:\n- sulfa (no anaphylaxis, hives)", ["sulfa"]), ("He was seen today. Allergies:\n- sulfa", ["sulfa"]), ("He is allergic to brufen.", ["brufen"]),
     # and what is no allergy stays none
+    ("PMH:\n- glaucoma\n- allergies\n- timolol OU bid\nPlan: refill timolol.", []), ("Problem list:\n- seasonal allergies\n- aspirin 81 mg daily", []), ("1. Dry eye\n2. Allergies\n3. Timolol refill", []), ("PMH:\n- allergies\n- Prednisone 5 mg", []),
+    ("Seasonal allergies:\n- Pataday\n- cool compresses", []), ("Assessment: allergies:\n1. Pataday\n2. Alrex", []), ("Plan for allergies:\n- ketotifen\n- Restasis", []), ("Ocular allergies\n- Zaditor\n- Lotemax", []),
+    ("He is not allergic to sulfa but to Keflex we switched him.", []), ("She has no allergies but to timolol she switched last year.", []), ("He is not allergic to:\n- sulfa\n- latex", []),
     ("Not allergic to the following: sulfa, penicillin.", []), ("Allergies: none\n- timolol", []), ("Allergies:\n- none\nMeds:\n- timolol", []), ("Allergies:\n- timolol 0.5% twice a day", []), ("Allergies: seasonal.\nPlan:\n1. Start timolol", []),
 ])
 def test_an_allergy_list_however_it_is_written(text, want):
     assert [a["substance"] for a in said_risks.allergies(text)] == want
 
 
-@pytest.mark.parametrize("word", "Panadol Visken Omnipen Cortaid Vistide Moban Vastarel Forteo Platinol prilocaine diamond prolene Clariti Topcon Lumina eucerin cardamom wasabi nickle polen".split())
+@pytest.mark.parametrize("word", "Panadol Visken Omnipen Cortaid Vistide Moban Vastarel Forteo Platinol prilocaine diamond prolene Clariti Topcon Naftin Seconal eucerin cardamom wasabi nickle polen".split())
 def test_a_real_name_is_no_misspelling_of_another(word):
     assert spelling.meant(word) == ((), False) and not spelling.unreadable(word)
 
@@ -174,7 +180,7 @@ def test_what_is_held_is_never_called_unreadable():
     assert said_risks.unread("Allergic to Flubbox 5 mg.") == ["Flubbox"]
 
 
-@pytest.mark.parametrize("drug, listed, level", [("doxycycline", "oxytetracycline", "stop"), ("ketorolac", "Brufen", "stop"), ("ketorolac", "etodolac", "stop"), ("timolol", "Bystolic", "info"), ("timolol", "metoprolol", "info"), ("timolol", "beta blockers", "stop"),
+@pytest.mark.parametrize("drug, listed, level", [("doxycycline", "oxytetracycline", "stop"), ("ketorolac", "Brufen", "stop"), ("ketorolac", "etodolac", "stop"), ("timolol", "Bystolic", "info"), ("sotalol", "sotalol", "stop"), ("Bystolic", "nebivolol", "stop"), ("labetalol", "Trandate", "stop"), ("timolol", "beta blockers (Bystolic)", "stop"), ("timolol", "Bystolic / beta blocker", "stop"), ("sotalol", "timolol", "info"), ("timolol", "metoprolol", "info"), ("timolol", "beta blockers", "stop"),
                                                  ("prednisolone acetate", "Cortaid", "stop"), ("cephalexin", "Claforan", "stop"), ("amoxicillin", "beta-lactams", "stop"), ("latanoprost", "etodolac", "")])
 def test_another_one_of_the_family_counts(drug, listed, level):
     assert cds.allergy_match(drug, listed)[0] == level

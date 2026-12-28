@@ -291,15 +291,26 @@ _ON_THE_LIST = re.compile(r"^\W*(?:please )?(?:put|add|enter) ((?:[\w-]+,? ){1,6
 _ALLERGY_NEAR = re.compile(rf"{ALLERGY.pattern}|{CANNOT.pattern}|allerg|\b(?:{'|'.join(sorted(_REACT - {'breathing', 'breathe'}))}|breaks?|broke|react\w*)\b", I)
 
 
-_HEADING = re.compile(r"\ballerg(?:ies|y|ic)(?:(?: (?:are|is|to|include))?(?: as follows| the following(?: (?:drugs|medications|medicines))?)| (?:per|from|on) (?:the |her |his )?(?:old )?(?:chart|patient|records?)) ?:", I)
+_HEADING = re.compile(r"\ballerg(?:ies|y|ic)(?:(?: (?:are|is|to|include))?(?: as follows| the following(?: (?:drugs|medications|medicines))?)| (?:per|from|on) (?:the |her |his )?(?:old )?(?:chart|patient|records?|file)| ?\(\d+\)) ?:", I)
 _BULLET = r"(?:[-*\u2022\u2013]|\d{1,2}[.)])"
-_BULLETS = re.compile(rf"\b(allergies)(?: ?:|(?= ?\n))((?:\s*{_BULLET}[^\S\n]*(?!\d)[^\n]{{1,160}}(?=\n|$))+)", I)
+# The heading opens its line or sentence: "Seasonal allergies:", "Plan for allergies:" stand over treatments, and "- allergies" without a colon is one of the patient's diseases.
+_BULLETS = re.compile(rf"(?:((?:^|\n|[.;!] )[^\S\n]*(?:(?:he|she|patient|pt|is|has|are|not|no|the|his|her|known|current|all|drug|medication|medicine|food|and|&|/) ?)*)(?:allergies include|allergic to|allergies|allergy) ?:"
+                      rf"|((?:^|\n)[^\S\n]*(?:drug |medication )?)allergies(?= ?\n))((?:\s*{_BULLET}[^\S\n]*(?!\d)[^\n]{{1,160}}(?=\n|$))+)", I)
+_ITEM = re.compile(rf"\.?(?:(?:^|\n)\s*{_BULLET}|\s+\d{{1,2}}[.)])[^\S\n]*(?!\d)")      # "1. sulfa 2. latex", but "sulfa - no" is one
+_YES_ITEM = re.compile(r"[\s:,-]*\byes\.?$", I)
+# an item that denies itself says nothing about the ones below it: "- sulfa - no", "- Keflex - tolerated", "- no latex allergy"
+_NO_ITEM = re.compile(r"(?:[\w%./ -]{2,40}?[\s:,-]+(?:is |was )?(?:no|negative|ok(?:ay)?|fine|tolerate[ds](?: (?:it|well|fine))?|not allergic|denies|denied)|(?:no|denies|nkd?a|nkma|none)\b[^,;()]*)\.?", I)
+_NOW_MEDS = re.compile(r"(?:\w+ )?(?:meds?|medications?|medicines?|drops?|plan|problems?|pmh|assessment)\b[^:\n]{0,20}:", I)
 
 
 def _in_a_row(text: str) -> str:
     """"Allergies:", then one below the other or numbered: the same list as "Allergies: sulfa, penicillin"."""
-    text = _HEADING.sub("Allergies:", text)
-    return _BULLETS.sub(lambda m: m[1] + ":" + re.sub(rf"\.?(?:^|\s+){_BULLET}[^\S\n]*(?!\d)", ", ", m[2])[1:], text)
+    def row(m):
+        items = [x.strip() for x in _ITEM.split(m[3]) if x.strip()]
+        end = next((i for i, x in enumerate(items) if _NOW_MEDS.match(x)), len(items))
+        kept = [_YES_ITEM.sub("", x) for x in items[:end] if not _NO_ITEM.fullmatch(x)]
+        return (m[1] or m[2] or "") + "Allergies: " + ", ".join(kept or ["none"]) + "".join(f"\n{x}" for x in items[end:])
+    return _BULLETS.sub(row, _HEADING.sub("Allergies:", text))
 
 
 def allergies(text: str) -> list[dict]:
@@ -338,7 +349,7 @@ def _allergies(text: str) -> list[dict]:
             if m[0].lower().endswith("reactions") and _IN_GENERAL.search(sent) and not re.search(r"(?:\b(?:he|she|patient|pt)\b[^.;]*|^\W*)\b(?:has|had|have|having|reports?|reported|describes?|remembers|gets?|got) (?:\w+ ){0,3}reactions$", sent[:m.end()], I):      # "Reactions to latanoprost are rare."
                 continue
             if m[0].lower() == "nkda" or _denied(before, after, m[0]):
-                exc = re.search(r"\b(?:except|other than|besides|apart from)\b(?: for| to)?|\bbut(?: (?:s?he|they) (?:is|are))?(?: allergic)?(?= to\b)", after, I)
+                exc = re.search(r"\b(?:except|other than|besides|apart from)\b(?: for| to)?|\bbut(?: (?:s?he |they )?(?:is |are )?allergic(?= to\b)|(?= to (?:[\w-]+ ?){1,3}\W*(?:$|[,;])))", after, I)
                 if exc:                                                               # "no known allergies except sulfa", "not allergic to sulfa but to codeine"
                     heard(_walk(after[exc.end():]), sent[max(0, m.start() - 40):])
                 continue

@@ -124,5 +124,5 @@ carmellose carbomer hyaluronate formaldehyde lanolin ragweed tartrazine carmine 
 Revatio Opsumit Tracleer Letairis Adempas Uptravi Contrave Qsymia phentermine Adipex orlistat Xenical Saxenda Belviq Plenity Austedo Ingrezza Nuplazid
 Rytary Azilect Xadago Comtan Stalevo Nourianz Gocovri Neupro Requip Radicava Rilutek Xenazine Briviact Fycompa Xcopri Vimpat Banzel Sabril Lamictal
 Trileptal Zonegran Aptiom Gabitril Zarontin Mysoline cycloserine
-Panadol Visken Omnipen Cortaid Vistide Moban Vastarel Forteo Platinol prilocaine Polocaine Coban Clomid Cefzil Ansaid Timentin lincomycin Lincocin
+Panadol Visken Omnipen Cortaid Vistide Naftin Seconal Moban Vastarel Forteo Platinol prilocaine Polocaine Coban Clomid Cefzil Ansaid Timentin lincomycin Lincocin
 `.trim().split(/\s+/);
