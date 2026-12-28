@@ -525,7 +525,15 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.getByRole('button', { name: `I have spoken with them: Lee Moss${tag}` }).waitFor();
   check(await keyboard('[data-testid=calls]'), 'P12 after "I will call" the keyboard is still in the calls');
   await P.route('**/api/tasks', (r) => r.fulfill({ status: 500, body: '{}' }));
-  for (const [n, b] of [['Moss', 'I have spoken with them'], ['Nye', 'Come today'], ['Orr', 'Come today']]) { await settle(); await P.getByRole('button', { name: `${b}: Lee ${n}${tag}` }).click(); await card(n).waitFor({ state: 'detached' }); }
+  for (const [n, b] of [['Moss', 'I have spoken with them'], ['Nye', 'Come today'], ['Orr', 'Come today']]) {
+    // a list that arrives late (a slow machine) makes the page refuse the press, on purpose; then it asks for another one, and so does this
+    const refused = card(n).getByText('so nothing was sent. Check the name and press again.');
+    const press = async () => { await settle(); await P.getByRole('button', { name: `${b}: Lee ${n}${tag}` }).click(); };
+    await press();
+    const said = await Promise.race([refused.waitFor().then(() => true, () => false), card(n).waitFor({ state: 'detached' }).then(() => false, () => false)]);
+    if (said) await press();
+    await card(n).waitFor({ state: 'detached' });
+  }
   await P.getByText('Could not refresh the tasks').waitFor();
   check(await P.getByText('1 more answered just now').isVisible() && await answered.filter({ hasText: 'Orr' }).isVisible(), 'P12 older answered lines fold away; a list that cannot be read again is said by itself');
   await P.unroute('**/api/tasks');
