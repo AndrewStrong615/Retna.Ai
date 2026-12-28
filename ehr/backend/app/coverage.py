@@ -189,6 +189,7 @@ def instructs(sentence: str, quote: str) -> bool:
                    or HERE_FOR.search(p) and not RETURN.search(HERE_FOR.sub(" ", p)) for p in around)
 
 
+@lru_cache(4096)
 def _taken_back(sentence: str, after: str) -> bool:
     """Does the next sentence withdraw this one? "Sorry, let me move the chair" and "Actually, make that six times a day" do not:
     the instruction stands (its new eye or frequency is the business of the other checks)."""
@@ -262,6 +263,7 @@ def _eye_lost(rx, words: str, after: str, orders, typed=()) -> tuple[str, bool]:
     return " and ".join(EYE_WORDS[e] for e in sorted(lost)), asked != here
 
 
+@lru_cache(4096)
 def _later(words: str) -> bool:
     """A test asked for at a later date, not today."""
     return bool(sr.intervals(words) or re.search(r"\bnext (?:visit|time|week|month|year)\b", words, I)) and not sr.NOW.search(words)
