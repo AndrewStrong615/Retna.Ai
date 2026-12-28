@@ -357,6 +357,16 @@ def test_two_notes_and_nobody_says_which():
     assert only("Cancel the school note.", n)["set"]["findings"]["plan_text"] == "Work note for two days. Return in 4 months."
 
 
+@pytest.mark.parametrize("day", ["May 40", "13/45"])
+def test_a_day_that_does_not_exist_is_no_correction(day):
+    assert not rows(f"Make the work note until {day}.", note({"plan_text": PAPERS}))
+
+
+def test_a_second_note_in_the_plan_is_told():
+    row = only("Make the work note until Friday.", note({"plan_text": "Work note for two days. Work note for three days for the second job. Return in 4 weeks."}))
+    assert any("second job" in x for x in row["notes"])
+
+
 def test_a_paper_in_the_middle_of_a_sentence_leaves_the_rest_of_it():
     n = note({"plan_text": "Order OCT macula and write a work note for two days. Return in 4 weeks."})
     assert only("Cancel the work note.", n)["set"]["findings"]["plan_text"] == "Order OCT macula. Return in 4 weeks."

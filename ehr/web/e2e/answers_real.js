@@ -13,16 +13,21 @@ const { freshCode } = require('./totp');
 const { assistant } = require('./visit');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
-// The microphone is Chromium's pretend one; only the speech model is replaced, by a worker that hears nothing until the test says what (window.__auto = false, then __hearAll).
+// The microphone and the speech model are pretend ones; everything between them (pauses, pieces, previews) is the page's own.
 const EARS = () => {
-  window.__posts = []; window.__auto = true;
+  // a microphone of our own: every sentence is a tone whose pitch is its number; the pretend engine reads the numbers back out of the sound
+  window.__words = []; window.__delay = 150; window.__log = [];
+  const boot = () => { if (window.__ac) return; const ac = window.__ac = new AudioContext(); window.__dest = ac.createMediaStreamDestination(); const g = window.__gain = ac.createGain(); g.gain.value = 0; const o = window.__osc = ac.createOscillator(); o.connect(g); g.connect(window.__dest); o.start();
+    const n = ac.createBufferSource(), b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() - 0.5) * 0.001; n.buffer = b; n.loop = true; n.connect(window.__dest); n.start(); };
+  navigator.mediaDevices.getUserMedia = async () => { boot(); await window.__ac.resume(); return window.__dest.stream.clone(); };
+  window.__speak = async (words, ms = 900) => { boot(); const k = window.__words.push(words) - 1, t = window.__ac.currentTime + 0.02; window.__osc.frequency.setValueAtTime(400 + 100 * k, t); window.__gain.gain.setValueAtTime(0.3, t); window.__gain.gain.setValueAtTime(0, t + ms / 1000); await new Promise((r) => setTimeout(r, ms + 30)); };
+  const read = (x) => { const F = 320, out = []; let run = [], quiet = 0; const end = () => { if (run.length >= 5) { const m = run.slice(1, -1).sort((a, b) => a - b)[Math.floor((run.length - 2) / 2)], k = Math.round((m - 400) / 100); if (out.at(-1) !== k) out.push(k); } run = []; };
+    for (let i = 0; i + F <= x.length; i += F) { let s = 0, z = 0; for (let j = i; j < i + F; j++) { s += x[j] * x[j]; if (j > i && (x[j] >= 0) !== (x[j - 1] >= 0)) z++; } if (Math.sqrt(s / F) > 0.02) run.push(z * 25); else end(); } end(); return out.map((k) => window.__words[k] ?? '?' + k).join(' '); };
   window.Worker = class {
     constructor() { window.__ears = this; setTimeout(() => this.onmessage?.({ data: { type: 'ready' } }), 50); }
-    postMessage(m) { if (!m.audio) return; if (window.__auto) setTimeout(() => window.__hear(m.id, ''), 20); else window.__posts.push(m.id); }
+    postMessage(m) { if (!m.audio) return; const text = read(m.audio); setTimeout(() => { window.__log.push([m.final, m.id, text]); this.onmessage?.({ data: { type: 'text', id: m.id, text } }); }, window.__delay); }
     terminate() {}
   };
-  window.__hear = (id, text) => window.__ears.onmessage({ data: { type: 'text', id, text } });
-  window.__hearAll = (text) => { const all = [...new Set(window.__posts)]; window.__posts = []; window.__auto = true; all.forEach((id, i) => window.__hear(id, i === all.length - 1 ? text : '')); };
 };
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
@@ -64,8 +69,11 @@ const WORDS = 'Vision a little worse right eye. Lids 1+ blepharitis. Cornea clea
   const until = async (f, msg) => { for (let i = 0; i < 100; i++) { if (await f()) return; await page.waitForTimeout(150); } throw new Error('FAILED waiting: ' + msg); };
   const line = async () => flat((await t('asked').first().innerText().catch(() => '')) || ''), asked = async () => flat(await page.locator('.rv.asked').first().innerText().catch(() => '')), open = () => page.locator('[data-testid=review] .rv[data-open=true]').count();
   const saved = () => page.locator('[data-testid=save-state][data-s=saved]').waitFor(), tell = async (words) => { await page.waitForTimeout(900); await t('ask-box').fill(words); await t('ask-box').press('Enter'); await page.waitForTimeout(700); };
-  const say = async (words) => { await page.waitForTimeout(700); await t('dict-toggle').click(); await page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording'); await page.evaluate(() => { window.__auto = false; }); await page.waitForTimeout(1500); await t('dict-toggle').click();
-    await page.waitForFunction(() => window.__posts.length > 0); await page.waitForTimeout(400); await page.evaluate((w) => window.__hearAll(w), words); await page.waitForFunction(() => !/recording|finalizing/.test(document.querySelector('[data-testid=dictation]').dataset.phase)); await page.waitForTimeout(900); };
+  const speak = (words, ms = Math.min(2500, 350 + 45 * words.length)) => page.evaluate(([w, m]) => window.__speak(w, m), [words, ms]);
+  const phase = () => page.evaluate(() => document.querySelector('[data-testid=dictation]').dataset.phase);
+  const micOn = async () => { if ((await phase()) !== 'recording') { await t('dict-toggle').click(); await page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording'); await page.waitForTimeout(500); } };
+  const micOff = async () => { if ((await phase()) === 'recording') await t('dict-toggle').click(); await page.waitForFunction(() => !/recording|finalizing/.test(document.querySelector('[data-testid=dictation]').dataset.phase)); await page.waitForTimeout(500); };
+  const say = async (words) => { await page.waitForTimeout(700); await micOn(); await speak(words); await page.waitForTimeout(200); await micOff(); await page.waitForTimeout(700); };
   const begin = async (words, view = '') => { E = await visit(); await page.goto(`${WEB}/visit?id=${E}${view}`); await box.waitFor(); await page.waitForTimeout(800); await box.fill(words); };
   try {
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', PROV); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
@@ -108,6 +116,22 @@ const WORDS = 'Vision a little worse right eye. Lids 1+ blepharitis. Cornea clea
     const w2 = await text(); await tell('next question'); await until(async () => /latanoprost/i.test(await asked()), 'asked again'); await say('Left eye.'); await page.waitForTimeout(1500); check(!/latanoprost/i.test(JSON.stringify(copy().medications)) && /prescribe it/i.test(await line()), 'the eye is chosen, nothing is prescribed: ' + await line()); await shot('answers-eye-said');
     await t('answer-text').first().click(); await page.waitForTimeout(600); check(/ Left eye\.$/.test(await text()) && await t('write-rx-file').count() === 0 && await page.locator('.rv .acts .eyes button[aria-pressed=true], .rv .rvbody .eyes button[aria-pressed=true]').count() === 0, 'and into the text, nothing is chosen any more'); await box.fill(w2);
     await tell('next question'); await say('Left eye.'); await page.waitForTimeout(700); await say('Prescribe it.'); await until(() => copy().medications.some((m) => /latanoprost/i.test(m.name) && m.eye === 'OS'), 'two dictated answers prescribe it: ' + await line()); check(await text() === w2, 'neither is in the text');
+    // what the doctor typed and chose stays when a dictated eye is taken back; without directions the form says so (found by a reviewer)
+    await begin('Lids 1+ blepharitis. Cornea clear both eyes. Lens 2+ nuclear sclerosis. Disc pallor. Assessment: wet AMD right eye, active. Plan: Start timolol twice a day, then as we discussed. Order OCT macula both eyes. Return in 4 weeks.'); await t('structure').click(); await t('note').waitFor(); await saved(); await assistant(page, 'screen');
+    const reach = async (rx) => { for (let i = 0; i < 6; i++) { await tell('next question'); if (rx.test(await asked())) return; } throw new Error('FAILED: not asked: ' + rx); }, form = () => page.locator('[data-testid=write-rx] textarea').inputValue(), eye = () => page.locator('[data-testid=write-rx] select').inputValue();
+    await reach(/timolol/i); await tell('prescribe it, both eyes'); await until(() => copy()?.medications?.some((m) => m.eye === 'OU'), 'eye and yes in one answer: ' + await line()); await t('answer-undo').first().click(); await until(() => !copy().medications.length, 'and undone');
+    await t('write-it').first().click(); await page.locator('[data-testid=write-rx] textarea').fill('twice a day for 2 weeks, shake well'); await reach(/timolol/i); await say('Right eye.'); check(await eye() === 'OD', 'a dictated eye in the open form');
+    await say('Conjunctiva quiet and white.'); await until(async () => /still open/.test(await line()), 'taken back'); check(await form() === 'twice a day for 2 weeks, shake well' && await eye() === '', 'only the eye is empty again, the typed directions stay'); await page.locator('[data-testid=write-rx]').getByText('Cancel').click();
+    await reach(/Exam/); const row = page.locator('.rv.asked .xlines li'); check(await row.count() === 3, 'three lines'); await row.nth(0).getByRole('button', { name: 'Left' }).click(); await say('Lens, right eye.'); check(await row.nth(1).locator('button[aria-pressed=true]').innerText() === 'Right', 'the lens has its eye'); await say('Vitreous clear.'); await until(async () => /still open/.test(await line()), 'taken back');
+    check(await row.nth(0).locator('button[aria-pressed=true]').innerText() === 'Left' && await row.nth(1).locator('button[aria-pressed=true]').count() === 0, 'the line chosen by hand keeps its eye');
+    // "Undo" pressed while the answer is still being saved
+    let wait = 2500; const slow = async (r) => { if (wait && r.request().method() !== 'GET') await new Promise((x) => setTimeout(x, wait)); await r.continue().catch(() => {}); }; await page.route(/physician-draft/, slow);
+    { const n = await page.locator('.rv[data-open=true]').count(); await reach(/OCT|timolol|ophth/i); const q = await asked(); await tell('leave it out'); if (/Please press/.test(await line())) await tell('keep it as plan text'); await t('answer-undo').first().click(); await page.waitForTimeout(400); check(await t('answer-undo').count() === 0 && await page.locator('.rv[data-open=true]').count() >= n - 1, 'Undo while saving takes the answer back: ' + q.slice(0, 60)); }
+    wait = 0; await page.waitForTimeout(3000);
+    // the microphone stays on: each answer is taken after its own pause, also when it is short or said soon after the question
+    await begin('Lids 1+ blepharitis. Cornea clear both eyes. Assessment: primary open angle glaucoma both eyes, mild. Plan: Start latanoprost at bedtime. Return in 4 weeks.'); await t('structure').click(); await t('note').waitFor(); await saved(); await assistant(page, 'screen'); const w3 = await text();
+    await reach(/blepharitis/i); await micOn(); await page.waitForTimeout(2500); await reach(/blepharitis/i); await speak('Both eyes.'); await until(filed, 'taken without another word'); await until(async () => /latanoprost/i.test(await asked()), 'the next question'); await page.waitForTimeout(1000); await speak('Left eye.');
+    await until(async () => /prescribe it/i.test(await line()), 'the next answer, said a second later: ' + await line()); check(filed(), 'the first answer stands'); await page.waitForTimeout(900); await speak('Prescribe it.'); await until(() => copy().medications.some((m) => /latanoprost/i.test(m.name) && m.eye === 'OS'), 'prescribed'); check(await text() === w3, 'no answer is in the text'); await speak('Conjunctiva quiet both eyes.'); await micOff(); check(/ Conjunctiva quiet both eyes\.$/.test(await text()) && filed(), 'and dictation goes on as before');
     await begin(WORDS); await t('structure').click(); await t('note').waitFor(); await saved();
     await assistant(page, 'off'); await page.waitForTimeout(500); check(await page.locator('.rv.asked').count() === 0, 'switched off: no question is asked'); await say('Both eyes.'); check(/Both eyes\.$/.test(await text()), 'and all of it is dictation');
 
@@ -132,6 +156,10 @@ const WORDS = 'Vision a little worse right eye. Lids 1+ blepharitis. Cornea clea
     check(await field(copy().follow_up) >= 0 && await field(copy().findings.assessment_text) >= 0, 'and that is what the screen shows'); check(!/another window/i.test(await page.locator('main, body').first().innerText()), 'no false talk of another window');
     await put(copy().follow_up, 'Return in 5 months'); await until(() => /5 months/.test(copy().follow_up), 'and it goes on saving');
     { const n = notes(); await page.locator('button.big', { hasText: /structure/i }).click(); await until(async () => /Nothing new was said/.test(await page.locator('body').innerText()), 'nothing new: it says so'); check(notes() === n && /5 months/.test(copy().follow_up), 'and the note stays as it is'); }
+    // "Keep this screen" says "saved" only when it is
+    { const two = await ctx.newPage(); await two.goto(page.url()); await two.waitForSelector('.card.banner'); await two.waitForTimeout(1500); const f = two.locator('textarea, input').filter({ visible: true }), i = await f.evaluateAll((all) => all.findIndex((x) => x.value === 'Return in 5 months')); await f.nth(i).fill('Return in 9 months'); await until(() => /9 months/.test(copy().follow_up), 'the other window saved'); await two.close(); }
+    await page.bringToFront(); await put('Return in 5 months', 'Return in 2 months'); const refuse = (r) => (r.request().method() === 'GET' ? r.continue() : r.abort()); await page.route(/physician-draft/, refuse); await page.getByRole('button', { name: /Keep this screen/ }).click(); await until(async () => /Not saved over the other version yet/.test(await page.locator('body').innerText()), 'not saved: it says so'); check(/9 months/.test(copy().follow_up), 'the other version still stands');
+    await page.unroute(/physician-draft/, refuse); await until(() => /2 months/.test(copy().follow_up), 'and it is saved as soon as that works');
     // a note nobody touched is made anew, as before
     await begin('Cornea clear both eyes. Return in 4 months.', '&view=classic'); await page.waitForSelector('.card.banner'); await make(); await box.fill('Cornea clear both eyes. Return in 3 months.'); await make(); check(/3 months/.test(copy().follow_up), 'an untouched note is made anew: ' + copy().follow_up);
 

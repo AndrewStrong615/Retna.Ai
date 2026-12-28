@@ -864,10 +864,12 @@ def _paper_row(what: str, was: str, now, text: str, new: str, p: dict, day, long
     old, made = [x for x in a if x not in b], [x for x in b if x not in a]
     if not old or re.search(r"\d\.\s*(?:\d\.|$)", plan or "") or len(made) > 1 or made and not long and (len(re.findall(r"[a-z]{3,}", made[0], I)) < 2 or not told._topic(made[0], []) and not re.match(r"(?:order|start|continue|refer|call|return|patch|shield|write|do|use|keep|oct|visual field|mri)\b", made[0], I)):
         return None                                           # what is left must be a sentence of its own, not "1. 2." or "Every two weeks."
+    if long and not mine[0]["days"] and re.search(rf"\d/\d|\b(?:{'|'.join(paper_words._MONTHS)})[a-z]*\.? \d", long, I):
+        return None                                           # "until May 40", or a day that lies more than a hundred days away
     notes = [] if not long or mine[0]["days"] and mine[0]["sure"] else ["The signing window asks which day is the last one."]
     still = re.compile(rf"\b(?:excuse|{paper_words._PLACE} (?:note|excuse|letter|slip))\b" if p["kind"] == "work" else rf"\b{paper_words._AUTH}", I)
     others = [q["said"].rstrip(" .;") for q in before]          # another paper stays, and nobody needs to hear that
-    notes += _still([x for x in b if x not in made and (not long and still.search(x) or p["kind"] == "work" and (_OF_AWAY.search(x) or paper_words._LIMITS.search(x))) and not any(o in x or x in o for o in others)])
+    notes += _still([x for x in b if x not in made and ((not long or _HOW_LONG.search(x)) and still.search(x) or p["kind"] == "work" and (_OF_AWAY.search(x) or paper_words._LIMITS.search(x))) and not any(o in x or x in o for o in others)])
     return _row(what, was, f"{was} {long}" if long else None, {"findings": {"plan_text": plan}}, plan=(". ".join(old), made[0] if made else None), notes=notes, settles=["plan_text", "plan[tasks]"])
 
 

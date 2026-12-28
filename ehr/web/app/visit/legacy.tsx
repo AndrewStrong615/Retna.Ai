@@ -478,7 +478,8 @@ export default function Visit() {
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
   // The physician looked at the difference and chose to replace the saved version with what is on this screen.
-  const keepMine = () => { if (conflict?.current == null) return; rev.current = conflict.current; conflictRef.current = null; setConflict(null); setMsg({ text: "This screen's version is now saved over the other one. Nothing was signed: press Review & Sign when you are ready.", cls: "ok" }); void syncNow(); };
+  const keepMine = () => { if (conflict?.current == null) return; rev.current = conflict.current; conflictRef.current = null; setConflict(null); setMsg(null);
+    void syncNow().then((r) => { if (r === "ok") setMsg({ text: "This screen's version is now saved over the other one. Nothing was signed: press Review & Sign when you are ready.", cls: "ok" }); else if (r !== "conflict") setMsg({ text: "Not saved over the other version yet: the server did not take it. It stays on this screen and is saved as soon as that works.", cls: "bad" }); }); };
 
   // Words said or typed after the note was made are in no note yet: signing asks for a decision about them, and leaving the page asks first (like every
   // other unsaved word, an amendment still being typed, a running microphone and a signature on its way).

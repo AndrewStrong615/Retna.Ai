@@ -19,7 +19,7 @@ export function WriteRx({ v, set, note, item, file, disabled }: { v: Writing; se
       {v.rows.map((r, k) => <Fragment key={k}>
         {r.said && r.said !== v.rows[k - 1]?.said && <p className="small">Said: “{r.said}”</p>}
         <label>Medicine<input value={r.name} maxLength={200} disabled={disabled} onChange={(e) => edit(k, { name: e.target.value })} /></label>
-        <label>Eye<select value={r.pick ? "" : r.eye} data-first={k === 0 && r.pick || undefined} disabled={disabled} onChange={(e) => edit(k, { eye: e.target.value, pick: false })}>
+        <label>Eye<select value={r.pick ? "" : r.eye} data-first={k === 0 && r.pick || undefined} disabled={disabled} onChange={(e) => edit(k, e.target.value ? { eye: e.target.value, pick: false } : { eye: "NA", pick: true })}>
           {r.pick && <option value="" disabled>Choose…</option>}{EYES.map(([e, say]) => <option key={e} value={e}>{say}</option>)}</select></label>
         <label className="wide">Directions<textarea rows={2} value={r.sig} maxLength={500} data-first={k === 0 && !r.pick || undefined} disabled={disabled} onChange={(e) => edit(k, { sig: e.target.value })} /></label>
         {v.rows.length > 1 && <button onClick={() => set({ ...v, rows: v.rows.filter((_, j) => j !== k) })}>Not this one</button>}

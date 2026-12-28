@@ -90,8 +90,8 @@ const CHOOSE = /choose the eye first/i;
 /** "yes" where one button, and only one, means yes. */
 const yes = (c: Card): Button[] => { const plus = c.buttons.filter((b) => PLUS.includes(b.id)), made = c.buttons.filter((b) => b.id === "add-dictated"); return c.doubt && !c.form ? [] : plus.length === 1 && !c.buttons.some((b) => RIVALS.includes(b.id)) ? plus : !plus.length && made.length === 1 && label(made[0]) === "add to note" && !c.buttons.some((b) => RIVALS.includes(b.id) && b !== made[0]) ? made : []; };
 const eyesIn = (s: string): Side[] => [...new Set([...s.toLowerCase().matchAll(/\b(right|left|both) eyes?\b/g)].map((m) => ({ right: "OD", left: "OS", both: "OU" } as const)[m[1] as "right"]))];
-/** A button that says a value ("Use “4 weeks”") is also pressed by the value. */
-const says = (b: Button): string[] => { const v = /“([^”…]+)”/.exec(b.label)?.[1]; return ["use-new", "confirm-item"].includes(b.id) && v ? [flat(b.label), flat(v), flat(v).replace(/^return in /, "")] : [flat(b.label)]; };
+/** A button that says a value ("Use “4 weeks”") is also pressed by the value, typed: "3 months" or "clear" in a dictation is a finding like any other. */
+const says = (b: Button, said: boolean): string[] => { const v = /“([^”…]+)”/.exec(b.label)?.[1]; return !said && ["use-new", "confirm-item"].includes(b.id) && v ? [flat(b.label), flat(v), flat(v).replace(/^return in /, "")] : [flat(b.label)]; };
 const BY_HAND = ["edit-item", "edit-plan", "open-codes", "open-lists", "restore-item", "undo-confirm", ""];
 const may = (c: Card) => c.kind !== "alert" && c.kind !== "allergy";
 
@@ -99,7 +99,7 @@ const may = (c: Card) => c.kind !== "alert" && c.kind !== "allergy";
  *  line: the one line that was named; got: the eye was chosen already (the page may have moved on since). */
 export function step(c: Card, said: Said, line = -1, got = false): Step {
   if (!may(c) || (c.form ?? 0) > 1) return null;      // two drugs in one form: which of them has this eye?
-  const { eye, act } = said, can = (a: Act) => (a === "yes" ? yes(c).length === 1 : c.buttons.some((b) => HAS[a](b, c)) || (a === "prescribe" && !c.form && c.buttons.some((b) => b.id === "write-it"))); let chosen = got;
+  const { eye, act } = said, can = (a: Act) => (a === "yes" ? yes(c).length === 1 : c.buttons.some((b) => HAS[a](b, c)) || (a === "prescribe" && c.buttons.some((b) => b.id === (c.form ? "write-rx-file" : "write-it")))); let chosen = got;
   if (act && !can(act)) return null;      // no such button: then no eye is chosen either
   if (eye && !got) {
     if (c.groups.length) {
@@ -116,6 +116,7 @@ export function step(c: Card, said: Said, line = -1, got = false): Step {
   }
   if (act === "yes") return push(c, yes(c), eye);
   if (act === "prescribe" && !c.form && c.buttons.some((b) => b.id === "write-it")) return { press: c.buttons.findIndex((b) => b.id === "write-it") };
+  if (act === "prescribe" && c.form && c.groups.some((g) => !g.on)) return "eye";
   if (line >= 0 && (c.parts.length > 1 || (!["add", "put"].includes(act) && c.rest))) return null;      // that button is about all the lines, not about the one that was named
   return push(c, c.buttons.filter((b) => HAS[act](b, c)), eye);
 }
@@ -134,6 +135,8 @@ function unnamed(t: string, name: string): Said | null {
   const has = new Set(tokens(name)), w = t.split(" "); let best: [number, number] | null = null;
   for (let i = 0; i < w.length; i++) for (let j = i; j < w.length && (has.has(w[j]) && !SMALL.has(w[j]) || ["the", "of", "and"].includes(w[j])); j++) if (w.slice(i, j + 1).some((x) => !SMALL.has(x) && /[a-z]{2}/.test(x)) && (!best || j - i > best[1] - best[0])) best = [i, j];
   if (!best) return null;
+  const said = w.slice(best[0], best[1] + 1);      // "timolol" is not "Dorzolamide-timolol"
+  if ((name.toLowerCase().match(/[a-z]{3,}(?:[-/][a-z]{3,})+/g) ?? []).some((x) => { const all = x.split(/[-/]/); return all.some((y) => said.includes(y)) && !all.every((y) => said.includes(y)); })) return null;
   const put = (x: string[]) => read(trim([...w.slice(0, best![0]), ...x, ...w.slice(best![1] + 1)].join(" ")));
   return put(["it"]) ?? put([]);
 }
@@ -146,7 +149,7 @@ export function find(cards: Card[], words: string, asked: string | null, said = 
   const t = trim(flat(words)), here = cards.find((c) => c.id === asked), fits: Found[] = []; if (!t || t.split(" ").length > 16) return null;
   if (here && !said && /^(?:no|nope)$/.test(t)) return "none";
   if (here && !may(here) && here.buttons.some((b) => flat(b.label) === t)) return "none";
-  if (here && may(here)) { const by = here.buttons.filter((b) => !BY_HAND.includes(b.id) && says(b).includes(t)); if (by.length === 1 && !(said && HALF.test(words))) return { card: here, said: {}, line: -1, press: by[0].label }; if (by.length) return "none"; }
+  if (here && may(here)) { const by = here.buttons.filter((b) => !BY_HAND.includes(b.id) && says(b, said).includes(t)); if (by.length === 1 && !(said && HALF.test(words))) return { card: here, said: {}, line: -1, press: by[0].label }; if (by.length) return "none"; }
   const plain = parse(words, said);
   if (plain?.both && here && (here.groups.length > 1 || here.parts.length > 1 || cards.filter(takes).length > 1)) return "two";      // both eyes, or both drugs?
   if (plain) return here && step(here, plain) !== null ? { card: here, said: plain, line: -1 } : "none";
