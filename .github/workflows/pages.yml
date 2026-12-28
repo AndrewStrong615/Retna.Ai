@@ -1,38 +1,24 @@
-# Publishes the EHR's browser-only DEMO (ehr/web with NEXT_PUBLIC_DEMO=1: made-up patients, fake backend in
-# the browser, no server) to GitHub Pages: https://andrewstrong615.github.io/Retna.Ai/
-# Its note maker and checks are ehr/backend/app itself (ehr/web/demo_files.mjs), so a change there publishes it again.
-# The speech model comes along (public/speech, 94 MB): dictation in the demo needs no other website.
-# The visit assistant is switched on HERE only (invented patients); in the real EHR it stays off (NEXT_PUBLIC_ASSISTANT).
-# The physician encounter workspace is the visit screen here, as in every normal build (NEXT_PUBLIC_ENCOUNTER_WORKSPACE).
-# One-time setup (done 2026-12-09): repo Settings -> Pages -> Source: "GitHub Actions".
-name: Publish EHR demo
+# The EHR demo moved to https://andrewstrong615.github.io/Aetheris-EHR/ (repo AndrewStrong615/Aetheris-EHR).
+# This only publishes demo_moved/, which forwards old links from https://andrewstrong615.github.io/Retna.Ai/.
+name: Forward the old EHR demo address
 on:
   push:
     branches: [claude/new-session-y2tfsa]
-    paths: ['ehr/web/**', 'ehr/backend/app/**', '.github/workflows/pages.yml']
+    paths: ['demo_moved/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
   pages: write
   id-token: write
 concurrency: { group: pages, cancel-in-progress: true }
-env: { ONNXRUNTIME_NODE_INSTALL: skip }   # as in ehr-ci.yml
 jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
-    defaults: { run: { working-directory: ehr/web } }
-    env: { NEXT_PUBLIC_DEMO: '1', NEXT_PUBLIC_BASE_PATH: /Retna.Ai, NEXT_PUBLIC_ENCOUNTER_WORKSPACE: '1', NEXT_PUBLIC_ASSISTANT: '1' }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
-      - run: npm ci
-      - run: npx tsc --noEmit
-      - uses: actions/cache@v4      # the speech model; the build checks every file's fingerprint
-        with: { path: ehr/web/public/speech, key: "speech-${{ hashFiles('ehr/web/speech_files.mjs') }}" }
-      - run: npm run build
+      - run: cp demo_moved/index.html demo_moved/404.html   # GitHub shows 404.html for every other old address
       - uses: actions/upload-pages-artifact@v3
-        with: { path: ehr/web/out }
+        with: { path: demo_moved }
       - id: deploy
         uses: actions/deploy-pages@v4

@@ -1,5 +1,0 @@
-.env
-.pytest_cache/
-outbox/
-out/
-imaging-dev-store/
