@@ -839,7 +839,7 @@ def compare(found, active: list[dict], plan: str | None = None, prescribed=(), s
         if f.was and f.was[0] != "named" and not compare((f.was,), active):
             agreed.append(f)
             continue
-        if f.tail == "wide" and not _DIFFERENT.search(f.said) and all(_holds(m) <= {*CLINIC} or any(_holds(m) & one_name(r["name"]) and _same_often(f.said, r.get("sig") or "") and not ((e := _sides(f.said)) and r.get("eye") in EYES and e != r["eye"]) for r in active) for m in f.meds):
+        if f.tail in ("wide", "spelled") and not _DIFFERENT.search(f.said) and all(_holds(m) <= {*CLINIC} or any(_holds(m) & one_name(r["name"]) and _same_often(f.said, r.get("sig") or "") and not ((e := _sides(f.said)) and r.get("eye") in EYES and e != r["eye"]) for r in active) for m in f.meds):
             continue                            # "He does well on timolol": the list says so
         several, own = len(f.meds) > 1, any(m[2] or m[3] for m in f.meds) or bool(f.meds and re.search(_AMOUNT, f.meds[-1][0], I))
         for n, med in enumerate(f.meds):
