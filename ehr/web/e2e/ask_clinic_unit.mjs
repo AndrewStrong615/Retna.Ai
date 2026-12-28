@@ -20,7 +20,7 @@ const OURS = {
   calls: ["Who called today?", "Which calls have I not answered?", "who do I need to call back?", "any patient calls waiting?"], unread: ["how many scans do I still have to read?", "all my unread scans", "Whose OCTs have I not read?"], overdue: ["what is overdue in the clinic?", "who is overdue?"],
   injections: ["Which patients missed their injection?", "who missed their Eylea?", "Which patients are overdue for an injection?", "patients who missed an injection", "Which patients missed their injection this month?"], returns: ["who needs to be booked?", "Which patients are lost to follow up?"], missed: ["any no shows today?", "who cancelled today?", "who hasn't come yet?", "any cancellations today?"], tasks: ["my tasks", "how many tasks do I have?"],
   free: ["is there an opening next Tuesday?", "when is my next opening?", "am I free tomorrow?", "any openings in 3 weeks?", "next available", "Can I fit someone in tomorrow?", "any opening tomorrow morning?", "is Friday open?"], day: ["What is on my list tomorrow?", "When is my last patient?", "who am I seeing on Monday?", "tomorrow's list", "when is my first patient tomorrow?", "how busy is next week?", "how many tomorrow?", "schedule for next Tuesday"], seen: ["how many patients have I seen today?", "How many patients did I see yesterday?"],
-  page: ["open the schedule", "show my tasks", "back to the list"], none: ["Who was the patient with the corneal ulcer last week?", "which patients are on Eylea?", "all my diabetic patients", "who has the highest pressure today?", "which patient had the retinal detachment?", "how many injections did we do this week?"],
+  page: ["open the schedule", "show my tasks", "back to the list"], none: ["Who was the patient with the corneal ulcer last week?", "who has the highest pressure today?", "which patient had the retinal detachment?"],
 };
 for (const [kind, list] of Object.entries(OURS)) for (const q of list) ok(asked(q)?.kind === kind, `“${q}” asks for ${kind}`, JSON.stringify(asked(q)));
 // About the patient on the screen: answered as before
@@ -34,6 +34,19 @@ for (const q of THEIRS) ok(asked(q) === null, `“${q}” stays with the patient
 const strings = (x) => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.entries(x).flatMap(([a, b]) => [...(/\s/.test(a) ? [a] : []), ...strings(b)]) : []);
 for (const file of ["kinds", "since", "story"]) for (const q of strings(JSON.parse(fs.readFileSync(new URL(`../../backend/tests/${file}_wordings.json`, import.meta.url), "utf8")))) ok(asked(q) === null, `${file}: “${q}” stays with the patient`);
 ok(clinicAsk("Any unread scans?", true)?.kind === "unread" && clinicAsk("what is overdue?", true)?.kind === "overdue" && clinicAsk("last pressure right eye?", true) === null, "on Today, where no record is open, these mean the clinic");
+
+// ---------- all patients ----------
+const ALL = JSON.parse(fs.readFileSync(new URL("../../backend/tests/ask_all_wordings.json", import.meta.url), "utf8")), sorted = (x) => JSON.stringify(Object.entries(x ?? {}).sort());
+for (const [q, is] of Object.entries(ALL.asked)) for (const w of [q, `${q}?`, `Chart, ${q}?`]) { const a = asked(w); ok(a?.kind === "all" && sorted(a.all) === sorted(is), `“${w}” counts over all patients`, JSON.stringify(a)); }
+for (const q of ALL.none) ok(asked(q)?.kind === "none", `“${q}” has no list, and is never answered from the open record`, JSON.stringify(asked(q)));
+const SAID = JSON.parse(fs.readFileSync(new URL("../../backend/tests/ask_all_sentences.json", import.meta.url), "utf8"));
+for (const q of SAID.several) ok(asked(q), `“${q}” is never answered from the open record`);
+for (const q of SAID.told_no_list) ok(asked(q)?.kind !== "all", `“${q}” counts nothing`, JSON.stringify(asked(q)));
+for (const q of SAID.hers) ok(!asked(q), `“${q}” stays with the patient`, JSON.stringify(asked(q)));
+// one word more that nobody knows, and nothing is counted: better no list than a count of something else
+for (const q of Object.keys(ALL.asked)) for (const more of ["or not", "except mine", "in the left eye only", "but not booked with Dr. Kim"]) { const a = asked(`${q} ${more}`); ok(a?.kind !== "all", `“${q} ${more}” is not understood`, JSON.stringify(a)); }
+{ const got = []; const c = await askClinic({ kind: "all", all: { problem: "glaucoma", target: true } }, async (path) => (got.push(path), { line: "1 patient of yours.", how: ["a", "b"], notes: ["n"], rows: [{ patient_id: "p1", name: "Gray, Ann", text: "right eye 30, target 18", tag: null }] }), { me: "me" });
+  ok(got.join() === "/ask-all?problem=glaucoma&target=true" && c.line === "1 patient of yours." && c.other && c.notes[0] === "Counted: a; and b." && c.rows[0].href === "/patient?id=p1" && !/Gray/.test(c.line + c.notes), "the server's count, the names in the rows alone", JSON.stringify(c)); }
 
 // ---------- days ----------
 const T = "2026-12-30";      // a Wednesday

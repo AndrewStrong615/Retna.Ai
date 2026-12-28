@@ -5,6 +5,7 @@
 //  D4  the page for the patient: a clinic answer cannot be turned to them, and one asked meanwhile stays behind it
 //  D5  the same on the chart; asking about the clinic does not open the patient's record (access log); "search the record instead" does
 //  D6  a list that cannot be read: no number at all, and "Try again"; other roles have no box
+//  D7  all patients (app/ask_all.py): only the count in a visit, one press for the names, a row opens that chart; written in the access log as a list, not as an opened chart; nothing is read aloud but "on the screen"
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=ask_clinic_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -44,6 +45,7 @@ const dayOf = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(
   await api('/patients/' + gina + '/treatments', { token: doc, body: { name: 'Intravitreal injection', drug: 'aflibercept', eye: 'OD', done_on: dayOf(-90) } }); const G = await sign(gina, { iop_od: 13, iop_os: 13 }, dayOf(-60), 'Macula OD subretinal fluid. Injected faricimab OD today without complication. Assessment: wet AMD OD. Plan: return 4 weeks.');
   check(sql(`SELECT count(*) FROM recalls r JOIN treatments t USING (encounter_id) WHERE r.encounter_id = '${G}' AND r.status = 'due' AND r.due_on < current_date AND t.code = '67028'`) === '1', 'set up: a return after an injection, past due');
   await api(`/patients/${hugo}/calls`, { token: desk, body: { call_id: crypto.randomUUID(), said: 'red eye since last night', phone: null, can_wait: false } });
+  await api(`/patients/${gina}/iop-target`, { token: doc, body: { targets: { OD: 10 }, was: {} } });
   await book(ivan, dayOf(1), 15, 'pressure check'); await book(jane, dayOf(1), 16, 'cataract evaluation');
   const isOpen = `e.status IN ('queued','in-progress') AND e.date_of_service = current_date`, count = (q) => Number(sql(`SELECT count(*) FROM ${q}`));
   const browser = await chromium.launch(), errs = [];
@@ -74,6 +76,16 @@ const dayOf = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(
     await ask('is there an opening tomorrow?'); check(/Yes, with you|Nothing free with you/.test(await text()) && !others(await text()).length, 'free times: ' + await page.getByTestId('answer').first().innerText());
     check(written() === before0, 'asking writes nothing');
 
+    // D7: all patients, asked beside one open record
+    const seen7 = () => sql(`SELECT count(*) FROM audit_logs WHERE action = 'READ' AND user_id = '${me}' AND detail->>'route' = '/ask-all'`), looks7 = seen7();
+    await ask('Who is above their target pressure?'); check(/^1 patient of yours\.$/.test(await page.getByTestId('answer').first().innerText()) && !others(await text()).length && !(await text()).includes('target 10'), 'only the count: ' + await page.getByTestId('answer').first().innerText());
+    check(/Counted:.*last/i.test(await text()), 'and how it was counted'); await shot(page, 'all-count'); await page.getByTestId('clinic-names').click(); check(await rows.count() === 1 && (await rows.innerText()).includes(NAMES[6]) && /right eye 13.*target 10/i.test(await rows.innerText()), 'one press: who, and the numbers: ' + await rows.innerText()); await shot(page, 'all-names');
+    check(Number(seen7()) > Number(looks7), 'the look is in the access log, as a list');
+    await ask('Which patients on Humira have no visit ahead?'); check(/^0 patients of yours\.$/.test(await page.getByTestId('answer').first().innerText()) && !await page.getByTestId('clinic-names').count(), 'nobody: ' + await page.getByTestId('answer').first().innerText());
+    await ask('Which patients live in Dallas?'); check(/I found no list of the clinic for this/.test(await text()) && !await page.getByTestId('record-sheet').count(), 'no such list: said, and never searched in the open record');
+    await page.route('**/ask-all?**', (r) => r.fulfill({ status: 503, body: '{}' })); await box.fill('Who is above their target pressure?'); await box.press('Enter'); await sheet.getByTestId('try-again').waitFor({ timeout: 40000 }); check(!/patients? of yours/.test(await sheet.innerText()), 'the lists cannot be read: no number'); await page.unroute('**/ask-all?**');
+    check(written() === before0, 'none of it writes anything');
+
     // D4: the page for the patient
     await ask('Who is next?'); check(!await page.getByTestId('show-patient').count(), 'no button turns the clinic to the patient'); await ask('show the patient the pressure'); const facing = page.getByTestId('for-patient'); await facing.waitFor(); check(!others(await facing.innerText()).length, 'their own page names nobody'); await shot(page, 'clinic-patient');
     await page.getByTestId('for-patient-back').click().catch(() => page.keyboard.press('Escape')); await facing.waitFor({ state: 'detached' });
@@ -101,6 +113,7 @@ const dayOf = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(
     t = await on('last pressure right eye?'); check(/I found no list of the clinic/.test(t) && /open the patient first/.test(await day.innerText()), 'a question about one patient: open the patient first');
     for (const [w, h] of [[834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await on('Which of my patients are waiting?'); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits a screen ${w} wide`); await shot(page, `clinic-today-${w}`); } await page.setViewportSize({ width: 1440, height: 1000 });
     await rows.filter({ hasText: NAMES[1] }).click(); await page.waitForURL((u) => u.search.includes(B)); check(true, 'a row opens that visit');
+    await page.goto(WEB + '/worklist'); await day.waitFor(); t = await on('Who is above their target pressure?'); check(N(t, 'patient') === 1, t); await shot(page, 'all-today'); await rows.filter({ hasText: NAMES[6] }).click(); await page.waitForURL((u) => u.pathname.startsWith('/patient') && u.search.includes(gina)); check(true, 'a row opens that chart');
 
     // D6: a list that cannot be read
     await page.goto(WEB + '/worklist'); await day.waitFor(); await page.route('**/recalls?status=due', (r) => r.fulfill({ status: 503, body: '{}' })); await page.getByTestId('clinic-ask').fill('Which patients missed their injection?'); await page.getByTestId('clinic-ask').press('Enter'); await day.getByTestId('try-again').waitFor({ timeout: 40000 });

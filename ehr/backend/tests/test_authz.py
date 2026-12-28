@@ -142,6 +142,7 @@ POLICY = {
     ("POST", "/patients/{patient_id}/imaging"): {"provider", "technician"},
     ("GET", "/imaging/{study_id}"): CLIN,
     ("GET", "/imaging/unread"): {"provider"},
+    ("GET", "/ask-all"): {"provider"},
     ("GET", "/encounters/{encounter_id}/scan-words"): {"provider"},  # dictated words offered as the read (app/scan_reads.py)
     ("GET", "/tasks/overlooked"): {"provider"},
     ("POST", "/imaging/{study_id}/instances"): {"provider", "technician"},

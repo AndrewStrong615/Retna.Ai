@@ -52,7 +52,7 @@ function Box({ patient, name, busy }: { patient: string; name: string; busy?: (b
       <div className="sr" role="status" data-testid="ask-chart-said">{waits ? "Looking for it…" : read}</div>
       {waits && <p className="muted small" aria-hidden="true">Looking for it…</p>}
       {err && <p className="bad small" role="alert" data-testid="ask-chart-error">Not answered: “{err.words}”. {err.why}{q.trim() === err.words && " The question stands in the box."}</p>}
-      <ClinicAnswer a={clinic} hide own={{ name, ask: () => clinic.x && void ask(clinic.x.words, true) }} close={() => close(true)} />
+      <ClinicAnswer a={clinic} hide own={{ id: patient, name, ask: () => clinic.x && void ask(clinic.x.words, true) }} close={() => close(true)} />
       {asked && <Answer key="answer" x={asked} open={open} ask={(t) => void ask(t)} close={close} read={setRead} />}
     </div>);
 }
