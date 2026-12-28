@@ -7,7 +7,7 @@ A question counts only as a whole known wording, and the day that was taken is a
 import datetime as dt
 import re
 
-from . import look_up, over_time, story, who, worked_out
+from . import look_up, over_time, story, told_meds, who, worked_out
 
 I = re.I      # noqa: E741
 MOST = 40                                   # rows of one group; how many more there are is said
@@ -79,6 +79,8 @@ def _rows(chart: dict, today: dt.date, days: dict) -> list[tuple]:
     A fourth value = the day it is about: it was written down on `day`, and is left out when the entry itself is shown."""
     out = [(on, 1, text) for on, text in _lists(chart, days) if on]
     old = lambda a: f"Brought from the old system, now on the allergies: {a['substance']}" if a.get("source") == "old system" else f"New allergy on the list: {a['substance']}"      # noqa: E731
+    out += [(_day(m["use_on"]), 1, f"Said about {m['name']}{_eye(m['eye'])} on the medication list: {told_meds.used(m)}") for m in chart["medications"] if m.get("use_kind") and m["status"] == "active" and not m.get("mistake")]
+    out += [(day, 1, f"Said at a visit, the medication list is not checked yet: {words}") for day, words in told_meds.unchecked(chart.get("tasks") or [])]
     now = {a["substance"].strip().lower() for a in chart["allergies"]}
     off = lambda a: "" if not a.get("removed_at") else f". That entry was taken off on {_on(_day(a['removed_at']))}, and {a['substance']} is on the list now" if a["substance"].strip().lower() in now else f". Not on it any more, taken off on {_on(_day(a['removed_at']))}"      # noqa: E731
     out += [(_day(a["recorded_at"]), 0, old(a) + (f" ({a['reaction']})" if a["reaction"] else "") + off(a)) for a in [*chart["allergies"], *(chart.get("allergies_off") or [])]]

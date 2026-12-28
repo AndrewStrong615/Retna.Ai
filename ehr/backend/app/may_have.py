@@ -225,7 +225,7 @@ def _tell(r: dict) -> str:
     earlier = [f"{x['why']} ({_on(x['until'])})" for x in r["lines"] if x["until"] and x["why"] and not (r["until"] and x["until"] == str(r["until"]) and x["why"] == r["why"])]
     more = f". Before that a line was taken off: {'; '.join(dict.fromkeys(earlier))}" if earlier else ""
     if r["until"] is None:
-        return f"On the list now: {r['name']}{inside}{where}, {since}{more}"
+        return f"On the list now: {r['name']}{inside}{where}, {since}{more}" + "".join(f". {x}" for x in dict.fromkeys(line.get("use") for line in r["lines"] if line.get("use")))
     return f"On the list before: {r['name']}{inside}{where}, {since} until {_on(r['until'])}" + (f". Taken off: {r['why']}" if r["why"] else ". No reason written down") + more
 
 

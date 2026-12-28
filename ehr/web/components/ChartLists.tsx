@@ -1,5 +1,6 @@
 "use client";
 // Allergies, medications and problems, with their source and date, and quick add (intake reconciliation).
+import { UseWords } from "@/components/UseWords";
 import { useEffect, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { day, EYE } from "./Shell";
@@ -89,10 +90,10 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
         {add === "medications" && form("Medication", "Directions (sig)", true)}
         {over(lists.medications, gone, (m) => (
             <div key={m.med_id} className={"item" + (m.status === "stopped" ? " struck" : "")}>
-              <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src(m)}
+              <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src(m)}{m.status === "active" && <UseWords m={m} />}
               {m.status === "stopped" && <span className="src"> · {m.replaced_by ? "changed" : m.mistake ? "entered by mistake, taken off" : "stopped"} {day(m.stopped_at)}{!m.replaced_by && m.stopped_reason ? `: ${m.stopped_reason}` : ""}</span>}
               {m.status === "active" && (m.erx_status === "not-sent" || m.erx_status === "failed") ? <span className="chip warn">not sent to pharmacy</span> : null}
-              {edit && canStop && m.status === "active" && <><button className="link" disabled={busy.includes(`/medications/${m.med_id}/stop`)} onClick={() => stop(m)}>Stop</button>{!m.encounter_id && <> <button className="link" disabled={busy.includes(`/medications/${m.med_id}/stop`)} onClick={() => stop(m, true)}>Entered by mistake</button></>}</>}
+              {edit && canStop && m.status === "active" && <><button className="link" disabled={busy.includes(`/medications/${m.med_id}/stop`)} onClick={() => stop(m)}>Stop</button>{m.use_kind && <> <button className="link" disabled={busy.includes(`/medications/${m.med_id}/use`)} onClick={() => void send(`/medications/${m.med_id}/use`, { seen: m.use_words })}>Used as listed again</button></>}{!m.encounter_id && <> <button className="link" disabled={busy.includes(`/medications/${m.med_id}/stop`)} onClick={() => stop(m, true)}>Entered by mistake</button></>}</>}
             </div>))}
         {review("medications", lists.medications.filter((m) => m.status === "active").map((m) => m.med_id), "No medications")}
       </section>

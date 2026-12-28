@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, claims, db, deid, insured, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod
+from . import auth, claims, db, deid, insured, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod, told_meds
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -59,6 +59,7 @@ def separate(join_id: UUID, body: Separate, background: BackgroundTasks, user=De
     calls.separated(conn, user, j)
     clinical += _refills_again(conn, j, user)
     clinical += _touched(conn, j, clinical)
+    clinical += _uses(conn, j, [v["encounter_id"] for v in doubtful])
     desk += _sent_out(conn, j)
     first, last = _on(conn, j["joined_at"]), _day(db.today(conn))
     days = f"This chart was joined with another person's {f'on {first}' if first == last else f'from {first} to {last}'}, by mistake, and is separate again."
@@ -107,6 +108,21 @@ def _touched(conn, j: dict, named: list[str]) -> list[str]:
                           "AND (m.recorded_at > %(at)s AND m.recorded_at < now() OR m.stopped_at > %(at)s AND m.stopped_at < now()) ORDER BY m.recorded_at", {"at": j["joined_at"], "kept": j["kept"], "other": j["other"]}).fetchall():
         if med_list.label(m).lower() not in said:
             out.append(f"Medicine {med_list.label(m)}: {'written' if m['new'] and m['status'] == 'active' else 'stopped or changed'}{f' at the visit of {_day(m['date_of_service'])}' if m['date_of_service'] else ''}, on {'{kept}' if m['patient_id'] == j['kept'] else '{other}'}.")
+    return out
+
+
+def _uses(conn, j: dict, doubtful: list) -> list[str]:
+    """What was said about using a medicine (told_meds.used) while the charts were joined, or taken over from the other chart's line. Said at the other person's visit: off this line; at a visit
+    opened while they were joined, nobody knows who came: it stays, to be asked. All of it is named."""
+    out = []
+    for m in conn.execute("SELECT m.*, v.patient_id AS said_by, m.use_on >= %(at)s::date AS since, EXISTS (SELECT 1 FROM medications o WHERE o.patient_id = %(other)s AND o.patient_id <> m.patient_id AND o.status = 'active' AND (lower(btrim(o.name)), o.eye) = (lower(btrim(m.name)), m.eye) "
+                          "AND (o.use_words, o.use_on) = (m.use_words, m.use_on)) AS theirs FROM medications m LEFT JOIN encounters v ON v.encounter_id = m.use_encounter WHERE m.patient_id IN (%(kept)s, %(other)s) AND m.use_kind IS NOT NULL ORDER BY m.recorded_at",
+                          {"kept": j["kept"], "other": j["other"], "at": j["joined_at"]}).fetchall():
+        wrong = m["theirs"] or m["said_by"] not in (None, m["patient_id"]) and m["use_encounter"] not in doubtful
+        if wrong:
+            conn.execute("UPDATE medications SET use_kind = NULL, use_words = NULL, use_on = NULL, use_by = NULL, use_encounter = NULL WHERE med_id = %s", (m["med_id"],))
+        if wrong or m["since"]:
+            out.append(f"Medicine {m['name']}{_eye(m)} on {'{kept}' if m['patient_id'] == j['kept'] else '{other}'}: {told_meds.used(m)}. {'Said by the other person, so taken off this line.' if wrong else 'Ask whether this patient said so.'}")
     return out
 
 

@@ -5,6 +5,7 @@
 // While the physician talks, a provisional draft is built in the background (never stored, never signable);
 // "Done" makes the real draft. Timing is measured here (active input, dictation, review, idle, background)
 // and sent with the signature; no PHI in it.
+import { UseWords } from "@/components/UseWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
 import { useSpokenWords } from "@/lib/encounter/useSpokenWords";
@@ -564,7 +565,7 @@ export default function Visit() {
           <h3>Problems</h3>
           {ctx.problems.length ? ctx.problems.map((p: any) => <div key={p.problem_id} className="item">{p.description} {EYE(p.eye)} <span className="src">{p.code} · {day(p.recorded_at)}</span></div>) : <p className="muted">None recorded.</p>}
           <h3 style={{ marginTop: 12 }}>Medications</h3>
-          {ctx.medications.length ? ctx.medications.map((m: any) => <div key={m.med_id} className="item">{m.name} {EYE(m.eye)} {m.sig} <span className="src">{m.source} · {day(m.recorded_at)}</span></div>) : <p className="muted">None recorded.</p>}
+          {ctx.medications.length ? ctx.medications.map((m: any) => <div key={m.med_id} className="item">{m.name} {EYE(m.eye)} {m.sig} <span className="src">{m.source} · {day(m.recorded_at)}</span><UseWords m={m} /></div>) : <p className="muted">None recorded.</p>}
           <h3 style={{ marginTop: 12 }}>Treatments</h3>
           <TreatmentHistory rows={ctx.treatments} visit={enc} />
           <h3 style={{ marginTop: 12 }}>Previous visits</h3>

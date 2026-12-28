@@ -1,6 +1,7 @@
 "use client";
 // The assistant beside the doctor (lib/assistant): what was asked and answered, in the dictation card, and the record it opened.
 // What was taken for a question is not in the dictated text, so every one stands here with its words and a way back.
+import { UseWords } from "@/components/UseWords";
 import { EyeTag, ImageTile, KINDS, useLinks } from "@/components/Imaging";
 import { TreatmentHistory } from "@/components/Treatments";
 import { saidNone } from "@/components/ChartLists";
@@ -172,7 +173,7 @@ function Record({ a, enc, close }: { a: Helper; enc: any; close: () => void }) {
         {last && <><h3>Last visit, {dateWords(last.date_of_service)}</h3><p><b>Assessment</b> {last.assessment_text || "none on file"}</p><p><b>Plan</b> {last.plan_text || "none on file"}</p>{(last.amendments ?? []).map((x: any) => <p key={x.at} className="warn"><b>Corrected {dateWords(x.at)}:</b> {x.text}</p>)}</>}
         <h3>Treatments</h3><TreatmentHistory rows={c.treatments} visit={enc} /></>}
       {s.show === "exam" && <LastExam exam={c.last_exam} open />}
-      {s.show === "medicines" && <ul>{(c.medications ?? []).map((m: any) => <li key={m.med_id}><b>{m.name}</b>{m.eye ? ` ${m.eye}` : ""} {m.sig}</li>)}{!c.medications?.length && <li>{saidNone(c, "medications") ? "Takes none (asked)." : "None recorded."}</li>}</ul>}
+      {s.show === "medicines" && <ul>{(c.medications ?? []).map((m: any) => <li key={m.med_id}><b>{m.name}</b>{m.eye ? ` ${m.eye}` : ""} {m.sig}<UseWords m={m} /></li>)}{!c.medications?.length && <li>{saidNone(c, "medications") ? "Takes none (asked)." : "None recorded."}</li>}</ul>}
       {s.show === "treatments" && <TreatmentHistory rows={c.treatments} visit={enc} />}
       {["oct", "photo", "field", "report"].includes(s.show) && !s.err && (!s.scans ? <p className="muted">Loading…</p> : <div className="pair">{s.scans.map((x) => <div key={x.s.study_id + x.eye}>
         <p><EyeTag eye={x.eye} big /> <b>{KINDS[x.s.kind]}</b> · {takenOn(x.s)}{x.newest ? "" : " · the one before"}</p>{x.imgs.map((i) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} big lean />)}

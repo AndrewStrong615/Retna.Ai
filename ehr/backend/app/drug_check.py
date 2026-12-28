@@ -11,7 +11,7 @@ import datetime as dt
 import re
 from itertools import combinations
 
-from . import cds, diseases, med_list, said_risks
+from . import cds, diseases, med_list, said_risks, told_meds
 from . import drug_labels as labels
 from .treatments import NEEDS_DRUG, done
 
@@ -88,19 +88,24 @@ def _eyes(m: dict) -> set[str]:
     return {m["eye"]} if m.get("eye") in ("OD", "OS") else {"OD", "OS"}
 
 
+_MAOI = re.compile(r"\bmaois?\b|\bmao(?:[- ]?b)?[- ]inhibitors?\b|\bmonoamine oxidase", re.I)      # nobody said which one
+
+
 def _kinds(name: str) -> dict[str, set]:
     has = cds.read(name or "").ingredients
+    if _MAOI.search(name or ""):
+        return {"MAO inhibitor": {"MAO inhibitor"}}
     return {k: has & names for k, names in _KIND.items() if has & names}
 
 
 def pairs(meds: list[dict], listed: list[dict], plan: str | None = None) -> list[dict]:
-    """Prescriptions of this visit against each other and against the lines of the medication list that go on."""
+    """Prescriptions of this visit against each other and against the lines of the medication list that go on. A listed line with `when` is no line yet: he takes it, somebody said so then."""
     swaps = [cds.read(x).ingredients for x in re.split(r"[.;\n]", plan or "") if _INSTEAD.search(re.sub(r"\bno changes?\b|\bfailure\b", "", x))]      # "Swap to Lumigan": the old line is not a second drug
     new = [{**m, "n": i} for i, m in enumerate(meds) if not cds.only_stops(m.get("sig")) and _kinds(m.get("name"))]
-    old = [{"name": r["name"], "eye": r.get("eye"), "med_id": str(r["med_id"]), "goes": r.get("goes") or _ENDED.search(r.get("sig") or "")} for r in listed if _kinds(r["name"])]
+    old = [{"name": r["name"], "eye": r.get("eye"), "med_id": str(r["med_id"]), "goes": r.get("goes") or _ENDED.search(r.get("sig") or ""), "when": r.get("when")} for r in listed if _kinds(r["name"])]
     out = []
     for a, b in [*combinations(new, 2), *((m, r) for m in new for r in old)]:
-        ka, kb, where = _kinds(a["name"]), _kinds(b["name"]), " (on the medication list)" if "med_id" in b else ""
+        ka, kb, where = _kinds(a["name"]), _kinds(b["name"]), f" ({b['when']}: he takes it)" if b.get("when") else " (on the medication list)" if "med_id" in b else ""
         found = [(level, why) for x, y, level, why, _ in labels.PAIRS if x in ka and y in kb or y in ka and x in kb]
         both = _eyes(a) & _eyes(b)
         steps = "n" in b and cds.read(a["name"]).ingredients == cds.read(b["name"]).ingredients and _TAPER.search(f"{a.get('sig')} {b.get('sig')}") or "n" in b and _ENDED.search(f"{a.get('sig')} {b.get('sig')}")      # one drug, less and less of it; or one that ends
@@ -113,7 +118,7 @@ def pairs(meds: list[dict], listed: list[dict], plan: str | None = None) -> list
             line = {k: a.get(k) for k in ("name", "eye", "sig")}
             other = {k: b.get(k) for k in ("name", "eye", "sig", "med_id") if k in b}
             out.append({"id": f"cds:pair:{a['name'].lower().strip()[:40]}#{a['n']}:{b.get('med_id', b.get('n'))}", "severity": level, "message": f"{a['name']} with {b['name']}{where}: {why}",
-                        "bound": {"med": line, "other": other, "rules": cds.RULES_VERSION, "why": why}, "source": f"medication list; {cds.RULES_VERSION}" if "med_id" in b else cds.RULES_VERSION})
+                        "bound": {"med": line, "other": other, "rules": cds.RULES_VERSION, "why": why}, "source": f"said at a visit; {cds.RULES_VERSION}" if b.get("when") else f"medication list; {cds.RULES_VERSION}" if "med_id" in b else cds.RULES_VERSION})
     return out
 
 
@@ -173,7 +178,33 @@ def visit(lists: dict, said: str, medications, procedures, treatments, diagnoses
     active = lists["medications"]
     changed = med_list.changes(active, medications, plan)
     ends = {c["old"]["med_id"] for c in changed if c["old"]} | {q["row"]["med_id"] for q in med_list.questions(active, changed, plan, medications)} | {r["med_id"] for r in med_list.same(active, medications)}
-    return out + pairs(meds, [{**r, "goes": r["med_id"] in ends} for r in active], plan) + ages(meds, born, day)
+    over = told_meds.stopped_now(said)                                        # "He takes selegiline." last time and "He no longer takes selegiline." today
+    taken = [{**t, "med_id": f"said:{t['name'].lower()}", "when": when} for text, when in [(said, "said today"), *((words, f"said on {day_:%b} {day_.day}, {day_.year}, not checked yet") for day_, words in lists.get("unchecked") or ())]
+             for t in told_meds.taken(text, active) if when == "said today" or not told_meds.one_name(t["name"]) & over]
+    return out + pairs(meds, [{**r, "goes": r["med_id"] in ends} for r in active] + taken, plan) + ages(meds, born, day) + _floppy_iris(active + taken + [{**t, "med_id": f"said:{t['name'].lower()}", "when": "said today"} for t in told_meds.ever(said)], plan)
+
+
+_CATARACT = re.compile(r"\bcataract (?:surgery|extraction|removal|operation)\b|\bphaco(?:emulsification)?\b|\bce ?/? ?(?:with )?iol\b|\b(?:remove|take out|operate on) (?:the |his |her )?cataracts?\b", re.I)
+_NO_SURGERY = (re.compile(r"\b(?:no|not|never|declin\w*|refus\w*|without|defer\w*|after|since|s/p|status post|previous|prior|post|had|history of|underwent)\b[^,]*$", re.I),       # in front of the words, in the same part
+               re.compile(r"^[^,]*\b(?:done|(?:years?|months?|weeks?) ago|last (?:year|month|week|spring|summer|fall|winter)|declined|refused|deferred|not (?:now|yet|needed|indicated))\b", re.I))      # behind them
+
+
+def _surgery(plan: str | None) -> bool:
+    return any(not _NO_SURGERY[0].search(x[:m.start()]) and not _NO_SURGERY[1].search(x[m.end():]) for x in re.split(r"[.;\n]", plan or "") for m in _CATARACT.finditer(x))
+
+
+def _floppy_iris(takes: list[dict], plan: str | None) -> list[dict]:
+    """One quiet line when the note plans cataract surgery and he takes, or once took, tamsulosin or another alpha blocker."""
+    if not _surgery(plan):
+        return []
+    names = lambda r: " ".join([r["name"], *told_meds.one_name(r["name"])])
+    r = next((r for r in takes if any(re.search(rf"\b{n}\b", names(r), re.I) for n in labels.FLOPPY_IRIS[0])), None)
+    unsure = None if r else next((r for r in takes if "prostate medicine" in names(r)), None)
+    if not r and not unsure:
+        return []
+    r, where = r or unsure, (r or unsure).get("when") or "on the medication list"
+    text = f"Cataract surgery planned and {r['name']} {where}: {labels.FLOPPY_IRIS[1]}" if not unsure else f"Cataract surgery planned and {r['name'].lower()} {where}: ask which one. If it is tamsulosin or another alpha blocker, {labels.FLOPPY_IRIS[1]}"
+    return [{"id": f"cds:iris:{r['med_id']}", "severity": "info", "message": text, "bound": {"med": {"name": r["name"]}, "rules": cds.RULES_VERSION}, "source": f"label; {cds.RULES_VERSION}"}]
 
 
 def on_the_list(lists: dict, born: dt.date | None, day: dt.date) -> list[dict]:

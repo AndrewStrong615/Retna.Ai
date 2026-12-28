@@ -9,8 +9,10 @@ import { Heard, SpeechLoading } from "@/components/Heard";
 import { DEMO } from "@/lib/api";
 import { mmss } from "@/lib/encounter/model";
 import { Differs, Svg, MIC, STOP, type Helper } from "./Assistant";
+import { Takes } from "./Takes";
 import { WordsKept } from "./WordsKept";
 import { chartOf } from "@/lib/speech/open";
+import type { Takes as TakesOf } from "@/lib/encounter/useTakes";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import type { useDictation } from "@/lib/useDictation";
 
@@ -39,7 +41,7 @@ export function MicButton({ w, dict, phase, onStop, onStart, secs, first, plain 
 }
 
 /** `panel`: it is a part of the assistant (one microphone, one place): no button and no heading of its own, and what the chart says otherwise stands below the assistant's line. */
-export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, recSecs, helper, panel }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; onSkip?: () => void; recSecs: number; helper: Helper; panel?: boolean }) {
+export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, recSecs, helper, takes, panel }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; onSkip?: () => void; recSecs: number; helper: Helper; takes: TakesOf; panel?: boolean }) {
   const [confirm, setConfirm] = useState(false);
   const busy = phase === "processing", signing = w.sign.status === "submitting";   // what is said or typed during a signature would be in no note
   const listening = dict.status === "listening", loading = dict.status === "loading", live = listening || loading;   // the microphone is on while the model loads
@@ -87,6 +89,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       {(dict.partial || (panel && live && !dict.fetching)) && <p className="partial" aria-live="off">{dict.partial}</p>}
       {!w.fromRecording && <Heard dict={dict} text={w.transcript} from={from} note={w.note} setText={w.setText} box={() => box.current} off={busy || signing} />}
       {!panel && helper.can && !w.fromRecording && <Differs a={helper} exam={w.enc?.context?.last_exam?.on} />}
+      {!w.fromRecording && <Takes t={takes} told={helper.told} off={busy || signing} />}
       {!compact && !(panel && helper.mode !== "off") && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}
     </section>
   );

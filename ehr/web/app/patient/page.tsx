@@ -1,6 +1,7 @@
 "use client";
 // The longitudinal chart: demographics, allergies / medications / problems, and one timeline of everything
 // that happened (appointments, visits with their signed note versions, imaging, prescriptions, claims).
+import { UseWords } from "@/components/UseWords";
 import { useEffect, useState } from "react";
 import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
 import { notPrinted } from "@/components/encounter/Glasses";
@@ -99,7 +100,7 @@ export default function Chart() {
           {(p.allergies ?? []).map((x: any) => <span key={x.allergy_id} className="chip bad">Allergy · {x.substance}{x.reaction ? ` (${x.reaction})` : ""}</span>)}
           {p.allergies?.length === 0 && (saidNone(p, "allergies") ? <span className="chip">No known allergies · asked {saidNone(p, "allergies").asked_on}</span> : <span className="chip warn">Allergies: none recorded</span>)}
           {(p.problems ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.problem_id} className="chip">{x.description}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
-          {(p.medications ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
+          {(p.medications ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}<UseWords m={x} /></span>)}
         </div>
         {both}
         {p.calls && takesCalls() && !DEMO && <TakeCall pid={id} phone={p.phone} calls={p.calls} onSaved={load} />}

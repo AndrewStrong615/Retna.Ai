@@ -11,7 +11,7 @@ import re
 from fastapi import Depends
 from uuid import UUID
 
-from . import audit, auth, db, main, pressure_change
+from . import audit, auth, db, main, pressure_change, told_meds
 from .main import _own_open_encounter, app, conn_for
 
 EYES = ("OD", "OS")
@@ -74,7 +74,8 @@ def _runs(chart, eye, today, any_drug=False) -> list[dict]:
     out = []
     for r in (r for mine in runs.values() for r in mine):
         last = next((m for m in reversed(r["rows"]) if m["until"] == r["until"]), r["rows"][-1])      # the line that stands, or the one that came off last: its reason is the one to read
-        line = lambda m: {"since": str(m["since"]), "until": str(m["until"]) if m["until"] else None, "sig": m["sig"] or None, "why": (m.get("stopped_reason") or None) if m["until"] else None, "known": m.get("source") != "old system"}      # noqa: E731
+        line = lambda m: {"since": str(m["since"]), "until": str(m["until"]) if m["until"] else None, "sig": m["sig"] or None, "why": (m.get("stopped_reason") or None) if m["until"] else None, "known": m.get("source") != "old system",
+                          "use": told_meds.used(m) or None if not m["until"] else None}      # noqa: E731
         out.append({"name": last["name"], "kind": last["kind"], "since": r["since"], "until": r["until"], "why": line(last)["why"], "lines": [line(m) for m in r["rows"]],
                     "known": r["rows"][0].get("source") != "old system",      # else nobody knows since when it was used, only when it was brought over
                     "no_eye": last["no_eye"], "tablet": last["tablet"]})

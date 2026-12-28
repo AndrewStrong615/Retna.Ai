@@ -40,6 +40,7 @@ POLICY = {
     ("POST", "/allergies/{allergy_id}/remove"): CLIN,
     ("POST", "/problems/{problem_id}/end"): CLIN,
     ("POST", "/medications/{med_id}/stop"): CLIN,
+    ("POST", "/medications/{med_id}/use"): CLIN,                              # tested in test_told_meds
     ("POST", "/patients/{patient_id}/problems"): CLIN,
     ("POST", "/patients/{patient_id}/treatments"): CLIN,             # injections and lasers: test_treatments
     ("POST", "/treatments/{treatment_id}/fill"): CLIN,
@@ -105,6 +106,7 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
     ("GET", "/encounters/{encounter_id}/recap"): {"provider"},           # tested in test_recap
     ("POST", "/encounters/{encounter_id}/listen"): {"provider"},           # tested in test_listen
+    ("POST", "/encounters/{encounter_id}/said-meds"): {"provider"},        # tested in test_told_meds
     ("GET", "/encounters/{encounter_id}/over-time"): {"provider"},         # tested in test_over_time
     ("POST", "/encounters/{encounter_id}/look-up"): {"provider"},          # tested in test_look_up
     ("GET", "/encounters/{encounter_id}/physician-draft"): {"provider"},   # tested in test_physician_drafts
@@ -365,6 +367,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/look-up"): {"question": "timolol?"},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/fact"): {"words": "He is allergic to sulfa."},
+        ("POST", "/encounters/{encounter_id}/said-meds"): {"transcript": "He takes tamsulosin."},
+        ("POST", "/medications/{med_id}/use"): {"kind": "not using", "words": "it burned"},
         ("POST", "/encounters/{encounter_id}/told"): {"words": "Refer to retina."},
         ("POST", "/encounters/{encounter_id}/keep-plan"): {"plan_text": "Lid scrubs."},
         ("POST", "/encounters/{encounter_id}/use-plan"): {"plan_id": str(uuid.uuid4())},

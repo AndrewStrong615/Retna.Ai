@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-from . import cds, kinds, look_up, over_time, pressure, story, worked_out
+from . import cds, kinds, look_up, over_time, pressure, story, told_meds, worked_out
 from .look_up import _day, _on
 
 I = re.I
@@ -596,12 +596,25 @@ def _line(m: dict, days: dict) -> str:
     eye = f", {EYE[m['eye']]}" if m["eye"] in ("OD", "OS", "OU") else ""
     if m["status"] == "active":
         old = m.get("source") == "old system"
-        return f"On the list now: {m['name']}{eye}{', ' + m['sig'] if m['sig'] else ''}, {'brought from the old system' if old else 'since'} {_on(since)}."
+        return f"On the list now: {m['name']}{eye}{', ' + m['sig'] if m['sig'] else ''}, {'brought from the old system' if old else 'since'} {_on(since)}.{' ' + told_meds.used(m) + '.' if m.get('use_kind') else ''}"
     off = days.get(m.get("stopped_encounter")) or _day(m["stopped_at"])
     return f"{_cap(m['name'])}{eye}, {'changed' if m.get('replaced_by') else 'stopped'}{f' {_on(off)}' if off else ''}{': “' + m['stopped_reason'] + '”' if m.get('stopped_reason') else ', no reason written'}."
 
 
 def _medicine(q: _Q, c: _Chart, out: dict):
+    """What the list says of a medicine; and behind it what the patient said about it at a visit and nobody has checked yet."""
+    got, asked = _listed(q, c, out), list(told_meds.MED.finditer(q.text))
+    told = [f"Said on {_on(day)}, not checked yet: “{words}”." for day, words in told_meds.unchecked(c.rows["tasks"]) if any(told_meds.one_name(m["n"]) & told_meds.one_name(words) for m in asked)]
+    if not told or len(told) > 3:
+        return got if not told else None
+    if got:
+        return [*got[0], *told], got[1]
+    held = any(told_meds.one_name(m["n"]) & told_meds.one_name(x["name"]) for m in asked for x in c.rows["medications"] if not x.get("mistake"))
+    alone = q.only("|".join(re.escape(m["name"]) for m in asked), "on taking take takes using use uses drop drops medicine medication meds drug still really actually any a the")
+    return (["Not on the medication list.", *told], None) if alone and not held and not q.dated and re.search(r"\b(?:on|tak(?:e|es|ing)|us(?:e|es|ing))\b", q.text) else None
+
+
+def _listed(q: _Q, c: _Chart, out: dict):
     """One drug that is named: every line of it. Or a kind of drug ("a blood thinner"): what the list holds of it."""
     days = {v["encounter_id"]: v["date_of_service"] for v in c.rows["encounters"]}
     known = "taking take takes using use uses used drop drops start started stop stopped quit off why dose strength how often long since medicine medication list tried try before first prescribe prescribed reason tolerate come came discontinue discontinued"

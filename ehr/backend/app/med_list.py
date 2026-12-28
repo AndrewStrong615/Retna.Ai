@@ -572,6 +572,8 @@ def apply(conn, user, pid, eid, plan: list[dict], answers: list[tuple], send, ta
         if not m:
             continue
         if eye:
-            add({**m, "eye": rest}, "not-sent" if m["unsent"] or m["held"] or m["refill"] else "n/a", (f"CHANGED, it replaces: {m['owed']}. Ask the pharmacy to cancel the old one.\n" if m["owed"] else "") + (f"The prescription for both eyes was on hold ({label(m)}). If the pharmacy already has it, "
+            other = add({**m, "eye": rest}, "not-sent" if m["unsent"] or m["held"] or m["refill"] else "n/a", (f"CHANGED, it replaces: {m['owed']}. Ask the pharmacy to cancel the old one.\n" if m["owed"] else "") + (f"The prescription for both eyes was on hold ({label(m)}). If the pharmacy already has it, "
                 f"tell them it is for {rest} only now; if not, send this one instead.\n" if m["held"] else ""))
+            if m["use_kind"]:      # what he said about using it goes on with the line
+                conn.execute("UPDATE medications SET use_kind = %s, use_words = %s, use_on = %s, use_by = %s, use_encounter = %s WHERE med_id = %s", (*(m[k] for k in ("use_kind", "use_words", "use_on", "use_by", "use_encounter")), other))
         tell_pharmacy(m, task, eye)

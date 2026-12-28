@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db, med_list, patients, pressure, said_risks, summary
+from . import audit, auth, db, med_list, patients, pressure, said_risks, summary, told_meds
 from .main import app, chart_list, check_eligibility, conn_for
 from .textcheck import required_text, trim
 
@@ -91,7 +91,7 @@ def said_apart(conn, pid) -> list[dict]:
 def _checked_lists(conn, pid, role) -> dict:
     """What the drug checks read, and what they would need to know: an allergy somebody mentioned, a medicine that was stopped and why. No diseases for the front desk (CHART_SECTIONS)."""
     lists = {"allergies": [{k: a[k] for k in ("substance", "reaction")} for a in chart_list(conn, pid, "allergies", True)],
-             "medications": [{k: m[k] for k in ("name", "eye", "sig")} for m in chart_list(conn, pid, "medications", True)]}
+             "medications": [{k: m[k] for k in ("name", "eye", "sig", "use_kind", "use_words", "use_on")} for m in chart_list(conn, pid, "medications", True)]}
     if role in DESK_ONLY:
         return lists
     stopped = conn.execute("SELECT med_id, name, eye, stopped_reason AS reason FROM medications m WHERE patient_id = %s AND status = 'stopped' AND replaced_by IS NULL AND NOT mistake AND stopped_reason <> '' AND stopped_encounter IS NULL "
@@ -333,9 +333,19 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
             raise HTTPException(409, {"code": "insurer", "message": "Not joined yet: choose which insurance is right now."})
         claims = _unsent(conn, patient_id, body.other)
         targets = [{eye: t["mmhg"] for eye, t in pressure.current(conn, x).items()} for x in (patient_id, body.other)]
-        crossed = _crossed(conn, patient_id, body.other)
+        crossed, differ = _crossed(conn, patient_id, body.other), []
         filled = _filled(now["kept"], now["other"], body.insurer if now["two_insurers"] else None)
         join_id = conn.execute("SELECT chart_join(%s, %s, %s, %s::jsonb) AS id", (patient_id, body.other, body.reason, json.dumps(filled))).fetchone()["id"]
+        # the same line on both charts is one line now: what the patient said about using it comes with it
+        twice = conn.execute("SELECT k.med_id, x.use_kind AS x_kind, x.use_words AS x_words, x.use_on AS x_on, x.use_by AS x_by, x.use_encounter AS x_encounter, k.name, k.eye, k.use_kind, k.use_words, k.use_on FROM medications k JOIN medications x ON x.patient_id = %s AND x.status = 'active' "
+                             "AND x.use_kind IS NOT NULL AND (lower(btrim(k.name)), k.eye, lower(btrim(coalesce(k.sig, '')))) = (lower(btrim(x.name)), x.eye, lower(btrim(coalesce(x.sig, '')))) WHERE k.patient_id = %s AND k.status = 'active'", (body.other, patient_id)).fetchall()
+        for m in twice:
+            theirs = {"use_kind": m["x_kind"], "use_words": m["x_words"], "use_on": m["x_on"]}
+            newer = not m["use_kind"] or m["x_on"] > m["use_on"]
+            if newer:
+                conn.execute("UPDATE medications SET use_kind = %s, use_words = %s, use_on = %s, use_by = %s, use_encounter = %s WHERE med_id = %s", (*theirs.values(), m["x_by"], m["x_encounter"], m["med_id"]))
+            if m["use_kind"] and m["use_words"] != m["x_words"]:
+                differ.append(f"{med_list.label(m)}: {told_meds.used(theirs if newer else m)}. On the other chart: {told_meds.used(m if newer else theirs)}.")
         _hold(conn, claims, "Two charts of this patient were joined.", patient_id)
         second_claims.entered(conn, patient_id, now["kept"], now["other"])
     except psycopg.errors.LockNotAvailable:
@@ -344,6 +354,8 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
         _task(conn, patient_id, "provider", "Target pressure: two charts said different things", f"Two charts of this patient were joined. Targets: {'; '.join(two)} mmHg. The newer one counts until you set another.")
     if crossed:
         _task(conn, patient_id, "technician", "Two charts were joined: ask the patient about these", "On one chart it is on the list, on the other it was taken off. It is on the list now. " + " ".join(crossed))
+    if differ:
+        _task(conn, patient_id, "technician", "Two charts were joined: ask how the patient uses these", "The patient said something else about the same medicine on each chart. The newer words stand on the line. " + " ".join(differ))
     _joined_again(conn, user, patient_id, body.other)
     _checked_again(conn, patient_id)
     background.add_task(summary.look, user["clinic"], user["sub"], patient_id)

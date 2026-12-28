@@ -2,6 +2,7 @@
 // The patient at the door: who and why, the allergies on a line of their own, what they have and take, and today's measurements per eye
 // with the change since the last visit. Everything shown is what the chart holds; a missing value stays visibly missing ("not recorded")
 // and is never replaced by a normal one. Right eye (OD) left, left eye (OS) right, as in the exam table. Each fact appears once.
+import { UseWords } from "@/components/UseWords";
 import { ageOn, mmss } from "@/lib/encounter/model";
 import { clock, dateWords } from "@/lib/time";
 import { OtherChart } from "@/components/JoinCharts";
@@ -51,7 +52,7 @@ export function Header({ enc, open, secs, provider, refresh, menu }: { enc: any;
       {(ctx.alerts ?? []).filter((a: any) => !a.id.startsWith("cds:recall:") && a.id !== "elig").map((a: any) => <p key={a.id} className={"chartalert" + (a.severity === "info" ? "" : " warn")} title={a.source}>{a.message}</p>)}
       <dl className="known">
         <dt>Problems</dt><dd className={many(ctx.problems)}>{(ctx.problems ?? []).length ? ctx.problems.map((x: any) => <span key={x.problem_id} title={x.code ?? undefined}>{x.description}{eyeOf(x, x.description)}</span>) : <i>none recorded</i>}</dd>
-        <dt>Medications</dt><dd className={many(ctx.medications)}>{(ctx.medications ?? []).length ? ctx.medications.map((x: any) => <span key={x.med_id} title={x.source}>{x.name}{eyeOf(x, x.name)}{x.sig ? ` ${x.sig}` : ""}</span>)
+        <dt>Medications</dt><dd className={many(ctx.medications)}>{(ctx.medications ?? []).length ? ctx.medications.map((x: any) => <span key={x.med_id} title={x.source}>{x.name}{eyeOf(x, x.name)}{x.sig ? ` ${x.sig}` : ""}<UseWords m={x} /></span>)
           : <i>{noMeds ? `none: patient asked ${dateWords(noMeds.asked_on)}` : "none recorded"}</i>}</dd>
       </dl>
       <Measurements enc={enc} edit={open && provider ? { pid: enc.patient_id, done: refresh } : undefined} />

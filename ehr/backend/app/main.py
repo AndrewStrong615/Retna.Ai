@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, told_facts, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, told_facts, told_meds, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -588,8 +588,9 @@ def chart_list(conn, patient_id, name, active_only=False):
 
 
 def chart_lists(conn, patient_id, active_only=False):
-    """`next_time`: the words of the notes for the next visit, which every drug check reads beside the lists (said_risks.not_on_chart)."""
-    return {n: chart_list(conn, patient_id, n, active_only) for n in LISTS} | ({"next_time": next_time.spoken(conn, patient_id)} if active_only else {})
+    """`next_time`: the words of the notes for the next visit, which every drug check reads beside the lists (said_risks.not_on_chart).
+    `unchecked`: what was said about his medicines at an earlier visit and nobody has checked yet, (day, words): they count in the check of drugs with each other (drug_check.visit)."""
+    return {n: chart_list(conn, patient_id, n, active_only) for n in LISTS} | ({"next_time": next_time.spoken(conn, patient_id), "unchecked": told_meds_routes.unchecked(conn, patient_id)} if active_only else {})
 
 
 def asked(conn, patient_id) -> dict:
@@ -641,6 +642,7 @@ class AllergyIn(BaseModel):
 
 class MedIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    unless_listed: bool = False      # pressed beside the dictation (told_meds.py), where a second window may have done it already
     name: Entry
     eye: Literal["OD", "OS", "OU", "NA"] = "NA"
     sig: str | None = Field(None, max_length=200)
@@ -708,9 +710,15 @@ def remove_allergy(allergy_id: UUID, body: RemoveAllergy, user=Depends(auth.requ
 def add_medication(patient_id: UUID, body: MedIn, background: BackgroundTasks, user=Depends(auth.current_user), conn=conn_for):
     """A medication the patient already takes (reconciliation); new prescriptions come from a signed visit."""
     _patient_exists(conn, patient_id)
+    if body.unless_listed:
+        conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,))
+        same = told_meds.one_name(body.name) or None
+        if any(r["name"].strip().lower() == body.name.lower() or told_meds.one_name(r["name"]) == same for r in conn.execute("SELECT name FROM medications WHERE patient_id = %s AND status = 'active' AND eye = %s", (patient_id, body.eye)).fetchall()):
+            raise HTTPException(409, "it is on the list already: somebody has put it there meanwhile")
     m = conn.execute("INSERT INTO medications (clinic_id, patient_id, name, eye, sig, erx_status, source) "
                      "VALUES (current_clinic(), %s, %s, %s, %s, 'n/a', %s) RETURNING *",
                      (patient_id, body.name, body.eye, body.sig, user["role"])).fetchone()
+    told_meds_routes.checked(conn, user, patient_id)
     background.add_task(summary.look, user["clinic"], user["sub"], patient_id)
     return m
 
@@ -744,6 +752,7 @@ def stop_medication(med_id: UUID, background: BackgroundTasks, body: StopMedicat
     if not m:
         raise HTTPException(409, "medication not found or already stopped")
     med_list.tell_pharmacy(m, lambda kind, title, eye, role, detail: _task(conn, m["patient_id"], m["encounter_id"], kind, title, eye, role, detail=detail))
+    told_meds_routes.checked(conn, user, m["patient_id"])
     background.add_task(summary.look, user["clinic"], user["sub"], m["patient_id"])
     return m
 
@@ -1261,7 +1270,8 @@ def told_the_assistant(encounter_id: UUID, body: told_mod.Told, user=Depends(aut
 def told_a_fact(encounter_id: UUID, body: told_facts.Said, user=Depends(auth.require_role("provider")), conn=conn_for):
     """A fact about the patient told to the visit assistant: does it count in the drug checks, and what would a press put on a list (told_facts.py). Stores nothing."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
-    return told_facts.look(body.words, chart_lists(conn, e["patient_id"], active_only=True))
+    lists = chart_lists(conn, e["patient_id"], active_only=True)
+    return {**told_facts.look(body.words, lists), "meds": told_meds_routes.told_one(conn, e, lists["medications"], body.words)}
 
 
 MED_LIST_CHANGED = "The patient's medication list was changed by someone else meanwhile. Nothing was saved: open Review & sign again to see the list as it is now."
@@ -1296,6 +1306,7 @@ class MedListIn(BaseModel):
     orders: list[scribe.Order] = []
     refraction_od: str | None = Field(None, max_length=200)      # the glasses numbers of the note
     refraction_os: str | None = Field(None, max_length=200)
+    told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)
 
 
 def _glasses(conn, encounter_id, note) -> dict | None:
@@ -1323,6 +1334,7 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
             "refills": [med_list.label(r) for r in med_list.refill_lines(active, body.medications)[0]],
             "same": [med_list.label(r) for r in med_list.same(active, [m for m in body.medications if not m.refill])],   # prescribed again word for word: nothing is sent. Also when it is asked about: the note prescribes it, so the window says so
             "unclear": med_list.unclear(active, _plan_words(body)),
+            "check": told_meds_routes.open_lines(conn, e, active, told_mod.said(draft["transcript"], draft["content"].get("told"), body.told), _plan_words(body), [m.name for m in body.medications], asked=asked_at_signing(asked_meds)),      # what he takes was said and the list was not changed: a technician asks
             "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled],
             "not_prescribed": own_words.not_prescribed(body.plan_text, body.medications, active),      # drugs that stand in the plan only: one line, holds nothing up
             "glasses": _glasses(conn, encounter_id, body),
@@ -1397,7 +1409,23 @@ class SignIn(BaseModel):
     glasses: glasses_mod.Seen | None = None          # None: this client did not ask about a glasses prescription; none is written, and the front desk is told
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
     told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)     # sentences pressed at the visit assistant (told.py)
+    meds_left: list[Annotated[str, Field(max_length=20)]] = Field([], max_length=100)     # "Not needed" on a line of what he takes (told_meds.py)
     telemetry: Telemetry | None = None
+
+
+def gone_at_signing(stopped, med_plan) -> set[str]:
+    """Lines of the medication list that the signature itself stops or replaces."""
+    return {str(m["med_id"]) for m, _ in stopped} | {str(c["old"]["med_id"]) for c in med_plan if c["old"]}
+
+
+def asked_at_signing(asked_meds) -> set[str]:
+    """Lines whose stop the plan names: the signing window asks about them, so "he stopped it" is not asked about a second time."""
+    return {str(q["row"]["med_id"]) for q in asked_meds if q["why"].startswith("The plan:")}
+
+
+def used_as_written(active, medications, refills) -> list:
+    """Lines that are prescribed again or refilled now: what the patient had said about using them is over."""
+    return [m["med_id"] for m in [*med_list.same(active, [m for m in medications if not m.refill]), *(r for r in refills if r["use_kind"] == "not using")] if m["use_kind"]]
 
 
 @app.post("/encounters/{encounter_id}/sign")
@@ -1604,9 +1632,15 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                    lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
     med_list.refill(conn, user, e, conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"], refills, same_again.words_for_refills(masked, body.findings),
                     despite, lambda line: _send_rx(user, line), lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
+    told_meds_routes.at_signing(conn, e, active, told_mod.said(masked, pressed), _plan_words(body.findings), [m.name for m in body.medications],
+                                gone_at_signing(stopped, med_plan), asked_at_signing(unanswered), body.meds_left, {str(m["med_id"]) for m, eye in stopped if eye})
+    # prescribed or refilled now: what he said about the old line is over
+    conn.execute("UPDATE medications SET use_kind = NULL, use_words = NULL, use_on = NULL, use_by = NULL, use_encounter = NULL WHERE med_id = ANY(%s) AND status = 'active' AND use_kind IS NOT NULL",
+                 (used_as_written(active, body.medications, refills),))
+    told_meds_routes.checked(conn, user, pid)
     for q in unanswered:   # it may be stopped or replaced and nobody said whether it is: visible, never silent
         _task(conn, pid, encounter_id, "clinical", f"Medication list: is it stopped? {med_list.label(q['row'])}", q["row"]["eye"], "technician",
-              detail=f"{q['why']} It is still on the patient's list, and nobody said at signing. Ask the physician; if it is stopped, press Stop on the chart. Close with the answer.")
+              detail=f"{q['why']} It is still on the patient's list, and nobody said at signing.{told_meds_routes.words_about(told_mod.said(masked, pressed), q['row'])} Ask the physician; if it is stopped, press Stop on the chart. Close with the answer.")
     if unclear:
         _task(conn, pid, encounter_id, "clinical", "Medication list: which medication does the plan stop?", None, "technician",
               detail="The plan: " + " ".join(f"\u201c{q}\u201d" for q in unclear) + " No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; "
@@ -1972,7 +2006,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
                            (user["sub"], t["encounter_id"])).fetchone()
         _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"{title}: {plan_lines.RESULT.sub('', t['title']) if title == 'Read the result' else t['title']}", t["eye"], "provider",
               detail=f"{said} ({f'put on hold until {body.check_on}' if waiting else 'closed'} by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
-                     ")\nDecide whether the patient needs something else." + (f"\nThe patient does not know yet: {t['detail'].split(chr(10) + 'Number:')[0]}" if t["news"] else ""), urgent=t["urgent"])
+                     ")\nDecide whether the patient needs something else." + (f"\nThe patient does not know yet: {t['detail'].split(chr(10) + 'Number:')[0]}" if t["news"] else "") + (f"\n{t['detail']}" if t["title"] == told_meds.TASK else ""), urgent=t["urgent"])
     return t
 
 
@@ -2698,6 +2732,7 @@ from . import statements  # noqa: E402,F401   # Bills and receipts on paper (mig
 from . import record_copy  # noqa: E402,F401   # A copy of the record for the patient (migration 054): /patients/{id}/record-copies
 from . import spoken_words  # noqa: E402   # Dictated words that are in no note yet (migration 050): GET/PUT .../spoken-words
 from . import assistant_kept  # noqa: E402   # The visit assistant: reminders and lines that were seen (migration 058): GET/PUT .../assistant-kept
+from . import told_meds_routes  # noqa: E402   # What the patient really takes, against the list (migration 062): POST .../said-meds, /medications/{id}/use
 from . import next_time  # noqa: E402   # Notes for the next visit, kept until Done (migration 059): POST .../next-time, /next-time/{id}
 from . import listen  # noqa: E402,F401   # The visit assistant: what was said against this patient's chart: POST .../listen
 from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant: a question in the doctor's own words, answered with this patient's own entries: POST .../look-up
