@@ -115,11 +115,15 @@ getting through the pupil and back: put the LED right beside the camera lens, bo
 LED still too weak: `--flashlight` keeps the rig's LED off, and you hold a phone flashlight right beside the camera lens,
 pointing at the practice eye. Everything else works the same. **Model eye only:** a lamp has no timer or light budget.
 
-The camera has to stand about 23 cm (9 1/4 inches) from the practice eye with a 20 D lens (the two distances below added
-up). Much closer, the image floats nearer than the camera can focus and stays blurred wherever the lens is.
+The camera has to stand about 23 cm (9 1/4 inches) from the practice eye with a true 20 D lens (the two distances below
+added up). Much closer, the image floats nearer than the camera can focus and stays blurred wherever the lens is.
 
-Right distances, checked in the whole picture: a 38 mm (1.5 in) wide 20 D lens, andrew's, covers
-about a fifth of the picture's width at 16 cm (a 50 mm one about a quarter).
+**Check the lens first.** Point it at a far lamp or window and measure from the lens to the sharp picture on a wall: a 20 D
+gives about 5 cm (2 inches), a 30 D about 3.3 cm. **The V1 bench lens's focal length is unconfirmed** (2026-12-29): andrew says it
+is a 20 D, but also measured about 1 inch, which would make it 30-40 D. It is 38 mm wide and 12.7 mm thick, which does not
+settle it (the thickness may include the ring). The 20 D distances below hold only if this check gives about 5 cm.
+
+In the whole picture, at 16 cm, a 38 mm wide lens covers about a fifth of the width and a 50 mm wide one a quarter.
 Much wider = the camera is too near the lens. White spots are the LED mirrored in the glass; the helper ignores them.
 
 You see the eye but it is blurred: hold the lens still and press **Find focus** (the camera tries every distance from 1 m to

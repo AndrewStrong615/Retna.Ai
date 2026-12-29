@@ -49,6 +49,7 @@ Distances to start from (thin-lens arithmetic, not measured on the rig):
                     model eye to lens     lens to camera     print width
     20 D lens       about 73 mm           about 160 mm       18-19 mm
     30 D lens       about 45 mm           about 145 mm       21 mm
+The V1 bench lens's focal length is unconfirmed (said to be 20 D, measured about 1 inch): check it, see rig/PI_SETUP.md.
 The page has no password: use it on your home network only.
 """
 
