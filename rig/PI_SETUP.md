@@ -101,8 +101,10 @@ cd ~/Retna.Ai && git pull && source ~/rig-venv/bin/activate
 python rig/focus_live.py --name F1             # F1 = the print in the model eye; then open http://retina-pi.local:8090/
 ```
 
-With a monitor plugged into the Pi, add `--show`: the live picture opens on it by itself (also when you start the program
-over SSH; the Pi's desktop must be running).
+Add `--show` to see the live picture on the rig's own 2-inch screen, and in a window on a monitor plugged into the Pi (also
+over SSH; the Pi's desktop must be running). Once a retina is found, everything around it is cut away; until then
+it shows all the camera sees, in focus or not, brightened when dark.
+Small screen upside down: `--lcd-rotate 270`; dark: `python rig/device_test.py screen`.
 
 Open the page on a laptop or phone on the same Wi-Fi, switch **Sound** on, dim the room, and move the lens slowly. Go
 through the sharpest point once and out the other side (only then can it know which point was the best), then come back

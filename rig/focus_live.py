@@ -3,7 +3,7 @@ Live focus helper: move the hand lens (20 D or 30 D) by hand and the Pi tells yo
 in focus and as good as it gets. MODEL EYE AND PRINTS ONLY: never point the light at a person's or an animal's eye.
 
     python3 rig/focus_live.py                     on the Pi, then open  http://<the Pi's name>:8090/  on a laptop or phone
-    python3 rig/focus_live.py --show              also opens the live picture on the screen plugged into the Pi
+    python3 rig/focus_live.py --show              also shows it on the rig's 2-inch screen, and on a monitor if one is used
     python3 rig/focus_live.py --fake              pretend camera and lens (any computer; to see what it looks like)
     python3 rig/focus_live.py check               tests the logic without a camera (also in selftest.py)
 
@@ -193,6 +193,26 @@ def measure(y):
     return out
 
 
+def visible(rgb, gain):
+    """
+    The camera's whole picture for looking at, brightened when it is dark (nothing in place yet, light off). Only the
+    picture shown: focus is measured on the original. `gain` is the last frame's, followed slowly so it does not flicker.
+    """
+    want = min(8.0, max(1.0, 200.0 / max(float(np.percentile(rgb[::8, ::8], 99)), 1.0)))
+    gain += 0.3 * (want - gain)
+    if gain < 1.05:
+        return rgb, gain
+    return np.minimum(rgb.astype(np.float32) * gain, 255).astype(np.uint8), gain
+
+
+def only_circle(rgb, m):
+    """The picture with everything outside the circle black (nothing moved or enlarged)."""
+    h, w = rgb.shape[:2]
+    yy, xx = np.ogrid[:h, :w]
+    inside = (xx + 0.5 - w / 2 - m["dx"] * h) ** 2 + (yy + 0.5 - h / 2 - m["dy"] * h) ** 2 <= (m["r"] * h) ** 2
+    return rgb * inside[..., None].astype(np.uint8)
+
+
 def zoom_view(y, rgb, m):
     """
     The part of the frame around the circle (16:9, the circle fills 87% of its height), black outside the circle.
@@ -351,8 +371,10 @@ class Session:
         self.auto, self.auto_done, self.note = False, False, ""
         self.lit_at, self.pressed_at = None, clock()
         self.zoom, self.zoomed, self.placed_at = True, False, None      # asked for / on now / circle in place since
+        self.seen_at = None                        # a circle, anywhere in the picture, since
         self.locked = False                        # exposure and colour measured for the photos
         self.ev, self.n, self.last_photo = 0.0, 0, None
+        self.view, self.gain = None, 1.0           # the picture shown now (also for the small screen), its brightening
         self.jpeg, self.state = b"", dict(cue="search", word="Starting", sub="", focus=None, score=0, good=False)
         rng = cam.lens_range()
         self.lens = 100.0 / camera_cm              # dioptres = 1 / metres
@@ -378,9 +400,12 @@ class Session:
     def _expose(self, m):
         """Automatic exposure averages the whole picture, which is mostly black, so it tends to burn out the circle:
         nudge its target (ExposureValue, in stops) until the circle itself is well lit."""
-        if self.n % 10 or not m["found"]:
+        if self.n % 10:
             return
-        ev = self.ev - 0.5 if m["level"] > 225 else self.ev + 0.5 if m["level"] < 80 else self.ev
+        if not m["found"]:                              # back towards normal, or a circle lost once stays too dark to find
+            ev = self.ev - math.copysign(min(0.5, abs(self.ev)), self.ev)
+        else:
+            ev = self.ev - 0.5 if m["level"] > 225 else self.ev + 0.5 if m["level"] < 80 else self.ev
         ev = min(2.0, max(-4.0, ev))
         if ev != self.ev:
             self.ev = ev
@@ -472,6 +497,13 @@ class Session:
         self.note = f"Camera now looks at {100 / self.lens:.1f} cm. Sweep the lens through once more" if best else \
             "Fine-tune found no clean circle: camera focus unchanged"
 
+    def _show(self, view, state):
+        """Hand the picture and the state to the page (JPEG) and to the small screen (self.view)."""
+        buf = io.BytesIO()
+        view.save(buf, "JPEG", quality=75)
+        with self.lock:
+            self.view, self.jpeg, self.state = view, buf.getvalue(), state
+
     # ---- one frame ------------------------------------------------------------------------------------------
     def step(self):
         while not self.keys.empty():
@@ -479,12 +511,12 @@ class Session:
         now = self.clock()
         if self.lit_at is not None and now - self.pressed_at > self.idle_s:
             self._dark(f"Light switched off after {self.idle_s / 60:.0f} minutes without a button press")
-        if self.lit_at is None:
-            with self.lock:
-                word, sub = WORDS["off"]
-                self.state = dict(self.state, cue="off", word=word, sub=sub, focus=None, score=0, good=False, arrow=None,
-                                  auto=self.auto, light=False, note=self.note)
-            time.sleep(0.1)
+        if self.lit_at is None:                         # light off (or refused): still show what the camera sees
+            shown, self.gain = visible(self.cam.preview_pair()[1], self.gain)
+            self.n += 1
+            word, sub = WORDS["off"]
+            self._show(Image.fromarray(shown), dict(self.state, cue="off", word=word, sub=sub, focus=None, score=0,
+                       good=False, arrow=None, circle=None, zoomed=False, auto=self.auto, light=False, note=self.note, n=self.n))
             return self.state
         if now - self.lit_at > RENEW_S:                 # below the watchdog's 60 s: a hung program still goes dark
             self.lit_at = now if self.lights.dim(self.level) else None
@@ -499,18 +531,23 @@ class Session:
         # away (twice the limit, so the view does not flip back and forth), to show where it went.
         far = math.hypot(m["dx"], m["dy"])
         placed = m["found"] and m["r"] >= LIMITS["radius"] and far <= LIMITS["offset"] * (2 if self.zoomed else 1)
+        # Only the retina is shown as soon as one has been there for half a second; without one, everything is.
+        seen = m["found"] and m["r"] >= LIMITS["radius"]
+        self.seen_at = (now if self.seen_at is None else self.seen_at) if seen else None
+        cut = self.zoom and seen and now - self.seen_at >= 0.5
         self.placed_at = (now if self.placed_at is None else self.placed_at) if placed else None
         self.zoomed = self.zoom and placed and now - self.placed_at >= 0.5
         circle = [0.5 * W_H + m["dx"], 0.5 + m["dy"], m["r"]] if m["found"] else None
-        view = Image.fromarray(rgb)
         if self.zoomed:
             view, circle = zoom_view(y, rgb, m)
-        buf = io.BytesIO()
-        view.save(buf, "JPEG", quality=75)
+        else:
+            shown, self.gain = visible(rgb, self.gain)
+            if cut:                                     # off-centre: left where it is, so you see where to move it
+                shown = only_circle(shown, m)
+            view = Image.fromarray(shown)
         s.update(auto=self.auto, light=True, note=self.note, n=self.n, photo=self.last_photo is not None,
                  circle=circle, zoom=self.zoom, zoomed=self.zoomed)
-        with self.lock:
-            self.jpeg, self.state = buf.getvalue(), s
+        self._show(view, s)
         if self.auto and s["good"] and not self.auto_done:
             self.auto_done = True
             self.photo()
@@ -563,9 +600,46 @@ async function tick(){try{S=await(await fetch('state',{cache:'no-store'})).json(
   if(S.arrow){const L=Math.hypot(...S.arrow)||1,k=Math.min(L,.25)/L;A.setAttribute('x1',c[0]);A.setAttribute('y1',c[1]);A.setAttribute('x2',c[0]+S.arrow[0]*k);A.setAttribute('y2',c[1]+S.arrow[1]*k)}}
  $('zoom').setAttribute('aria-pressed',!!S.zoom);$('mid').style.display=S.zoomed?'none':'';$('auto').setAttribute('aria-pressed',!!S.auto);$('light').textContent=S.light?'Light off':'Light on';
  if(S.note!=lastNote){lastNote=S.note;$('note').textContent=S.note;if(S.photo){$('shot').src='photo.jpg?'+Date.now();$('shot').hidden=false}}
- if(S.n!=seen&&S.light){seen=S.n;const im=new Image();im.onload=()=>{$('pic').src=im.src};im.src='frame.jpg?'+S.n}
+ if(S.n!=seen){seen=S.n;const im=new Image();im.onload=()=>{$('pic').src=im.src};im.src='frame.jpg?'+S.n}
 }catch(e){S={};$('word').textContent='Lost the Pi';$('sub').textContent='Is the program still running?';$('say').className='warn'}
 setTimeout(tick,70)}tick()</script>"""
+
+
+def lcd_picture(view, s):
+    """The rig's small screen (320 x 240): the camera's picture (16:9) on top, the instruction and focus below."""
+    from PIL import ImageDraw
+    from aetheris import theme
+    img = Image.new("RGB", (320, 240), (14, 17, 20))
+    img.paste(view.convert("RGB").resize((320, 180), Image.Resampling.BILINEAR), (0, 0))
+    d = ImageDraw.Draw(img)
+    c = s.get("circle")
+    if c:
+        x, y, r = (180 * v for v in c)
+        d.ellipse((x - r, y - r, x + r, y + r), outline=(34, 224, 122) if s["good"] else (255, 255, 255), width=2)
+    d.rectangle((0, 180, 320, 240), fill=(15, 122, 67) if s["good"] else (38, 44, 51))
+    size = 13                                              # theme.font draws for a screen twice this size
+    while size > 7 and d.textlength(s["word"], font=theme.font(size)) > 304:
+        size -= 1
+    d.text((8, 184), s["word"], font=theme.font(size), fill=(238, 241, 244))
+    if s["focus"] is not None and s.get("passed"):
+        d.rectangle((8, 220, 312, 232), fill=(14, 17, 20))
+        d.rectangle((8, 220, 8 + round(304 * s["focus"]), 232), fill=(90, 169, 230))
+    return img
+
+
+def open_lcd(args):
+    """--show: the rig's 2-inch screen (rig/aetheris/displays.py). Returns (the screen or None, a message)."""
+    if not os.path.exists("/dev/spidev0.0"):
+        return None, ("Small screen: SPI is off. If the rig has the 2-inch screen: sudo raspi-config nonint do_spi 0, "
+                      "then sudo reboot.")
+    try:
+        from aetheris import displays
+        return displays.ST7789Display(speed_hz=args.lcd_mhz * 1e6, rotate=args.lcd_rotate, invert=not args.lcd_no_invert,
+                                      bgr=args.lcd_bgr), ("Showing the live picture on the small screen. If it stays "
+                                                          "dark: python rig/device_test.py screen")
+    except Exception as e:                                  # a missing package or a pin in use must not stop the camera
+        return None, (f"Small screen did not start: {type(e).__name__}: {e}. If the device's own screen program is "
+                      "running: sudo systemctl stop aetheris-ui")
 
 
 def screen_env(env, run_dir, x_dir="/tmp/.X11-unix"):
@@ -595,7 +669,7 @@ def show_on_screen(url):
     if sys.platform.startswith("linux"):
         env = screen_env(os.environ, f"/run/user/{os.getuid()}")
         if env is None:
-            return None, "--show: no desktop is running on this computer, so there is no screen to show it on."
+            return None, "Monitor: no desktop is running on this Pi, so no window there."
         browser = shutil.which("chromium") or shutil.which("chromium-browser")
         if browser:
             try:
@@ -867,6 +941,32 @@ def _checks():
         server.server_close()
         lights.close()
 
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        lights = capture.open_lights(True, capture.WHITE_PIN, None, None, os.path.join(tmp, "l.csv"))
+        dark = np.full((LIVE[1], LIVE[0]), 24, np.uint8)        # nothing in place, almost black, a faint shape in it
+        dark[200:400, 300:700] = 30
+
+        class Dark:
+            def lens_range(self): return None
+            def set(self, *a, **k): pass
+            def preview_pair(self): return dark, np.repeat(dark[::2, ::2, None], 3, 2)
+        ses = Session(Dark(), lights, tmp)
+        ses.ev = -4.0
+        for _ in range(100):
+            s = ses.step()
+        on = np.asarray(ses.view).max()
+        ses.press("light")
+        n, s = ses.n, ses.step()
+        lcd = np.asarray(lcd_picture(ses.view, s))
+        a = only_circle(np.full((360, 640, 3), 90, np.uint8), {"dx": 0.3, "dy": 0.0, "r": 0.2})
+        res["a retina off to one side: shown where it is, everything around it black"] = (
+            (a[180, 320 + 108] == 90).all() and (a[180, 100] == 0).all() and (a[20, 428] == 0).all()
+            and abs((a[..., 0] > 0).sum() / (math.pi * 72 ** 2) - 1) < 0.02)
+        res["the camera's picture is always shown: nothing in focus, almost dark, or the light off (page and small screen)"] = (
+            on > 150 and ses.ev == 0 and s["cue"] == "off" and s["n"] == n + 1 and np.asarray(ses.view).max() > 150
+            and lcd.shape == (240, 320, 3) and lcd[:180].max() > 150)
+        lights.close()
+
     with tempfile.TemporaryDirectory() as tmp:                  # --show finds the desktop's screen, also over SSH
         run, x11 = os.path.join(tmp, "run"), os.path.join(tmp, "x11")
         os.makedirs(run), os.makedirs(x11)
@@ -889,7 +989,12 @@ def main():
     p.add_argument("--out", default="frames/live", help="folder for photos, rig_settings.json and light_log.csv")
     p.add_argument("--camera-cm", type=float, default=11.0, help="distance the camera's own focus is held at, in cm")
     p.add_argument("--port", type=int, default=8090)
-    p.add_argument("--show", action="store_true", help="open the live picture on the screen plugged into this computer")
+    p.add_argument("--show", action="store_true",
+                   help="live picture on the rig's 2-inch screen and on a monitor plugged into the Pi (only the retina once it is found, else everything)")
+    p.add_argument("--lcd-rotate", type=int, choices=[0, 90, 180, 270], default=90, help="270 if upside down")
+    p.add_argument("--lcd-mhz", type=float, default=40)
+    p.add_argument("--lcd-no-invert", action="store_true", help="if the colours look like a negative")
+    p.add_argument("--lcd-bgr", action="store_true", help="if red and blue are swapped")
     p.add_argument("--idle-min", type=float, default=5.0, help="light off after this many minutes without a press")
     p.add_argument("--white-pin", type=int, default=capture.WHITE_PIN)
     p.add_argument("--aim-pin", type=int, default=None, help="13 with the light-safety board")
@@ -906,7 +1011,7 @@ def main():
         sys.exit("--name: a plain name, e.g. F1")
 
     os.makedirs(args.out, exist_ok=True)
-    cam = server = window = None
+    cam = server = window = lcd = None
     try:
         lights = capture.open_lights(args.fake, args.white_pin, None, args.aim_pin, os.path.join(args.out, "light_log.csv"))
     except light_safety.LightRefused as e:
@@ -919,11 +1024,15 @@ def main():
         print(f"Open  http://{'localhost' if args.fake else socket.gethostname() + '.local'}:{args.port}/  in a browser "
               "(same Wi-Fi). Model eye only. Ctrl-C stops.")
         if args.show:
+            lcd, said = open_lcd(args)
+            print(said)
             window, said = show_on_screen(f"http://localhost:{args.port}/")
             print(said)
         last = ""
         while True:
             s = ses.step()
+            if lcd is not None:
+                lcd.show(lcd_picture(ses.view, s))
             line = s["word"] + ("" if s["focus"] is None or not s["passed"] else f"  (focus {100 * s['focus']:.0f}%)")
             if line != last:
                 print("\r" + line.ljust(70), end="", flush=True)
@@ -932,6 +1041,8 @@ def main():
         print("\nStopped.")
     finally:
         lights.close()
+        if lcd is not None:
+            lcd.close()
         if window is not None and window.poll() is None:
             window.terminate()                              # only the window this program opened
         if server is not None:

@@ -265,7 +265,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   was passed once, never before (nobody can know). Do not drop `passed` when coming back slightly sharper than the first sweep: that version never said IN FOCUS. Photos = `capture.do_shoot`
   (budgeted per `--name`), aiming 5% via SafeLights (logged, renewed every 45 s, off after 5 min without a press). 20 D start: eye-lens ~73 mm, lens-camera ~160 mm, 18-19 mm prints
   (calculated). The camera cannot focus nearer than ~10 cm, so the live view zooms on the circle and each photo gets a retina-only copy in `<out>/retina/`
-  (whole frames stay in `<out>` for crop.py). `--show` opens the page on the Pi's own monitor (also from SSH). `--fake`, `check` (also in selftest). Limits are guesses; NOT yet run on the real camera.
+  (whole frames stay in `<out>` for crop.py). `--show` = the live picture on the rig's 2-inch LCD and, if a desktop runs, on the Pi's monitor (also from SSH); only the retina once a circle is found (off-centre too), else the camera's whole picture, brightened for display only, also with the light off. `--fake`, `check` (also in selftest). Limits are guesses; NOT yet run on the real camera.
 - `rig/light_safety.py` (rig arm, 2026-12-08; MODEL EYE ONLY, clears nothing for human use): `estimate` = retinal exposure of
   the flash, the aiming light and the all-transistors-shorted fault against ISO 15004-2 / ANSI Z80.36 limits (quoted from
   secondary sources, lower value where they differ: Group 1 photochemical 220 uW/cm2, thermal 0.7 W/cm2, dose ceiling
