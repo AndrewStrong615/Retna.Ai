@@ -114,6 +114,10 @@ log land in `frames/live/`.
 | 20 D lens | about 73 mm | about 160 mm | 18-19 mm (`print_sheets.py --diameter 18`) |
 | 30 D lens | about 45 mm | about 145 mm | 21 mm |
 
+**Flat print without the small model eye lens, 20 D lens:** print to lens about 120 mm, lens to camera about 195 mm (calculated).
+Print to camera must be at least ~310 mm (4 x the lens's 50 mm + the camera's 110 mm): any closer and no lens position is ever sharp.
+`hardware/lens_slider.py` makes a 3D-printed holder that keeps the lens upright while it slides along the beam.
+
 The camera's own focus is held at 11 cm while you move the lens (`--camera-cm`), so the picture can only get sharp at one
 lens position. **Model eye only, never a person's eye.** The limits are guesses until real photos exist (`LIMITS`).
 

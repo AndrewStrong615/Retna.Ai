@@ -460,6 +460,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   a three.js page with sliders over the same numbers, the bought parts inside, 17 fit checks (about 1 mm) and Copy JSON/Python for `--params`. `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
   `hardware/out/` (~7 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~240 x 241 mm
   (~256 mm bed); whole case ~245 x 72 x 241 mm since the 2026-12-07 slim-down (head hugs the upright Pi 4). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
+- `hardware/lens_slider.py` (rig arm, bench rig v1, build123d): 3D-printed holder for the round 20 D lens (55 x 10 mm ring) that rides along the wooden beam
+  and is pushed by hand (low finger wings, 60 mm saddle, open top, lips on the ring only, rubber band notches). `--beam-width 38 --center-height 75` are GUESSES
+  until measured, `--lens-diameter/-thickness`. Writes `hardware/out/lens_slider.stl` (print pose, no supports) + .step; checks fit with a stand-in lens and beam,
+  exits 1 on a collision. Not printed yet.
 - The EHR (`ehr/`) moved with its history to https://github.com/AndrewStrong615/Aetheris-EHR on 2026-12-28; neither repo uses code of the
   other. `demo_moved/` (published by `.github/workflows/pages.yml`) only forwards the EHR demo's old address to the new one.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
