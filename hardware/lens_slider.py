@@ -23,7 +23,7 @@ Why it looks like this:
    face with NO supports. The STL is already turned that way.
 
 Run (needs `pip install build123d`):
-    python hardware/lens_slider.py --beam-width 38 --center-height 75
+    python hardware/lens_slider.py --beam-width 38 --center-height 31.75
 Writes lens_slider.stl (print this) and lens_slider.step to hardware/out/ and checks the
 result with a stand-in lens and beam: it exits 1 if anything collides or is loose.
 """
@@ -39,7 +39,7 @@ from build123d import (Align, Box, Cone, Cylinder, Polyline, Pos, Rot, export_st
 LENS_D = 55.0          # outside diameter of the lens ring
 LENS_T = 10.0          # thickness of the lens ring
 BEAM_W = 38.0          # width of the wooden beam (a US "1x2" or "2x2" is 38 mm)
-CENTER_H = 75.0        # top of the beam -> centre of the lens (= print and camera centre)
+CENTER_H = 31.75       # top of the beam -> centre of the lens (= print and camera centre)
 
 # ---- Gaps -------------------------------------------------------------------
 LENS_GAP_D = 0.8       # added to the lens diameter: it must drop in without force
@@ -57,6 +57,7 @@ SKIRT_T = 4.0          # thickness of the sides that hug the beam
 SKIRT_H = 14.0         # how far they reach down (the beam must be thicker than this)
 WING_W = 30.0          # finger wings: how far they stick out on each side
 WING_H = 14.0          # ... and how tall they are
+FLOOR = 3.0            # least plastic between the lens and the beam
 BAND_R = 2.0           # half-round notch for the rubber band
 
 
@@ -86,8 +87,9 @@ def build(lens_d=LENS_D, lens_t=LENS_T, beam_w=BEAM_W, h=CENTER_H):
     half = beam_w / 2 + BEAM_GAP               # inside of the skirts
     side = half + SKIRT_T                      # outside of the skirts
 
-    if h < r_out + SADDLE_T:
-        sys.exit(f"--center-height must be at least {r_out + SADDLE_T:.0f} mm for this lens")
+    # Low rigs (v1's print sits 1.25 in up): the groove may dip into the saddle, but a floor must stay under it.
+    if h < r_pocket + FLOOR:
+        sys.exit(f"--center-height must be at least {r_pocket + FLOOR:.1f} mm for this lens")
 
     # Saddle: plate on top of the beam plus a skirt down each side.
     part = box(0, SADDLE_L, -side, side, 0, SADDLE_T)
@@ -120,7 +122,8 @@ def build(lens_d=LENS_D, lens_t=LENS_T, beam_w=BEAM_W, h=CENTER_H):
     wedge = Polyline((x_pocket[1], -r_pocket, h), (x_pocket[1], r_pocket, h),
                      (x_pocket[1] + step, r_view, h), (x_pocket[1] + step, -r_view, h), close=True)
     part -= extrude(make_face(wedge), 200, dir=(0, 0, 1))
-    part -= slot(r_view, -1, frame_t + 1, h)
+    # The light opening runs the whole length, so a low lens does not look into the saddle or the wings.
+    part -= slot(r_view, -1, SADDLE_L + 1, h)
 
     # Rubber band notches on the outside of both arms.
     for s in (-1, 1):
