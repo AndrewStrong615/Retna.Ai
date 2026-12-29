@@ -93,7 +93,7 @@ LIMITS = {"focus": 0.90,        # in focus from here on
           "steady": 0.012,      # movement over 0.4 s, share of the picture's height
           "hold_s": 0.5}        # everything right for this long -> IN FOCUS
 WORDS = {"off": ("Light is off", "Press Light on"),
-         "search": ("No picture yet", "Is the print in place? Move the lens slowly until a bright circle appears"),
+         "search": ("No picture yet", "The lens goes about 7 cm (3 in) from the model eye, the camera 16 cm (6 1/4 in) behind the lens. White spots are reflections, not the retina"),
          "room": ("Too much room light", "Dim the room, so that only the circle is bright"),
          "small": ("Circle too small", "Move the lens slowly toward or away from the model eye"),
          "centre": ("Centre the circle", "Move the lens so the circle goes the way the arrow points"),
@@ -144,6 +144,31 @@ def smooth(a):
     return g
 
 
+def reflections(y, white=245, biggest=0.09, halo=0.025):
+    """
+    Where the light's own reflections are (True = ignore), on any copy of the picture: burnt-out white spots too small to
+    be a retina (radius under `biggest` of the picture's height) or running out of the picture, each with a soft edge of `halo` round it. A retina that
+    is itself burnt out is one big white disc and is kept: the exposure is turned down for it instead.
+    """
+    h, w = y.shape
+    todo, spots = y >= white, np.zeros((h, w), bool)
+    if not todo.any():
+        return spots
+    todo, k = todo.copy(), 0
+    while todo.any() and k < 12:                                # a handful at most in a real picture
+        one, k = largest_component(todo), k + 1
+        todo &= ~one
+        if one[0].any() or one[-1].any() or one[:, 0].any() or one[:, -1].any():
+            spots |= one                                        # a big one running out of the picture: a lamp or its mirror
+        elif one.sum() <= math.pi * (biggest * h) ** 2:
+            spots |= one | todo                                 # the largest is small, so all the rest are too
+            break
+    if spots.any():                                             # grow: erode the background
+        g = max(1, round(halo * h))
+        spots = ~erode(np.pad(~spots, 2 * g, constant_values=True), g)[2 * g:-2 * g, 2 * g:-2 * g]
+    return spots
+
+
 def measure(y):
     """
     Where the lit circle is and how good it looks. Distances are shares of the picture's height.
@@ -156,14 +181,18 @@ def measure(y):
     small = np.asarray(Image.fromarray(y).resize((FIND_W, round(H / k)), Image.Resampling.BOX))
     if small.max() <= 20:
         return out
-    bright = small > max(20, otsu_threshold(small))
+    spots = reflections(small)                                  # they would pass for a small, very sharp "retina"
+    if spots.mean() > 0.5 or small[~spots].max() <= 20:
+        return out
+    bright = (small > max(20, otsu_threshold(small[~spots][None]))) & ~spots
     core = largest_component(erode(bright, 1))                  # thin lens-rim arcs and small glints fall away
     if core is None:
         return out
     grown = ~erode(np.pad(~core, 2, constant_values=True), 1)[2:-2, 2:-2]
     disc = fill_rows(grown & bright)                            # dark vessels inside still count as circle
     ys, xs = np.nonzero(disc)
-    if len(xs) < 40:
+    # A retina is a FILLED disc. The hand lens's rim and the edge of the model eye are rings with nothing inside.
+    if len(xs) < 40 or ((grown & bright) | (spots & disc)).sum() < 0.5 * len(xs):
         return out
     h, w = small.shape
     # A lit room: the "circle" fills most of the picture, or the dark part is not dark.
@@ -173,24 +202,31 @@ def measure(y):
     r = math.sqrt(len(xs) / math.pi)
     cx, cy = xs.mean() + 0.5, ys.mean() + 0.5
     half = max(xs.max() - xs.min() + 1, ys.max() - ys.min() + 1) / 2
+    cut = bool(xs.min() == 0 or ys.min() == 0 or xs.max() == w - 1 or ys.max() == h - 1)
+    if r / half < 0.7:                  # not a disc, nor half of one: haze between reflections (first real pictures, 2026-12-29)
+        return out
     out.update(found=True, dx=float((cx - w / 2) / h), dy=float((cy - h / 2) / h), r=float(r / h),
                round=float(min(1.0, r / half)),
-               cut=bool(xs.min() == 0 or ys.min() == 0 or xs.max() == w - 1 or ys.max() == h - 1))
+               cut=cut)
     # Fine detail: the middle 70% of the circle at full size. Smoothed a little first: the aiming light is dim, and
     # sensor grain (one-pixel detail) would otherwise drown the vessels' edges (several pixels wide).
     X, Y, R = cx * k, cy * k, r * k
     q = int(0.7 * R)
     x0, x1, y0, y1 = max(0, int(X) - q), min(W, int(X) + q), max(0, int(Y) - q), min(H, int(Y) + q)
     part = y[y0:y1, x0:x1]
-    if min(part.shape) < 24:
+    seen = ~(np.asarray(Image.fromarray(spots).resize((W, H), Image.Resampling.NEAREST))[y0:y1, x0:x1])
+    if min(part.shape) < 24 or seen.mean() < 0.3:               # mostly reflections: nothing left to judge
         out["found"] = False
         return out
     g = smooth(part)
     lap = 4 * g[1:-1, 1:-1] - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
     yy, xx = np.ogrid[y0 + 5:y1 - 5, x0 + 5:x1 - 5]             # smooth() and the Laplacian lose 4 + 1 pixels a side
-    inside = (xx - X) ** 2 + (yy - Y) ** 2 <= q * q
-    level = float(g.mean())
-    out["level"] = float(np.percentile(part[::4, ::4], 90))
+    inside = ((xx - X) ** 2 + (yy - Y) ** 2 <= q * q) & seen[5:-5, 5:-5]        # a reflection's hard edge is not detail
+    if inside.sum() < 100:
+        out["found"] = False
+        return out
+    level = float(g[1:-1, 1:-1][inside].mean())
+    out["level"] = float(np.percentile(part[::4, ::4][seen[::4, ::4]], 90))
     out["glare"] = float((part >= 250).mean())
     out["sharp"] = float(lap[inside].var() / max(level, 1.0) ** 2 * 1e4)
     return out
@@ -555,7 +591,7 @@ class Session:
                     continue
                 self.cam.set({"AfMode": "manual", "LensPosition": p})             # waits until it is in effect
                 m = measure(self.cam.preview_pair()[0])
-                if m["found"] and m["glare"] <= LIMITS["glare"]:
+                if m["found"] and m["r"] >= LIMITS["radius"] and m["round"] >= LIMITS["round"]:
                     best.append((m["sharp"], p))
         try:
             if wide:
@@ -569,7 +605,7 @@ class Session:
             self._aim()
         self.coach.reset()                              # sharpness has a new best now: sweep once more
         self.note = self._looks_at() + ("" if wide else ". Sweep the lens through once more") if best else \
-            "Found no clean circle (nothing lit, or a bright reflection in it): camera focus unchanged"
+            "Found no lit, round retina to focus on (reflections do not count): camera focus unchanged"
 
     def _show(self, view, state):
         """Hand the picture and the state to the page (JPEG) and to the small screen (self.view)."""
@@ -823,6 +859,7 @@ class PretendRig:
         self.disc = np.asarray(engines.demo_photo("refer", size=360).convert("RGB"), dtype=np.float32)
         self.hand, self.noise, self.best = hand, noise, best
         self.z, self.x, self.gain, self.glare, self.room = 0.0, 0.0, 1.0, False, False
+        self.rim = False                       # the hand lens's lit rim and three reflections, as on the real rig
         self.print_in, self.lens, self.t0 = True, best, time.monotonic()
         self.rng = np.random.default_rng(0)
         self.last = {}
@@ -848,6 +885,12 @@ class PretendRig:
             a[y0:y0 + 360, x0:x0 + 360] = np.maximum(a[y0:y0 + 360, x0:x0 + 360], d)
             if self.glare:
                 a[h // 2 - 20:h // 2 + 20, w // 2 - 20:w // 2 + 20] = 255
+        if self.rim:
+            yy, xx = np.ogrid[:h, :w]
+            d = np.hypot(xx - w / 2, yy - h / 2)
+            a[(np.abs(d - 280) < 9) & (xx < w / 2 + 60)] = 170
+            for cx, cy, r in ((610, 350, 22), (600, 510, 30), (690, 545, 15)):
+                a = np.maximum(a, np.clip(255 * (1.6 - np.hypot(xx - cx, yy - cy) / r), 0, 255)[..., None])
         return np.clip(a + self.rng.normal(0, self.noise, a.shape[:2])[..., None], 0, 255).astype(np.uint8)
 
     def preview_pair(self):
@@ -889,6 +932,15 @@ def _checks():
             setattr(rig, k, v)
         return measure(rig.preview_pair()[0])
 
+    sharp, spots = [[at(z=z, rim=rim)["sharp"] for z in (0.0, 5.0, 12.0)] for rim in (False, True)]
+    res["reflections: never taken for the retina, and they hardly change the focus number of a real one"] = (
+        not at(print_in=False, rim=True)["found"] and all(abs(b / a - 1) < 0.25 for a, b in zip(sharp, spots))
+        and abs(at(rim=True)["r"] - 0.235) < 0.02)
+    rig = PretendRig()
+    rig.print_in, rig.rim = False, True
+    lamp = rig.preview_pair()[0].copy()
+    lamp[600:, 480:760] = 255                                   # a big white patch running out at the bottom
+    res["a white patch at the picture's edge is not a retina"] = not measure(lamp)["found"]
     m = at(x=0.2)
     res["the circle is found where it is, whatever the focus"] = (
         abs(m["dx"] - 0.2) < 0.02 and abs(m["dy"]) < 0.02 and abs(m["r"] - 0.47 * 360 / 720) < 0.02
@@ -1070,7 +1122,12 @@ def _checks():
         res["the whole camera picture is shown; 'Only the retina' zooms in and blacks out the rest"] = whole and ses.zoomed
         res["Find focus: the camera finds an image far from where it started; nearer / farther move it one step"] = (
             found and abs(ses.lens - before - STEP_D) < 1e-6 and rig.lens == ses.lens)
-        rig.print_in, before = False, ses.lens
+        rig.lens, rig.rim = 100 / 11, True
+        ses.lens = 100 / 11
+        ses.press("find")
+        ses.step()
+        res["Find focus works with reflections in the picture"] = abs(ses.lens - rig.best) < 0.12
+        rig.print_in, before = False, ses.lens          # the rim and the reflections alone are nothing to focus on
         ses.press("find")
         ses.step()
         res["Find focus with nothing in view leaves the focus alone"] = ses.lens == before and "unchanged" in ses.note
