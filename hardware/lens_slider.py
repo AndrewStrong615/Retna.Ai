@@ -23,7 +23,7 @@ Why it looks like this:
    face with NO supports. The STL is already turned that way.
 
 Run (needs `pip install build123d`):
-    python hardware/lens_slider.py --beam-width 38 --center-height 31.75
+    python hardware/lens_slider.py --beam-width 38 --center-height 59.25
 Writes lens_slider.stl (print this) and lens_slider.step to hardware/out/ and checks the
 result with a stand-in lens and beam: it exits 1 if anything collides or is loose.
 """
@@ -39,7 +39,7 @@ from build123d import (Align, Box, Cone, Cylinder, Polyline, Pos, Rot, export_st
 LENS_D = 55.0          # outside diameter of the lens ring
 LENS_T = 10.0          # thickness of the lens ring
 BEAM_W = 38.0          # width of the wooden beam (a US "1x2" or "2x2" is 38 mm)
-CENTER_H = 31.75       # top of the beam -> centre of the lens (= print and camera centre)
+CENTER_H = 59.25       # top of the beam -> centre of the lens: its bottom edge sits 1.25 in (31.75) up, + half the lens
 
 # ---- Gaps -------------------------------------------------------------------
 LENS_GAP_D = 0.8       # added to the lens diameter: it must drop in without force
@@ -87,7 +87,7 @@ def build(lens_d=LENS_D, lens_t=LENS_T, beam_w=BEAM_W, h=CENTER_H):
     half = beam_w / 2 + BEAM_GAP               # inside of the skirts
     side = half + SKIRT_T                      # outside of the skirts
 
-    # Low rigs (v1's print sits 1.25 in up): the groove may dip into the saddle, but a floor must stay under it.
+    # Low rigs : the groove may dip into the saddle, but a floor must stay under it.
     if h < r_pocket + FLOOR:
         sys.exit(f"--center-height must be at least {r_pocket + FLOOR:.1f} mm for this lens")
 

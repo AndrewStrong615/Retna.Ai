@@ -179,7 +179,7 @@ flocking paper), so stray light does not bounce around.
 
 ## Lens slider for the bench rig (v1)
 
-`python hardware/lens_slider.py --beam-width 38 --center-height 31.75` (mm) makes `out/lens_slider.stl`: a holder that keeps the round
+`python hardware/lens_slider.py --beam-width 38 --center-height 59.25` (mm) makes `out/lens_slider.stl`: a holder that keeps the round
 20 D lens upright and slides along the wooden beam while you focus. Measure first: the beam's width, and the height from the top of the
 beam to the middle of the print and the camera. Print it as it lies in the file, without supports, in matte black. The lens drops in from the top;
 a rubber band over the ring's rim (never the glass) keeps it there. Model eye / prints only.
