@@ -78,6 +78,7 @@ from crop import (crop_circle, erode, fill_rows, find_circle, largest_component,
 
 LIVE = (1280, 720)              # the measured stream: twice aim.py's, because fine detail is what focus is about
 FIND_W = 160                    # the circle is found on a small copy
+FIND_R = 0.06                   # Find focus also takes a small print (the first real one was 0.10 of the height)
 RENEW_S = 45.0                  # aiming light renewed this often (light_safety cuts it at 60 s)
 # focus: 0 = the blurriest seen on this print, 1 = the sharpest (the blurriest is not 0 sharpness: sensor grain is
 # "detail" too, and with dim light it can be most of the number).
@@ -230,6 +231,30 @@ def measure(y):
     out["glare"] = float((part >= 250).mean())
     out["sharp"] = float(lap[inside].var() / max(level, 1.0) ** 2 * 1e4)
     return out
+
+
+class Calm:
+    """
+    Less grain in the shown picture: the running average of up to 12 frames (sensor grain is random, so 12 frames have
+    ~3.5x less of it) for as long as nothing moves. It starts again when the picture changes. Focus is still measured on
+    the single frames, so the numbers stay comparable while the lens is moved.
+    """
+    FRAMES = 12
+
+    def __init__(self):
+        self.y = self.rgb = self.small = None
+        self.n = 0
+
+    def __call__(self, y, rgb):
+        # Movement is judged on a 40 x 22 copy, where grain has averaged out already.
+        small = np.asarray(Image.fromarray(y).resize((40, 22), Image.Resampling.BOX), dtype=np.float32)
+        if self.y is None or self.y.shape != y.shape or np.abs(small - self.small).max() > 6 + 0.06 * self.small.max():
+            self.y, self.rgb, self.small, self.n = y.astype(np.float32), rgb.astype(np.float32), small, 1
+        else:
+            self.n = min(self.FRAMES, self.n + 1)
+            for old, new in ((self.y, y), (self.rgb, rgb), (self.small, small)):
+                old += (new - old) / self.n
+        return (self.y + 0.5).astype(np.uint8), (self.rgb + 0.5).astype(np.uint8)
 
 
 def visible(rgb, gain):
@@ -439,18 +464,20 @@ class Session:
     """
 
     def __init__(self, cam, lights, out, name="print", camera_cm=11.0, idle_min=5.0, level=capture.AIM_LIGHT,
-                 clock=time.monotonic):
+                 clock=time.monotonic, crop=False):
         self.cam, self.lights, self.out, self.name = cam, lights, out, name
         self.level, self.idle_s, self.clock = level, 60 * idle_min, clock
         self.settings = os.path.join(out, "rig_settings.json")
         self.coach, self.keys, self.lock = Coach(), queue.Queue(), threading.Lock()
         self.auto, self.auto_done, self.note = False, False, ""
         self.lit_at, self.pressed_at = None, clock()
-        self.zoom, self.zoomed, self.placed_at = False, False, None     # asked for / on now / circle in place since
+        self.zoom, self.zoomed, self.placed_at = crop, False, None      # asked for / on now / circle in place since
+        self.crop, self.find_due = crop, crop      # --crop: zoom wherever the print is, and Find focus once by itself
         self.seen_at = None                        # a circle, anywhere in the picture, since
         self.outside = getattr(lights, "outside", False)               # a lamp we cannot switch
         self.locked = False                        # exposure and colour measured for the photos
         self.ev, self.n, self.last_photo = 0.0, 0, None
+        self.calm = Calm()
         self.view, self.gain = None, 1.0           # the picture shown now (also for the small screen), its brightening
         self.jpeg, self.state = b"", dict(cue="search", word="Starting", sub="", focus=None, score=0, good=False)
         rng = cam.lens_range()
@@ -504,6 +531,7 @@ class Session:
         elif key == "light":
             self._dark() if self.lit_at is not None else self._aim()
         elif key == "reset":
+            self.find_due = self.crop
             self.coach.reset()
             self.auto_done, self.note = False, "Started over"
         elif key == "auto":
@@ -591,7 +619,7 @@ class Session:
                     continue
                 self.cam.set({"AfMode": "manual", "LensPosition": p})             # waits until it is in effect
                 m = measure(self.cam.preview_pair()[0])
-                if m["found"] and m["r"] >= LIMITS["radius"] and m["round"] >= LIMITS["round"]:
+                if m["found"] and m["r"] >= FIND_R and m["round"] >= LIMITS["round"] and m["glare"] < 0.5:
                     best.append((m["sharp"], p))
         try:
             if wide:
@@ -632,6 +660,7 @@ class Session:
             self.lit_at = now if self.lights.dim(self.level) else None
         y, rgb = self.cam.preview_pair()
         m = measure(y)
+        y, rgb = self.calm(y, rgb)                      # from here on only for showing
         self.n += 1
         self._expose(m)
         s = self.coach.update(m, self.clock())
@@ -640,16 +669,21 @@ class Session:
         # Zoom once the circle has sat near the middle for half a second. Zoomed out again when it is lost or drifts well
         # away (twice the limit, so the view does not flip back and forth), to show where it went.
         far = math.hypot(m["dx"], m["dy"])
-        placed = m["found"] and m["r"] >= LIMITS["radius"] and far <= LIMITS["offset"] * (2 if self.zoomed else 1)
+        seen = m["found"] and m["r"] >= FIND_R
+        placed = seen and (self.crop or far <= LIMITS["offset"] * (2 if self.zoomed else 1))
         # Only the retina is shown as soon as one has been there for half a second; without one, everything is.
-        seen = m["found"] and m["r"] >= LIMITS["radius"]
         self.seen_at = (now if self.seen_at is None else self.seen_at) if seen else None
+        if self.find_due and seen and now - self.seen_at >= 1.5:        # a print has settled in view: focus on it, once
+            self.find_due = False
+            self.keys.put("find")
         cut = self.zoom and seen and now - self.seen_at >= 0.5
         self.placed_at = (now if self.placed_at is None else self.placed_at) if placed else None
         self.zoomed = self.zoom and placed and now - self.placed_at >= 0.5
         circle = [0.5 * W_H + m["dx"], 0.5 + m["dy"], m["r"]] if m["found"] else None
         if self.zoomed:
             view, circle = zoom_view(y, rgb, m)
+            shown, self.gain = visible(np.asarray(view), self.gain)
+            view = Image.fromarray(shown)
         else:
             shown, self.gain = visible(rgb, self.gain)
             if cut:                                     # off-centre: left where it is, so you see where to move it
@@ -941,6 +975,20 @@ def _checks():
     lamp = rig.preview_pair()[0].copy()
     lamp[600:, 480:760] = 255                                   # a big white patch running out at the bottom
     res["a white patch at the picture's edge is not a retina"] = not measure(lamp)["found"]
+    yy, xx = np.ogrid[:LIVE[1], :LIVE[0]]
+    m = measure(np.where(np.hypot(xx - 640, yy - 360) < 75, 120, 4).astype(np.uint8))
+    res["a small lit print is found, and big enough for Find focus"] = m["found"] and FIND_R <= m["r"] < LIMITS["radius"]
+    grain = np.random.default_rng(1)
+    calm, seen = Calm(), []
+    for k in range(30):
+        x = 100 if k < 20 else 200                              # still for 20 frames, then the picture jumps
+        a = np.full((720, 1280), 20.0)
+        a[200:500, x:x + 300] = 120
+        a = np.clip(a + grain.normal(0, 12, a.shape), 0, 255).astype(np.uint8)
+        seen.append(calm(a, np.repeat(a[::2, ::2, None], 3, 2))[0].astype(float))
+    res["a still picture loses most of its grain, a moving one is not smeared"] = (
+        seen[19][250:450, 150:350].std() < 0.4 * seen[0][250:450, 150:350].std()
+        and abs(seen[20][250:450, 110:190].mean() - 20) < 3)
     m = at(x=0.2)
     res["the circle is found where it is, whatever the focus"] = (
         abs(m["dx"] - 0.2) < 0.02 and abs(m["dy"]) < 0.02 and abs(m["r"] - 0.47 * 360 / 720) < 0.02
@@ -1133,6 +1181,24 @@ def _checks():
         res["Find focus with nothing in view leaves the focus alone"] = ses.lens == before and "unchanged" in ses.note
 
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        t, rig = [0.0], PretendRig(best=100 / 9.0)              # --crop: a small print, off-centre, reflections round it
+        small = Image.fromarray(rig.disc.astype(np.uint8)).resize((150, 150))
+        rig.disc = np.zeros_like(rig.disc)
+        rig.disc[105:255, 105:255] = np.asarray(small)
+        rig.x, rig.rim, rig.print_in = -0.2, True, False
+        ses = Session(rig, OutsideLight(), tmp, clock=lambda: t[0], crop=True)
+        def run(n):
+            for _ in range(n):
+                t[0] += 0.1
+                ses.step()
+        run(30)
+        waits = not ses.zoomed and ses.find_due                 # nothing there yet: whole picture, no search
+        rig.print_in = True
+        run(30)
+        res["--crop: once a small print is in view it is focused on once and shown alone"] = (
+            waits and ses.zoomed and not ses.find_due and abs(ses.lens - rig.best) < 0.15)
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
         t, rig = [0.0], PretendRig()
         ses = Session(rig, OutsideLight(), tmp, name="F1", clock=lambda: t[0])
         ses.press("light")
@@ -1189,6 +1255,8 @@ def main():
                         "(no effect with --aim-pin: that board's aiming light is fixed)")
     p.add_argument("--flashlight", action="store_true",
                    help="the rig's LED stays off: you light the MODEL EYE with a lamp held right beside the camera lens")
+    p.add_argument("--crop", action="store_true",
+                   help="start with only the retina shown, and press Find focus by itself once a print is in view")
     p.add_argument("--white-pin", type=int, default=capture.WHITE_PIN)
     p.add_argument("--aim-pin", type=int, default=None, help="13 with the light-safety board")
     p.add_argument("--fake", action="store_true", help="pretend camera, lens and light")
@@ -1212,7 +1280,8 @@ def main():
         sys.exit(f"LIGHT SAFETY: {e}")
     try:
         cam = PretendRig(pretend_hand) if args.fake else capture.Camera(capture.FULL_SIZE, lores=LIVE)
-        ses = Session(cam, lights, args.out, args.name, args.camera_cm, args.idle_min, level=args.aim_light)
+        ses = Session(cam, lights, args.out, args.name, args.camera_cm, args.idle_min, level=args.aim_light,
+                      crop=args.crop)
         server = serve(ses, args.port)
         import socket
         print(f"Open  http://{'localhost' if args.fake else socket.gethostname() + '.local'}:{args.port}/  in a browser "

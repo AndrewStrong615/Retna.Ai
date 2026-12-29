@@ -104,6 +104,7 @@ python rig/focus_live.py --name F1             # F1 = the print in the model eye
 Add `--show` to see the live picture on the rig's own 2-inch screen, and in a window on a monitor plugged into the Pi (also
 over SSH; the Pi's desktop must be running). It shows all the camera sees, in focus or not, brightened when dark;
 the button **Only the retina** zooms in on the retina and blacks out the rest.
+Start with `--crop` to have that on from the beginning: once a print is in view, the camera also finds its focus by itself.
 Small screen upside down: `--lcd-rotate 270`; dark: `python rig/device_test.py screen`.
 
 Print pitch black through the lens: `--aim-light 0.25` makes the live light five times brighter (the most it allows; model
