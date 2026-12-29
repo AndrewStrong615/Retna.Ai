@@ -28,12 +28,13 @@ What "best photo" means here (all must hold for half a second; the limits are ed
 It judges the picture, not the eye: it says nothing about disease.
 
 Only the retina: the camera cannot focus nearer than ~10 cm, so from there the retina fills only about half the
-picture's height. Once the circle is in place the live view therefore zooms in on it and blacks out the rest, and every
+picture's height. The live view shows the camera's whole picture; button "Only the retina" zooms in on the circle and blacks out the rest. Every
 photo is saved twice: the whole frame (`--out`, what rig/crop.py and pi_screen.py read) and, in `--out`/retina, the retina alone,
-cut out at full resolution and turned the right way up. Button "Zoom" shows the whole picture.
+cut out at full resolution and turned the right way up.
 
 Buttons: Take photo (full-size PNG, `--out`), "Take it for me" (one photo by itself when everything is right: your hands
-stay on the lens), Fine-tune camera (hold the lens still: the camera's own focus searches a little to each side), Start
+stay on the lens), Find focus (hold the lens still: the camera tries every distance the floating image can be at), Focus
+nearer / farther (one step of the camera's focus by hand, while you watch), Fine-tune camera (hold the lens still: the camera's own focus searches a little to each side), Start
 over (new print), Light on/off. The first photo also measures and locks exposure and colour, and writes rig_settings.json
 for rig/capture.py and rig/crop.py.
 
@@ -41,6 +42,8 @@ Light: the white LED at 5% while aiming (--aim-light, at most 25%), full only fo
 logged as bench calibration on the model eye (as `capture.py focus`): not counted against a print's budget, renewed in
 periods under the watchdog's 60 s, and switched off after --idle-min (5) minutes without a button press. Photos DO count
 against the budget of the print named with --name (~7 in 24 h).
+--flashlight: the rig's own LED stays off, for photos too, and a lamp held right beside the camera lens lights the model
+eye instead. That lamp is neither timed nor counted by light_safety.py, so it is for the MODEL EYE ONLY, like all of this.
 
 Distances to start from (thin-lens arithmetic, not measured on the rig):
                     model eye to lens     lens to camera     print width
@@ -367,6 +370,32 @@ def aim_level(text):
     return value
 
 
+STEP_D = 0.25             # one press of Focus nearer / farther, in dioptres (about 3 mm at 11 cm)
+FIND_D = (7.5, 15.0)      # where Find focus looks: 13 cm (nearer than the hand lens itself, whose surface is not what we
+                          # want sharp) to 6.7 cm (nearer than Camera Module 3 is specified for; its own limit applies)
+
+
+class OutsideLight:
+    """
+    --flashlight: stands in for SafeLights when somebody holds a lamp beside the camera. It never opens the LED's pin, so
+    the rig's own light cannot come on; "on" and "off" are only answers for the code that asks. Model eye only: nothing
+    here can time, limit or count the lamp's light.
+    """
+    outside = True
+
+    def set_subject(self, subject, budgeted=True):
+        pass
+
+    def only(self, which):
+        pass
+
+    def dim(self, level):
+        return True
+
+    def close(self):
+        pass
+
+
 class Session:
     """
     Everything that touches the camera or the light happens in step(), on ONE thread. The web page only puts button
@@ -381,8 +410,9 @@ class Session:
         self.coach, self.keys, self.lock = Coach(), queue.Queue(), threading.Lock()
         self.auto, self.auto_done, self.note = False, False, ""
         self.lit_at, self.pressed_at = None, clock()
-        self.zoom, self.zoomed, self.placed_at = True, False, None      # asked for / on now / circle in place since
+        self.zoom, self.zoomed, self.placed_at = False, False, None     # asked for / on now / circle in place since
         self.seen_at = None                        # a circle, anywhere in the picture, since
+        self.outside = getattr(lights, "outside", False)               # a lamp we cannot switch
         self.locked = False                        # exposure and colour measured for the photos
         self.ev, self.n, self.last_photo = 0.0, 0, None
         self.view, self.gain = None, 1.0           # the picture shown now (also for the small screen), its brightening
@@ -433,7 +463,9 @@ class Session:
 
     def _do(self, key):
         self.pressed_at = self.clock()
-        if key == "light":
+        if key == "light" and self.outside:
+            self.note = "Your own lamp lights the eye (--flashlight): the rig's LED stays off"
+        elif key == "light":
             self._dark() if self.lit_at is not None else self._aim()
         elif key == "reset":
             self.coach.reset()
@@ -446,10 +478,31 @@ class Session:
             self.photo()
         elif key == "tune":
             self.tune()
+        elif key == "find":
+            self.tune(wide=True)
+        elif key in ("nearer", "farther"):
+            self.nudge(STEP_D if key == "nearer" else -STEP_D)
+
+    def nudge(self, dioptres):
+        """One step of the camera's own focus, by hand."""
+        rng = self.cam.lens_range()
+        if rng is None:
+            self.note = "This camera cannot change its focus: move the lens or the camera instead"
+            return
+        self.lens = min(max(round(self.lens + dioptres, 3), max(rng[0], 1.0)), rng[1])      # 1 dioptre = 1 m: far enough
+        self.locked = False                             # the photo's settings belong to one focus position
+        self.cam.set({"AfMode": "manual", "LensPosition": self.lens}, settle=False)
+        self.coach.reset()                              # sharpness has a new best now
+        self.note = self._looks_at() + (" (as near as it goes)" if self.lens == rng[1] else "")
+
+    def _looks_at(self):
+        return f"Camera now looks at {100 / self.lens:.1f} cm (to start there next time: --camera-cm {100 / self.lens:.1f})"
 
     def photo(self):
         """Lock the settings (first time: measured under the photo's own light), then one full-size photo."""
         self._busy("Taking the photo")
+        if self.outside:                                # a lamp held by hand is never twice in the same place
+            self.locked = False
         try:
             self.cam.set({"FrameDurationLimits": capture.STILL_FRAME_LIMITS_US}, settle=False)
             s = capture.load_settings(self.settings) if self.locked else {}
@@ -482,31 +535,41 @@ class Session:
         finally:
             self._aim()
 
-    def tune(self):
-        """The camera's own focus searches 0.6 dioptres to each side and keeps the sharpest (the lens stays still)."""
+    def tune(self, wide=False):
+        """
+        The camera's own focus searches 0.6 dioptres to each side and keeps the sharpest (the lens stays still).
+        wide: first every half dioptre over FIND_D, for when nothing is sharp because the distances are off.
+        """
         rng = self.cam.lens_range()
         if self.lit_at is None or rng is None:
             self.note = "Fine-tune needs the light on and a camera that can focus"
             return
-        self._busy("Fine-tuning the camera's focus: about 5 seconds")
+        self._busy("Trying every camera focus: about 20 seconds. Hold everything still" if wide else
+                   "Fine-tuning the camera's focus: about 5 seconds")
         self._aim()                                     # a fresh light period: the search must not be cut half-way
         old, best = self.lens, []
-        try:
-            for k in range(-4, 5):
-                p = round(old + 0.15 * k, 3)
+
+        def search(places):
+            for p in places:
                 if not rng[0] <= p <= rng[1]:
                     continue
                 self.cam.set({"AfMode": "manual", "LensPosition": p})             # waits until it is in effect
                 m = measure(self.cam.preview_pair()[0])
                 if m["found"] and m["glare"] <= LIMITS["glare"]:
                     best.append((m["sharp"], p))
+        try:
+            if wide:
+                search(np.arange(FIND_D[0], FIND_D[1] + 0.01, 0.5).tolist())
+            centre = max(best)[1] if best else old
+            if best or not wide:
+                search([round(centre + 0.15 * k, 3) for k in range(-4, 5)])
         finally:
             self.lens = max(best)[1] if best else old
             self.locked = False                         # the photo's settings belong to one focus position
             self._aim()
         self.coach.reset()                              # sharpness has a new best now: sweep once more
-        self.note = f"Camera now looks at {100 / self.lens:.1f} cm. Sweep the lens through once more" if best else \
-            "Fine-tune found no clean circle: camera focus unchanged"
+        self.note = self._looks_at() + ("" if wide else ". Sweep the lens through once more") if best else \
+            "Found no clean circle (nothing lit, or a bright reflection in it): camera focus unchanged"
 
     def _show(self, view, state):
         """Hand the picture and the state to the page (JPEG) and to the small screen (self.view)."""
@@ -520,7 +583,7 @@ class Session:
         while not self.keys.empty():
             self._do(self.keys.get())
         now = self.clock()
-        if self.lit_at is not None and now - self.pressed_at > self.idle_s:
+        if self.lit_at is not None and not self.outside and now - self.pressed_at > self.idle_s:
             self._dark(f"Light switched off after {self.idle_s / 60:.0f} minutes without a button press")
         if self.lit_at is None:                         # light off (or refused): still show what the camera sees
             shown, self.gain = visible(self.cam.preview_pair()[1], self.gain)
@@ -566,6 +629,7 @@ class Session:
 
 
 W_H = LIVE[0] / LIVE[1]
+KEYS = ("photo", "auto", "tune", "find", "nearer", "farther", "reset", "light", "zoom")      # the page's buttons
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -592,8 +656,9 @@ button.main{background:#1f6fb2}button[aria-pressed=true]{background:#0f7a43}butt
 <defs><marker id=h viewBox="0 0 10 10" refX=6 refY=5 markerWidth=4 markerHeight=4 orient=auto><path d="M0 0 10 5 0 10z" fill=#ffb347 /></marker></defs></svg></div>
 <div id=row><b>Focus</b><div id=bar><div id=fill></div></div><span id=num></span></div>
 <div id=buttons><button class=main data-k=photo>Take photo</button><button id=auto data-k=auto aria-pressed=false>Take it for me</button>
-<button id=zoom data-k=zoom aria-pressed=true>Zoom</button>
-<button id=sound aria-pressed=false>Sound</button><button data-k=tune>Fine-tune camera</button><button data-k=reset>Start over</button>
+<button id=zoom data-k=zoom aria-pressed=false>Only the retina</button>
+<button id=sound aria-pressed=false>Sound</button><button data-k=find>Find focus</button><button data-k=nearer>Focus nearer</button><button data-k=farther>Focus farther</button>
+<button data-k=tune>Fine-tune camera</button><button data-k=reset>Start over</button>
 <button id=light data-k=light>Light on/off</button></div><div id=note></div><img id=shot hidden alt="Last photo"></main><script>
 const $=i=>document.getElementById(i);let S={},ac=null,lastNote='',seen=-1,beepAt=0;
 document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>fetch('do/'+b.dataset.k,{method:'POST',headers:{'X-Rig':'1'}}));
@@ -728,7 +793,7 @@ def serve(session, port, host=""):
         def do_POST(self):
             key = self.path[len("/do/"):] if self.path.startswith("/do/") else ""
             # The extra header keeps other websites open in the same browser from pressing these buttons.
-            if self.headers.get("X-Rig") != "1" or key not in ("photo", "auto", "tune", "reset", "light", "zoom"):
+            if self.headers.get("X-Rig") != "1" or key not in KEYS:
                 self._send(b"no", "text/plain", 403)
                 return
             session.press(key)
@@ -941,13 +1006,15 @@ def _checks():
         get = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
         ok = b"Live focus" in get(base).read() and "word" in json.load(get(base + "state"))
         ok = ok and Image.open(io.BytesIO(get(base + "frame.jpg").read())).size [0] >= 600
-        get(urllib.request.Request(base + "do/reset", method="POST", headers={"X-Rig": "1"}))
+        for k in KEYS:
+            get(urllib.request.Request(base + "do/" + k, method="POST", headers={"X-Rig": "1"}))
+            ok = ok and f"data-k={k}>" in PAGE.replace(" aria-pressed=false", "").replace(" aria-pressed=true", "")
         try:
             get(urllib.request.Request(base + "do/photo", method="POST"))
             ok = False
         except urllib.error.HTTPError as e:
             ok = ok and e.code == 403
-        res["the page, the picture and the buttons work; another website cannot press them"] = ok and ses.keys.qsize() == 1
+        res["the page, the picture and the buttons work; another website cannot press them"] = ok and ses.keys.qsize() == len(KEYS)
         server.shutdown()
         server.server_close()
         lights.close()
@@ -983,6 +1050,45 @@ def _checks():
         ses = Session(Dark(), lights, tmp, level=aim_level("0.25"))
         lit = lights.state == "white 25%"
         lights.close()
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        rig = PretendRig(best=100 / 8.3)                        # everything 8 inches apart: the image floats too near
+        ses = Session(rig, OutsideLight(), tmp)
+        ses.press("find")
+        ses.step()
+        found = abs(ses.lens - rig.best) < 0.12 and "8." in ses.note
+        ses.press("nearer"), ses.press("nearer"), ses.press("farther")
+        before = ses.lens
+        ses.step()
+        for _ in range(12):
+            ses.step()
+        whole = ses.view.size == (LIVE[0] // 2, LIVE[1] // 2) and not ses.zoomed
+        ses.press("zoom")
+        for _ in range(60):                                     # the circle must have been there for half a second
+            ses.step()
+            time.sleep(0.01)
+        res["the whole camera picture is shown; 'Only the retina' zooms in and blacks out the rest"] = whole and ses.zoomed
+        res["Find focus: the camera finds an image far from where it started; nearer / farther move it one step"] = (
+            found and abs(ses.lens - before - STEP_D) < 1e-6 and rig.lens == ses.lens)
+        rig.print_in, before = False, ses.lens
+        ses.press("find")
+        ses.step()
+        res["Find focus with nothing in view leaves the focus alone"] = ses.lens == before and "unchanged" in ses.note
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        t, rig = [0.0], PretendRig()
+        ses = Session(rig, OutsideLight(), tmp, name="F1", clock=lambda: t[0])
+        ses.press("light")
+        cues = []
+        for z in back + [0.0] * 10:
+            rig.z, t[0] = z, t[0] + 1 / 14
+            cues.append(ses.step()["cue"])
+        t[0] += 4000                                            # an hour later: there is no light of ours to switch off
+        later = ses.step()
+        ses.photo(), ses.photo()
+        res["--flashlight: focus and photos work with the rig's own light never switched on"] = (
+            cues[-1] == "good" and "off" not in cues and later["light"] and not os.path.exists(os.path.join(tmp, "light_log.csv"))
+            and all(os.path.exists(os.path.join(tmp, "retina", f"F1_0{i}.png")) for i in (1, 2)))
 
     def refused(text):
         try:
@@ -1024,6 +1130,8 @@ def main():
     p.add_argument("--aim-light", type=aim_level, default=capture.AIM_LIGHT, metavar="0..0.25",
                    help="brightness of the live light, model eye only: 0.25 if the print looks black through the lens "
                         "(no effect with --aim-pin: that board's aiming light is fixed)")
+    p.add_argument("--flashlight", action="store_true",
+                   help="the rig's LED stays off: you light the MODEL EYE with a lamp held right beside the camera lens")
     p.add_argument("--white-pin", type=int, default=capture.WHITE_PIN)
     p.add_argument("--aim-pin", type=int, default=None, help="13 with the light-safety board")
     p.add_argument("--fake", action="store_true", help="pretend camera, lens and light")
@@ -1041,7 +1149,8 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     cam = server = window = lcd = None
     try:
-        lights = capture.open_lights(args.fake, args.white_pin, None, args.aim_pin, os.path.join(args.out, "light_log.csv"))
+        lights = OutsideLight() if args.flashlight else capture.open_lights(
+            args.fake, args.white_pin, None, args.aim_pin, os.path.join(args.out, "light_log.csv"))
     except light_safety.LightRefused as e:
         sys.exit(f"LIGHT SAFETY: {e}")
     try:
@@ -1051,6 +1160,9 @@ def main():
         import socket
         print(f"Open  http://{'localhost' if args.fake else socket.gethostname() + '.local'}:{args.port}/  in a browser "
               "(same Wi-Fi). Model eye only. Ctrl-C stops.")
+        if args.flashlight:
+            print("The rig's own light stays OFF. Hold your lamp right beside the camera lens, at the MODEL EYE only: "
+                  "nothing limits a lamp's light, so never point it at a person's or animal's eye.")
         if args.show:
             lcd, said = open_lcd(args)
             print(said)
