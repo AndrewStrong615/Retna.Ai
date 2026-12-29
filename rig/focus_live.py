@@ -95,7 +95,7 @@ LIMITS = {"focus": 0.90,        # in focus from here on
           "hold_s": 0.5}        # everything right for this long -> IN FOCUS
 WORDS = {"off": ("Light is off", "Press Light on"),
          "search": ("No picture yet", "The lens goes about 7 cm (3 in) from the model eye, the camera 16 cm (6 1/4 in) behind the lens. White spots are reflections, not the retina"),
-         "room": ("Too much room light", "Dim the room, so that only the circle is bright"),
+         "room": ("Too much room light", "Dim the room or cover bright things beside the lens, so that only the print is bright"),
          "small": ("Circle too small", "Move the lens slowly toward or away from the model eye"),
          "centre": ("Centre the circle", "Move the lens so the circle goes the way the arrow points"),
          "shape": ("Circle is cut off", "Line up the model eye, the lens and the camera"),
@@ -170,9 +170,53 @@ def reflections(y, white=245, biggest=0.09, halo=0.025):
     return spots
 
 
-def measure(y):
+def find_disc(small, spots, where=None):
+    """
+    The lit, filled, roundish patch on the small copy: {"found", "room"[, "cx", "cy", "r" (in its pixels), "round", "cut"]}.
+    where: look only at these pixels (True) and take only a patch that lies wholly inside them.
+    """
+    h, w = small.shape
+    ok = ~spots if where is None else where & ~spots
+    if ok.sum() < 40 or small[ok].max() <= 20:
+        return {"found": False, "room": False}
+    bright = (small > max(20, otsu_threshold(small[ok][None]))) & ok
+    solid = erode(bright, 1)                                    # thin lens-rim arcs and small glints fall away
+    core = largest_component(solid)
+    if where is not None:                                       # what runs out of the window (a wall) is passed over
+        inner = erode(where, 2)
+        for _ in range(8):
+            if core is None or not (core & ~inner).any():
+                break
+            solid &= ~core
+            core = largest_component(solid)
+    if core is None:
+        return {"found": False, "room": False}
+    grown = ~erode(np.pad(~core, 2, constant_values=True), 1)[2:-2, 2:-2]
+    disc = fill_rows(grown & bright)                            # dark vessels inside still count as circle
+    ys, xs = np.nonzero(disc)
+    # A retina is a FILLED disc. The hand lens's rim and the edge of the model eye are rings with nothing inside.
+    if len(xs) < 40 or ((grown & bright) | (spots & disc)).sum() < 0.5 * len(xs):
+        return {"found": False, "room": False}
+    around = ~disc if where is None else where & ~disc
+    # A lit room: the "circle" fills most of the picture, or the dark part is not dark.
+    if len(xs) > 0.6 * (w * h if where is None else where.sum()) or \
+            np.median(small[around]) > 0.5 * np.median(small[disc]):
+        return {"found": False, "room": True}
+    r = math.sqrt(len(xs) / math.pi)
+    half = max(xs.max() - xs.min() + 1, ys.max() - ys.min() + 1) / 2
+    cut = bool(xs.min() == 0 or ys.min() == 0 or xs.max() == w - 1 or ys.max() == h - 1)
+    if r / half < 0.7:                  # not a disc, nor half of one: haze between reflections (first real pictures, 2026-12-29)
+        return {"found": False, "room": False}
+    if where is not None and (cut or (disc & ~erode(where, 1)).any()):
+        return {"found": False, "room": False}                  # runs out of the window: a wall, not a print
+    return {"found": True, "room": False, "cx": xs.mean() + 0.5, "cy": ys.mean() + 0.5, "r": r,
+            "round": min(1.0, r / half), "cut": cut}
+
+
+def measure(y, at=None):
     """
     Where the lit circle is and how good it looks. Distances are shares of the picture's height.
+    at: (dx, dy) of a click on the print; then only the patch round it counts.
     Returns {"found", "room", "dx", "dy" (from the picture's centre), "r", "round", "cut", "glare", "level", "sharp"}.
     """
     H, W = y.shape
@@ -183,32 +227,29 @@ def measure(y):
     if small.max() <= 20:
         return out
     spots = reflections(small)                                  # they would pass for a small, very sharp "retina"
-    if spots.mean() > 0.5 or small[~spots].max() <= 20:
-        return out
-    bright = (small > max(20, otsu_threshold(small[~spots][None]))) & ~spots
-    core = largest_component(erode(bright, 1))                  # thin lens-rim arcs and small glints fall away
-    if core is None:
-        return out
-    grown = ~erode(np.pad(~core, 2, constant_values=True), 1)[2:-2, 2:-2]
-    disc = fill_rows(grown & bright)                            # dark vessels inside still count as circle
-    ys, xs = np.nonzero(disc)
-    # A retina is a FILLED disc. The hand lens's rim and the edge of the model eye are rings with nothing inside.
-    if len(xs) < 40 or ((grown & bright) | (spots & disc)).sum() < 0.5 * len(xs):
-        return out
     h, w = small.shape
-    # A lit room: the "circle" fills most of the picture, or the dark part is not dark.
-    if len(xs) > 0.6 * w * h or np.median(small[~disc]) > 0.5 * np.median(small[disc]):
-        out["room"] = True
+    yy, xx = np.ogrid[:h, :w]
+    if at is not None:
+        px, py = w / 2 + at[0] * h, h / 2 + at[1] * h
+        far = np.hypot(xx + 0.5 - px, yy + 0.5 - py) / h
+        d = find_disc(small, spots, far < 0.28)
+        if not d["found"] or math.hypot(d["cx"] - px, d["cy"] - py) > d["r"]:       # the click decides, whatever is there
+            d = {"found": True, "room": False, "cx": px, "cy": py, "r": 0.1 * h, "round": 1.0, "cut": False}
+    else:
+        d = find_disc(small, spots) if spots.mean() <= 0.5 else {"found": False, "room": False}
+        if not d["found"] or d["cut"]:
+            # A wall or a lamp outside the hand lens can outshine the print (real picture, 2026-12-29). The lens is held
+            # in the middle, so look there alone, with a brightness cut of its own.
+            mid = find_disc(small, spots, np.hypot(xx + 0.5 - w / 2, yy + 0.5 - h / 2) / h < 0.4)
+            d = mid if mid["found"] else d
+            if d["found"] and d["cut"] and d["r"] > 0.3 * h and math.hypot(d["cx"] - w / 2, d["cy"] - h / 2) > 0.45 * h:
+                d = {"found": False, "room": True}              # a big bright thing at the side is not worth an arrow
+    if not d["found"]:
+        out["room"] = d["room"]
         return out
-    r = math.sqrt(len(xs) / math.pi)
-    cx, cy = xs.mean() + 0.5, ys.mean() + 0.5
-    half = max(xs.max() - xs.min() + 1, ys.max() - ys.min() + 1) / 2
-    cut = bool(xs.min() == 0 or ys.min() == 0 or xs.max() == w - 1 or ys.max() == h - 1)
-    if r / half < 0.7:                  # not a disc, nor half of one: haze between reflections (first real pictures, 2026-12-29)
-        return out
-    out.update(found=True, dx=float((cx - w / 2) / h), dy=float((cy - h / 2) / h), r=float(r / h),
-               round=float(min(1.0, r / half)),
-               cut=cut)
+    cx, cy, r = d["cx"], d["cy"], d["r"]
+    out.update(found=True, dx=float((cx - w / 2) / h), dy=float((cy - h / 2) / h), r=float(r / h), round=float(d["round"]),
+               cut=d["cut"])
     # Fine detail: the middle 70% of the circle at full size. Smoothed a little first: the aiming light is dim, and
     # sensor grain (one-pixel detail) would otherwise drown the vessels' edges (several pixels wide).
     X, Y, R = cx * k, cy * k, r * k
@@ -473,6 +514,7 @@ class Session:
         self.lit_at, self.pressed_at = None, clock()
         self.zoom, self.zoomed, self.placed_at = crop, False, None      # asked for / on now / circle in place since
         self.crop, self.find_due = crop, crop      # --crop: zoom wherever the print is, and Find focus once by itself
+        self.at = None                             # where the print was clicked on the page, (dx, dy)
         self.seen_at = None                        # a circle, anywhere in the picture, since
         self.outside = getattr(lights, "outside", False)               # a lamp we cannot switch
         self.locked = False                        # exposure and colour measured for the photos
@@ -530,7 +572,13 @@ class Session:
             self.note = "Your own lamp lights the eye (--flashlight): the rig's LED stays off"
         elif key == "light":
             self._dark() if self.lit_at is not None else self._aim()
+        elif isinstance(key, tuple):               # a click on the live picture: the print is here
+            if not self.zoomed:                    # (a zoomed picture's places are not the camera's)
+                self.at, self.find_due = key, False
+                self.coach.reset()
+                self.tune(wide=True)
         elif key == "reset":
+            self.at = None
             self.find_due = self.crop
             self.coach.reset()
             self.auto_done, self.note = False, "Started over"
@@ -618,7 +666,7 @@ class Session:
                 if not rng[0] <= p <= rng[1]:
                     continue
                 self.cam.set({"AfMode": "manual", "LensPosition": p})             # waits until it is in effect
-                m = measure(self.cam.preview_pair()[0])
+                m = measure(self.cam.preview_pair()[0], self.at)
                 if m["found"] and m["r"] >= FIND_R and m["round"] >= LIMITS["round"] and m["glare"] < 0.5:
                     best.append((m["sharp"], p))
         try:
@@ -659,7 +707,7 @@ class Session:
         if now - self.lit_at > RENEW_S:                 # below the watchdog's 60 s: a hung program still goes dark
             self.lit_at = now if self.lights.dim(self.level) else None
         y, rgb = self.cam.preview_pair()
-        m = measure(y)
+        m = measure(y, self.at)
         y, rgb = self.calm(y, rgb)                      # from here on only for showing
         self.n += 1
         self._expose(m)
@@ -724,6 +772,7 @@ button.main{background:#1f6fb2}button[aria-pressed=true]{background:#0f7a43}butt
 <circle id=mid cx=.8889 cy=.5 r=.03 fill=none stroke=#fff stroke-width=.004 opacity=.6 />
 <circle id=c fill=none stroke=#fff stroke-width=.006 /><line id=a stroke=#ffb347 stroke-width=.02 stroke-linecap=round marker-end="url(#h)" />
 <defs><marker id=h viewBox="0 0 10 10" refX=6 refY=5 markerWidth=4 markerHeight=4 orient=auto><path d="M0 0 10 5 0 10z" fill=#ffb347 /></marker></defs></svg></div>
+<div>Wrong thing circled? Click the print in the picture. Start over forgets the click.</div>
 <div id=row><b>Focus</b><div id=bar><div id=fill></div></div><span id=num></span></div>
 <div id=buttons><button class=main data-k=photo>Take photo</button><button id=auto data-k=auto aria-pressed=false>Take it for me</button>
 <button id=zoom data-k=zoom aria-pressed=false>Only the retina</button>
@@ -732,6 +781,7 @@ button.main{background:#1f6fb2}button[aria-pressed=true]{background:#0f7a43}butt
 <button id=light data-k=light>Light on/off</button></div><div id=note></div><img id=shot hidden alt="Last photo"></main><script>
 const $=i=>document.getElementById(i);let S={},ac=null,lastNote='',seen=-1,beepAt=0;
 document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>fetch('do/'+b.dataset.k,{method:'POST',headers:{'X-Rig':'1'}}));
+$('view').onclick=e=>{if(S.zoomed)return;const b=$('view').getBoundingClientRect();fetch('do/at/'+((e.clientX-b.left)/b.width).toFixed(4)+'/'+((e.clientY-b.top)/b.height).toFixed(4),{method:'POST',headers:{'X-Rig':'1'}})};
 $('sound').onclick=()=>{ac=ac?(ac.close(),null):new AudioContext();$('sound').setAttribute('aria-pressed',!!ac)};
 function beep(f,d){const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.value=.12;o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
 setInterval(()=>{if(!ac||!S.light||!S.focus||S.cue=='busy')return;const n=performance.now();
@@ -863,6 +913,15 @@ def serve(session, port, host=""):
         def do_POST(self):
             key = self.path[len("/do/"):] if self.path.startswith("/do/") else ""
             # The extra header keeps other websites open in the same browser from pressing these buttons.
+            if self.headers.get("X-Rig") == "1" and key.startswith("at/"):              # a click: at/<x>/<y>, 0..1
+                try:
+                    x, y = (float(v) for v in key[3:].split("/"))
+                except ValueError:
+                    x = y = -1.0
+                if 0 <= x <= 1 and 0 <= y <= 1:
+                    session.press(((x - 0.5) * W_H, y - 0.5))
+                    self._send(b"ok", "text/plain")
+                    return
             if self.headers.get("X-Rig") != "1" or key not in KEYS:
                 self._send(b"no", "text/plain", 403)
                 return
@@ -989,6 +1048,14 @@ def _checks():
     res["a still picture loses most of its grain, a moving one is not smeared"] = (
         seen[19][250:450, 150:350].std() < 0.4 * seen[0][250:450, 150:350].std()
         and abs(seen[20][250:450, 110:190].mean() - 20) < 3)
+    wall = np.full((720, 1280), 4, np.uint8)                    # a plain bright wall at one side, a print in the lens
+    wall[:, 880:] = 200
+    wall[np.hypot(xx - 700, yy - 410) < 75] = 170
+    m, c = measure(wall), measure(wall, (0.0, -0.3))
+    res["a bright wall beside the lens is not taken for the print, and a click decides"] = (
+        m["found"] and abs(m["dx"] - 60 / 720) < 0.02 and abs(m["dy"] - 50 / 720) < 0.02
+        and c["found"] and c["dx"] == 0 and abs(c["dy"] + 0.3) < 1e-6
+        and abs(measure(wall, (0.1, 0.05))["dx"] - 60 / 720) < 0.02)
     m = at(x=0.2)
     res["the circle is found where it is, whatever the focus"] = (
         abs(m["dx"] - 0.2) < 0.02 and abs(m["dy"]) < 0.02 and abs(m["r"] - 0.47 * 360 / 720) < 0.02
