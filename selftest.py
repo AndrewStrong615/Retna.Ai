@@ -865,6 +865,9 @@ def test_rig():
     import device_test
     for name, ok in device_test._checks().items():
         check(f"rig/device_test.py: {name}", ok)
+    import focus_live
+    for name, ok in focus_live._checks().items():
+        check(f"rig/focus_live.py: {name}", ok)
     import results_web
     for name, ok in results_web.checks().items():
         check(f"rig/results_web.py: {name}", ok)

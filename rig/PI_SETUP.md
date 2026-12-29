@@ -11,6 +11,7 @@ What runs where:
 |---|---|---|
 | **Do the real parts work?** Camera, screen, flash | `rig/device_test.py` | Pi |
 | Camera and light: focus, lock exposure and white balance, take photos | `rig/capture.py` | Pi (laptop: `--fake`) |
+| **Move the lens by hand and be told, live, when it is in focus** | `rig/focus_live.py` | Pi (laptop: `--fake`) |
 | Find the aerial-image circle once | `rig/crop.py calibrate` | Pi or laptop |
 | Crop, preprocess, model, quality gate, answer | `rig/pi_screen.py` | Pi (laptop works too) |
 | Pack the model for the Pi (needs PyTorch) | `rig/pi_bundle.py build` | laptop or cloud, once per model |
@@ -92,6 +93,29 @@ NOT SURE, with the wire or setting to check. Report and photos: `~/aetheris_test
 The flash waits until you press Enter: point it at a wall or a print, **never at an eye**. With the light-safety board
 add `--aim-pin 13`: the board's timers are then tested first. The `check` commands of the other programs use pretend
 parts and say nothing about your wiring.
+
+## 2c. Put the lens in focus by hand, live (`rig/focus_live.py`)
+
+```bash
+cd ~/Retna.Ai && git pull && source ~/rig-venv/bin/activate
+python rig/focus_live.py --name F1             # F1 = the print in the model eye; then open http://retina-pi.local:8090/
+```
+
+Open the page on a laptop or phone on the same Wi-Fi, switch **Sound** on, dim the room, and move the lens slowly. Go
+through the sharpest point once and out the other side (only then can it know which point was the best), then come back
+until it says **IN FOCUS: hold still** and the beeps run together. **Take it for me** shoots by itself at that moment.
+The live view zooms in on the retina once it is near the middle (**Zoom** shows everything again), and each photo also gets
+a retina-only copy in `frames/live/retina/`: full resolution, upright, black around it. A black paper tube between lens and
+camera and a dark room keep other things out of the picture. **Fine-tune camera**: hold the lens still and the camera corrects the last bit. Photos, `rig_settings.json` and the light
+log land in `frames/live/`.
+
+| Start from (calculated, not measured) | Model eye to lens | Lens to camera | Print width |
+|---|---|---|---|
+| 20 D lens | about 73 mm | about 160 mm | 18-19 mm (`print_sheets.py --diameter 18`) |
+| 30 D lens | about 45 mm | about 145 mm | 21 mm |
+
+The camera's own focus is held at 11 cm while you move the lens (`--camera-cm`), so the picture can only get sharp at one
+lens position. **Model eye only, never a person's eye.** The limits are guesses until real photos exist (`LIMITS`).
 
 ## 3. At the rig (every new build: camera, lens, LED or focus moved)
 
