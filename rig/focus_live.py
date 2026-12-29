@@ -473,8 +473,8 @@ def aim_level(text):
 
 
 STEP_D = 0.25             # one press of Focus nearer / farther, in dioptres (about 3 mm at 11 cm)
-FIND_D = (7.5, 15.0)      # where Find focus looks: 13 cm (nearer than the hand lens itself, whose surface is not what we
-                          # want sharp) to 6.7 cm (nearer than Camera Module 3 is specified for; its own limit applies)
+FIND_D = (1.0, 15.0)      # where Find focus looks: 1 m to 7 cm. Also far beyond the hand lens: with a print nearer to it
+                          # than its focal length (5 cm for 20 D) the lens is a magnifier and the image lies far behind it
 
 
 class OutsideLight:
@@ -656,7 +656,7 @@ class Session:
         if self.lit_at is None or rng is None:
             self.note = "Fine-tune needs the light on and a camera that can focus"
             return
-        self._busy("Trying every camera focus: about 20 seconds. Hold everything still" if wide else
+        self._busy("Trying every camera focus: about 30 seconds. Hold everything still" if wide else
                    "Fine-tuning the camera's focus: about 5 seconds")
         self._aim()                                     # a fresh light period: the search must not be cut half-way
         old, best = self.lens, []
@@ -1246,6 +1246,13 @@ def _checks():
         ses.press("find")
         ses.step()
         res["Find focus with nothing in view leaves the focus alone"] = ses.lens == before and "unchanged" in ses.note
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        rig = PretendRig(best=100 / 40.0)                       # the hand lens used as a magnifier: the image is far away
+        ses = Session(rig, OutsideLight(), tmp)
+        ses.press("find")
+        ses.step()
+        res["Find focus also finds an image far behind the hand lens"] = abs(ses.lens - rig.best) < 0.15
 
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
         t, rig = [0.0], PretendRig(best=100 / 9.0)              # --crop: a small print, off-centre, reflections round it

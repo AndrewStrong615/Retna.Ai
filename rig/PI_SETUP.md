@@ -121,8 +121,8 @@ up). Much closer, the image floats nearer than the camera can focus and stays bl
 Right distances, checked in the whole picture: a 5 cm wide 20 D lens at 16 cm covers about a quarter of the picture's width.
 Much wider = the camera is too near the lens. White spots are the LED mirrored in the glass; the helper ignores them.
 
-You see the eye but it is blurred: hold the lens still and press **Find focus** (the camera tries every distance from 13 cm to
-as near as it goes, ~20 seconds, and keeps the sharpest), then **Focus nearer** / **Focus farther** one step at a time.
+You see the eye but it is blurred: hold the lens still and press **Find focus** (the camera tries every distance from 1 m to
+as near as it goes, ~30 seconds, and keeps the sharpest), then **Focus nearer** / **Focus farther** one step at a time.
 
 Open the page on a laptop or phone on the same Wi-Fi, switch **Sound** on, dim the room, and move the lens slowly. Go
 through the sharpest point once and out the other side (only then can it know which point was the best), then come back
