@@ -5,21 +5,43 @@
 
 ```
 pip install build123d
-python hardware/handheld_case.py          # writes hardware/out/ (about 7 minutes)
+python hardware/handheld_case.py          # writes hardware/out/ (about 15 minutes)
 ```
+
+## The optics first (2026-12-29)
+
+`python hardware/optics.py` traces light rays from the camera and the LED through the hand lens and the model eye's pupil
+to the print. `handheld_case.py` takes its distances from it. Calculated, with assumed lens shapes; no real photo has confirmed them.
+
+| Lens | Eye to lens | Lens to camera | Print seen | Picture across | Eye may be off by |
+|---|---|---|---|---|---|
+| 20 D, 38 mm ring, if f = 50 mm | 73 mm | 160 mm | 9 mm (26 deg) | ~710 px | 0.8 mm |
+| the same lens, if f = 25 mm | 31 mm | 135 mm | 22 mm (58 deg) | ~850 px | 1.8 mm |
+| 20 D, full size (48 mm glass) | 73 mm | 160 mm | 13 mm (37 deg) | ~1020 px | 0.8 mm |
+| 28 D (39 mm glass) | 48 mm | 142 mm | 17 mm (45 deg) | ~930 px | 1.2 mm |
+| 30 D (42 mm glass) | 44 mm | 135 mm | 19 mm (52 deg) | ~1050 px | 1.2 mm |
+
+What it changed:
+- **The LED moved from 14 mm to 8 mm from the camera** (centre to centre), and the optical axis now runs between the two.
+  The old spot sent none of the LED's light through a 5.5 mm pupil.
+- **Swappable lens fronts.** The view depends mostly on the lens, and andrew's lens is not settled (20 D or 40 D). The two body
+  halves are the same for every lens; only the small snout changes. `FRONTS` in the script holds one row per lens.
+- **The eyecup slides** (+-6 mm on the 20 D front) and locks with one M3 screw, because a lens is rarely exactly its label.
+- **Crossed polarizers stay.** One lens reflection of the LED is ~30-50 times as bright as the print; with them, less than 1 time.
+- The snout and everything around the light are black, and the tube has shallow light-trap grooves.
 
 Version 2 is one sculpted body. A loft runs a smooth surface through a row of cross-sections (`BODY_SLICES`):
 small circles at the eyecup, a swell around the lens, a slim waist, then rounded squares ("squircles") that grow
 into the head. Edit a row and the whole body reshapes without a crease. On top of that:
 - an angled back face (the "visor", tilted up towards your eye) covered by one sheet of smoked black acrylic: the
   screen shows through it, and when it is off the back is a single black glass face;
-- a halo ring set into the barrel (translucent plastic), lit from below by a hidden LED strip;
+- a halo ring around the barrel (translucent plastic), lit from below by a hidden LED strip;
 - a thin metal-look accent ring where the eyecup meets the body;
 - hexagon vents that fade from big to small on both sides of the head;
 - a lens hatch held by 4 small magnets, so there are no screws on the outside of the lens area;
 - every clamshell screw on the left side, each head covered by a flush plug, so no screw shows anywhere;
 - a small designed groove along the seam where the halves meet;
-- "AETHERIS" inlaid in black on the right side of the head, and "30 D" engraved on the lens hatch;
+- "AETHERIS" inlaid in black on the right side of the head, and the lens's name engraved on its hatch;
 - a trigger panel set into the grip's front, following its curve, 3.5 mm proud; you press it in (see below).
 
 It is hollowed out and cut down the middle into a left and a right half, like most plastic gadgets.
@@ -30,9 +52,13 @@ Output (`hardware/out/`, not committed):
 - `step/<part>.step`: the same parts as STEP (exact shapes, best for Onshape)
 - `handheld_case_assembly.step`: everything in place, plus simple stand-ins for the bought parts, named `ref_...`
 - `visor_glass_2mm.dxf`: the black glass back's outline (with the focus button's hole) for a laser cutter
-- `summary.txt`: overall size and print size of each part
+- `summary.txt`: overall size, print size of each part, and the fit check (does any bought part, any printed part or the
+  light itself run into anything?)
 
 ## Changing sizes with the case sizer
+
+**Older than the 2026-12-29 redesign:** the page still draws the one-piece 30 D case, with the LED 14 mm away and no lens fronts.
+Use it for the head, grip and power bank; its lens sizes only reach the `30d` front, and leave the camera distance alone.
 
 `case_sizer.html` (open it in a browser; it loads three.js from a CDN) is a live 3D model of this case built from
 the same numbers: sliders for the head (width, height, squareness, length, glass tilt), barrel, camera distance,
@@ -55,12 +81,14 @@ refused. "Copy Python" gives the same sizes as lines to paste over the PARAMETER
 ## Before printing: measure these
 
 They are marked `MEASURE` in the script. Change the number and run it again.
-1. `LENS_RING_DIA`, `LENS_RING_THICK`: the 30 D lens ring (most important).
-2. `PB_L`, `PB_W`, `PB_T`: your power bank. The default is a slim 5,000 mAh "stick" (about 107 x 33 x 33 mm,
+1. `FRONTS`: each lens's focal length, clear glass width, ring diameter and thickness (most important: they set every distance).
+   Also the model eye's hole (`EYE_PUPIL` in `optics.py`, assumed 5.5 mm).
+2. `BOARD_PLUGS`: how tall our circuit board's plugs are with their wires. `CAM_BODY`: the camera's square lens housing.
+3. `PB_L`, `PB_W`, `PB_T`: your power bank. The default is a slim 5,000 mAh "stick" (about 107 x 33 x 33 mm,
    Anker PowerCore 5000 size), which keeps the grip round and thin. A 10,000 mAh brick needs wider `GRIP_SLICES`.
-3. `SCR_ACTIVE_DY`: whether the LCD's picture sits off-centre on its board.
-4. `CAM_LENS_FROM_TOP`: Camera Module 3 lens centre below the board's top edge.
-5. `SWITCH_X`, `SWITCH_Z`, `SWITCH_HOLES`: the trigger's microswitch (default: a KW11-size lever switch, about
+4. `SCR_ACTIVE_DY`: whether the LCD's picture sits off-centre on its board.
+5. `CAM_LENS_FROM_TOP`: Camera Module 3 lens centre below the board's top edge.
+6. `SWITCH_X`, `SWITCH_Z`, `SWITCH_HOLES`: the trigger's microswitch (default: a KW11-size lever switch, about
    20 x 10 x 6.4 mm, two M2 holes 9.5 mm apart).
 
 ## Parts
@@ -69,19 +97,20 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 |---|---|---|
 | shell_left | cut face down, no supports outside | all screw heads sink into this half |
 | shell_right | cut face down | screws bite into this half; outside stays clean |
-| lens_hatch | arch standing on its flat face, black | held by 4 magnets (5 x 2 mm discs) |
-| eyecup | rim down; black TPU 95A | pushes onto the nose; its rim sets the 45 mm eye distance |
-| polarizer_ring | back face down, black | camera polarizer: 15 mm film disc glued in its front seat; turns +-25 degrees, clamped by one M2 x 4 screw |
-| led_polarizer_cap | front face down, black | LED polarizer: 7 mm film disc glued in its front seat; pushes onto the LED, a pin keys it |
+| front_*_snout | standing on its back face, nose up, black | holds the lens; slides 10.5 mm over the body's nose, two M3 x 6 screws from below |
+| front_*_hatch | arch standing on its flat face, black | held by 4 magnets (5 x 2 mm discs) |
+| front_*_eyecup | rim down; black PETG (its lock screw needs a firm plastic) | slides on the snout; its rim sets the eye distance; one M3 x 8 screw locks it |
+| front_*_accent_ring | wide end down, silver or gunmetal "silk" PLA | slides over the snout's nose against the shoulder, a dot of glue |
+| optics_holder | back face down, black | camera pocket, LED bore and the camera's polarizing film; two M2 x 6 screws |
+| polarizer_dial | film side up, black | the LED's film, 7 mm disc; turns in the holder |
 | visor | NOT printed: laser-cut from 2 mm smoked black acrylic (`visor_glass_2mm.dxf`) | glued into the recess on the angled back; a 1.2-2 mm black print is the stand-in until it is cut |
-| halo | flat ring, translucent (natural/clear) PETG | trapped in its groove when the halves close; the LED strip shines through it |
-| accent_ring | wide end down, silver or gunmetal "silk" PLA | 1.2 mm band behind the eyecup, trapped in its recess when the halves close |
+| halo | flat ring, translucent (natural/clear) PETG | slides over the body's nose, held by the lens front; the LED strip shines through it |
 | screw_plugs | caps down, stems up (8 small pieces in a row), white | one per screw head; the cap is the body's own surface, the stem rests on the screw head so it stops flush |
 | trigger | on its flat side, black | tips on a 3 mm pin trapped between the halves |
 | grip_pad_left, grip_pad_right | outside face up, black TPU (or PLA/PETG); light supports under the curved edges | 1.6 mm panels set flush into each side of the grip; two pegs locate them, a few drops of glue hold them |
 
-Colours: white for the two halves (and the eyecup/halo as listed), black for the hatch, grip pads, trigger, visor
-and both polarizer holders. Each colour is a separate part, so any single-colour printer does it with two spools.
+Colours: white for the two halves and the screw plugs, black for everything near the light, the grip pads, the trigger and the visor.
+Each colour is a separate part, so any single-colour printer does it with two spools.
 
 Finish (Andrew's pick, 2026-12-07): the look of a Tesla charging connector handle, a white satin plastic with a soft
 sheen, not gloss and not chalky matte. Tesla does not publish the resin; injection-moulded charge handles are
@@ -90,13 +119,13 @@ print the white parts in PETG or ASA (ASA takes sanding and sun best; PLA works 
 layers on the curved outside, then sand 220 -> 400 -> 600 grit, one coat of filler primer, sand 600 again, and spray a
 satin white (two light coats). The black parts look best left as printed in a matte black filament.
 
-The halves are about 240 x 241 mm, so they need a ~256 mm bed (Bambu A1/P1/X1). The whole case is about
-245 x 72 x 241 mm (was 253 x 78 x 243 before the 2026-12-07 slim-down). The head is now as small as the upright
-Pi 4 allows (about 1 mm of air at the board's corners inside the 3 mm wall) and the barrel as small as the 30 D lens
-slot and the hatch magnets allow; the grip is set by the power bank. A much smaller case needs a smaller computer:
-a Pi Zero 2 W (65 x 30 mm) instead of the Pi 4 would let the head shrink by roughly a third. Clamshell screws: 8 x M3
-(M3 x 12-20). Trigger pin: a 3 mm steel dowel (or rod) about 27 mm long. Magnets: 8 x 5 x 2 mm neodymium (4 in the hatch, 4 in the body; check they attract before the glue
-sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the standoffs.
+Size: with the 20 D front the whole device is about 303 long x 72 wide x 241 mm tall. Each body half needs about 196 x 241 mm
+of print bed (a 256 mm printer; a 220 mm bed is too small), the other parts fit on any printer. The script prints every
+size and writes them to `summary.txt`, with the fit check: do any parts, bought parts or light beams run into each other?
+
+Clamshell screws: 8 x M3 (M3 x 12-20). Lens front: 2 x M3 x 6. Eyecup: 1 x M3 x 8. Trigger pin: a 3 mm steel dowel (or rod)
+about 27 mm long. Magnets: 4 in each hatch and 4 in its snout, 5 x 2 mm neodymium (check they attract before the glue sets).
+Optics holder: 2 x M2 x 6. Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the standoffs.
 
 ## Premium details
 
@@ -114,7 +143,7 @@ sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the stand
   the back matte black, so the screen board's edges never show. Glue it in with a few dots of clear silicone or
   double-sided acrylic tape, not superglue (fumes fog acrylic).
 - **Lit halo.** A 5 mm wide addressable LED strip (WS2812B-2020 or SK6812-mini, 144-160 LEDs/m, about 25 LEDs,
-  ~165 mm) lies in a channel under the halo's groove, LEDs facing out. Three thin wires (5 V, ground, data; 28-30
+  ~165 mm) is wrapped round the body's nose under the halo, LEDs facing out. Three thin wires (5 V, ground, data; 28-30
   AWG) run back to the head in a 3 mm channel on the seam under the light tube. Wiring and software:
   `rig/PI_SETUP.md` section 9. Data goes from GPIO20 (physical pin 38, SPI1's data pin) through a 74AHCT125 level
   shifter and a 330 ohm resistor; NOT GPIO12, which is the white LED's pin (section 1), and not GPIO13, the
@@ -124,34 +153,32 @@ sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the stand
   glow. (The old GPIO27 clash is gone: the white LED moved to GPIO12 on 2026-12-07, so GPIO27 is the LCD's reset.)
 - **Accent ring.** A 4 mm band where the black eyecup meets the white body, like the chrome ring on a camera lens.
   Print it in silver or gunmetal "silk" PLA, or paint it with a metallic spray, or wrap a printed ring in aluminium
-  tape. It is trapped in its recess when the halves close (no glue).
+  tape. It slides on from the front, before the eyecup.
 - **Logo and markings.** "AETHERIS" (bold, ~47 mm long, 1 mm deep) on the right side of the head, above the vents,
   filled by the black `logo_inlay` letters (print them face down in black, press each into its slot with a dot of
-  glue; sand flush if one stands proud), and "30 D" (0.5 mm) on the
+  glue; sand flush if one stands proud), and the lens's name (0.5 mm) on the
   lens hatch, reading the right way for the person holding it. No inlay printed? Rub black paint into the logo instead; on the
   black hatch, rub white or silver paint into the letters and wipe the top clean. Change
   `LOGO_TEXT`, `FONT` (any installed font, bold) and `LOGO_AT` in the script.
-- **Soft touch.** Print the eyecup and both grip pads in black TPU (95A; slow, ~20-30 mm/s, direct-drive extruder
-  best). The eyecup then feels like a real camera's rubber eyecup, and the grip pads like a power tool's rubber
+- **Soft touch.** Print both grip pads in black TPU (95A; slow, ~20-30 mm/s, direct-drive extruder
+  best). The grip pads then feel like a power tool's rubber
   grip. Matte black PLA or PETG works if TPU will not print; the shape is the same.
 
-Assembly order: camera + LED on the camera wall, Pi 4 on its standoffs, screen into the back pocket (a dab of hot
-glue), focus button, microswitch onto its pad in the right half (2 x M2), trigger with its pin into the right half's pin hole, power bank into
-the grip, LED strip into its channel (wires along the seam channel to the Pi), halo ring into its groove, accent ring
-into its recess, close the left half and screw it shut. Then the screw plugs, the grip pads (pegs into their holes, a
-few drops of glue), the black glass back, felt into the lens slot, lens in, hatch on, eyecup on.
+Assembly order: LED into the optics holder (file its flange flat on the camera's side if it touches), film into the holder,
+dial in, holder onto the front of the camera wall; camera on the back of the wall, Pi 4 on its standoffs, circuit board on the Pi,
+screen into the back pocket (a dab of hot glue), focus button, microswitch onto its pad in the right half (2 x M2), trigger with
+its pin into the right half's pin hole, power bank into the grip, LED strip round the nose (wires along the seam channel to the
+Pi). Set the polarizers, close the left half and screw it shut. Slide the halo ring onto the nose, then the lens front, two
+screws from below. Then the screw plugs, the grip pads (pegs into their holes, a few drops of glue), the black glass back, felt
+into the lens slot, lens in, hatch on, accent ring and eyecup on.
 
-## The polarizers (set once, inside)
+## The polarizers (set once)
 
-There is no filter card any more: both polarizers live on the front of the camera wall, like the fixed optics of a
-real retinal camera. Before cutting the film, draw a line on the sheet along its polarizing direction (look at a
-phone screen through it and turn it: the screen goes dark when the line is across the screen's own direction).
-Cut a 7 mm disc for the LED cap and a 15 mm disc for the camera ring. Glue the 7 mm disc into the cap with its line
-on the notch, push the cap onto the LED (pin into its hole). Glue the 15 mm disc into the ring, set the ring on the
-wall and put the M2 x 4 screw through its slot, loosely. With the right half open and the camera showing a live
-picture of the model eye, turn the ring until the bright glare spots are darkest, then tighten the screw. The ticks
-on the ear are 5 degrees apart: note the one at the screw, so the setting can be found again.
-
+Before cutting the film, draw a line on the sheet along its polarizing direction (look at a phone screen through it and turn it:
+the screen goes dark when the line is across the screen's own direction). Glue an 8 mm wide piece over the camera's hole in the
+optics holder and a 7 mm disc into the dial. With the camera showing a live picture of the model eye, turn the dial with tweezers
+in its two notches until the bright glare spots are darkest, then fix it with a dot of glue. With the lens front off you can
+reach the dial through the open front of the body, so this can be redone without opening the case.
 
 ## The trigger
 
@@ -173,6 +200,6 @@ too late, move `SWITCH_X` or `TRIGGER_TAB`.
 The loop handle of the first v2 is gone (it is in git history). Without it the camera probably no longer stands up by
 itself on its foot; lay it on its side.
 
-The borrowed 30 D lens is never glued or taped: the felt goes on the plastic, and the hatch only presses on the ring.
-Print the outside white if you like, but paint the inside of the light tube matte black (or line it with black
-flocking paper), so stray light does not bounce around.
+A borrowed lens is never glued or taped: the felt goes on the plastic, and the hatch only presses on the ring.
+The body halves are white, so paint the inside of the light tube matte black (or line it with black flocking paper):
+stray light bouncing off white plastic washes the picture out.

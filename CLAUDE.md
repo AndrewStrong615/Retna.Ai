@@ -442,24 +442,23 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   8-view average inside. Checks PyTorch vs both files on `--n-check` real photos (max difference, same refer/clear
   answer, CPU time per photo) and exits 1 above `--tol` 0.001; export.json holds the input spec, cutoff, cutpoints
   and checkpoint hash. `check` (also in selftest).
-- `hardware/handheld_case.py` (rig arm, handheld v2, model eye only): parametric pistol-style case written in build123d
-  (`pip install build123d`, not in requirements.txt). One sculpted body: a loft through `BODY_SLICES` (superellipse
-  cross-sections: round barrel swelling at the lens, slim waist, squircle head), cut by an angled back "visor" covered by
-  2 mm smoked black acrylic (laser-cut, `visor_glass_2mm.dxf`; LCD right behind it, no window); a halo ring in a groove,
-  lit by a 5 mm addressable LED strip in a channel under it (wires in a 3 mm channel on the seam to the head); fading hexagon vents; two-tone (white halves; black lens hatch, trigger and
-  grip pads set flush into the grip's sides, added 2026-12-07); a
-  magnetic lens hatch (felt-lined slot, never glue the lens); eyecup; crossed polarizers hidden on the camera wall
-  (keyed LED cap + camera ring turned until glare is darkest, clamped by one M2 screw; replaced the filter card 2026-12-07). Hollowed and cut at y = 0
-  into left/right halves (all M3 screw heads on the left, each under a flush white plug; 1 mm V-groove along the seam: each half's outside edge chamfered 0.5 mm).
-  Also (2026-12-07, "premium" pass): metal-look accent ring behind the eyecup, "AETHERIS" (the product name) inlaid in black on the head's right side (logo_inlay),
-  "30 D" on the hatch; eyecup and grip pads meant for black TPU. Head: Camera Module 3 on the camera wall, Pi 4 upright behind
-  it, 2-inch LCD + focus button on the visor; grip: slim power bank + a sculpted black trigger (since 2026-12-08: curved finger rest
-  with grip grooves sweeping into a 13.5 mm lip, `TRIGGER_PROFILE`; pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
-  stop; the loop handle was removed 2026-12-07 at Andrew's request). Every size is a named variable (MEASURE
-  ones first); `--params my_case.json` replaces any of them and `derive()` recomputes the derived sizes (2026-12-08). `hardware/case_sizer.html`:
-  a three.js page with sliders over the same numbers, the bought parts inside, 17 fit checks (about 1 mm) and Copy JSON/Python for `--params`. `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
-  `hardware/out/` (~7 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~240 x 241 mm
-  (~256 mm bed); whole case ~245 x 72 x 241 mm since the 2026-12-07 slim-down (head hugs the upright Pi 4). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
+- `hardware/optics.py` (rig arm, 2026-12-29; model eye only): where the hand lens, camera and LED go. Thin-lens `place()` + a
+  hand-written ray tracer (numpy: conic lens surfaces, Snell, mirrors) from camera and LED through the hand lens and the pupil to
+  the print: field, pixels, blur, light through the pupil, reflections, tolerance to a shifted eye. handheld_case.py takes its
+  distances from it. Lens shapes are assumed. Found: with the camera centred, an LED 14 mm away (the case until then) sends no light
+  through a 5.5 mm pupil; 8 mm does. `--f 48 --clear 32` = another lens. `check` (also in selftest). NOT confirmed by a real photo.
+- `hardware/handheld_case.py` (rig arm, handheld v2, model eye only): parametric pistol-style case in build123d
+  (`pip install build123d`, not in requirements.txt). Since 2026-12-29 the two body halves (camera, Pi 4, circuit board, 2-inch LCD, grip
+  with power bank and trigger, black glass back) are the same for every lens, and only a small black lens front changes
+  (`FRONTS`: `20d` = andrew's 38 mm lens at f 50 mm, `25mm` = the same lens if f is 25 mm, `30d`): snout with a magnetic
+  lens hatch (felt-lined, never glue the lens), sliding eyecup, accent ring; it slides over the body's nose, holds the halo ring
+  (a closed ring could not go into the old groove) and two M3 screws hold it. Camera and LED 8 mm apart on both sides of the axis in one
+  black `optics_holder` with the crossed polarizers (the LED's film in a dial you turn). Head 8 mm longer for our circuit board.
+  Screw plugs fixed (7 of 8 had lost their caps). `check_fit` compares every part, bought part and light beam and writes any
+  clash into summary.txt. Every size is a named variable (MEASURE ones first); `--params my_case.json` replaces them, `derive()`
+  recomputes. Writes STL + STEP per part and an assembly to `hardware/out/` (~15 min). Loft seams must not lie on y = 0.
+  Halves ~196 x 241 mm (~256 mm bed); whole case with the 20 D front ~303 x 72 x 241 mm. NOT printed yet.
+  `hardware/case_sizer.html`: three.js page with sliders; still draws the older one-piece 30 D case.
 - The EHR (`ehr/`) moved with its history to https://github.com/AndrewStrong615/Aetheris-EHR on 2026-12-28; neither repo uses code of the
   other. `demo_moved/` (published by `.github/workflows/pages.yml`) only forwards the EHR demo's old address to the new one.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
