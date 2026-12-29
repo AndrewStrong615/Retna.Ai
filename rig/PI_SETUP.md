@@ -106,6 +106,10 @@ over SSH; the Pi's desktop must be running). Once a retina is found, everything 
 it shows all the camera sees, in focus or not, brightened when dark.
 Small screen upside down: `--lcd-rotate 270`; dark: `python rig/device_test.py screen`.
 
+Print pitch black through the lens: `--aim-light 0.25` makes the live light five times brighter (the most it allows; model
+eye only; no effect with `--aim-pin 13`). If **Take photo**, which uses the full light, is black too, the light is not
+getting through the pupil and back: put the LED right beside the camera lens, both in line with the pupil.
+
 Open the page on a laptop or phone on the same Wi-Fi, switch **Sound** on, dim the room, and move the lens slowly. Go
 through the sharpest point once and out the other side (only then can it know which point was the best), then come back
 until it says **IN FOCUS: hold still** and the beeps run together. **Take it for me** shoots by itself at that moment.

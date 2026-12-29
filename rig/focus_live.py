@@ -37,7 +37,7 @@ stay on the lens), Fine-tune camera (hold the lens still: the camera's own focus
 over (new print), Light on/off. The first photo also measures and locks exposure and colour, and writes rig_settings.json
 for rig/capture.py and rig/crop.py.
 
-Light: the white LED at 5% while aiming, full only for a photo, always through rig/light_safety.py. Aiming light is
+Light: the white LED at 5% while aiming (--aim-light, at most 25%), full only for a photo, always through rig/light_safety.py. Aiming light is
 logged as bench calibration on the model eye (as `capture.py focus`): not counted against a print's budget, renewed in
 periods under the watchdog's 60 s, and switched off after --idle-min (5) minutes without a button press. Photos DO count
 against the budget of the print named with --name (~7 in 24 h).
@@ -355,6 +355,17 @@ class Coach:
 # ---------------------------------------------------------------------------------------------------------
 # The session: camera + light + coach + the buttons
 # ---------------------------------------------------------------------------------------------------------
+
+MAX_AIM_LEVEL = 0.25      # the brightest live light --aim-light allows (it was the project's default until 2026-12-08)
+
+
+def aim_level(text):
+    """--aim-light's value: above 0 and at most MAX_AIM_LEVEL. Refused, not trimmed, so nobody is misled."""
+    value = float(text)
+    if not 0 < value <= MAX_AIM_LEVEL:         # also refuses "nan"
+        raise argparse.ArgumentTypeError(f"must be above 0 and at most {MAX_AIM_LEVEL}")
+    return value
+
 
 class Session:
     """
@@ -967,6 +978,20 @@ def _checks():
             and lcd.shape == (240, 320, 3) and lcd[:180].max() > 150)
         lights.close()
 
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        lights = capture.open_lights(True, capture.WHITE_PIN, None, None, os.path.join(tmp, "l.csv"))
+        ses = Session(Dark(), lights, tmp, level=aim_level("0.25"))
+        lit = lights.state == "white 25%"
+        lights.close()
+
+    def refused(text):
+        try:
+            aim_level(text)
+        except argparse.ArgumentTypeError:
+            return True
+    res["--aim-light: the live light at 25%; more than that, 0 or nonsense is refused"] = (
+        lit and all(refused(x) for x in ("0.26", "1", "0", "-1", "nan")))
+
     with tempfile.TemporaryDirectory() as tmp:                  # --show finds the desktop's screen, also over SSH
         run, x11 = os.path.join(tmp, "run"), os.path.join(tmp, "x11")
         os.makedirs(run), os.makedirs(x11)
@@ -996,6 +1021,9 @@ def main():
     p.add_argument("--lcd-no-invert", action="store_true", help="if the colours look like a negative")
     p.add_argument("--lcd-bgr", action="store_true", help="if red and blue are swapped")
     p.add_argument("--idle-min", type=float, default=5.0, help="light off after this many minutes without a press")
+    p.add_argument("--aim-light", type=aim_level, default=capture.AIM_LIGHT, metavar="0..0.25",
+                   help="brightness of the live light, model eye only: 0.25 if the print looks black through the lens "
+                        "(no effect with --aim-pin: that board's aiming light is fixed)")
     p.add_argument("--white-pin", type=int, default=capture.WHITE_PIN)
     p.add_argument("--aim-pin", type=int, default=None, help="13 with the light-safety board")
     p.add_argument("--fake", action="store_true", help="pretend camera, lens and light")
@@ -1018,7 +1046,7 @@ def main():
         sys.exit(f"LIGHT SAFETY: {e}")
     try:
         cam = PretendRig(pretend_hand) if args.fake else capture.Camera(capture.FULL_SIZE, lores=LIVE)
-        ses = Session(cam, lights, args.out, args.name, args.camera_cm, args.idle_min)
+        ses = Session(cam, lights, args.out, args.name, args.camera_cm, args.idle_min, level=args.aim_light)
         server = serve(ses, args.port)
         import socket
         print(f"Open  http://{'localhost' if args.fake else socket.gethostname() + '.local'}:{args.port}/  in a browser "
