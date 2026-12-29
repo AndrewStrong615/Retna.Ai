@@ -3,6 +3,7 @@ Live focus helper: move the hand lens (20 D or 30 D) by hand and the Pi tells yo
 in focus and as good as it gets. MODEL EYE AND PRINTS ONLY: never point the light at a person's or an animal's eye.
 
     python3 rig/focus_live.py                     on the Pi, then open  http://<the Pi's name>:8090/  on a laptop or phone
+    python3 rig/focus_live.py --show              also opens the live picture on the screen plugged into the Pi
     python3 rig/focus_live.py --fake              pretend camera and lens (any computer; to see what it looks like)
     python3 rig/focus_live.py check               tests the logic without a camera (also in selftest.py)
 
@@ -55,6 +56,8 @@ import json
 import math
 import os
 import queue
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -524,7 +527,7 @@ W_H = LIVE[0] / LIVE[1]
 PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Live focus</title><style>
 *{box-sizing:border-box}body{margin:0;background:#0e1114;color:#eef1f4;font:17px/1.4 system-ui,sans-serif}
-main{max-width:1000px;margin:auto;padding:12px}#say{border-radius:10px;padding:12px 18px;background:#262c33}
+main{max-width:min(1000px,max(420px,calc((100vh - 230px)*16/9)));margin:auto;padding:12px}#say{border-radius:10px;padding:12px 18px;background:#262c33}
 #say.good{background:#0f7a43}#say.warn{background:#7a4a0f}#word{font-size:clamp(26px,5vw,44px);font-weight:700;line-height:1.15}
 #view{position:relative;margin:10px 0;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9}
 #view img,#view svg{position:absolute;inset:0;width:100%;height:100%}
@@ -563,6 +566,49 @@ async function tick(){try{S=await(await fetch('state',{cache:'no-store'})).json(
  if(S.n!=seen&&S.light){seen=S.n;const im=new Image();im.onload=()=>{$('pic').src=im.src};im.src='frame.jpg?'+S.n}
 }catch(e){S={};$('word').textContent='Lost the Pi';$('sub').textContent='Is the program still running?';$('say').className='warn'}
 setTimeout(tick,70)}tick()</script>"""
+
+
+def screen_env(env, run_dir, x_dir="/tmp/.X11-unix"):
+    """
+    The environment a window needs to appear on this computer's own screen, or None if no desktop is running.
+    A terminal on the desktop has it already. Over SSH it is missing, so the desktop's own socket is looked up:
+    Wayland (Raspberry Pi OS today: <run_dir>/wayland-0) first, then X11 (/tmp/.X11-unix/X0 = display :0).
+    """
+    env = dict(env)
+    # over SSH with X forwarding DISPLAY points at the laptop ("localhost:10.0"), not at the Pi's screen
+    if env.get("WAYLAND_DISPLAY") or env.get("DISPLAY", "").startswith(":"):
+        return env
+    for folder, start, key, value in ((run_dir, "wayland-", "WAYLAND_DISPLAY", "{}"), (x_dir, "X", "DISPLAY", ":{}")):
+        names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+        for n in names:
+            number = n[len(start):]
+            if n.startswith(start) and number.isdigit():             # not wayland-0.lock
+                env.pop("DISPLAY", None)
+                env[key] = value.format(n if key == "WAYLAND_DISPLAY" else number)
+                env["XDG_RUNTIME_DIR"] = run_dir
+                return env
+    return None
+
+
+def show_on_screen(url):
+    """--show: the page in its own window on this computer's screen. Returns (the browser's process or None, a message)."""
+    if sys.platform.startswith("linux"):
+        env = screen_env(os.environ, f"/run/user/{os.getuid()}")
+        if env is None:
+            return None, "--show: no desktop is running on this computer, so there is no screen to show it on."
+        browser = shutil.which("chromium") or shutil.which("chromium-browser")
+        if browser:
+            try:
+                return subprocess.Popen(
+                    [browser, f"--app={url}", "--start-maximized", "--password-store=basic", "--ozone-platform-hint=auto"],
+                    env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True), "Opening the live picture on this computer's screen."
+            except OSError as e:
+                return None, f"--show: the browser did not start ({e})."
+        os.environ.update(env)
+    import webbrowser                                       # any other computer: its usual browser
+    ok = webbrowser.open(url)
+    return None, "Opening the live picture in the browser." if ok else "--show: no browser found on this computer."
 
 
 def serve(session, port, host=""):
@@ -820,6 +866,19 @@ def _checks():
         server.shutdown()
         server.server_close()
         lights.close()
+
+    with tempfile.TemporaryDirectory() as tmp:                  # --show finds the desktop's screen, also over SSH
+        run, x11 = os.path.join(tmp, "run"), os.path.join(tmp, "x11")
+        os.makedirs(run), os.makedirs(x11)
+        none = screen_env({"DISPLAY": "localhost:10.0"}, run, x11)
+        open(os.path.join(x11, "X0"), "w").close()
+        x = screen_env({"DISPLAY": "localhost:10.0"}, run, x11)
+        for n in ("wayland-0", "wayland-0.lock"):
+            open(os.path.join(run, n), "w").close()
+        way = screen_env({}, run, x11)
+        res["--show finds the Pi's own screen (desktop, or over SSH), and says so when there is none"] = (
+            none is None and x["DISPLAY"] == ":0" and way["WAYLAND_DISPLAY"] == "wayland-0"
+            and way["XDG_RUNTIME_DIR"] == run and screen_env({"DISPLAY": ":1"}, run, x11) == {"DISPLAY": ":1"})
     return res
 
 
@@ -830,6 +889,7 @@ def main():
     p.add_argument("--out", default="frames/live", help="folder for photos, rig_settings.json and light_log.csv")
     p.add_argument("--camera-cm", type=float, default=11.0, help="distance the camera's own focus is held at, in cm")
     p.add_argument("--port", type=int, default=8090)
+    p.add_argument("--show", action="store_true", help="open the live picture on the screen plugged into this computer")
     p.add_argument("--idle-min", type=float, default=5.0, help="light off after this many minutes without a press")
     p.add_argument("--white-pin", type=int, default=capture.WHITE_PIN)
     p.add_argument("--aim-pin", type=int, default=None, help="13 with the light-safety board")
@@ -846,7 +906,7 @@ def main():
         sys.exit("--name: a plain name, e.g. F1")
 
     os.makedirs(args.out, exist_ok=True)
-    cam = server = None
+    cam = server = window = None
     try:
         lights = capture.open_lights(args.fake, args.white_pin, None, args.aim_pin, os.path.join(args.out, "light_log.csv"))
     except light_safety.LightRefused as e:
@@ -858,6 +918,9 @@ def main():
         import socket
         print(f"Open  http://{'localhost' if args.fake else socket.gethostname() + '.local'}:{args.port}/  in a browser "
               "(same Wi-Fi). Model eye only. Ctrl-C stops.")
+        if args.show:
+            window, said = show_on_screen(f"http://localhost:{args.port}/")
+            print(said)
         last = ""
         while True:
             s = ses.step()
@@ -869,6 +932,8 @@ def main():
         print("\nStopped.")
     finally:
         lights.close()
+        if window is not None and window.poll() is None:
+            window.terminate()                              # only the window this program opened
         if server is not None:
             server.shutdown()
         if cam is not None:

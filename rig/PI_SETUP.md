@@ -101,6 +101,9 @@ cd ~/Retna.Ai && git pull && source ~/rig-venv/bin/activate
 python rig/focus_live.py --name F1             # F1 = the print in the model eye; then open http://retina-pi.local:8090/
 ```
 
+With a monitor plugged into the Pi, add `--show`: the live picture opens on it by itself (also when you start the program
+over SSH; the Pi's desktop must be running).
+
 Open the page on a laptop or phone on the same Wi-Fi, switch **Sound** on, dim the room, and move the lens slowly. Go
 through the sharpest point once and out the other side (only then can it know which point was the best), then come back
 until it says **IN FOCUS: hold still** and the beeps run together. **Take it for me** shoots by itself at that moment.
