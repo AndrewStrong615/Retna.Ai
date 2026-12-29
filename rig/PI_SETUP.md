@@ -118,7 +118,8 @@ pointing at the practice eye. Everything else works the same. **Model eye only:*
 The camera has to stand about 23 cm (9 1/4 inches) from the practice eye with a 20 D lens (the two distances below added
 up). Much closer, the image floats nearer than the camera can focus and stays blurred wherever the lens is.
 
-Right distances, checked in the whole picture: a 5 cm wide 20 D lens at 16 cm covers about a quarter of the picture's width.
+Right distances, checked in the whole picture: a 38 mm (1.5 in) wide 20 D lens, andrew's, covers
+about a fifth of the picture's width at 16 cm (a 50 mm one about a quarter).
 Much wider = the camera is too near the lens. White spots are the LED mirrored in the glass; the helper ignores them.
 
 You see the eye but it is blurred: hold the lens still and press **Find focus** (the camera tries every distance from 1 m to
