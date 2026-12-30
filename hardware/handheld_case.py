@@ -34,7 +34,7 @@ and a right half, the way most plastic gadgets are made. Each half prints
 lying on its flat cut face, so the curved outside needs no supports.
 
 It reuses the bench rig parts: Raspberry Pi 4, Camera Module 3 (standard), one
-white 5 mm LED, the hand lens, a USB-C power bank, a 2-inch SPI LCD
+white 5 mm LED, the hand lens, a USB-C wall supply, a 2-inch SPI LCD
 (Waveshare-style 58 x 35 mm board), one 12 mm push button (focus, thumb on the
 back) and a trigger panel to shoot: set into the grip's front, following its
 curve but standing 3.5 mm proud so it shows from the side; press it in with the index finger
@@ -46,7 +46,7 @@ Side view (model eye on the left, user on the right):
        ( )    (====(  (|)  )=|=============(========[cam]  [Pi]   [LCD]\  <- angled visor
                                                       \                /
                                                        \  grip with   /  <- trigger panel on the front
-                                                        \ power bank /
+                                                        \   empty    /
 
 Axes: X = along the optical axis, from the model eye (-X) towards the user
 (+X). Y = left/right. Z = up. x = 0 is 135 mm in front of the camera (where a
@@ -58,6 +58,7 @@ Printed parts (each exported lying flat for a slicer):
     front_<lens>_snout, _hatch, _eyecup, _accent_ring
                  one set per lens in FRONTS: the snout holds the lens and slides over the body's nose,
                  the hatch closes the lens slot, the eyecup slides to set the eye distance
+    mount_plate        loose plate that carries the camera, the optics holder and the Pi
     optics_holder      black block in front of the camera: camera pocket, LED bore, camera's polarizer
     polarizer_dial     the LED's polarizer: turn it until the glare is darkest
     visor        the black glass back: 2 mm smoked acrylic, laser-cut (a black print is the stand-in)
@@ -71,7 +72,7 @@ Two-tone: the shell halves and screw plugs are printed in white; the lens front,
 trigger and optics holder in black (the accent ring in metallic). Every colour is its own part,
 so a normal single-colour printer does it with two spools, one after the other.
 
-The borrowed lens is NEVER glued or taped: it sits in a slot lined with felt
+The lens is NEVER glued or taped: it sits in a slot lined with felt
 (glue the felt to the plastic, not to the lens) and the hatch presses on its
 ring only.
 
@@ -133,13 +134,15 @@ SCREW_HEAD = 6.2      # counterbore for the M3 screw head (sits below the surfac
 #   ring   outside diameter and thickness of the lens ring (MEASURE)
 #   cam    lens centre -> camera, mm: at least 135 here (the snout needs the room) and f + 100 (the camera's nearest focus)
 FRONTS = {
-    "30d": {"f": 33.3, "clear": 42.0, "ring": (52.0, 16.0), "cam": 135.0, "text": "30 D"},   # ring and glass: guesses
+    # the lens to buy for V2 (none on hand yet, 2026-12-30). Ring diameter 48.3 mm and 43 mm glass are the published sizes
+    # of the Volk 30D Large; the cheap 30 D lenses do not publish theirs. The ring's THICKNESS is still a guess.
+    "30d": {"f": 33.3, "clear": 41.0, "ring": (48.3, 16.0), "cam": 135.0, "text": "30 D"},
     # andrew's 20 D: ring measured 2026-12-29 (1.5 x 0.5 in); focal length and clear glass NOT measured yet
     "20d": {"f": 50.0, "clear": 34.0, "ring": (38.1, 12.7), "cam": 160.0, "text": "20 D"},
     # the same lens if its focal length is really the ~1 inch andrew once measured (then it is a 40 D)
     "25mm": {"f": 25.4, "clear": 34.0, "ring": (38.1, 12.7), "cam": 135.0, "text": "40 D"},
 }
-FRONT = "20d"           # the front shown in the assembly
+FRONT = "30d"           # the front shown in the assembly
 FELT = 1.0              # sticky-back felt lining, glued to the PLASTIC
 CAM_DIST = 135.0        # x of the camera lens's front face. x = 0 is where a 30 D lens sits.
 EYE_ADJUST = 6.0        # the eyecup slides up to this far each way (less if the snout is short)
@@ -175,7 +178,7 @@ CAM_LED_GAP = 8.0       # camera lens centre -> LED centre
 # two stops the LED shining straight into the camera.
 HOLD_FRONT = 132.0      # x of the block's front face
 HOLD_Y = 8.0            # half width of the block
-HOLD_FLANGE_Y = 13.0    # half width of its foot (two M2 x 6 screws into the camera wall)
+HOLD_FLANGE_Y = 13.0    # half width of its foot (two M2 x 6 screws into the mount plate)
 HOLD_SCREW_Y = 10.5
 CAM_BODY = 8.9          # square pocket for the camera's 8.5 mm lens housing (MEASURE)
 CAM_APERTURE = 5.0      # hole the camera looks through
@@ -293,6 +296,21 @@ BOARD_L = 65.0
 BOARD_SPACER = 11.0     # Pi board -> circuit board
 BOARD_T = 1.6
 BOARD_PLUGS = 13.0      # tallest plug on it, with its wires bent over (MEASURE)
+
+# ---- Mount plate -------------------------------------------------------------
+# Camera, optics holder and Pi are all screwed to ONE loose plate on the desk, where every screw can be reached. The plate
+# then drops into a groove in the right half and is trapped when the left half closes (before 2026-12-30 it was part of the
+# two halves, and the Pi's screws could not be reached).
+PLATE_GAP = 0.2         # play on each side of the plate in its groove
+PLATE_RIB = 2.0         # thickness of the ribs that make the groove
+
+# ---- Power -------------------------------------------------------------------
+# "cord": a wall power supply (5 V, 3 A, USB-C) plugs straight into the Pi through an opening in the LEFT side.
+# "bank": a USB-C power bank in the grip (PB_* below). NOTE: with "bank" its plug does not fit under the trigger switch yet.
+POWER = "cord"
+USB_FROM_TOP = 11.2     # the Pi 4's USB-C port: its middle, below the board's top end
+USB_UP = 1.6            # ...and above the board's surface
+USB_OPENING = (14.5, 9.5)   # opening for the plug's plastic body, up/down x front/back (MEASURE; the standard allows 12.35 x 6.5)
 
 # ---- 2-inch SPI LCD (Waveshare-style 240 x 320, ST7789) ---------------------
 SCR_W = 58.0
@@ -420,7 +438,7 @@ def derive():
     keeps an old value."""
     global SCR_POCKET, CAM_Z, LED_Z, JOIN_X, NOSE_TIP, BOARD_X
     global CAM_WALL_T, CW_R, CW_F, CAM_TOP, CAM_BOTTOM, CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT
-    global PI_TOP, PI_BOTTOM, PI_X, GRIP_CAV_X, GRIP_CAV_Y, GRIP_LEN, GRIP_SCREWS_LOCAL
+    global USB_X, USB_Z, PI_TOP, PI_BOTTOM, PI_X, GRIP_CAV_X, GRIP_CAV_Y, GRIP_LEN, GRIP_SCREWS_LOCAL
 
     # the LCD board's pocket opens into the glass's recess: the LCD sits right
     # behind the glass, no window frame
@@ -443,6 +461,8 @@ def derive():
     PI_BOTTOM = HEAD_ZC - PI_L / 2
     PI_X = CW_R + PI_STANDOFF                       # front face of the Pi board
     BOARD_X = PI_X + PI_PCB_T + BOARD_SPACER        # front face of our circuit board
+
+    USB_X, USB_Z = PI_X + PI_PCB_T + USB_UP, PI_TOP - USB_FROM_TOP
 
     GRIP_CAV_X = PB_W + 2 * FIT
     GRIP_CAV_Y = PB_T + 2 * FIT
@@ -542,6 +562,12 @@ def all_screws():
 def box(x0, x1, y0, y1, z0, z1):
     """A box given by its min/max corners (easier to read than centre + size)."""
     return Pos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2) * Box(x1 - x0, y1 - y0, z1 - z0)
+
+
+def slot_y(w, h, y0, y1, x, z):
+    """A rounded slot along Y: w wide (x), h tall (z), round top and bottom."""
+    d = (h - w) / 2
+    return box(x - w / 2, x + w / 2, y0, y1, z - d, z + d) + cyl_y(w / 2, y0, y1, x, z - d) + cyl_y(w / 2, y0, y1, x, z + d)
 
 
 def cyl_x(radius, x0, x1, y=0.0, z=0.0):
@@ -941,28 +967,19 @@ def make_shell(outer):
     # surface (two shapes sharing one curved surface upset the CAD kernel).
     within = body_loft(inset=1.0) - beyond_visor(shift=1.0)
     adds = [
-        # the light tube continues inside the head up to the camera wall
-        cyl_x(TUBE_IN_HEAD_R, HEAD_CAV_X0 - 1, CW_F) - cyl_x(TUBE_IN / 2, HEAD_CAV_X0 - 2, CW_F + 1),
-        # the camera wall: a bulkhead across the head
-        box(CW_F, CW_R, -100, 100, PI_BOTTOM - 10, 200) & within,
+        # the light tube continues inside the head up to the mount plate
+        cyl_x(TUBE_IN_HEAD_R, HEAD_CAV_X0 - 1, CW_F - PLATE_GAP) - cyl_x(TUBE_IN / 2, HEAD_CAV_X0 - 2, CW_F + 1),
     ]
-    # camera posts and a U-shaped lip that puts the board in the right place
-    for hy in (-CAM_HOLE_DX / 2, CAM_HOLE_DX / 2):
-        for hz in (CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT):
-            adds.append(cyl_x(2.25, CW_R - 0.5, CW_R + CAM_BOSS_H, hy, hz))
-    lip_out = box(CW_R - 0.5, CW_R + CAM_BOSS_H + 1.2, -CAM_W / 2 - FIT - 1.2, CAM_W / 2 + FIT + 1.2,
-                  CAM_BOTTOM - FIT - 1.2, CAM_TOP + FIT + 1.2)
-    lip_in = box(CW_R - 1, CW_R + CAM_BOSS_H + 2, -CAM_W / 2 - FIT, CAM_W / 2 + FIT, CAM_BOTTOM - 5, CAM_TOP + FIT)
-    adds.append(lip_out - lip_in)
-    # Pi standoffs, sticking back from the camera wall
-    for (py, pz) in pi_holes():
-        adds.append(cyl_x(3.0, CW_R - 0.5, PI_X, py, pz))
+    # two ribs round the inside of the head: the groove that holds the mount plate
+    middle = body_loft(inset=WALL + PLATE_RIB)
+    for x0, x1 in ((CW_F - PLATE_GAP - PLATE_RIB, CW_F - PLATE_GAP), (CW_R + PLATE_GAP, CW_R + PLATE_GAP + PLATE_RIB)):
+        adds.append((box(x0, x1, -100, 100, PI_BOTTOM + 2, 200) & within) - middle)
     # clamshell screw posts in the head: they span the full width, are trimmed
     # to the outside shape, and the cut at y = 0 splits each in two
     for (sx, sz) in HEAD_SCREWS:
         adds.append(cyl_y(HEAD_BOSS_R, -60, 60, sx, sz) & within)
     # power-bank stop ribs and a screw post in the top of the grip
-    for sy in (-1, 1):
+    for sy in (-1, 1) if POWER == "bank" else ():
         y_wall = sy * GRIP_CAV_Y / 2
         adds.append(grip_location() * box(-8, 8, min(y_wall, y_wall - sy * 2.0),
                                           max(y_wall, y_wall - sy * 2.0), -GRIP_TOP_ZONE, -GRIP_TOP_ZONE + 3))
@@ -982,14 +999,8 @@ def make_shell(outer):
     # ---- holes ----
     vf = visor_frame()
     holes = [
-        # window for the camera's lens housing and, just above it, the LED (its legs bend up behind the wall)
-        box(CW_F - 1, CW_R + 1, -CAM_BODY / 2 - 0.6, CAM_BODY / 2 + 0.6,
-            CAM_Z - CAM_BODY / 2 - 0.6, LED_Z + LED_FLANGE / 2 + 0.5),
-        # pilot holes for the optics holder's two M2 screws
-        cyl_x(CAM_SCREW_PILOT / 2, CW_F - 1, CW_R + 0.01, -HOLD_SCREW_Y, (CAM_HOLE_Z_TOP + CAM_HOLE_Z_BOT) / 2),
-        cyl_x(CAM_SCREW_PILOT / 2, CW_F - 1, CW_R + 0.01, HOLD_SCREW_Y, (CAM_HOLE_Z_TOP + CAM_HOLE_Z_BOT) / 2),
-        # cable gap in the camera wall (camera ribbon, LED wires) under the tube
-        box(CW_F - 1, CW_R + 1, -20, 20, PI_BOTTOM - 2, -TUBE_IN_HEAD_R - 3),
+        # opening for the power cord's plug: straight into the Pi from the left side
+        slot_y(USB_OPENING[1], USB_OPENING[0], -60.0, -PI_W / 2 - 1.0, USB_X, USB_Z),
         # screen: window through the visor wall + a shallow pocket on its inside
         vf * box(-WALL - 1, 5, SCR_ACTIVE_DY - SCR_ACTIVE_W / 2 - 0.3, SCR_ACTIVE_DY + SCR_ACTIVE_W / 2 + 0.3,
                  SCR_ALONG - SCR_ACTIVE_H / 2 - 0.3, SCR_ALONG + SCR_ACTIVE_H / 2 + 0.3),
@@ -1025,14 +1036,36 @@ def make_shell(outer):
     # the logo, engraved into the right side of the head
     holes.append(engraving(LOGO_TEXT, LOGO_SIZE, logo_plane(), ENGRAVE_DEPTH))
     holes += make_hex_vents()
-    for hy in (-CAM_HOLE_DX / 2, CAM_HOLE_DX / 2):
-        for hz in (CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT):
-            holes.append(cyl_x(CAM_SCREW_PILOT / 2, CW_R - 2.5, CW_R + CAM_BOSS_H + 1, hy, hz))
-    for (py, pz) in pi_holes():
-        holes.append(cyl_x(PI_HOLE_PILOT / 2, PI_X - 8, PI_X + 1, py, pz))
     for i, h in enumerate(holes):
         shell = checked(shell - h, f"hole {i}")
     return shell
+
+
+def make_mount_plate():
+    """The loose plate across the head that carries the camera (behind), the optics holder (in front) and the Pi (on posts)."""
+    plate = box(CW_F, CW_R, -100, 100, PI_BOTTOM - 3, 200) & body_loft(inset=WALL + FIT)
+    lip_out = box(CW_R - 0.5, CW_R + CAM_BOSS_H + 1.2, -CAM_W / 2 - FIT - 1.2, CAM_W / 2 + FIT + 1.2,
+                  CAM_BOTTOM - FIT - 1.2, CAM_TOP + FIT + 1.2)
+    lip_in = box(CW_R - 1, CW_R + CAM_BOSS_H + 2, -CAM_W / 2 - FIT, CAM_W / 2 + FIT, CAM_BOTTOM - 5, CAM_TOP + FIT)
+    plate = plate + (lip_out - lip_in)                       # a U-shaped lip puts the camera board in the right place
+    cam_holes = [(hy, hz) for hy in (-CAM_HOLE_DX / 2, CAM_HOLE_DX / 2) for hz in (CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT)]
+    for hy, hz in cam_holes:
+        plate = plate + cyl_x(2.25, CW_R - 0.5, CW_R + CAM_BOSS_H, hy, hz)
+    for py, pz in pi_holes():
+        plate = plate + cyl_x(3.0, CW_R - 0.5, PI_X, py, pz)
+    # window for the camera's lens housing and, just above it, the LED (its legs bend up behind the plate)
+    plate = plate - box(CW_F - 1, CW_R + 1, -CAM_BODY / 2 - 0.6, CAM_BODY / 2 + 0.6,
+                        CAM_Z - CAM_BODY / 2 - 0.6, LED_Z + LED_FLANGE / 2 + 0.5)
+    zs = (CAM_HOLE_Z_TOP + CAM_HOLE_Z_BOT) / 2
+    for sy in (-HOLD_SCREW_Y, HOLD_SCREW_Y):                 # the optics holder's two M2 screws
+        plate = plate - cyl_x(CAM_SCREW_PILOT / 2, CW_F - 1, CW_R + 0.01, sy, zs)
+    # gap for wires, under the light tube
+    plate = plate - box(CW_F - 1, CW_R + 1, -20, 20, PI_BOTTOM + 4, -TUBE_IN_HEAD_R - 3)
+    for hy, hz in cam_holes:
+        plate = plate - cyl_x(CAM_SCREW_PILOT / 2, CW_R - 2.5, CW_R + CAM_BOSS_H + 1, hy, hz)
+    for py, pz in pi_holes():
+        plate = plate - cyl_x(PI_HOLE_PILOT / 2, PI_X - 8, PI_X + 1, py, pz)
+    return first_solid(plate)
 
 
 # =============================================================================
@@ -1077,6 +1110,7 @@ def make_parts():
     return {
         "shell_left": first_solid(left),
         "shell_right": first_solid(right),
+        "mount_plate": make_mount_plate(),
         "optics_holder": make_optics_holder(),
         "polarizer_dial": make_polarizer_dial(),
         "trigger": make_trigger(outer),
@@ -1359,8 +1393,13 @@ def make_reference_parts():
                                   SCR_ALONG - SCR_ACTIVE_H / 2, SCR_ALONG + SCR_ACTIVE_H / 2)
     ref["focus_button"] = vf * cyl_x(BUTTON_HOLE / 2, -20, 1.5, 0, FOCUS_ALONG)
     ref["halo_led_strip"] = cyl_x(HALO_LED_R + 1.6, HALO_X - 2.5, HALO_X + 2.5) - cyl_x(HALO_LED_R, HALO_X - 3, HALO_X + 3)
-    pb = rounded_box_z(PB_W, PB_T, -GRIP_LEN, -GRIP_LEN + PB_L, PB_ROUND - 0.3)
-    ref["power_bank"] = grip_location() * pb
+    if POWER == "bank":
+        pb = rounded_box_z(PB_W, PB_T, -GRIP_LEN, -GRIP_LEN + PB_L, PB_ROUND - 0.3)
+        ref["power_bank"] = grip_location() * pb
+    # the power cord's plug: metal end in the port, plastic body (largest the standard allows) through the opening
+    y = -PI_W / 2 - 1.2
+    ref["power_plug"] = slot_y(6.5, 12.35, y - 26.0, y, USB_X, USB_Z) + box(USB_X - 1.2, USB_X + 1.2, y - 0.1, y + 0.4,
+                                                                           USB_Z - 4.1, USB_Z + 4.1)
     # trigger microswitch (body + the room its lever swings in, in front of it)
     sw = box(SWITCH_X[0], SWITCH_X[1], -SWITCH_T / 2, SWITCH_T / 2, SWITCH_Z[0], SWITCH_Z[1])
     sw += box(SWITCH_X[0] - 2.5, SWITCH_X[0], -2.5, 2.5, -22.0, -11.0)
@@ -1377,7 +1416,7 @@ GUNMETAL = (0.42, 0.44, 0.47)
 PART_COLORS = {
     "shell_left": WHITE, "shell_right": WHITE, "snout": BLACK, "hatch": BLACK,
     "grip_pad_left": BLACK, "grip_pad_right": BLACK,
-    "eyecup": BLACK, "optics_holder": BLACK, "polarizer_dial": BLACK, "visor": BLACK, "halo": CYAN, "trigger": BLACK,
+    "eyecup": BLACK, "optics_holder": BLACK, "mount_plate": BLACK, "polarizer_dial": BLACK, "visor": BLACK, "halo": CYAN, "trigger": BLACK,
     "accent_ring": GUNMETAL, "screw_plugs": WHITE, "logo_inlay": BLACK,
 }
 REF_COLORS = {
@@ -1385,7 +1424,7 @@ REF_COLORS = {
     "lens_glass": (0.55, 0.80, 0.95), "camera_board": (0.10, 0.50, 0.25),
     "camera_lens": (0.12, 0.12, 0.12), "led": (1.0, 0.95, 0.6),
     "raspberry_pi_4": (0.10, 0.55, 0.25), "lcd_2inch": (0.15, 0.15, 0.18), "lcd_picture": (0.20, 0.55, 0.95),
-    "focus_button": CYAN, "halo_led_strip": (0.95, 0.95, 0.9), "power_bank": (0.20, 0.20, 0.22), "trigger_switch": (0.15, 0.25, 0.70),
+    "focus_button": CYAN, "halo_led_strip": (0.95, 0.95, 0.9), "power_bank": (0.20, 0.20, 0.22), "power_plug": (0.75, 0.75, 0.78), "trigger_switch": (0.15, 0.25, 0.70),
 }
 
 # How each printed part lies on the bed: rotation (x, y, z) in degrees.
@@ -1395,6 +1434,7 @@ PRINT_POSE = {
     "snout": (0, 90, 0),                # standing on its back face, nose up
     "hatch": (0, 0, 0),                 # its flat cut face (z = 0) is already the bottom
     "eyecup": (0, -90, 0),              # rim down
+    "mount_plate": (0, -90, 0),         # front face down, posts up
     "optics_holder": (0, 90, 0),        # back face down
     "polarizer_dial": (0, 90, 0),       # film side up
     "visor": (0, 90 + VISOR_TILT, 0),   # outside face down

@@ -305,7 +305,7 @@ LENSES = {                                   # focal length, clear glass, camera
     "20 D, full size": (50.0, 48.0, 160.0),
     "25 mm, 38 mm ring (if so)": (25.4, 34.0, 135.0),
     "28 D": (35.7, 39.0, 142.0),
-    "30 D, full size": (33.3, 42.0, 135.0),
+    "30 D, full size": (33.3, 41.0, 135.0),
 }
 
 

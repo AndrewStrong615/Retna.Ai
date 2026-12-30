@@ -19,12 +19,12 @@ to the print. `handheld_case.py` takes its distances from it. Calculated, with a
 | the same lens, if f = 25 mm | 31 mm | 135 mm | 22 mm (58 deg) | ~850 px | 1.8 mm |
 | 20 D, full size (48 mm glass) | 73 mm | 160 mm | 13 mm (37 deg) | ~1020 px | 0.8 mm |
 | 28 D (39 mm glass) | 48 mm | 142 mm | 17 mm (45 deg) | ~930 px | 1.2 mm |
-| 30 D (42 mm glass) | 44 mm | 135 mm | 19 mm (52 deg) | ~1050 px | 1.2 mm |
+| **30 D (41 mm clear), V2's lens** | 44 mm | 135 mm | 19 mm (52 deg) | ~1050 px | 1.2 mm |
 
 What it changed:
 - **The LED moved from 14 mm to 8 mm from the camera** (centre to centre), and the optical axis now runs between the two.
   The old spot sent none of the LED's light through a 5.5 mm pupil.
-- **Swappable lens fronts.** The view depends mostly on the lens, and andrew's lens is not settled (20 D or 40 D). The two body
+- **Swappable lens fronts.** The view depends mostly on the lens, and V2 uses a 30 D that still has to be bought (2026-12-30). The two body
   halves are the same for every lens; only the small snout changes. `FRONTS` in the script holds one row per lens.
 - **The eyecup slides** (+-6 mm on the 20 D front) and locks with one M3 screw, because a lens is rarely exactly its label.
 - **Crossed polarizers stay.** One lens reflection of the LED is ~30-50 times as bright as the print; with them, less than 1 time.
@@ -55,6 +55,18 @@ Output (`hardware/out/`, not committed):
 - `summary.txt`: overall size, print size of each part, and the fit check (does any bought part, any printed part or the
   light itself run into anything?)
 
+## V2 as decided on 2026-12-30: a 30 D lens and a wall cord
+
+- **Lens:** the `30d` front is built for a ring 48.3 mm across with 43 mm glass, the published sizes of the Volk 30D Large. Low-cost
+  30 D lenses (~$50-60) do not publish theirs, so ask the seller for the ring's diameter AND thickness (16 mm is a guess),
+  change `FRONTS["30d"]` and print only the front again.
+- **Power:** a 5 V, 3 A USB-C wall supply plugs straight into the Pi through an opening in the left side (`POWER = "cord"`). The
+  opening takes a plug body up to 14.5 x 9.5 mm (the USB standard allows 12.35 x 6.5). The grip is empty. `POWER = "bank"` brings the
+  power bank back for later, but its plug does not fit under the trigger switch yet.
+- **Light ring:** optional. Without the LED strip the halo is just a coloured ring; print it anyway, it fills the joint.
+- **Mount plate:** camera, optics holder and Pi are screwed to one loose plate on the desk, where every screw can be reached; the
+  plate drops into a groove in the right half and is trapped when the left half closes.
+
 ## Changing sizes with the case sizer
 
 **Older than the 2026-12-29 redesign:** the page still draws the one-piece 30 D case, with the LED 14 mm away and no lens fronts.
@@ -75,7 +87,7 @@ python hardware/handheld_case.py --params my_case.json
 ```
 
 `--params` replaces only the sizes named in the file (keys starting with `_` are notes), then recomputes every
-derived size (`derive()`), so the slot, camera wall, Pi position and grip pocket follow. Unknown or derived names are
+derived size (`derive()`), so the slot, mount plate, Pi position and grip pocket follow. Unknown or derived names are
 refused. "Copy Python" gives the same sizes as lines to paste over the PARAMETERS section instead.
 
 ## Before printing: measure these
@@ -84,8 +96,8 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 1. `FRONTS`: each lens's focal length, clear glass width, ring diameter and thickness (most important: they set every distance).
    Also the model eye's hole (`EYE_PUPIL` in `optics.py`, assumed 5.5 mm).
 2. `BOARD_PLUGS`: how tall our circuit board's plugs are with their wires. `CAM_BODY`: the camera's square lens housing.
-3. `PB_L`, `PB_W`, `PB_T`: your power bank. The default is a slim 5,000 mAh "stick" (about 107 x 33 x 33 mm,
-   Anker PowerCore 5000 size), which keeps the grip round and thin. A 10,000 mAh brick needs wider `GRIP_SLICES`.
+3. `USB_OPENING`: your wall supply's plug body. (`PB_L`, `PB_W`, `PB_T`: only for a power bank. The default is a slim 5,000 mAh "stick" (about 107 x 33 x 33 mm,
+   Anker PowerCore 5000 size), which keeps the grip round and thin. A 10,000 mAh brick needs wider `GRIP_SLICES`.)
 4. `SCR_ACTIVE_DY`: whether the LCD's picture sits off-centre on its board.
 5. `CAM_LENS_FROM_TOP`: Camera Module 3 lens centre below the board's top edge.
 6. `SWITCH_X`, `SWITCH_Z`, `SWITCH_HOLES`: the trigger's microswitch (default: a KW11-size lever switch, about
@@ -101,6 +113,7 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 | front_*_hatch | arch standing on its flat face, black | held by 4 magnets (5 x 2 mm discs) |
 | front_*_eyecup | rim down; black PETG (its lock screw needs a firm plastic) | slides on the snout; its rim sets the eye distance; one M3 x 8 screw locks it |
 | front_*_accent_ring | wide end down, silver or gunmetal "silk" PLA | slides over the snout's nose against the shoulder, a dot of glue |
+| mount_plate | front face down, posts up, black | carries the camera, the optics holder and the Pi; drops into a groove in the right half |
 | optics_holder | back face down, black | camera pocket, LED bore and the camera's polarizing film; two M2 x 6 screws |
 | polarizer_dial | film side up, black | the LED's film, 7 mm disc; turns in the holder |
 | visor | NOT printed: laser-cut from 2 mm smoked black acrylic (`visor_glass_2mm.dxf`) | glued into the recess on the angled back; a 1.2-2 mm black print is the stand-in until it is cut |
@@ -119,7 +132,7 @@ print the white parts in PETG or ASA (ASA takes sanding and sun best; PLA works 
 layers on the curved outside, then sand 220 -> 400 -> 600 grit, one coat of filler primer, sand 600 again, and spray a
 satin white (two light coats). The black parts look best left as printed in a matte black filament.
 
-Size: with the 20 D front the whole device is about 303 long x 72 wide x 241 mm tall. Each body half needs about 196 x 241 mm
+Size: with the 30 D front the whole device is about 249 long x 72 wide x 241 mm tall (303 long with the 20 D front). Each body half needs about 196 x 241 mm
 of print bed (a 256 mm printer; a 220 mm bed is too small), the other parts fit on any printer. The script prints every
 size and writes them to `summary.txt`, with the fit check: do any parts, bought parts or light beams run into each other?
 
@@ -165,9 +178,9 @@ Optics holder: 2 x M2 x 6. Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.
   grip. Matte black PLA or PETG works if TPU will not print; the shape is the same.
 
 Assembly order: LED into the optics holder (file its flange flat on the camera's side if it touches), film into the holder,
-dial in, holder onto the front of the camera wall; camera on the back of the wall, Pi 4 on its standoffs, circuit board on the Pi,
-screen into the back pocket (a dab of hot glue), focus button, microswitch onto its pad in the right half (2 x M2), trigger with
-its pin into the right half's pin hole, power bank into the grip, LED strip round the nose (wires along the seam channel to the
+dial in, holder onto the front of the mount plate; camera on the back of the plate, Pi 4 on its posts, circuit board on the Pi. Drop
+the loaded plate into its groove in the right half. Then the screen into the back pocket (a dab of hot glue), focus button, microswitch onto its pad in the right half (2 x M2), trigger with
+its pin into the right half's pin hole, LED strip (optional) round the nose (wires along the seam channel to the
 Pi). Set the polarizers, close the left half and screw it shut. Slide the halo ring onto the nose, then the lens front, two
 screws from below. Then the screw plugs, the grip pads (pegs into their holes, a few drops of glue), the black glass back, felt
 into the lens slot, lens in, hatch on, accent ring and eyecup on.

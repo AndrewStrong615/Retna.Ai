@@ -449,7 +449,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   through a 5.5 mm pupil; 8 mm does. `--f 48 --clear 32` = another lens. `check` (also in selftest). NOT confirmed by a real photo.
 - `hardware/handheld_case.py` (rig arm, handheld v2, model eye only): parametric pistol-style case in build123d
   (`pip install build123d`, not in requirements.txt). Since 2026-12-29 the two body halves (camera, Pi 4, circuit board, 2-inch LCD, grip
-  with power bank and trigger, black glass back) are the same for every lens, and only a small black lens front changes
+  with trigger, black glass back) are the same for every lens, and only a small black lens front changes
   (`FRONTS`: `20d` = andrew's 38 mm lens at f 50 mm, `25mm` = the same lens if f is 25 mm, `30d`): snout with a magnetic
   lens hatch (felt-lined, never glue the lens), sliding eyecup, accent ring; it slides over the body's nose, holds the halo ring
   (a closed ring could not go into the old groove) and two M3 screws hold it. Camera and LED 8 mm apart on both sides of the axis in one
@@ -457,7 +457,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Screw plugs fixed (7 of 8 had lost their caps). `check_fit` compares every part, bought part and light beam and writes any
   clash into summary.txt. Every size is a named variable (MEASURE ones first); `--params my_case.json` replaces them, `derive()`
   recomputes. Writes STL + STEP per part and an assembly to `hardware/out/` (~15 min). Loft seams must not lie on y = 0.
-  Halves ~196 x 241 mm (~256 mm bed); whole case with the 20 D front ~303 x 72 x 241 mm. NOT printed yet.
+  Halves ~196 x 241 mm (~256 mm bed); whole case ~249 x 72 x 241 mm with the 30 D front (303 long with the 20 D). NOT printed yet.
+  V2 as decided 2026-12-30: the 30 D front (`FRONT = "30d"`; ring 48.3 mm = Volk 30D Large's published size, thickness 16 mm is a
+  guess, lens not bought yet) and a USB-C wall cord plugged into the Pi through the left side (`POWER = "cord"`; `"bank"` = the power
+  bank, whose plug does not fit yet). Camera, optics holder and Pi sit on one loose `mount_plate` that drops into a groove.
   `hardware/case_sizer.html`: three.js page with sliders; still draws the older one-piece 30 D case.
 - The EHR (`ehr/`) moved with its history to https://github.com/AndrewStrong615/Aetheris-EHR on 2026-12-28; neither repo uses code of the
   other. `demo_moved/` (published by `.github/workflows/pages.yml`) only forwards the EHR demo's old address to the new one.
