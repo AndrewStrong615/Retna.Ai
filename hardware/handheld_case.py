@@ -18,8 +18,8 @@ is a superellipse: shape 2 = a circle, higher = a rounder-cornered square
 roomy for the Pi without a single flat panel or hard edge. On top of that:
 
   * an angled back face ("visor", tilted up towards your eye) covered by one
-    sheet of smoked black acrylic (laser-cut from visor_glass_2mm.dxf): the
-    screen shows through it, and when it is off the back is one black glass face;
+    2 mm black panel: printed with an opening for the screen, or laser-cut from
+    smoked acrylic (visor_glass_2mm.dxf), which the screen shows through;
   * a "halo" ring round the barrel (translucent plastic), lit from below by a
     short LED strip;
   * hexagon cooling vents in a fading pattern on both sides of the head;
@@ -61,7 +61,7 @@ Printed parts (each exported lying flat for a slicer):
     mount_plate        loose plate that carries the camera, the optics holder and the Pi
     optics_holder      black block in front of the camera: camera pocket, LED bore, camera's polarizer
     polarizer_dial     the LED's polarizer: turn it until the glare is darkest
-    visor        the black glass back: 2 mm smoked acrylic, laser-cut (a black print is the stand-in)
+    visor        the black back panel, printed, with a screen opening (or laser-cut from smoked acrylic: visor_glass_2mm.dxf)
     halo         lit ring, slides over the body's nose, held by the lens front (translucent PETG)
     screw_plugs  8 small white plugs that cover the screw heads flush with the surface
     trigger      trigger panel (grip's surface, 3.5 mm proud); tips on a 3 mm pin, clicks a microswitch
@@ -221,7 +221,7 @@ HEAD_ZC = -6.0          # centre height of the head (the Pi stands centred on it
 VISOR_X = 200.0         # where the visor plane crosses the head's centre line
 VISOR_TILT = 14.0       # the back face leans back by this much (screen tilts up towards your eye)
 VISOR_ROUND = 3.0       # rounding of the visor's edge
-VISOR_PLATE_T = 2.0     # smoked black acrylic ("black glass"), laser-cut, glued into a recess this deep
+VISOR_PLATE_T = 2.0     # the black back panel (printed, or laser-cut smoked acrylic), glued into a recess this deep
 VISOR_INSET = 3.5       # white rim left around the glass
 SCR_ALONG = 18.0        # screen centre, measured up the visor face from its centre
 FOCUS_ALONG = -22.0     # focus button, measured the same way (below the screen)
@@ -319,6 +319,8 @@ SCR_ACTIVE_W = 40.8
 SCR_ACTIVE_H = 30.6
 SCR_ACTIVE_DY = 0.0     # MEASURE: sideways offset of the picture from the board centre
 SCR_THICK = 7.0
+SCR_OPEN_EXTRA = 1.0    # the printed panel's opening is this much bigger than the picture, on every side
+SCR_OPEN_BEVEL = 1.2    # its edge slopes outwards over this depth, so the panel hides nothing when seen from an angle
 
 # ---- Lens hatch magnets (no screws on the outside) ---------------------------
 MAGNET_DIA = 5.0        # 5 x 2 mm neodymium disc magnets: 4 in the hatch, 4 in the body
@@ -326,7 +328,9 @@ MAGNET_T = 2.0
 MAGNET_X = 6.0          # two per side, at x = -6 and +6
 
 # ---- Buttons ----------------------------------------------------------------
-BUTTON_HOLE = 12.0      # 12 mm panel-mount momentary push button (focus)
+BUTTON_HOLE = 12.0      # 12 mm panel-mount momentary push button (focus, PBS-33B type): its hole in the shell (MEASURE)
+PANEL_BUTTON_HOLE = 16.0    # the hole round it in the back panel. A raised ring of the shell fills it, as high as the panel, so
+                            # the button clamps solid shell (3 mm, the most this button takes) and never squeezes the panel
 
 # ---- USB-C power bank (MEASURE yours) ---------------------------------------
 # A slim "stick" bank keeps the grip round and thin, e.g. a 5,000 mAh bank of
@@ -879,6 +883,21 @@ def visor_plate_solid(body, grow=0.0):
     return first_solid(Pos(*(normal * -depth)) * plate)
 
 
+def make_back_panel(body, screen_opening):
+    """The black back panel. Printed plastic hides the screen, so that version needs an opening. Smoked acrylic
+    (screen_opening=False) needs none: the lit screen shows through it."""
+    vf = visor_frame()
+    panel = visor_plate_solid(body) - vf * cyl_x(PANEL_BUTTON_HOLE / 2, -5, 5, 0, FOCUS_ALONG)
+    if screen_opening:
+        w, h = SCR_ACTIVE_W + 2 * SCR_OPEN_EXTRA, SCR_ACTIVE_H + 2 * SCR_OPEN_EXTRA
+        at = vf * Pos(0, SCR_ACTIVE_DY, SCR_ALONG)
+        panel = panel - at * Box(20, w, h)
+        rims = [Wire.make_polygon([(x, sy * (w / 2 + g), sz * (h / 2 + g)) for sy, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+                for x, g in ((-SCR_OPEN_BEVEL, 0.0), (0.1, SCR_OPEN_BEVEL + 0.1))]
+        panel = panel - at * Solid.loft(rims)
+    return first_solid(panel)
+
+
 def logo_plane():
     """Where the logo is drawn: outside the right side of the head, reading
     left to right for someone looking at that side (so its x runs towards -X)."""
@@ -993,6 +1012,8 @@ def make_shell(outer):
                                       SWITCH_Z[0], SWITCH_Z[1] - 1.0))
     tab_x, tab_z0, tab_z1 = TRIGGER_TAB
     adds.append(grip_location() * box(-12.0, tab_x + 0.4, 0.2, y_wall, tab_z1 + 0.15, tab_z1 + 2.5))
+    # the raised ring the focus button clamps onto, standing in the back panel's hole
+    adds.append(visor_frame() * cyl_x(PANEL_BUTTON_HOLE / 2 - 0.2, -WALL + 0.2, 0, 0, FOCUS_ALONG))
     for i, a in enumerate(adds):
         shell = checked(shell + a, f"inside part {i}")
 
@@ -1096,13 +1117,6 @@ def make_parts():
         left = left - cut_l
         right = right - cut_r
 
-    # ---- the black glass back: one flat plate, only the focus button's hole ----
-    # (no screen window: the lit screen shows THROUGH the smoked acrylic, and
-    # when it is off the whole back is one black glass face: a "dead front")
-    vf = visor_frame()
-    visor = visor_plate_solid(body)
-    visor = visor - vf * cyl_x(BUTTON_HOLE / 2 + 0.15, -5, 5, 0, FOCUS_ALONG)
-
     # ---- halo ring: the body's own skin, hollowed for the LED strip; its front lip rides on the nose ----
     halo = first_solid(body_loft() & box(JOIN_X + 0.15, HALO_X + HALO_W / 2 - 0.15, -60, 60, -60, 60))
     halo = halo - cyl_x(HALO_LED_R + FIT / 2, -500, 500) - cyl_x(HALO_IN_R, JOIN_X + HALO_LIP, 500)
@@ -1116,7 +1130,7 @@ def make_parts():
         "trigger": make_trigger(outer),
         "grip_pad_left": make_grip_pad(-1),
         "grip_pad_right": make_grip_pad(+1),
-        "visor": first_solid(visor),
+        "visor": make_back_panel(body, screen_opening=True),
         "halo": first_solid(halo),
         "screw_plugs": make_screw_plugs(outer),
         "logo_inlay": make_logo_inlay(outer),
@@ -1391,7 +1405,9 @@ def make_reference_parts():
     ref["lcd_picture"] = vf * box(-WALL + SCR_POCKET - 0.4, -WALL + SCR_POCKET,
                                   SCR_ACTIVE_DY - SCR_ACTIVE_W / 2, SCR_ACTIVE_DY + SCR_ACTIVE_W / 2,
                                   SCR_ALONG - SCR_ACTIVE_H / 2, SCR_ALONG + SCR_ACTIVE_H / 2)
-    ref["focus_button"] = vf * cyl_x(BUTTON_HOLE / 2, -20, 1.5, 0, FOCUS_ALONG)
+    # focus button: body, the head on the outside, the nut on the inside (sizes of a PBS-33B from shops: MEASURE)
+    ref["focus_button"] = vf * (cyl_x(BUTTON_HOLE / 2, -20, 5.0, 0, FOCUS_ALONG) + cyl_x(9.0, 0.05, 2.0, 0, FOCUS_ALONG)
+                                + cyl_x(8.5, -WALL - 2.5, -WALL - 0.05, 0, FOCUS_ALONG))
     ref["halo_led_strip"] = cyl_x(HALO_LED_R + 1.6, HALO_X - 2.5, HALO_X + 2.5) - cyl_x(HALO_LED_R, HALO_X - 3, HALO_X + 3)
     if POWER == "bank":
         pb = rounded_box_z(PB_W, PB_T, -GRIP_LEN, -GRIP_LEN + PB_L, PB_ROUND - 0.3)
@@ -1621,9 +1637,9 @@ def main():
     for name, shape in [(n, s) for n, s in printed.items() if in_assembly(n)] + [("ref_" + k, v) for k, v in ref.items()]:
         export_stl(shape, str(out / "assembly_stl" / f"{name}.stl"), tolerance=0.01, angular_tolerance=0.08)
 
-    # the black glass back as a flat outline for a laser cutter (DXF, mm)
+    # the smoked acrylic version of the back panel, as a flat outline for a laser cutter (DXF, mm)
     vf = visor_frame()
-    glass = vf.inverse() * printed["visor"]                       # now flat, facing +X
+    glass = vf.inverse() * make_back_panel(make_body(), screen_opening=False)     # now flat, facing +X
     face = max(glass.faces(), key=lambda f: f.area if f.normal_at().X > 0.99 else 0)
     flat = Rot(0, -90, 0) * face                                  # lay it in the XY plane
     dxf = ExportDXF()

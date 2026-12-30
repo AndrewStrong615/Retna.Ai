@@ -449,7 +449,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   through a 5.5 mm pupil; 8 mm does. `--f 48 --clear 32` = another lens. `check` (also in selftest). NOT confirmed by a real photo.
 - `hardware/handheld_case.py` (rig arm, handheld v2, model eye only): parametric pistol-style case in build123d
   (`pip install build123d`, not in requirements.txt). Since 2026-12-29 the two body halves (camera, Pi 4, circuit board, 2-inch LCD, grip
-  with trigger, black glass back) are the same for every lens, and only a small black lens front changes
+  with trigger, black back panel: printed with a screen opening and a 16 mm button hole, or smoked acrylic) are the same for every lens, and only a small black lens front changes
   (`FRONTS`: `20d` = andrew's 38 mm lens at f 50 mm, `25mm` = the same lens if f is 25 mm, `30d`): snout with a magnetic
   lens hatch (felt-lined, never glue the lens), sliding eyecup, accent ring; it slides over the body's nose, holds the halo ring
   (a closed ring could not go into the old groove) and two M3 screws hold it. Camera and LED 8 mm apart on both sides of the axis in one

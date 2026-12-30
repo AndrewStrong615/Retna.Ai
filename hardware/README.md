@@ -33,8 +33,8 @@ What it changed:
 Version 2 is one sculpted body. A loft runs a smooth surface through a row of cross-sections (`BODY_SLICES`):
 small circles at the eyecup, a swell around the lens, a slim waist, then rounded squares ("squircles") that grow
 into the head. Edit a row and the whole body reshapes without a crease. On top of that:
-- an angled back face (the "visor", tilted up towards your eye) covered by one sheet of smoked black acrylic: the
-  screen shows through it, and when it is off the back is a single black glass face;
+- an angled back face (the "visor", tilted up towards your eye) covered by one 2 mm black panel: printed with an opening
+  for the screen, or laser-cut from smoked acrylic, which the screen shows through;
 - a halo ring around the barrel (translucent plastic), lit from below by a hidden LED strip;
 - a thin metal-look accent ring where the eyecup meets the body;
 - hexagon vents that fade from big to small on both sides of the head;
@@ -51,12 +51,16 @@ Output (`hardware/out/`, not committed):
 - `stl/<part>.stl`: each printed part already lying flat for the slicer
 - `step/<part>.step`: the same parts as STEP (exact shapes, best for Onshape)
 - `handheld_case_assembly.step`: everything in place, plus simple stand-ins for the bought parts, named `ref_...`
-- `visor_glass_2mm.dxf`: the black glass back's outline (with the focus button's hole) for a laser cutter
+- `visor_glass_2mm.dxf`: the smoked-acrylic version of the back panel (only the 16 mm button hole, no screen opening) for a laser cutter
 - `summary.txt`: overall size, print size of each part, and the fit check (does any bought part, any printed part or the
   light itself run into anything?)
 
 ## V2 as decided on 2026-12-30: a 30 D lens and a wall cord
 
+- **Back panel:** 16 mm hole for the focus button and an opening for the screen. The button itself has a 12 mm thread (PBS-33B
+  type), so the shell keeps a 12.3 mm hole in a raised ring that fills the panel's 16 mm hole. The button clamps 3 mm of solid
+  shell and never squeezes the panel. MEASURE the real button (one shop says it takes at most 3 mm) and where the picture
+  sits on the real screen board (`SCR_ACTIVE_DY`; the maker's drawing was not available), then print the panel.
 - **Lens:** the `30d` front is built for a ring 48.3 mm across with 43 mm glass, the published sizes of the Volk 30D Large. Low-cost
   30 D lenses (~$50-60) do not publish theirs, so ask the seller for the ring's diameter AND thickness (16 mm is a guess),
   change `FRONTS["30d"]` and print only the front again.
@@ -116,7 +120,7 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 | mount_plate | front face down, posts up, black | carries the camera, the optics holder and the Pi; drops into a groove in the right half |
 | optics_holder | back face down, black | camera pocket, LED bore and the camera's polarizing film; two M2 x 6 screws |
 | polarizer_dial | film side up, black | the LED's film, 7 mm disc; turns in the holder |
-| visor | NOT printed: laser-cut from 2 mm smoked black acrylic (`visor_glass_2mm.dxf`) | glued into the recess on the angled back; a 1.2-2 mm black print is the stand-in until it is cut |
+| visor | outside face down, black | the back panel, glued into the recess on the angled back; screen opening 42.8 x 32.6 mm, button hole 16 mm. Or laser-cut from 2 mm smoked acrylic (`visor_glass_2mm.dxf`, no screen opening) |
 | halo | flat ring, translucent (natural/clear) PETG | slides over the body's nose, held by the lens front; the LED strip shines through it |
 | screw_plugs | caps down, stems up (8 small pieces in a row), white | one per screw head; the cap is the body's own surface, the stem rests on the screw head so it stops flush |
 | trigger | on its flat side, black | tips on a 3 mm pin trapped between the halves |
@@ -149,7 +153,7 @@ Optics holder: 2 x M2 x 6. Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.
 - **Seam groove.** Each half's outside edge along the cut has a 0.5 mm 45-degree chamfer, so the halves meet in a
   1 mm V-groove all round. A plain cut always shows a slightly uneven crack; a deliberate groove looks designed and
   hides small mismatches. Sand and paint up to it, not into it.
-- **Black glass back.** The visor is one piece of 2 mm smoked black acrylic (often sold as "grey/black transparent",
+- **Black glass back (optional).** Instead of the printed panel: one piece of 2 mm smoked black acrylic (often sold as "grey/black transparent",
   ~10-20% light transmission). Send `visor_glass_2mm.dxf` to a laser cutting service (Ponoko, SendCutSend) or a
   school laser cutter. The LCD sits right behind it with no window frame: lit pixels show through, the rest stays
   black. For the cleanest look, mask the screen window on the BACK of the acrylic with tape and spray the rest of
@@ -179,7 +183,7 @@ Optics holder: 2 x M2 x 6. Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.
 
 Assembly order: LED into the optics holder (file its flange flat on the camera's side if it touches), film into the holder,
 dial in, holder onto the front of the mount plate; camera on the back of the plate, Pi 4 on its posts, circuit board on the Pi. Drop
-the loaded plate into its groove in the right half. Then the screen into the back pocket (a dab of hot glue), focus button, microswitch onto its pad in the right half (2 x M2), trigger with
+the loaded plate into its groove in the right half. Then the screen into the back pocket (a dab of hot glue), focus button (screw its nut on first until 3 mm is left under the head, then drop the button into its half hole), microswitch onto its pad in the right half (2 x M2), trigger with
 its pin into the right half's pin hole, LED strip (optional) round the nose (wires along the seam channel to the
 Pi). Set the polarizers, close the left half and screw it shut. Slide the halo ring onto the nose, then the lens front, two
 screws from below. Then the screw plugs, the grip pads (pegs into their holes, a few drops of glue), the black glass back, felt
