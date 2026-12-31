@@ -329,8 +329,10 @@ MAGNET_X = 6.0          # two per side, at x = -6 and +6
 
 # ---- Buttons ----------------------------------------------------------------
 BUTTON_HOLE = 12.0      # 12 mm panel-mount momentary push button (focus, PBS-33B type): its hole in the shell (MEASURE)
-PANEL_BUTTON_HOLE = 16.0    # the hole round it in the back panel. A raised ring of the shell fills it, as high as the panel, so
-                            # the button clamps solid shell (3 mm, the most this button takes) and never squeezes the panel
+PANEL_BUTTON_HOLE = 19.0    # the hole round it in the back panel. A raised ring of the shell fills it, as high as the panel, so
+                            # the button clamps solid shell (3 mm, the most this button takes) and never squeezes the panel.
+                            # It must be wider than the button's head (~18 mm), or the panel cannot go on over the fitted button
+                            # (16 mm was too small).
 
 # ---- USB-C power bank (MEASURE yours) ---------------------------------------
 # A slim "stick" bank keeps the grip round and thin, e.g. a 5,000 mAh bank of
