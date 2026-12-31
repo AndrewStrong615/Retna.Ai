@@ -136,6 +136,9 @@ SCREW_HEAD = 6.2      # counterbore for the M3 screw head (sits below the surfac
 FRONTS = {
     # the lens to buy for V2 (none on hand yet, 2026-12-30). Ring diameter 48.3 mm and 43 mm glass are the published sizes
     # of the Volk 30D Large; the cheap 30 D lenses do not publish theirs. The ring's THICKNESS is still a guess.
+    # Picked 2026-12-31: a low-cost 30 D double aspheric (~$51), measured when it arrives; print this front only after that.
+    # A 45 mm condenser lens (f 32 mm, ~$69) has published sizes but one flat side: traced, the outer part of the picture
+    # is about 4 times as blurred (~100 instead of ~25 um on the print).
     "30d": {"f": 33.3, "clear": 41.0, "ring": (48.3, 16.0), "cam": 135.0, "text": "30 D"},
     # andrew's 20 D: ring measured 2026-12-29 (1.5 x 0.5 in); focal length and clear glass NOT measured yet
     "20d": {"f": 50.0, "clear": 34.0, "ring": (38.1, 12.7), "cam": 160.0, "text": "20 D"},
@@ -319,7 +322,9 @@ SCR_ACTIVE_W = 40.8
 SCR_ACTIVE_H = 30.6
 SCR_ACTIVE_DY = 0.0     # MEASURE: sideways offset of the picture from the board centre
 SCR_THICK = 7.0
-SCR_OPEN_EXTRA = 1.0    # the printed panel's opening is this much bigger than the picture, on every side
+SCR_OPEN = (45.5, 33.0)     # the printed panel's opening. andrew's ruler, 2026-12-31: the screen is 1.75 x 1.25 in (44.5 x 31.8 mm),
+                            # which is more than the 40.8 x 30.6 mm picture of a 2-inch LCD: probably the black glass border too.
+                            # This shows all of it, and lets the picture sit up to 2.3 mm off the board's middle, sideways
 SCR_OPEN_BEVEL = 1.2    # its edge slopes outwards over this depth, so the panel hides nothing when seen from an angle
 
 # ---- Lens hatch magnets (no screws on the outside) ---------------------------
@@ -889,7 +894,7 @@ def make_back_panel(body, screen_opening):
     vf = visor_frame()
     panel = visor_plate_solid(body) - vf * cyl_x(PANEL_BUTTON_HOLE / 2, -5, 5, 0, FOCUS_ALONG)
     if screen_opening:
-        w, h = SCR_ACTIVE_W + 2 * SCR_OPEN_EXTRA, SCR_ACTIVE_H + 2 * SCR_OPEN_EXTRA
+        w, h = SCR_OPEN
         at = vf * Pos(0, SCR_ACTIVE_DY, SCR_ALONG)
         panel = panel - at * Box(20, w, h)
         rims = [Wire.make_polygon([(x, sy * (w / 2 + g), sz * (h / 2 + g)) for sy, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))])

@@ -61,6 +61,9 @@ Output (`hardware/out/`, not committed):
   type), so the shell keeps a 12.3 mm hole in a raised ring that fills the panel's 16 mm hole. The button clamps 3 mm of solid
   shell and never squeezes the panel. MEASURE the real button (one shop says it takes at most 3 mm) and where the picture
   sits on the real screen board (`SCR_ACTIVE_DY`; the maker's drawing was not available), then print the panel.
+- **Screen opening:** 45.5 x 33 mm (`SCR_OPEN`), for a screen measured as 1.75 x 1.25 in with a ruler. It leaves 6 mm of panel over the
+  board at each side and 1 mm above and below.
+- **Which lens (picked 2026-12-31):** a low-cost 30 D double aspheric. Buy it first, measure its ring, then print the front.
 - **Lens:** the `30d` front is built for a ring 48.3 mm across with 43 mm glass, the published sizes of the Volk 30D Large. Low-cost
   30 D lenses (~$50-60) do not publish theirs, so ask the seller for the ring's diameter AND thickness (16 mm is a guess),
   change `FRONTS["30d"]` and print only the front again.
