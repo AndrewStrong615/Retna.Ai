@@ -1112,8 +1112,14 @@ def make_parts():
 
     # ---- left / right halves ----
     skin = Compound(children=outer.faces())
-    left = seam_chamfer(first_solid(shell & box(-200, 400, -100, 0, -400, 200)), skin)
-    right = seam_chamfer(first_solid(shell & box(-200, 400, 0, 100, -400, 200)), skin)
+    left_raw = first_solid(shell & box(-200, 400, -100, 0, -400, 200))
+    left = seam_chamfer(left_raw, skin)
+    # The right half gets the SAME groove, mirrored: the thin ring the left half's
+    # chamfer removed, flipped across the cut (y = 0) and cut from the right half.
+    # Chamfering the right half's own edges failed on 15 of its 26 edges (the CAD
+    # kernel, not the shape), which left the groove uneven between the halves.
+    groove = (left_raw - left).mirror(Plane.XZ)
+    right = first_solid(first_solid(shell & box(-200, 400, 0, 100, -400, 200)) - groove)
     for (sx, sz, loc, head_depth, pilot_depth) in all_screws():
         cut_l, cut_r = clamshell_screw_holes(sx, sz, loc, head_depth=head_depth, pilot_depth=pilot_depth)
         left = left - cut_l
