@@ -22,7 +22,9 @@ to the print. `handheld_case.py` takes its distances from it. Calculated, with a
 | **30 D (41 mm clear), V2's lens** | 44 mm | 135 mm | 19 mm (52 deg) | ~1050 px | 1.2 mm |
 
 What it changed:
-- **The LED moved from 14 mm to 8 mm from the camera** (centre to centre), and the optical axis now runs between the two.
+- **The LED moved from 14 mm to 9.2 mm from the camera** (centre to centre), and the optical axis now runs between the two.
+  It was 8 mm until 2027-01-02: the real camera's housing is 10.8 mm wide, and 9.2 mm is as close as the LED then gets. Traced with
+  the 30 D: still all of the camera's light and 99% of the LED's through the pupil. The LED now sits below the camera.
   The old spot sent none of the LED's light through a 5.5 mm pupil.
 - **Swappable lens fronts.** The view depends mostly on the lens, and V2 uses a 30 D that still has to be bought (2026-12-30). The two body
   halves are the same for every lens; only the small snout changes. `FRONTS` in the script holds one row per lens.
@@ -124,7 +126,9 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 3. `USB_OPENING`: your wall supply's plug body. (`PB_L`, `PB_W`, `PB_T`: only for a power bank. The default is a slim 5,000 mAh "stick" (about 107 x 33 x 33 mm,
    Anker PowerCore 5000 size), which keeps the grip round and thin. A 10,000 mAh brick needs wider `GRIP_SLICES`.)
 4. `SCR_ACTIVE_DY`: whether the LCD's picture sits off-centre on its board.
-5. `CAM_LENS_FROM_TOP`: Camera Module 3 lens centre below the board's top edge.
+5. The camera (`CAM_...`): the first printed mount plate did not fit, because the lens was drawn 9.46 mm below the board's top edge.
+   That is its distance from the ribbon edge; it is 14.4 mm below the top edge. Corrected 2027-01-02 from the numbers of Raspberry
+   Pi's drawing RP-008153 (quoted by two other projects) and a photo of the real camera. Not test printed again yet.
 6. `SWITCH_X`, `SWITCH_Z`, `SWITCH_HOLES`: the trigger's microswitch (default: a KW11-size lever switch, about
    20 x 10 x 6.4 mm, two M2 holes 9.5 mm apart).
 

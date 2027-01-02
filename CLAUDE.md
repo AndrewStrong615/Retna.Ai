@@ -452,13 +452,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   with trigger, black back panel: printed with a screen opening and a 16 mm button hole, or smoked acrylic) are the same for every lens, and only a small black lens front changes
   (`FRONTS`: `20d` = andrew's 38 mm lens at f 50 mm, `25mm` = the same lens if f is 25 mm, `30d`): snout with a magnetic
   lens hatch (felt-lined, never glue the lens), sliding eyecup, accent ring; it slides over the body's nose, holds the halo ring
-  (a closed ring could not go into the old groove) and two M3 screws hold it. Camera and LED 8 mm apart on both sides of the axis in one
+  (a closed ring could not go into the old groove) and two M3 screws hold it. Camera and LED 9.2 mm apart on both sides of the axis in one
   black `optics_holder` with the crossed polarizers (the LED's film in a dial you turn). Head 8 mm longer for our circuit board.
   Screw plugs fixed (7 of 8 had lost their caps). `check_fit` compares every part, bought part and light beam and writes any
   clash into summary.txt. Every size is a named variable (MEASURE ones first); `--params my_case.json` replaces them, `derive()`
   recomputes. Writes STL + STEP per part and an assembly to `hardware/out/` (~15 min). Loft seams must not lie on y = 0.
   `--split` (2027-01-02): each half in an upper + lower piece (<= 166 mm, for a 180 mm bed), dovetail keys + glue ledge.
   Halves ~196 x 241 mm (~256 mm bed); whole case ~249 x 72 x 241 mm with the 30 D front (303 long with the 20 D). NOT printed yet.
+  Camera mount corrected 2027-01-02 after andrew's printed `mount_plate` did not fit (lens 14.4 mm below the board's top edge, not 9.46).
   V2 as decided 2026-12-30: the 30 D front (`FRONT = "30d"`; ring 48.3 mm = Volk 30D Large's published size, thickness 16 mm is a
   guess, lens not bought yet) and a USB-C wall cord plugged into the Pi through the left side (`POWER = "cord"`; `"bank"` = the power
   bank, whose plug does not fit yet). Camera, optics holder and Pi sit on one loose `mount_plate` that drops into a groove.

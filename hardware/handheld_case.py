@@ -141,28 +141,36 @@ FRONTS = {
     # Picked 2026-12-31: a low-cost 30 D double aspheric (~$51), measured when it arrives; print this front only after that.
     # A 45 mm condenser lens (f 32 mm, ~$69) has published sizes but one flat side: traced, the outer part of the picture
     # is about 4 times as blurred (~100 instead of ~25 um on the print).
-    "30d": {"f": 33.3, "clear": 41.0, "ring": (48.3, 16.0), "cam": 135.0, "text": "30 D"},
+    "30d": {"f": 33.3, "clear": 41.0, "ring": (48.3, 16.0), "cam": 137.87, "text": "30 D"},
     # andrew's 20 D: ring measured 2026-12-29 (1.5 x 0.5 in); focal length and clear glass NOT measured yet
-    "20d": {"f": 50.0, "clear": 34.0, "ring": (38.1, 12.7), "cam": 160.0, "text": "20 D"},
+    "20d": {"f": 50.0, "clear": 34.0, "ring": (38.1, 12.7), "cam": 162.87, "text": "20 D"},
     # the same lens if its focal length is really the ~1 inch andrew once measured (then it is a 40 D)
-    "25mm": {"f": 25.4, "clear": 34.0, "ring": (38.1, 12.7), "cam": 135.0, "text": "40 D"},
+    "25mm": {"f": 25.4, "clear": 34.0, "ring": (38.1, 12.7), "cam": 137.87, "text": "40 D"},
 }
 FRONT = "30d"           # the front shown in the assembly
 FELT = 1.0              # sticky-back felt lining, glued to the PLASTIC
-CAM_DIST = 135.0        # x of the camera lens's front face. x = 0 is where a 30 D lens sits.
+CAM_DIST = 137.87       # x of the camera lens's front face. A lens front puts its lens FRONTS[...]['cam'] in front of this.
+                        # (135 until 2027-01-02, with a camera drawn 2.87 mm too tall: the mount plate stays where it was.)
 EYE_ADJUST = 6.0        # the eyecup slides up to this far each way (less if the snout is short)
 
 # ---- Raspberry Pi Camera Module 3, standard lens ----------------------------
-# Board 25 x 23.86 mm, same holes as Camera Module 2 (2.2 mm, 21 mm apart
-# sideways, 12.5 mm up/down, 2 mm from the top edge); 11.5 mm tall with the lens.
+# Sizes of Raspberry Pi's drawing RP-008153 (its site is blocked here: read from two other projects that quote it), checked
+# against andrew's photo of the real one, straightened with its four holes (2027-01-02): lens 14.4 mm below the top edge,
+# in the middle sideways, metal housing 10.8 mm square. "Top" = the edge with two corner holes; the ribbon leaves at the
+# bottom. Until then the lens sat 9.46 mm below the TOP edge here (that is its distance from the RIBBON edge), the housing was
+# 8.5 mm (Camera Module 2's) and the lens 10.5 mm tall: the printed mount plate did not fit.
 CAM_W = 25.0
-CAM_H = 23.86
+CAM_H = 23.862
+CAM_T = 1.12
 CAM_HOLE_DX = 21.0
 CAM_HOLE_DZ = 12.5
 CAM_HOLE_FROM_TOP = 2.0
-CAM_LENS_FROM_TOP = 9.46    # MEASURE: lens centre below the board's top edge
-CAM_LENS_LEN = 10.5         # board front face -> front of the lens
-CAM_WINDOW = 11.5           # square window in the camera wall for the lens
+CAM_LENS_FROM_TOP = 14.4    # lens centre below the board's top edge
+CAM_LENS_LEN = 7.63         # board front face -> front of the lens (11.5 overall - 2.75 ribbon socket - 1.12 board)
+CAM_HOUSING = 10.8          # the square metal housing round the lens
+CAM_FLEX = (13.0, 1.5)      # the sensor's flat cable between the lens and the top edge: width, height off the board (from
+                            # the photo, generous); the plate has a shallow pocket for it
+CAM_SOCKET = (19.6, 5.71, 2.75)     # ribbon socket on the back, at the bottom edge: width, height, depth
 CAM_BOSS_H = 2.0            # posts that keep the board's parts off the wall
 CAM_SCREW_PILOT = 1.8       # M2 self-tapping screws
 
@@ -172,8 +180,9 @@ LED_LEN = 8.7           # tip to the back of its flange
 LED_FLANGE = 5.8        # flange diameter
 # Camera and LED sit side by side, on either side of the optical axis, because BOTH must be seen through the
 # eye's small pupil. At 14 mm apart with the camera centred (the case before 2026-12-29) the LED's light missed a
-# 5.5 mm pupil completely; 8 mm is as close as the camera's housing and a 5 mm LED allow. See optics.py.
-CAM_LED_GAP = 8.0       # camera lens centre -> LED centre
+# 5.5 mm pupil completely. 9.2 mm is as close as the camera's 10.8 mm housing, a 5 mm LED and a 0.8 mm wall allow. See optics.py.
+# The LED sits BELOW the camera (since 2027-01-02): there the camera's board ends just past the LED, so its legs can bend away.
+CAM_LED_GAP = 9.2       # camera lens centre -> LED centre
 
 # ---- Optics holder: crossed polarizers + LED + camera in one black block -------
 # Glare (the shine off the lens and the model eye's front) keeps the LED's polarization; light scattered back from the
@@ -185,8 +194,8 @@ HOLD_FRONT = 132.0      # x of the block's front face
 HOLD_Y = 8.0            # half width of the block
 HOLD_FLANGE_Y = 13.0    # half width of its foot (two M2 x 6 screws into the mount plate)
 HOLD_SCREW_Y = 10.5
-CAM_BODY = 8.9          # square pocket for the camera's 8.5 mm lens housing (MEASURE)
-CAM_APERTURE = 5.0      # hole the camera looks through
+CAM_BODY = 11.6         # square pocket for the camera's 10.8 mm housing
+CAM_APERTURE = 5.6      # hole the camera looks through
 CAM_AF_ROOM = 1.0       # air in front of the lens (it moves when it focuses)
 DIAL_R = 5.0            # polarizer dial over the LED
 DIAL_T = 1.6
@@ -473,7 +482,7 @@ def derive():
     SCR_POCKET = WALL - VISOR_PLATE_T - 0.1
 
     cam_off, led_off = optics.split(CAM_LED_GAP, LED_DIA)
-    CAM_Z, LED_Z = -cam_off, led_off                # the camera just below the optical axis, the LED just above
+    CAM_Z, LED_Z = cam_off, -led_off                # the camera just above the optical axis, the LED just below
     JOIN_X = HALO_X - HALO_W / 2 - HALO_LIP         # back face of the lens front
     NOSE_TIP = JOIN_X - JOINT_LEN                   # front end of the body's nose
 
@@ -1100,9 +1109,11 @@ def make_mount_plate():
         plate = plate + cyl_x(2.25, CW_R - 0.5, CW_R + CAM_BOSS_H, hy, hz)
     for py, pz in pi_holes():
         plate = plate + cyl_x(3.0, CW_R - 0.5, PI_X, py, pz)
-    # window for the camera's lens housing and, just above it, the LED (its legs bend up behind the plate)
-    plate = plate - box(CW_F - 1, CW_R + 1, -CAM_BODY / 2 - 0.6, CAM_BODY / 2 + 0.6,
-                        CAM_Z - CAM_BODY / 2 - 0.6, LED_Z + LED_FLANGE / 2 + 0.5)
+    # window for the camera's housing and, just below it, the LED (its legs bend down behind the plate)
+    plate = plate - box(CW_F - 1, CW_R + 1, -CAM_BODY / 2 - 0.3, CAM_BODY / 2 + 0.3,
+                        LED_Z - LED_FLANGE / 2 - 2.5, CAM_Z + CAM_BODY / 2 + 0.3)
+    flex_w, flex_h = CAM_FLEX                                # a shallow pocket for the sensor's flat cable
+    plate = plate - box(CW_R - 1.2, CW_R + 0.01, -flex_w / 2 - 0.5, flex_w / 2 + 0.5, CAM_Z, CAM_TOP + FIT)
     zs = (CAM_HOLE_Z_TOP + CAM_HOLE_Z_BOT) / 2
     for sy in (-HOLD_SCREW_Y, HOLD_SCREW_Y):                 # the optics holder's two M2 screws
         plate = plate - cyl_x(CAM_SCREW_PILOT / 2, CW_F - 1, CW_R + 0.01, sy, zs)
@@ -1426,7 +1437,7 @@ def make_eyecup(F):
 def make_optics_holder():
     """The black block in front of the camera wall: a pocket over the camera's lens housing with a small hole and a
     seat for the camera's film, a bore that holds the LED right next to it, and a round seat for the LED's polarizer dial."""
-    z0, z1 = CAM_Z - CAM_BODY / 2 - 2.0, LED_Z + DIAL_R + 1.4
+    z0, z1 = LED_Z - DIAL_R - 1.4, CAM_Z + CAM_BODY / 2 + 2.0
     zs = (CAM_HOLE_Z_TOP + CAM_HOLE_Z_BOT) / 2
     block = box(HOLD_FRONT, CW_F, -HOLD_Y, HOLD_Y, z0, z1)
     block += box(CW_F - 3.0, CW_F, -HOLD_FLANGE_Y, HOLD_FLANGE_Y, zs - 3.5, zs + 3.5)
@@ -1434,7 +1445,7 @@ def make_optics_holder():
     block = block - box(CAM_DIST - CAM_AF_ROOM, CW_F + 1, -c, c, CAM_Z - c, CAM_Z + c)          # camera housing
     block = block - cyl_x(CAM_APERTURE / 2, HOLD_FRONT - 1, CAM_DIST, 0, CAM_Z)                 # its view
     block = block - box(HOLD_FRONT - 1, HOLD_FRONT + 0.6, -4.0, 4.0,
-                        CAM_Z - CAM_BODY / 2 + 0.4, LED_Z - DIAL_R - 0.35)                       # its film (8 mm wide)
+                        LED_Z + DIAL_R + 0.35, CAM_Z + CAM_BODY / 2 - 0.4)                       # its film (8 mm wide)
     seat = HOLD_FRONT + DIAL_T + 0.3
     block = block - cyl_x(DIAL_R + 0.15, HOLD_FRONT - 1, seat, 0, LED_Z)                        # dial seat
     block = block - cyl_x(LED_DIA / 2 + 0.1, seat - 0.5, CW_F + 1, 0, LED_Z)                    # LED
@@ -1467,8 +1478,15 @@ def make_reference_parts():
     ref["lens_ring"] = cyl_x(F.ring_d / 2, F.x - F.ring_t / 2, F.x + F.ring_t / 2) - cyl_x(F.clear / 2, F.x - 50, F.x + 50)
     ref["lens_glass"] = cyl_x(F.clear / 2, F.x - 3, F.x + 3)
     board_front = CW_R + CAM_BOSS_H
-    ref["camera_board"] = box(board_front, board_front + 1.0, -CAM_W / 2, CAM_W / 2, CAM_BOTTOM, CAM_TOP)
-    ref["camera_lens"] = box(CAM_DIST, board_front, -4.25, 4.25, CAM_Z - 4.25, CAM_Z + 4.25)
+    back = board_front + CAM_T
+    ref["camera_board"] = (box(board_front, back, -CAM_W / 2, CAM_W / 2, CAM_BOTTOM, CAM_TOP)
+                           + box(back, back + CAM_SOCKET[2], -CAM_SOCKET[0] / 2, CAM_SOCKET[0] / 2, CAM_BOTTOM, CAM_BOTTOM + CAM_SOCKET[1])
+                           + box(board_front - CAM_FLEX[1], board_front, -CAM_FLEX[0] / 2, CAM_FLEX[0] / 2, CAM_Z, CAM_TOP - 0.5))
+    for hy in (-CAM_HOLE_DX / 2, CAM_HOLE_DX / 2):
+        for hz in (CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT):
+            ref["camera_board"] -= cyl_x(1.1, board_front - 1, back + 1, hy, hz)
+    h = CAM_HOUSING / 2                                     # drawn square all the way to the front: more than the real one
+    ref["camera_lens"] = box(CAM_DIST, board_front, -h, h, CAM_Z - h, CAM_Z + h)
     tip = HOLD_FRONT + DIAL_T + 0.4
     ref["led"] = cyl_x(LED_DIA / 2, tip, tip + LED_LEN, 0, LED_Z) + cyl_x(LED_FLANGE / 2, tip + LED_LEN - 1, tip + LED_LEN, 0, LED_Z)
     # Pi 4 standing upright: board + USB/Ethernet blocks at the bottom end, GPIO along one side
@@ -1613,7 +1631,7 @@ def light_paths():
         a = Wire.make_circle(F.clear / 2 - 0.3, lens)
         b = Wire.make_circle(r, Plane(origin=(x, 0, z), z_dir=(1, 0, 0)))
         return Solid.make_loft([a, b])
-    return {"light: lens to camera": beam(x1, CAM_Z, 1.8), "light: LED to lens": beam(x1, LED_Z, DIAL_HOLE / 2),
+    return {"light: lens to camera": beam(x1, CAM_Z, 2.3), "light: LED to lens": beam(x1, LED_Z, DIAL_HOLE / 2),
             "light: lens to eye": beam(F.x - F.eye + 0.6, 0, optics.EYE_PUPIL / 2)}
 
 
@@ -1684,7 +1702,7 @@ def summary(printed):
     bb = Compound(children=[s for n, s in printed.items() if in_assembly(n)]).bounding_box()
     lines = [
         f"Whole case: {bb.size.X:.0f} long x {bb.size.Y:.0f} wide x {bb.size.Z:.0f} tall (mm)",
-        f"(with the {FRONTS[FRONT]['text']} front). Camera to LED {CAM_LED_GAP:.0f} mm: camera {-CAM_Z:.1f} below the axis, LED {LED_Z:.1f} above",
+        f"(with the {FRONTS[FRONT]['text']} front). Camera to LED {CAM_LED_GAP:.1f} mm: camera {CAM_Z:.1f} above the axis, LED {-LED_Z:.1f} below",
     ]
     for n in FRONTS:
         F = Front(n)
