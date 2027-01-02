@@ -353,8 +353,10 @@ MAGNET_X = 6.0          # two per side, at x = -6 and +6
 
 # ---- Buttons ----------------------------------------------------------------
 BUTTON_HOLE = 12.0      # 12 mm panel-mount momentary push button (focus, PBS-33B type): its hole in the shell (MEASURE)
-PANEL_BUTTON_HOLE = 16.0    # the hole round it in the back panel. A raised ring of the shell fills it, as high as the panel, so
-                            # the button clamps solid shell (3 mm, the most this button takes) and never squeezes the panel
+PANEL_BUTTON_HOLE = 19.0    # the hole round it in the back panel. A raised ring of the shell fills it, as high as the panel, so
+                            # the button clamps solid shell (3 mm, the most this button takes) and never squeezes the panel.
+                            # It must be wider than the button's head (~18 mm), or the panel cannot go on over the fitted button
+                            # (16 mm was too small).
 
 # ---- USB-C power bank (MEASURE yours) ---------------------------------------
 # A slim "stick" bank keeps the grip round and thin, e.g. a 5,000 mAh bank of
@@ -1191,8 +1193,14 @@ def make_parts():
 
     # ---- left / right halves ----
     skin = Compound(children=outer.faces())
-    left = seam_chamfer(first_solid(shell & box(-200, 400, -100, 0, -400, 200)), skin)
-    right = seam_chamfer(first_solid(shell & box(-200, 400, 0, 100, -400, 200)), skin)
+    left_raw = first_solid(shell & box(-200, 400, -100, 0, -400, 200))
+    left = seam_chamfer(left_raw, skin)
+    # The right half gets the SAME groove, mirrored: the thin ring the left half's
+    # chamfer removed, flipped across the cut (y = 0) and cut from the right half.
+    # Chamfering the right half's own edges failed on 15 of its 26 edges (the CAD
+    # kernel, not the shape), which left the groove uneven between the halves.
+    groove = (left_raw - left).mirror(Plane.XZ)
+    right = first_solid(first_solid(shell & box(-200, 400, 0, 100, -400, 200)) - groove)
     for (sx, sz, loc, head_depth, pilot_depth) in all_screws():
         cut_l, cut_r = clamshell_screw_holes(sx, sz, loc, head_depth=head_depth, pilot_depth=pilot_depth)
         left = left - cut_l
