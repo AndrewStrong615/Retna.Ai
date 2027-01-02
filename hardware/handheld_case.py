@@ -1444,6 +1444,11 @@ def make_optics_holder():
     c = CAM_BODY / 2
     block = block - box(CAM_DIST - CAM_AF_ROOM, CW_F + 1, -c, c, CAM_Z - c, CAM_Z + c)          # camera housing
     block = block - cyl_x(CAM_APERTURE / 2, HOLD_FRONT - 1, CAM_DIST, 0, CAM_Z)                 # its view
+    # The pocket narrows to the view hole at 45 degrees. With a flat end, that end was a ceiling printed in mid-air with a
+    # hole in it, and andrew's first print came out stringy there (2027-01-02).
+    roof, tip = CAM_DIST - CAM_AF_ROOM, CAM_DIST - CAM_AF_ROOM - (CAM_BODY - CAM_APERTURE) / 2
+    block = block - Solid.make_loft([Plane(origin=(x, 0, CAM_Z), z_dir=(1, 0, 0)) * Wire.make_rect(w, w)
+                                     for x, w in ((tip, CAM_APERTURE), (roof + 0.01, CAM_BODY))])
     block = block - box(HOLD_FRONT - 1, HOLD_FRONT + 0.6, -4.0, 4.0,
                         LED_Z + DIAL_R + 0.35, CAM_Z + CAM_BODY / 2 - 0.4)                       # its film (8 mm wide)
     seat = HOLD_FRONT + DIAL_T + 0.3
