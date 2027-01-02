@@ -87,7 +87,7 @@ plate (Bambu A1 mini). The files are already turned on the plate. Everything els
 - The cut runs from under the head, in front of the trigger, to the back face between the screen and the button (`SPLIT_FROM`, `SPLIT_TO`).
   It misses every screw post and opening; the 24 of 76 vent holes next to it are left out.
 - Two dovetail keys per side hold the pieces together lengthwise. A 2 mm ledge inside the lower piece gives the glue a wide face, and
-  the glued-on back panel bridges the joint at the back. 0.2 mm is left for glue in the cut, 0.35 mm at the ledge.
+  the glued-on back panel bridges the joint at the back. 0.05 mm is left on each side of the cut (the best of three printed tests), 0.35 mm at the ledge.
 - Gluing (superglue gel works on PLA), before any electronics go in: lay the lower piece on baking paper with its open side down, put
   glue on the ledge and the cut edges, then lower the upper piece STRAIGHT DOWN onto it. It cannot go together the other way round.
 - The pieces print open side down and need supports inside. Print one side's two pieces first and try the joint dry.

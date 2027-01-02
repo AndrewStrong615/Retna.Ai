@@ -309,7 +309,7 @@ SPLIT_FROM = (126.0, -48.0) # ...turns here (x, z)...
 SPLIT_TO = (201.0, -12.0)   # ...and runs to the back face through this point
 SPLIT_KEYS = [154.0, 186.0] # x of the dovetail keys
 SPLIT_KEY = (8.0, 11.0, 5.0)    # a key's width at its neck, at its head, and its height
-SPLIT_GAP = 0.1             # room for glue and print error, all along the joint. 0.2 was a little loose in andrew's joint test
+SPLIT_GAP = 0.05            # room for glue and print error on each side of the joint: andrew's printed tests, 0.2 loose, 0.05 fitted better than 0.1
                             # (2027-01-02), and a tighter joint leaves less of a line to fill
 SPLIT_LEDGE = (2.0, 5.0, 8.0)   # the ledge's thickness, and how far it reaches below and above the cut
 SPLIT_LEDGE_GAP = 0.35      # room between the ledge and the upper piece's wall (that wall is printed on supports: rough)
