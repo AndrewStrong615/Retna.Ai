@@ -197,7 +197,7 @@ Optics holder: 2 x M2 x 6. Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.
   Print it in silver or gunmetal "silk" PLA, or paint it with a metallic spray, or wrap a printed ring in aluminium
   tape. It slides on from the front, before the eyecup.
 - **Logo and markings.** "AETHERIS" (bold, ~47 mm long, 1 mm deep) on the right side of the head, above the vents,
-  filled by the black `logo_inlay` letters (print them face down in black, press each into its slot with a dot of
+  filled by the black `logo_inlay` letters (print them flat in black, press each into its slot with a dot of
   glue; sand flush if one stands proud), and the lens's name (0.5 mm) on the
   lens hatch, reading the right way for the person holding it. No inlay printed? Rub black paint into the logo instead; on the
   black hatch, rub white or silver paint into the letters and wipe the top clean. Change
