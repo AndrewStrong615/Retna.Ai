@@ -142,6 +142,30 @@ log land in `frames/live/`.
 | 20 D lens | about 73 mm | about 160 mm | 18-19 mm (`print_sheets.py --diameter 18`) |
 | 30 D lens | about 45 mm | about 145 mm | 21 mm |
 
+### The first clear picture, without a 3D printer (calculated 2026-12-29, not yet tried)
+
+Do one step, look at the picture, and only then go on. Put everything at the same height: tape a ruler to the table, stand
+the print against a book, and stand the lens in a slot cut into a small cardboard box (or between two stacks of books with
+a bit of clay). Turn the ceiling light off and shine a lamp on the print from the side. Each step adds one thing, so when a picture goes bad you know why.
+
+1. **Which lens is it?** In daylight, hold the lens between white paper and a window across the room. Move it until the far-away view
+   is sharp on the paper. Measure lens to paper. About 2 inches = lens A (a real 20 D). About 1 inch = lens B (a 40 D).
+   Never point it at the sun.
+2. **Camera only.** Print 8 inches (200 mm) from the camera, no lens. It must be sharp. If not, the camera's focus is the problem.
+3. **Add the hand lens** (no practice eye): use the "flat print" row.
+4. **Add the practice eye:** use the "practice eye" row, with the print 20 mm behind its small lens.
+
+| | Lens A: 50 mm (20 D) | Lens B: 25 mm (40 D) |
+|---|---|---|
+| Flat print: print to lens | 120 mm (4 3/4 in) | 60 mm (2 3/8 in) |
+| Flat print: lens to camera | 196 mm (7 3/4 in) | 154 mm (6 in) |
+| Practice eye: eye to lens | 73 mm (2 7/8 in) | 31 mm (1 1/4 in) |
+| Practice eye: lens to camera | 160 mm (6 1/4 in) | 135 mm (5 3/8 in) |
+
+**For step 4 the white LED must be 8 mm (5/16 in) from the camera, centre to centre**, just above the camera's lens, and the
+practice eye's hole centred between the two. The hand lens shrinks the camera and the LED into that small hole; at 14 mm apart,
+with the camera centred, none of the LED's light gets in (`python hardware/optics.py`). Another lens: `python hardware/optics.py --f 48 --clear 32`.
+
 The camera's own focus is held at 11 cm while you move the lens (`--camera-cm`), so the picture can only get sharp at one
 lens position. **Model eye only, never a person's eye.** The limits are guesses until real photos exist (`LIMITS`).
 

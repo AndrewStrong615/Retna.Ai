@@ -887,6 +887,10 @@ def test_rig_model():
     import print_sheets
     import rig_screen
     check("rig/print_sheets.py: true-size sheets, set-up vs scored prints, exclusions", print_sheets.checks())
+    # the handheld's optics: the ray tracer against answers known another way (hardware/optics.py)
+    sys.path.insert(0, os.path.join(HERE, "hardware"))
+    import optics
+    check("hardware/optics.py: ray tracer agrees with textbook answers", optics.checks())
     check("rig/export_model.py: TorchScript and ONNX give PyTorch's scores", export_model.checks())
     import pi_bundle
     check("rig/pi_bundle.py: the Pi path (numpy + ONNX) gives the PyTorch tools' scores, gate and answers",
