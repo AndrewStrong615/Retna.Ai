@@ -101,10 +101,38 @@ cd ~/Retna.Ai && git pull && source ~/rig-venv/bin/activate
 python rig/focus_live.py --name F1             # F1 = the print in the model eye; then open http://retina-pi.local:8090/
 ```
 
+Add `--show` to see the live picture on the rig's own 2-inch screen, and in a window on a monitor plugged into the Pi (also
+over SSH; the Pi's desktop must be running). It shows all the camera sees, in focus or not, brightened when dark;
+the button **Only the retina** zooms in on the retina and blacks out the rest.
+If it circles the wrong thing, click the print in the live picture (**Start over** forgets the click).
+Start with `--crop` to have that on from the beginning: once a print is in view, the camera also finds its focus by itself.
+Small screen upside down: `--lcd-rotate 270`; dark: `python rig/device_test.py screen`.
+
+Print pitch black through the lens: `--aim-light 0.25` makes the live light five times brighter (the most it allows; model
+eye only; no effect with `--aim-pin 13`). If **Take photo**, which uses the full light, is black too, the light is not
+getting through the pupil and back: put the LED right beside the camera lens, both in line with the pupil.
+
+LED still too weak: `--flashlight` keeps the rig's LED off, and you hold a phone flashlight right beside the camera lens,
+pointing at the practice eye. Everything else works the same. **Model eye only:** a lamp has no timer or light budget.
+
+The camera has to stand about 23 cm (9 1/4 inches) from the practice eye with a true 20 D lens (the two distances below
+added up). Much closer, the image floats nearer than the camera can focus and stays blurred wherever the lens is.
+
+**Check the lens first.** Point it at a far lamp or window and measure from the lens to the sharp picture on a wall: a 20 D
+gives about 5 cm (2 inches), a 30 D about 3.3 cm. **The V1 bench lens's focal length is unconfirmed** (2026-12-29): andrew says it
+is a 20 D, but also measured about 1 inch, which would make it 30-40 D. It is 38 mm wide and 12.7 mm thick, which does not
+settle it (the thickness may include the ring). The 20 D distances below hold only if this check gives about 5 cm.
+
+In the whole picture, at 16 cm, a 38 mm wide lens covers about a fifth of the width and a 50 mm wide one a quarter.
+Much wider = the camera is too near the lens. White spots are the LED mirrored in the glass; the helper ignores them.
+
+You see the eye but it is blurred: hold the lens still and press **Find focus** (the camera tries every distance from 1 m to
+as near as it goes, ~30 seconds, and keeps the sharpest), then **Focus nearer** / **Focus farther** one step at a time.
+
 Open the page on a laptop or phone on the same Wi-Fi, switch **Sound** on, dim the room, and move the lens slowly. Go
 through the sharpest point once and out the other side (only then can it know which point was the best), then come back
 until it says **IN FOCUS: hold still** and the beeps run together. **Take it for me** shoots by itself at that moment.
-The live view zooms in on the retina once it is near the middle (**Zoom** shows everything again), and each photo also gets
+Each photo also gets
 a retina-only copy in `frames/live/retina/`: full resolution, upright, black around it. A black paper tube between lens and
 camera and a dark room keep other things out of the picture. **Fine-tune camera**: hold the lens still and the camera corrects the last bit. Photos, `rig_settings.json` and the light
 log land in `frames/live/`.
