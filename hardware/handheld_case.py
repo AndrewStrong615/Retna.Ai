@@ -93,6 +93,7 @@ from build123d import (
     Cylinder,
     Edge,
     GeomType,
+    Kind,
     Location,
     Plane,
     Polyline,
@@ -108,6 +109,7 @@ from build123d import (
     export_stl,
     extrude,
     make_face,
+    offset,
     revolve,
 )
 
@@ -284,6 +286,23 @@ VENT_Z0, VENT_Z1 = -36.0, 6.0       # (z)
 VENT_PITCH = 7.0                    # centre-to-centre spacing
 VENT_R_MAX = 3.0                    # biggest hexagon (front of the patch), corner radius
 VENT_R_MIN = 1.4                    # smallest (back of the patch): the "fade"
+
+# ---- Body halves in two pieces, for a small printer (--split) ------------------
+# Each body half needs ~196 x 241 mm of bed. With --split each is cut once, along the same line on both sides, into an
+# upper piece (barrel, screen) and a lower piece (grip, button). The line starts under the head, in front of the trigger,
+# and ends on the back face between the screen and the button. Two dovetail keys lock the pieces together (they slide into
+# each other sideways, lying on the table), a ledge inside the lower piece gives the glue a wide face, and the glued-on back
+# panel bridges the joint at the back. No screw post, screw or opening is cut.
+SPLIT = False
+SPLIT_X = 126.0             # the cut goes straight up from under the head here...
+SPLIT_FROM = (126.0, -48.0) # ...turns here (x, z)...
+SPLIT_TO = (201.0, -12.0)   # ...and runs to the back face through this point
+SPLIT_KEYS = [154.0, 186.0] # x of the dovetail keys
+SPLIT_KEY = (8.0, 11.0, 5.0)    # a key's width at its neck, at its head, and its height
+SPLIT_GAP = 0.2             # room for glue and print error, all along the joint
+SPLIT_LEDGE = (2.0, 5.0, 8.0)   # the ledge's thickness, and how far it reaches below and above the cut
+SPLIT_LEDGE_GAP = 0.35      # room between the ledge and the upper piece's wall (that wall is printed on supports: rough)
+SPLIT_LEDGE_X = [(121.5, 137.5), (146.5, 190.0)]   # it leaves room for the mount plate's groove and the back wall
 
 # ---- Raspberry Pi 4 (stands upright behind the camera) ----------------------
 PI_L = 85.0             # board length (goes up/down)
@@ -852,6 +871,8 @@ def make_hex_vents():
             edge = abs((z - (VENT_Z0 + VENT_Z1) / 2) / ((VENT_Z1 - VENT_Z0) / 2))
             r *= 1.0 - 0.35 * edge ** 2
             clear = all(math.hypot(x - sx, z - sz) > HEAD_BOSS_R + r + 2.0 for sx, sz in HEAD_SCREWS)
+            if SPLIT:                                   # and near the joint of a split body
+                clear = clear and split_line_distance(x, z) > r + 2.2
             if clear and r > 1.0:
                 prism = extrude(RegularPolygon(r, 6), amount=40)     # along +Z, 40 long
                 for side in (-1, 1):
@@ -1109,6 +1130,61 @@ def clamshell_screw_holes(x, z, loc=None, y_out=60.0, head_depth=8.0, pilot_dept
     return left, right
 
 
+def split_outline(keys=True):
+    """Corner points (x, z) of the region that belongs to the lower piece."""
+    (x0, z0), (x1, z1) = SPLIT_FROM, SPLIT_TO
+    length = math.hypot(x1 - x0, z1 - z0)
+    ux, uz = (x1 - x0) / length, (z1 - z0) / length          # along the cut; (-uz, ux) points up, out of the lower piece
+    points = [(SPLIT_X, -300.0), (x0, z0)]
+    neck, head, tall = SPLIT_KEY
+    for kx in SPLIT_KEYS if keys else ():
+        s = (kx - x0) / ux
+        for along, up in ((s - neck / 2, 0), (s - head / 2, tall), (s + head / 2, tall), (s + neck / 2, 0)):
+            points.append((x0 + along * ux - up * uz, z0 + along * uz + up * ux))
+    return points + [(x1 + 60 * ux, z1 + 60 * uz), (x1 + 60 * ux, -300.0)]
+
+
+def split_line_distance(x, z):
+    """Distance of (x, z) from the cut, its keys included."""
+    points, best = split_outline()[:-1], 1e9
+    for (ax, az), (bx, bz) in zip(points, points[1:]):
+        t = max(0.0, min(1.0, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)))
+        best = min(best, math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)))
+    return best
+
+
+def split_region(grow=0.0, keys=True):
+    """That region as a block across the whole width, grown by `grow` mm on every side."""
+    face = make_face(Polyline(*split_outline(keys), close=True))        # drawn flat: x, z -> x, y
+    if grow:
+        face = offset(face, grow, kind=Kind.INTERSECTION)
+    return Rot(90, 0, 0) * (Pos(0, 0, -100) * extrude(face, amount=200, dir=(0, 0, 1)))
+
+
+def split_half(half, side):
+    """Cut one finished body half into (upper, lower). side: -1 left, +1 right."""
+    room = box(-200, 400, min(0, side * 100), max(0, side * 100), -400, 200)
+    lower_region = split_region()
+    upper = checked(half - split_region(SPLIT_GAP), "upper piece")
+    lower = checked(half & lower_region, "lower piece")
+    thick, below, above = SPLIT_LEDGE
+    band = (split_region(above, keys=False) - split_region(-below, keys=False)) & room
+    band = band & union([box(x0, x1, -100, 100, -200, 200) for x0, x1 in SPLIT_LEDGE_X])
+    core = body_loft(inset=WALL + SPLIT_LEDGE_GAP + thick)
+    # below the cut (and behind the keys) it is fused to the wall; above, it stands SPLIT_LEDGE_GAP off the upper piece's wall
+    fused = ((body_loft(inset=WALL - 1.0) - core) & band) & lower_region
+    free = ((body_loft(inset=WALL + SPLIT_LEDGE_GAP) - core) & band) - lower_region
+    ledge = fused + free
+    for sx, sz in HEAD_SCREWS:
+        ledge = ledge - cyl_y(HEAD_BOSS_R + 0.4, -100, 100, sx, sz)
+    for prism in make_hex_vents():
+        ledge = ledge - prism
+    for i, piece in enumerate(ledge.solids()):
+        if piece.volume > 20:
+            lower = checked(lower + piece, f"ledge {i}")
+    return upper, lower
+
+
 def make_parts():
     body, outer = make_outer()
     shell = make_shell(outer)
@@ -1126,9 +1202,15 @@ def make_parts():
     halo = first_solid(body_loft() & box(JOIN_X + 0.15, HALO_X + HALO_W / 2 - 0.15, -60, 60, -60, 60))
     halo = halo - cyl_x(HALO_LED_R + FIT / 2, -500, 500) - cyl_x(HALO_IN_R, JOIN_X + HALO_LIP, 500)
 
+    halves = {"shell_left": first_solid(left), "shell_right": first_solid(right)}
+    if SPLIT:
+        pieces = {}
+        for side, (name, half) in zip((-1, 1), halves.items()):
+            pieces[name + "_upper"], pieces[name + "_lower"] = split_half(half, side)
+        halves = pieces
+
     return {
-        "shell_left": first_solid(left),
-        "shell_right": first_solid(right),
+        **halves,
         "mount_plate": make_mount_plate(),
         "optics_holder": make_optics_holder(),
         "polarizer_dial": make_polarizer_dial(),
@@ -1470,7 +1552,9 @@ PRINT_POSE = {
 
 
 def part_kind(name):
-    """'front_20d_hatch' -> 'hatch'; body parts keep their name."""
+    """'front_20d_hatch' -> 'hatch', 'shell_left_upper' -> 'shell_left'; other parts keep their name."""
+    if name.startswith("shell_"):
+        return "_".join(name.split("_")[:2])
     return name.split("_", 2)[2] if name.startswith("front_") else name
 
 
@@ -1480,7 +1564,16 @@ def on_bed(shape):
     return Pos(-(bb.min.X + bb.max.X) / 2, -(bb.min.Y + bb.max.Y) / 2, -bb.min.Z) * shape
 
 
+def smallest_square(shape):
+    """The turn (degrees) that fits a flat-lying part on the smallest square bed."""
+    def side(angle):
+        size = (Rot(0, 0, angle) * shape).bounding_box().size
+        return max(size.X, size.Y)
+    return min(range(0, 180, 3), key=side)
+
+
 def print_pose(name, shape):
+    split_piece = name.endswith(("_upper", "_lower"))
     name = part_kind(name)
     rx, ry, rz = PRINT_POSE[name]
     if name == "screw_plugs":
@@ -1492,7 +1585,10 @@ def print_pose(name, shape):
             row.append(Pos(x - bb.min.X, 0, 0) * p)
             x += bb.size.X + 4.0
         return on_bed(Compound(children=row))
-    return on_bed(Rot(rx, ry, rz) * shape)
+    shape = Rot(rx, ry, rz) * shape
+    if split_piece:                          # turned on the bed, so it loads the way it fits
+        shape = Rot(0, 0, smallest_square(shape)) * shape
+    return on_bed(shape)
 
 
 def build_all():
@@ -1606,7 +1702,11 @@ def main():
     ap.add_argument("--params", metavar="JSON",
                     help="sizes to use instead of the ones in this file, e.g. a file copied from the "
                          "case sizer page (keys = parameter names, like WALL or BODY_SLICES)")
+    ap.add_argument("--split", action="store_true",
+                    help="cut each body half into an upper and a lower piece, for a print bed of about 180 mm")
     args = ap.parse_args()
+    global SPLIT
+    SPLIT = SPLIT or args.split
     if args.params:
         changed = load_params(args.params)
         print(f"Sizes from {args.params}: {', '.join(changed) if changed else 'all the same as this file'}")

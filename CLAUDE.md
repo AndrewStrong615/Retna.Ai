@@ -457,6 +457,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Screw plugs fixed (7 of 8 had lost their caps). `check_fit` compares every part, bought part and light beam and writes any
   clash into summary.txt. Every size is a named variable (MEASURE ones first); `--params my_case.json` replaces them, `derive()`
   recomputes. Writes STL + STEP per part and an assembly to `hardware/out/` (~15 min). Loft seams must not lie on y = 0.
+  `--split` (2027-01-02): each half in an upper + lower piece (<= 166 mm, for a 180 mm bed), dovetail keys + glue ledge.
   Halves ~196 x 241 mm (~256 mm bed); whole case ~249 x 72 x 241 mm with the 30 D front (303 long with the 20 D). NOT printed yet.
   V2 as decided 2026-12-30: the 30 D front (`FRONT = "30d"`; ring 48.3 mm = Volk 30D Large's published size, thickness 16 mm is a
   guess, lens not bought yet) and a USB-C wall cord plugged into the Pi through the left side (`POWER = "cord"`; `"bank"` = the power

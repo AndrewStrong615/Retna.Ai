@@ -74,6 +74,24 @@ Output (`hardware/out/`, not committed):
 - **Mount plate:** camera, optics holder and Pi are screwed to one loose plate on the desk, where every screw can be reached; the
   plate drops into a groove in the right half and is trapped when the left half closes.
 
+## Small printer: the body in four pieces (`--split`, 2027-01-02)
+
+```
+python hardware/handheld_case.py --split
+```
+
+Each body half is cut once, along the same line on both sides, so the biggest piece is ~166 x 166 x 36 mm: it fits a 180 x 180 mm
+plate (Bambu A1 mini). The files are already turned on the plate. Everything else is the same, `mount_plate` and `optics_holder` included.
+- The cut runs from under the head, in front of the trigger, to the back face between the screen and the button (`SPLIT_FROM`, `SPLIT_TO`).
+  It misses every screw post and opening; the 24 of 76 vent holes next to it are left out.
+- Two dovetail keys per side hold the pieces together lengthwise. A 2 mm ledge inside the lower piece gives the glue a wide face, and
+  the glued-on back panel bridges the joint at the back. 0.2 mm is left for glue in the cut, 0.35 mm at the ledge.
+- Gluing (superglue gel works on PLA), before any electronics go in: lay the lower piece on baking paper with its open side down, put
+  glue on the ledge and the cut edges, then lower the upper piece STRAIGHT DOWN onto it. It cannot go together the other way round.
+- The pieces print open side down and need supports inside. Print one side's two pieces first and try the joint dry.
+- PLA is fine for this first case, but it softens at about 55-60 C: keep it out of a hot car, and leave the vents free.
+Calculated only: the joint has not been printed or loaded yet.
+
 ## Changing sizes with the case sizer
 
 **Older than the 2026-12-29 redesign:** the page still draws the one-piece 30 D case, with the LED 14 mm away and no lens fronts.
@@ -140,7 +158,7 @@ layers on the curved outside, then sand 220 -> 400 -> 600 grit, one coat of fill
 satin white (two light coats). The black parts look best left as printed in a matte black filament.
 
 Size: with the 30 D front the whole device is about 249 long x 72 wide x 241 mm tall (303 long with the 20 D front). Each body half needs about 196 x 241 mm
-of print bed (a 256 mm printer; a 220 mm bed is too small), the other parts fit on any printer. The script prints every
+of print bed (a 256 mm printer; a 220 mm bed is too small; `--split` makes them fit 180 mm), the other parts fit on any printer. The script prints every
 size and writes them to `summary.txt`, with the fit check: do any parts, bought parts or light beams run into each other?
 
 Clamshell screws: 8 x M3 (M3 x 12-20). Lens front: 2 x M3 x 6. Eyecup: 1 x M3 x 8. Trigger pin: a 3 mm steel dowel (or rod)
