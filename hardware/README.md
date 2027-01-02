@@ -147,9 +147,9 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 | polarizer_dial | film side up, black | the LED's film, 7 mm disc; turns in the holder |
 | visor | outside face down, black | the back panel, glued into the recess on the angled back; screen opening 42.8 x 32.6 mm, button hole 16 mm. Or laser-cut from 2 mm smoked acrylic (`visor_glass_2mm.dxf`, no screen opening) |
 | halo | flat ring, translucent (natural/clear) PETG | slides over the body's nose, held by the lens front; the LED strip shines through it |
-| screw_plugs | caps down, stems up (8 small pieces in a row), white | one per screw head; the cap is the body's own surface, the stem rests on the screw head so it stops flush |
+| screw_plugs | standing on their stems, caps up (8 small pieces in a row), white; a brim helps | one per screw head; the cap is the body's own surface, the stem rests on the screw head so it stops flush |
 | trigger | on its flat side, black | tips on a 3 mm pin trapped between the halves |
-| grip_pad_left, grip_pad_right | outside face up, black TPU (or PLA/PETG); light supports under the curved edges | 1.6 mm panels set flush into each side of the grip; two pegs locate them, a few drops of glue hold them |
+| grip_pad_left, grip_pad_right | outside face down, pegs up, black TPU (or PLA/PETG); light supports under the curved edges | 1.6 mm panels set flush into each side of the grip; two pegs locate them, a few drops of glue hold them |
 
 Colours: white for the two halves and the screw plugs, black for everything near the light, the grip pads, the trigger and the visor.
 Each colour is a separate part, so any single-colour printer does it with two spools.

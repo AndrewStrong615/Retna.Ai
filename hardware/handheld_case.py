@@ -272,7 +272,7 @@ ACCENT_T = 1.2              # thickness
 # screw head (so it always stops flush). Push it in; a drop of removable glue
 # (or none) holds it; lever it out with a pin at its edge to open the case.
 PLUG_T = 2.5            # thickness of the plug's cap
-PLUG_STEM = 3.2         # stem diameter (rests on the M3 head, 5.5 mm across)
+PLUG_STEM = 5.6         # stem diameter (rests on the M3 head, 5.5 mm across); thick, because the plug is printed standing on it
 SCREW_HEAD_H = 3.0      # height of an M3 socket head (DIN 912)
 
 # ---- Seam groove ------------------------------------------------------------
@@ -286,6 +286,7 @@ LOGO_TEXT = "AETHERIS"
 LOGO_SIZE = 9.0         # font size (mm); capitals come out ~6.5 mm tall, the word ~47 mm long
 LOGO_AT = (157.0, 21.0)  # (x, z) of the logo's centre on the RIGHT side of the head (above the vents)
 LENS_TEXT_SIZE = 5.5
+LOGO_FIT = 0.08         # the printed letters are this much slimmer all round than the engraving
 ENGRAVE_DEPTH = 1.0     # logo depth (the lens marking on the hatch is 0.5); the black logo_inlay fills it
 FONT = "Arial"          # any installed font; bold
 
@@ -444,6 +445,7 @@ SWITCH_HOLES = [(2.5, -12.25), (2.5, -21.75)]   # (x, z) of its two M2 holes (ME
 GRIP_PAD_X = (-14.0, 16.0)         # front and back edge of the pad (front stays clear of the trigger)
 GRIP_PAD_Z = (-22.0, -126.0)       # top (just under the head) and bottom (above the foot screw)
 GRIP_PAD_ROUND = 11.0              # corner radius of the outline
+PAD_FOOT = 0.2                     # shaved off the pad's outside where it lies on the print bed
 GRIP_PAD_T = 1.6                   # thickness (the white wall behind it keeps ~3 mm)
 GRIP_PAD_GAP = 0.2                 # gap all round in the recess (a thin dark line, like a moulded part)
 GRIP_PAD_PEGS = [(1.0, -45.0), (1.0, -105.0)]   # (x, z) of the 3 mm locating pegs
@@ -1566,11 +1568,11 @@ PRINT_POSE = {
     "visor": (0, 90 + VISOR_TILT, 0),   # outside face down
     "halo": (0, 90, 0),                 # flat ring
     "trigger": (90, 0, 0),              # on its flat side
-    "grip_pad_left": (-90, 0, 0),       # outside face up, pegs down (light supports under the curved edges)
-    "grip_pad_right": (90, 0, 0),
+    "grip_pad_left": (90, 0, 0),        # outside face down, pegs up (light supports under the curved edges)
+    "grip_pad_right": (-90, 0, 0),
     "accent_ring": (0, 90, 0),          # wide end down
-    "screw_plugs": (90, 0, 0),          # caps down, stems up (laid out in a row, see print_pose)
-    "logo_inlay": (-90, 0, 0),          # face down, the letters stay in place as one plate
+    "screw_plugs": (-90, 0, 0),         # standing on their stems, caps up (laid out in a row, see print_pose)
+    "logo_inlay": (0, 0, 0),            # printed as flat letters, see print_pose
 }
 
 
@@ -1608,10 +1610,18 @@ def print_pose(name, shape):
             row.append(Pos(x - bb.min.X, 0, 0) * p)
             x += bb.size.X + 4.0
         return on_bed(Compound(children=row))
+    if name == "logo_inlay":
+        # The real letters follow the body's curve, so they would touch the bed along a line only. Flat ones, a little
+        # slimmer than the engraving, bend that fraction of a millimetre when they are pressed in.
+        flat = [offset(face, -LOGO_FIT) for face in Text(LOGO_TEXT, font_size=LOGO_SIZE, font=FONT, font_style=FontStyle.BOLD).faces()]
+        return on_bed(Compound(children=[extrude(face, amount=ENGRAVE_DEPTH, dir=(0, 0, 1)) for face in flat]))
     shape = Rot(rx, ry, rz) * shape
     if split_piece:                          # turned on the bed, so it loads the way it fits
         shape = Rot(0, 0, smallest_square(shape)) * shape
-    return on_bed(shape)
+    shape = on_bed(shape)
+    if name.startswith("grip_pad"):          # its soft curve would touch the bed in one spot: give it a flat one
+        shape = on_bed(first_solid(shape & Pos(0, 0, 50 + PAD_FOOT) * Box(400, 400, 100)))
+    return shape
 
 
 def build_all():
